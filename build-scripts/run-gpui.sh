@@ -6,6 +6,7 @@ cd "$repo_dir/sion-gpui"
 gpui_profile=debug
 gpui_cargo_args=()
 gpui_build_only=false
+gpui_test=false
 if [[ "${1:-}" == --release ]]; then
   gpui_profile=release
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_dir/sion-gpui/target-release}"
@@ -13,11 +14,25 @@ if [[ "${1:-}" == --release ]]; then
   shift
 fi
 if [[ "${1:-}" == --build-only ]]; then gpui_build_only=true; shift; fi
-if command -v nice >/dev/null 2>&1; then
-  nice -n 15 cargo build --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}"
+if [[ "${1:-}" == --test ]]; then gpui_test=true; shift; fi
+if "$gpui_test"; then
+  gpui_build=(cargo test --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}" "$@")
 else
-  cargo build --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}"
+  gpui_build=(cargo build --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}")
 fi
+if command -v nice >/dev/null 2>&1; then gpui_build=(nice -n 15 "${gpui_build[@]}"); fi
+if [[ "$(uname -s)" == Linux && "${SION_BUILD_LIMITS:-1}" != 0 ]] && command -v systemd-run >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+  # Cargo's job limit alone does not bound LLVM/LTO or native build tools.
+  # Limit the whole process tree and leave the desktop scheduling priority.
+  systemd-run --user --scope --quiet --unit="sion-gpui-build-$$" \
+    -p "CPUQuota=${SION_BUILD_CPU_QUOTA:-100%}" \
+    -p "MemoryHigh=${SION_BUILD_MEMORY_HIGH:-6G}" \
+    -p "MemoryMax=${SION_BUILD_MEMORY_MAX:-12G}" -p IOWeight=10 \
+    "${gpui_build[@]}"
+else
+  "${gpui_build[@]}"
+fi
+if "$gpui_test"; then exit 0; fi
 gpui_binary="${CARGO_TARGET_DIR:-$repo_dir/src-tauri/target}/$gpui_profile/sion-gpui"
 if "$gpui_build_only"; then
   printf '%s\n' "$gpui_binary"

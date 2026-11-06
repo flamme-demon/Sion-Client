@@ -8,6 +8,7 @@ mod popout;
 #[cfg(debug_assertions)]
 mod preview;
 mod settings;
+mod transcripts;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -85,6 +86,27 @@ impl Palette {
     }
 }
 
+fn component_theme(preferences: &Preferences, cx: &mut App) {
+    let accent: Hsla = rgb(preferences.accent).into();
+    let theme = Theme::global_mut(cx);
+    theme.font_size = px(preferences.font_size);
+    theme.colors.primary = accent;
+    theme.colors.primary_hover = Hsla {
+        l: (accent.l + 0.05).min(1.),
+        ..accent
+    };
+    theme.colors.primary_active = Hsla {
+        l: (accent.l - 0.05).max(0.),
+        ..accent
+    };
+    theme.colors.primary_foreground = if accent.l > 0.55 {
+        rgb(0x151322).into()
+    } else {
+        rgb(0xffffff).into()
+    };
+    theme.colors.ring = accent;
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
     Profile,
@@ -96,6 +118,7 @@ enum Page {
     Devices,
     Ignored,
     Shortcuts,
+    Notifications,
     About,
     Discover,
     People,
@@ -122,6 +145,7 @@ enum FormKind {
     RemoveDevice,
     Poll,
     AdminCommand,
+    AdminAccount(&'static str),
     EditSound,
     EditMeme,
     UploadSound,
@@ -142,6 +166,9 @@ enum FormKind {
     SpaceAttach,
     SpaceDetach,
     Conservation,
+    LoginQr,
+    ImportSound,
+    ImportMeme,
 }
 
 struct Field {
@@ -234,12 +261,16 @@ enum UiAction {
     Native(&'static str, Value),
     LocalPreview(PathBuf),
     Summarize,
+    TranscriptSession(String),
     CameraOption(&'static str, Value),
     PickCameraBackground,
     Push(bool),
     EmojiPicker(String),
     PickEmoji(String),
     EmojiGroup(i64),
+    NotificationMode(String),
+    ImportStage(&'static str),
+    ImportReset,
     #[cfg(feature = "native-voice")]
     Popout(String),
 }
@@ -264,6 +295,7 @@ pub struct SionApp {
     receipts: HashMap<String, LecturesSalon>,
     pins: HashMap<String, Vec<sion_matrix::ResumeEpingle>>,
     transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
+    transcript_sessions: HashMap<String, String>,
     typing: HashMap<String, Vec<String>>,
     trust: Option<EtatVerification>,
     composer: Entity<InputState>,
@@ -300,6 +332,10 @@ pub struct SionApp {
     previous_overlay: Option<Overlay>,
     preview_mode: bool,
     shortcuts_active: bool,
+    connected_at: i64,
+    qr_request: Option<u64>,
+    verification_qr: Option<Arc<RenderImage>>,
+    login_qr: Option<Arc<RenderImage>>,
     #[cfg(feature = "native-voice")]
     voice: crate::voice::VoiceSnapshot,
     #[cfg(feature = "native-voice")]
@@ -412,6 +448,7 @@ impl SionApp {
             Some(window),
             cx,
         );
+        component_theme(&preferences, cx);
         let app = Self {
             backend: backend.clone(),
             preferences,
@@ -423,6 +460,7 @@ impl SionApp {
             receipts: HashMap::new(),
             pins: HashMap::new(),
             transcripts: HashMap::new(),
+            transcript_sessions: HashMap::new(),
             typing: HashMap::new(),
             trust: None,
             composer,
@@ -459,6 +497,10 @@ impl SionApp {
             previous_overlay: None,
             preview_mode: false,
             shortcuts_active: false,
+            connected_at: chrono::Utc::now().timestamp_millis(),
+            qr_request: None,
+            verification_qr: None,
+            login_qr: None,
             #[cfg(feature = "native-voice")]
             voice: Default::default(),
             #[cfg(feature = "native-voice")]
@@ -468,21 +510,82 @@ impl SionApp {
             #[cfg(feature = "native-voice")]
             audio_devices: Value::Null,
         };
+        app.focus.focus(window);
         backend.dispatch(Action::Restore);
         app
     }
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Event::Qr {
+                id,
+                user,
+                image,
+                expires_at,
+            } => {
+                if user != self.user_id() {
+                    return;
+                }
+                if let Some(expires_at) = expires_at {
+                    if let Some(overlay) = &mut self.overlay {
+                        if overlay.request == Some(id)
+                            && matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
+                        {
+                            overlay.request = None;
+                            overlay.fields.clear();
+                            overlay.data = json!({ "qr": true, "expires_at": expires_at });
+                            self.login_qr = Some(image);
+                            cx.spawn(async move |view, cx| {
+                                let wait = expires_at
+                                    .saturating_sub(chrono::Utc::now().timestamp_millis())
+                                    .max(0) as u64;
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(wait))
+                                    .await;
+                                let _ = view.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                        }
+                    }
+                } else if self.qr_request == Some(id) {
+                    self.verification_qr = Some(image);
+                }
+            }
+            Event::Notification { target, reply } => {
+                // A notification may outlive logout and a change of account.
+                if self.user_id() != target.user {
+                    return;
+                }
+                if let Some(text) = reply.filter(|text| !text.trim().is_empty()) {
+                    self.backend.dispatch(Action::Send {
+                        room: target.room,
+                        text,
+                        reply: Some(target.event),
+                        edit: None,
+                        transaction: uuid::Uuid::new_v4().to_string(),
+                    });
+                } else {
+                    window.activate_window();
+                    self.select_room(target.room, window, cx);
+                    self.act(UiAction::Jump(target.event), window, cx);
+                }
+            }
             Event::Connection(state) => {
                 self.restoring = false;
                 self.login_busy = matches!(state, EtatConnexion::Connexion);
                 if let EtatConnexion::Connecte { .. } = &state {
+                    self.connected_at = chrono::Utc::now().timestamp_millis();
                     self.password
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     self.error = None;
                 }
                 if matches!(state, EtatConnexion::Deconnecte) {
+                    for image in [self.login_qr.take(), self.verification_qr.take()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        let _ = window.drop_image(image);
+                    }
                     self.rooms.clear();
                     self.timelines.clear();
                     self.pending.clear();
@@ -533,6 +636,7 @@ impl SionApp {
                 }
             }
             Event::Timeline(timeline) => {
+                self.notify_new_message(&timeline, window);
                 let active = self.preferences.active_room.as_ref() == Some(&timeline.salon);
                 let scroll = self.list.logical_scroll_top();
                 let anchor = active
@@ -619,6 +723,21 @@ impl SionApp {
                 self.transcripts.insert(room, events);
             }
             Event::Trust(trust) => {
+                if self.trust.as_ref().and_then(|old| old.qr.as_ref()) != trust.qr.as_ref() {
+                    if let Some(old) = self.verification_qr.take() {
+                        let _ = window.drop_image(old);
+                    }
+                    if let Some(payload) = &trust.qr {
+                        let id = self.next_request();
+                        self.qr_request = Some(id);
+                        self.backend.dispatch(Action::VerificationQr {
+                            id,
+                            payload: payload.clone(),
+                        });
+                    } else {
+                        self.qr_request = None;
+                    }
+                }
                 self.trust = Some(trust);
             }
             Event::Boards {
@@ -640,12 +759,48 @@ impl SionApp {
                     if overlay.request == Some(id) {
                         overlay.request = None;
                         overlay.error = None;
+                        if let Some(metadata) = data.get("import") {
+                            for field in &overlay.fields {
+                                let value = match field.key {
+                                    "source" => Some(
+                                        metadata["source"].as_str().unwrap_or_default().to_owned(),
+                                    ),
+                                    "url" => Some(
+                                        metadata["url"].as_str().unwrap_or_default().to_owned(),
+                                    ),
+                                    "name" => metadata["name"].as_str().map(str::to_owned),
+                                    "end" => metadata["duration"].as_f64().map(|duration| {
+                                        duration
+                                            .min(
+                                                if matches!(
+                                                    overlay.kind,
+                                                    OverlayKind::Form(FormKind::ImportMeme)
+                                                ) {
+                                                    15.
+                                                } else {
+                                                    20.
+                                                },
+                                            )
+                                            .to_string()
+                                    }),
+                                    _ => None,
+                                };
+                                if let Some(value) = value {
+                                    field
+                                        .input
+                                        .update(cx, |input, cx| input.set_value(value, window, cx));
+                                }
+                            }
+                        }
                         if matches!(overlay.kind, OverlayKind::Form(_))
                             && data.get("key").is_none()
                             && data.get("reply").is_none()
                             && data.get("local_audio").is_none()
                             && data.get("conservation").is_none()
                             && data.get("conservation_preview").is_none()
+                            && data.get("import").is_none()
+                            && data.get("import_preview").is_none()
+                            && data.get("import_cancelled").is_none()
                         {
                             let room = data.get("room").and_then(Value::as_str).map(str::to_owned);
                             self.overlay = None;
@@ -709,6 +864,8 @@ impl SionApp {
                     .find(|p| p.room == room && p.transaction == transaction)
                 {
                     pending.error = Some(message);
+                } else {
+                    self.error = Some(message);
                 }
             }
             Event::Notice(message) => {
@@ -728,6 +885,7 @@ impl SionApp {
                 );
                 self.persist();
                 self.notice = Some(("Profil importé".into(), Instant::now()));
+                component_theme(&self.preferences, cx);
             }
             Event::TranscriptionModel(path) => {
                 self.preferences.transcription_model = Some(path);
@@ -753,13 +911,28 @@ impl SionApp {
                     }
                 }
             }
-            Event::ShortcutsActive(active) => self.shortcuts_active = active,
-            Event::Shortcut { action, pressed } => match (action.as_str(), pressed) {
-                ("mute", true) => self.act(UiAction::Mute, window, cx),
-                ("deafen", true) => self.act(UiAction::Deafen, window, cx),
-                ("push", pressed) => self.act(UiAction::Push(pressed), window, cx),
-                _ => {}
-            },
+            Event::ShortcutsActive(generation, active) => {
+                if crate::shortcuts::is_current(generation) {
+                    self.shortcuts_active = active;
+                    if !active {
+                        self.act(UiAction::Push(false), window, cx);
+                    }
+                }
+            }
+            Event::Shortcut {
+                generation,
+                action,
+                pressed,
+            } => {
+                if crate::shortcuts::is_current(generation) {
+                    match (action.as_str(), pressed) {
+                        ("mute", true) => self.act(UiAction::Mute, window, cx),
+                        ("deafen", true) => self.act(UiAction::Deafen, window, cx),
+                        ("push", pressed) => self.act(UiAction::Push(pressed), window, cx),
+                        _ => {}
+                    }
+                }
+            }
             Event::OpenFile(path) => {
                 // The native player opens the decrypted file; document formats
                 // are handed to the user's system application.
@@ -866,6 +1039,84 @@ impl SionApp {
             EtatConnexion::Connecte { utilisateur, .. } => utilisateur,
             _ => "",
         }
+    }
+
+    fn notify_new_message(&self, timeline: &FilSalon, window: &Window) {
+        if self.preview_mode
+            || window.is_window_active()
+            || self.preferences.notification_mode == "off"
+        {
+            return;
+        }
+        let Some(room) = self.rooms.iter().find(|room| room.id == timeline.salon) else {
+            return;
+        };
+        let old = self.timelines.get(&timeline.salon);
+        let Some(message) = timeline.messages.iter().rev().find(|message| {
+            message.sender_id != self.user_id()
+                && message.ts >= self.connected_at
+                && !old.is_some_and(|old| {
+                    old.messages
+                        .iter()
+                        .any(|previous| previous.event_id == message.event_id)
+                })
+        }) else {
+            return;
+        };
+        let mention = message
+            .text
+            .contains(self.user_id().split(':').next().unwrap_or_default())
+            || message
+                .formatted_body
+                .as_ref()
+                .is_some_and(|html| html.contains(self.user_id()));
+        let reply = message.reply_to.as_ref().is_some_and(|reply| {
+            old.is_some_and(|timeline| {
+                timeline.messages.iter().any(|previous| {
+                    previous.event_id == reply.event_id && previous.sender_id == self.user_id()
+                })
+            })
+        });
+        #[cfg(feature = "native-voice")]
+        let voice = self.voice.room.as_ref() == Some(&timeline.salon);
+        #[cfg(not(feature = "native-voice"))]
+        let voice = false;
+        if !crate::notifications::should_notify(
+            &self.preferences.notification_mode,
+            room.is_dm,
+            mention,
+            reply,
+            voice,
+        ) {
+            return;
+        }
+        let body = if self.preferences.notification_preview {
+            message.text.chars().take(240).collect::<String>()
+        } else {
+            "Nouveau message".into()
+        };
+        let title = format!("{} · {}", message.user, room.name);
+        let target = crate::notifications::Target {
+            user: self.user_id().into(),
+            room: timeline.salon.clone(),
+            event: message.event_id.clone(),
+        };
+        let backend = self.backend.clone();
+        self.backend.runtime.spawn(async move {
+            if let Err(error) = backend
+                .notifications
+                .show(
+                    &backend.directory,
+                    backend.events.clone(),
+                    &title,
+                    &body,
+                    target,
+                )
+                .await
+            {
+                log::warn!("Notification : {error}");
+            }
+        });
     }
     fn active_room(&self) -> Option<&Salon> {
         self.preferences
@@ -1011,6 +1262,49 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::ImportReset => {
+                if let Some(overlay) = &mut self.overlay {
+                    if let Some(path) = overlay.data["import_preview"]["file"].as_str() {
+                        self.backend.dispatch(Action::DiscardImport(path.into()));
+                    }
+                    overlay.data = Value::Null;
+                }
+            }
+            UiAction::ImportStage(stage) => {
+                let Some(overlay) = &self.overlay else { return };
+                if overlay.request.is_some() {
+                    return;
+                }
+                let mut fields = serde_json::Map::new();
+                for field in &overlay.fields {
+                    fields.insert(
+                        field.key.into(),
+                        json!(field.input.read(cx).value().to_string()),
+                    );
+                }
+                fields.insert(
+                    "meme".into(),
+                    json!(matches!(
+                        overlay.kind,
+                        OverlayKind::Form(FormKind::ImportMeme)
+                    )),
+                );
+                let id = self.next_request();
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.request = Some(id);
+                    overlay.error = None;
+                }
+                self.backend.dispatch(Action::MediaImport {
+                    id,
+                    stage: stage.into(),
+                    fields: Value::Object(fields),
+                    board: self.board.clone(),
+                });
+            }
+            UiAction::NotificationMode(mode) => {
+                self.preferences.notification_mode = mode;
+                self.persist();
+            }
             #[cfg(feature = "native-voice")]
             UiAction::Popout(key) => {
                 let frame = self.videos.get(&key).cloned();
@@ -1077,12 +1371,18 @@ impl SionApp {
             UiAction::Page(page) => self.open_page(page, window, cx),
             UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
             UiAction::Close => {
+                if let Some(path) = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|overlay| overlay.data["import_preview"]["file"].as_str())
+                {
+                    self.backend.dispatch(Action::DiscardImport(path.into()));
+                }
+                if let Some(image) = self.login_qr.take() {
+                    let _ = window.drop_image(image);
+                }
                 if let Some(id) = self.overlay.as_ref().and_then(|overlay| overlay.request) {
-                    self.backend.dispatch(Action::Native {
-                        id: 0,
-                        command: "cancel".into(),
-                        fields: json!({ "request": format!("gpui-native-{id}") }),
-                    });
+                    self.backend.dispatch(Action::CancelOperation(id));
                 }
                 self.opening_media = None;
                 self.stop_player(window);
@@ -1318,10 +1618,12 @@ impl SionApp {
             UiAction::Accent(accent) => {
                 self.preferences.accent = accent;
                 self.palette = Palette::new(&self.preferences);
+                component_theme(&self.preferences, cx);
                 self.persist();
             }
             UiAction::Font(delta) => {
                 self.preferences.font_size = (self.preferences.font_size + delta).clamp(11., 22.);
+                component_theme(&self.preferences, cx);
                 self.persist();
             }
             UiAction::Volume(delta) => {
@@ -1424,31 +1726,28 @@ impl SionApp {
             }
             UiAction::Summarize => {
                 let transcript = self
-                    .preferences
-                    .active_room
-                    .as_ref()
-                    .and_then(|room| self.transcripts.get(room))
-                    .map(|events| {
-                        events
-                            .iter()
-                            .filter(|event| event.type_ == "com.sion.transcript")
-                            .map(|event| {
-                                format!(
-                                    "{} : {}",
-                                    event.sender,
-                                    event.content["text"].as_str().unwrap_or_default()
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n")
+                    .selected_transcript()
+                    .iter()
+                    .map(|event| {
+                        format!(
+                            "{} : {}",
+                            event.sender,
+                            event.content["text"].as_str().unwrap_or_default()
+                        )
                     })
-                    .unwrap_or_default();
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 self.open_page(Page::Summary, window, cx);
                 self.act(
                     UiAction::Native("summary-generate", json!({ "transcript": transcript })),
                     window,
                     cx,
                 );
+            }
+            UiAction::TranscriptSession(session) => {
+                if let Some(room) = &self.preferences.active_room {
+                    self.transcript_sessions.insert(room.clone(), session);
+                }
             }
             UiAction::PlayerPause => {
                 if let Some(Overlay {
@@ -1749,7 +2048,6 @@ impl Render for SionApp {
                     this.act(UiAction::Deafen, window, cx);
                 }
             }))
-            .on_action(|_: &QuitApplication, _, cx| cx.quit())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "f10" && !this.shortcuts_active {
                     this.act(UiAction::Push(true), window, cx);
@@ -1816,9 +2114,15 @@ impl Render for SionApp {
 }
 
 pub fn initialize(cx: &mut App) {
+    cx.on_action(|_: &QuitApplication, cx| {
+        cx.spawn(async move |cx| {
+            let _ = cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
     cx.bind_keys([
         KeyBinding::new("escape", CloseOverlay, Some("Sion")),
-        KeyBinding::new("ctrl-q", QuitApplication, Some("Sion")),
+        KeyBinding::new("ctrl-q", QuitApplication, None),
         KeyBinding::new("ctrl-b", ToggleSidebar, Some("Sion")),
         KeyBinding::new("ctrl-,", ShowSettings, Some("Sion")),
         KeyBinding::new("ctrl-k", FocusSearch, Some("Sion")),

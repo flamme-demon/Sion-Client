@@ -1,13 +1,20 @@
 use crate::backend::Event;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 static CANCEL: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn is_current(generation: u64) -> bool {
+    GENERATION.load(Ordering::Acquire) == generation
+}
 
 pub fn configure(
-    runtime: &Arc<tokio::runtime::Runtime>,
+    runtime: &Arc<crate::runtime::Runtime>,
     events: async_channel::Sender<Event>,
     enabled: bool,
 ) {
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     if let Some(cancel) = CANCEL
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -15,7 +22,7 @@ pub fn configure(
     {
         let _ = cancel.send(());
     }
-    let _ = events.try_send(Event::ShortcutsActive(false));
+    let _ = events.try_send(Event::ShortcutsActive(generation, false));
     if !enabled {
         return;
     }
@@ -24,8 +31,11 @@ pub fn configure(
         let (cancel, receiver) = tokio::sync::oneshot::channel();
         *CANCEL.lock().unwrap_or_else(|error| error.into_inner()) = Some(cancel);
         runtime.spawn(async move {
-            if let Err(error) = portal(events.clone(), receiver).await {
-                let _ = events.send(Event::ShortcutsActive(false)).await;
+            if let Err(error) = portal(events.clone(), receiver, generation).await {
+                if !is_current(generation) {
+                    return;
+                }
+                let _ = events.send(Event::ShortcutsActive(generation, false)).await;
                 let _ = events
                     .send(Event::Failed {
                         id: None,
@@ -46,6 +56,7 @@ pub fn configure(
 async fn portal(
     events: async_channel::Sender<Event>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
+    generation: u64,
 ) -> anyhow::Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
@@ -66,8 +77,8 @@ async fn portal(
         ),
     )?;
     let _ = ashpd::register_host_app("com.sion.gpui".parse()?).await;
-    let portal = GlobalShortcuts::new().await?;
-    let session = portal.create_session(Default::default()).await?;
+    let portal = tokio::select! { result = GlobalShortcuts::new() => result?, _ = &mut cancel => return Ok(()) };
+    let session = tokio::select! { result = portal.create_session(Default::default()) => result?, _ = &mut cancel => return Ok(()) };
     let mut activated = std::pin::pin!(portal.receive_activated().await?);
     let mut deactivated = std::pin::pin!(portal.receive_deactivated().await?);
     let shortcuts = [
@@ -77,11 +88,14 @@ async fn portal(
             .preferred_trigger("F9"),
         NewShortcut::new("sion-gpui-push-f10", "Maintenir pour parler").preferred_trigger("F10"),
     ];
-    let request = portal
-        .bind_shortcuts(&session, &shortcuts, None, Default::default())
-        .await?;
+    let request = tokio::select! {
+        result = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => result?,
+        _ = &mut cancel => { let _ = session.close().await; return Ok(()); }
+    };
     request.response()?;
-    events.send(Event::ShortcutsActive(true)).await?;
+    events
+        .send(Event::ShortcutsActive(generation, true))
+        .await?;
     loop {
         let (action, pressed) = tokio::select! {
             signal = activated.next() => { let Some(signal) = signal else { break }; (signal.shortcut_id().to_owned(), true) }
@@ -97,6 +111,7 @@ async fn portal(
         };
         if events
             .send(Event::Shortcut {
+                generation,
                 action: action.into(),
                 pressed,
             })
@@ -107,6 +122,6 @@ async fn portal(
         }
     }
     let _ = session.close().await;
-    let _ = events.send(Event::ShortcutsActive(false)).await;
+    let _ = events.send(Event::ShortcutsActive(generation, false)).await;
     Ok(())
 }

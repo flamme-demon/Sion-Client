@@ -18,7 +18,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -54,6 +54,7 @@ pub enum VoiceEvent {
 pub enum VoiceCommand {
     Join(String),
     Leave,
+    ConnectionLost,
     Mute(bool),
     Deafen(bool),
     Share,
@@ -147,6 +148,35 @@ struct Session {
     capture: Option<Capture>,
     camera: Option<Camera>,
 }
+
+/// Tokio detaches dropped JoinHandles. Keep ownership even when the room's
+/// event loop is itself aborted during leave or reconnect.
+#[derive(Default)]
+struct VideoTasks(HashMap<String, tokio::task::JoinHandle<()>>);
+impl VideoTasks {
+    fn insert(&mut self, key: String, task: tokio::task::JoinHandle<()>) {
+        if let Some(previous) = self.0.remove(&key) {
+            previous.abort();
+        }
+        if self.0.len() >= 8 {
+            task.abort();
+        } else {
+            self.0.insert(key, task);
+        }
+    }
+    fn remove(&mut self, key: &str) {
+        if let Some(task) = self.0.remove(key) {
+            task.abort();
+        }
+    }
+}
+impl Drop for VideoTasks {
+    fn drop(&mut self) {
+        for task in self.0.values() {
+            task.abort();
+        }
+    }
+}
 impl Drop for Session {
     fn drop(&mut self) {
         for task in &self.tasks {
@@ -158,14 +188,17 @@ impl Drop for Session {
 pub struct VoiceService {
     core: Arc<CoeurMatrix>,
     events: async_channel::Sender<Event>,
-    runtime: Arc<tokio::runtime::Runtime>,
+    runtime: Arc<crate::runtime::Runtime>,
     directory: PathBuf,
     session: tokio::sync::Mutex<Option<Session>>,
     transition: tokio::sync::Mutex<()>,
     state: Mutex<VoiceSnapshot>,
     preferences: Mutex<Preferences>,
-    muted_before_deafen: Mutex<bool>,
-    push_down: AtomicBool,
+    controls: Mutex<crate::audio_controls::AudioControls>,
+    commands: async_channel::Sender<(u64, VoiceCommand)>,
+    generation: AtomicU64,
+    capture_generation: AtomicU64,
+    cancel_join: tokio::sync::Notify,
     transcript_id: Arc<Mutex<Option<String>>>,
     transcript_start: Mutex<i64>,
     keys: KeyProvider,
@@ -191,12 +224,15 @@ impl VoiceService {
     pub fn new(
         core: Arc<CoeurMatrix>,
         events: async_channel::Sender<Event>,
-        runtime: Arc<tokio::runtime::Runtime>,
+        runtime: Arc<crate::runtime::Runtime>,
         preferences: Preferences,
         directory: PathBuf,
-    ) -> Self {
+    ) -> Arc<Self> {
         let frames = Arc::new(FrameMailbox::new(events.clone()));
-        Self {
+        let (commands, receiver) = async_channel::bounded(64);
+        let mut controls = crate::audio_controls::AudioControls::default();
+        controls.set_push_to_talk(preferences.push_to_talk);
+        let service = Arc::new(Self {
             core,
             events,
             runtime,
@@ -209,8 +245,11 @@ impl VoiceService {
                 ..Default::default()
             }),
             preferences: Mutex::new(preferences),
-            muted_before_deafen: Mutex::new(false),
-            push_down: AtomicBool::new(false),
+            controls: Mutex::new(controls),
+            commands,
+            generation: AtomicU64::new(0),
+            capture_generation: AtomicU64::new(0),
+            cancel_join: tokio::sync::Notify::new(),
             transcript_id: Arc::new(Mutex::new(None)),
             transcript_start: Mutex::new(0),
             keys: KeyProvider::new(KeyProviderOptions {
@@ -224,16 +263,101 @@ impl VoiceService {
             meme_times: Mutex::new(HashMap::new()),
             #[cfg(feature = "local-inference")]
             transcription: tokio::sync::Mutex::new(None),
-        }
+        });
+        let weak = Arc::downgrade(&service);
+        service.runtime.spawn(async move {
+            while let Ok((generation, command)) = receiver.recv().await {
+                let Some(service) = weak.upgrade() else { break };
+                if generation != service.generation.load(Ordering::Acquire) {
+                    continue;
+                }
+                if let Err(error) = service.execute(command, generation).await {
+                    service.emit(VoiceEvent::Error(error.to_string())).await;
+                }
+            }
+        });
+        service.refresh_capture_gate();
+        service
     }
 
     pub fn dispatch(self: &Arc<Self>, command: VoiceCommand) {
-        let service = self.clone();
-        self.runtime.spawn(async move {
-            if let Err(error) = service.execute(command).await {
-                service.emit(VoiceEvent::Error(error.to_string())).await;
+        let updates_capture = matches!(
+            &command,
+            VoiceCommand::Mute(_)
+                | VoiceCommand::Deafen(_)
+                | VoiceCommand::Push(_)
+                | VoiceCommand::Join(_)
+                | VoiceCommand::Leave
+                | VoiceCommand::Devices(_)
+                | VoiceCommand::Transcribe(_)
+        );
+        {
+            let mut controls = self
+                .controls
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let previous = *controls;
+            match &command {
+                VoiceCommand::Mute(value) => controls.muted = *value,
+                VoiceCommand::Deafen(value) => controls.deafened = *value,
+                VoiceCommand::Push(value) => controls.push(*value),
+                VoiceCommand::Join(_) | VoiceCommand::Leave => controls.release(),
+                VoiceCommand::Devices(preferences) | VoiceCommand::Transcribe(preferences) => {
+                    controls.set_push_to_talk(preferences.push_to_talk);
+                    *self
+                        .preferences
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = preferences.clone();
+                }
+                _ => {}
             }
-        });
+            if matches!(
+                &command,
+                VoiceCommand::Mute(_) | VoiceCommand::Deafen(_) | VoiceCommand::Push(_)
+            ) && previous == *controls
+            {
+                return;
+            }
+        }
+        let generation = if matches!(command, VoiceCommand::Join(_) | VoiceCommand::Leave) {
+            let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            self.cancel_join.notify_waiters();
+            generation
+        } else {
+            self.generation.load(Ordering::Acquire)
+        };
+        if updates_capture {
+            self.refresh_capture_gate();
+        }
+        self.enqueue(generation, command);
+    }
+
+    fn enqueue(&self, generation: u64, command: VoiceCommand) {
+        if self.commands.try_send((generation, command)).is_err() {
+            let _ = self.events.try_send(Event::Voice(VoiceEvent::Error(
+                "Une opération vocale est déjà en cours. Réessaie dans un instant.".into(),
+            )));
+        }
+    }
+
+    fn refresh_capture_gate(&self) {
+        let controls = self
+            .controls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let active = self.capture_generation.load(Ordering::Acquire);
+        let allowed = active != 0
+            && active == self.generation.load(Ordering::Acquire)
+            && !controls.capture_muted();
+        sion_native_audio::set_device_capture_allowed(allowed);
+        #[cfg(feature = "local-inference")]
+        sion_asr::note_native_mic_enabled(allowed);
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.muted = controls.capture_muted();
+        state.deafened = controls.deafened;
+        let _ = self
+            .events
+            .try_send(Event::Voice(VoiceEvent::State(state.clone())));
     }
 
     async fn emit(&self, event: VoiceEvent) {
@@ -248,66 +372,15 @@ impl VoiceService {
         self.emit(VoiceEvent::State(snapshot)).await;
     }
 
-    async fn execute(self: &Arc<Self>, command: VoiceCommand) -> Result<()> {
+    async fn execute(self: &Arc<Self>, command: VoiceCommand, generation: u64) -> Result<()> {
         match command {
-            VoiceCommand::Join(room) => self.join(room).await?,
-            VoiceCommand::Leave => self.leave().await,
-            VoiceCommand::Mute(muted) => self.set_muted(muted).await,
-            VoiceCommand::Push(pressed) => {
-                if self
-                    .preferences
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .push_to_talk
-                {
-                    if self.push_down.swap(pressed, Ordering::AcqRel) != pressed {
-                        self.set_muted(!pressed).await;
-                    }
-                }
+            VoiceCommand::Join(room) => self.join(room, generation).await?,
+            VoiceCommand::Leave | VoiceCommand::ConnectionLost => {
+                let _transition = self.transition.lock().await;
+                self.leave_inner().await;
             }
-            VoiceCommand::Deafen(deafened) => {
-                let current = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if deafened && !current.deafened {
-                    *self
-                        .muted_before_deafen
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = current.muted;
-                }
-                let push = self
-                    .preferences
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .push_to_talk;
-                let muted = deafened
-                    || *self
-                        .muted_before_deafen
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                    || (push && !self.push_down.load(Ordering::Acquire));
-                let session = self.session.lock().await;
-                if let Some(session) = session.as_ref() {
-                    for participant in session.room.remote_participants().values() {
-                        for publication in participant.track_publications().values() {
-                            if publication.kind() == TrackKind::Audio {
-                                publication.set_subscribed(!deafened);
-                            }
-                        }
-                    }
-                    if muted {
-                        session.microphone.mute();
-                    } else {
-                        session.microphone.unmute();
-                    }
-                }
-                sion_native_audio::set_device_capture_allowed(!muted);
-                self.core.etat_voix(muted, deafened).await;
-                self.change(|state| {
-                    state.deafened = deafened;
-                    state.muted = muted;
-                })
-                .await;
-                #[cfg(feature = "local-inference")]
-                sion_asr::note_native_mic_enabled(!muted && !deafened);
+            VoiceCommand::Mute(_) | VoiceCommand::Deafen(_) | VoiceCommand::Push(_) => {
+                self.apply_controls().await
             }
             VoiceCommand::Share => self.toggle_share().await?,
             VoiceCommand::ShareFailed(id) => {
@@ -337,9 +410,12 @@ impl VoiceService {
                     anyhow::bail!("La caméra a cessé de transmettre.");
                 }
             }
-            VoiceCommand::Devices(preferences) => {
-                let push = preferences.push_to_talk;
-                *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) = preferences.clone();
+            VoiceCommand::Devices(_) => {
+                let preferences = self
+                    .preferences
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
                 configure_processing(&preferences);
                 if let Some(session) = self.session.lock().await.as_ref() {
                     configure_devices(&session.audio, &preferences)?;
@@ -351,9 +427,7 @@ impl VoiceService {
                 })
                 .await?
                 .map_err(anyhow::Error::msg)?;
-                if push && !self.push_down.load(Ordering::Acquire) {
-                    self.set_muted(true).await;
-                }
+                self.apply_controls().await;
             }
             VoiceCommand::Enumerate => {
                 let devices = tokio::task::spawn_blocking(|| -> Result<Value> {
@@ -476,53 +550,54 @@ impl VoiceService {
         Ok(())
     }
 
-    async fn set_muted(&self, muted: bool) {
-        let deafened = self
-            .state
+    async fn apply_controls(&self) {
+        let controls = *self
+            .controls
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .deafened;
-        let push = self
-            .preferences
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push_to_talk;
-        if deafened {
-            *self
-                .muted_before_deafen
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = muted;
-        }
-        let muted = muted || deafened || (push && !self.push_down.load(Ordering::Acquire));
+            .unwrap_or_else(|error| error.into_inner());
         if let Some(session) = self.session.lock().await.as_ref() {
-            if muted {
+            for participant in session.room.remote_participants().values() {
+                for publication in participant.track_publications().values() {
+                    if publication.kind() == TrackKind::Audio {
+                        publication.set_subscribed(!controls.deafened);
+                    }
+                }
+            }
+            if controls.capture_muted() {
                 session.microphone.mute();
             } else {
                 session.microphone.unmute();
             }
-            sion_native_audio::set_device_capture_allowed(!muted);
         }
-        self.core.etat_voix(muted, deafened).await;
-        self.change(|state| state.muted = muted).await;
-        #[cfg(feature = "local-inference")]
-        sion_asr::note_native_mic_enabled(!muted && !deafened);
+        // A key release closes the APM capture gate synchronously in dispatch;
+        // this slower Matrix update cannot reopen it when it finishes late.
+        self.core
+            .etat_voix(controls.capture_muted(), controls.deafened)
+            .await;
+        self.refresh_capture_gate();
     }
 
-    async fn join(self: &Arc<Self>, room_id: String) -> Result<()> {
+    async fn join(self: &Arc<Self>, room_id: String, generation: u64) -> Result<()> {
         let _transition = self.transition.lock().await;
         self.leave_inner().await;
-        self.change(|state| {
-            state.connecting = true;
-        })
-        .await;
-        let result = self.connect(room_id).await;
-        if result.is_err() {
+        let cancelled = self.cancel_join.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
+        if generation != self.generation.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.change(|state| state.connecting = true).await;
+        let result = tokio::select! {
+            result = self.connect(room_id, generation) => result,
+            _ = &mut cancelled => Ok(()),
+        };
+        if result.is_err() || generation != self.generation.load(Ordering::Acquire) {
             self.leave_inner().await;
         }
         result
     }
 
-    async fn connect(self: &Arc<Self>, room_id: String) -> Result<()> {
+    async fn connect(self: &Arc<Self>, room_id: String, generation: u64) -> Result<()> {
         let mut key_events = self.core.cles_voix();
         let connection = self.core.rejoindre_voix(&room_id).await?;
         for key in self.core.cles_voix_connues().await {
@@ -563,7 +638,6 @@ impl VoiceService {
         if desired.muted || desired.deafened {
             microphone.mute();
         }
-        sion_native_audio::set_device_capture_allowed(!desired.muted && !desired.deafened);
         room.local_participant()
             .publish_track(
                 LocalTrack::Audio(microphone.clone()),
@@ -596,7 +670,7 @@ impl VoiceService {
         let service = self.clone();
         let event_room = room.clone();
         let event_task = self.runtime.spawn(async move {
-            let mut videos: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+            let mut videos = VideoTasks::default();
             let mut participants = HashSet::new();
             while let Some(event) = events.recv().await {
                 match event {
@@ -612,9 +686,7 @@ impl VoiceService {
                                         publication.source(),
                                     );
                                     let handle = service.video_pump(key.clone(), track.rtc_track());
-                                    if let Some(old) = videos.insert(key, handle) {
-                                        old.abort();
-                                    }
+                                    videos.insert(key, handle);
                                 }
                             }
                         }
@@ -636,9 +708,7 @@ impl VoiceService {
                         let id = participant.identity().to_string();
                         participants.remove(&id);
                         for key in [id.clone(), format!("camera:{id}")] {
-                            if let Some(task) = videos.remove(&key) {
-                                task.abort();
-                            }
+                            videos.remove(&key);
                             service.emit(VoiceEvent::RemoveVideo(key)).await;
                         }
                         service
@@ -683,11 +753,7 @@ impl VoiceService {
                                 &participant.identity().to_string(),
                                 publication.source(),
                             );
-                            if let Some(old) = videos
-                                .insert(key.clone(), service.video_pump(key, track.rtc_track()))
-                            {
-                                old.abort();
-                            }
+                            videos.insert(key.clone(), service.video_pump(key, track.rtc_track()));
                         } else if service
                             .state
                             .lock()
@@ -707,9 +773,7 @@ impl VoiceService {
                                 &participant.identity().to_string(),
                                 publication.source(),
                             );
-                            if let Some(task) = videos.remove(&key) {
-                                task.abort();
-                            }
+                            videos.remove(&key);
                             service.emit(VoiceEvent::RemoveVideo(key)).await;
                         }
                     }
@@ -721,6 +785,11 @@ impl VoiceService {
                         service.change(|state| state.reconnecting = false).await;
                     }
                     RoomEvent::Disconnected { reason } => {
+                        if generation != service.generation.load(Ordering::Acquire) {
+                            break;
+                        }
+                        service.capture_generation.store(0, Ordering::Release);
+                        service.refresh_capture_gate();
                         service
                             .change(|state| {
                                 state.room = None;
@@ -732,7 +801,7 @@ impl VoiceService {
                         service
                             .emit(VoiceEvent::Error(format!("Appel interrompu : {reason:?}")))
                             .await;
-                        service.dispatch(VoiceCommand::Leave);
+                        service.enqueue(generation, VoiceCommand::ConnectionLost);
                         break;
                     }
                     RoomEvent::DataReceived {
@@ -799,9 +868,7 @@ impl VoiceService {
                     _ => {}
                 }
             }
-            for (_, task) in videos {
-                task.abort();
-            }
+            drop(videos);
             // Keep the room alive for all callbacks above, not for a detached UI.
             drop(event_room);
         });
@@ -822,6 +889,8 @@ impl VoiceService {
             state.connecting = false;
         })
         .await;
+        self.capture_generation.store(generation, Ordering::Release);
+        self.refresh_capture_gate();
         log::info!("[Sion GPUI] appel connecté : {identity}");
         Ok(())
     }
@@ -847,10 +916,24 @@ impl VoiceService {
     }
 
     pub async fn leave(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.cancel_join.notify_waiters();
+        self.controls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .release();
+        self.refresh_capture_gate();
         let _transition = self.transition.lock().await;
         self.leave_inner().await;
     }
     async fn leave_inner(&self) {
+        self.capture_generation.store(0, Ordering::Release);
+        self.refresh_capture_gate();
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.transcription_armed = false;
+            state.armed_peers.clear();
+        }
         #[cfg(feature = "local-inference")]
         if let Some(transcription) = self.transcription.lock().await.take() {
             let _ = tokio::task::spawn_blocking(move || transcription.stop()).await;
@@ -867,7 +950,7 @@ impl VoiceService {
             for task in &session.tasks {
                 task.abort();
             }
-            let _ = session.room.close().await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), session.room.close()).await;
         }
         self.core.quitter_voix().await;
         self.transcript_id
@@ -1315,13 +1398,26 @@ impl VoiceService {
         true
     }
 
-    async fn update_transcription(&self) -> Result<()> {
+    async fn update_transcription(self: &Arc<Self>) -> Result<()> {
+        // An event loop can be aborted while ASR is starting. The owned task
+        // finishes registration under the mutex so leave can always stop it.
+        let service = self.clone();
+        let generation = self.generation.load(Ordering::Acquire);
+        self.runtime
+            .spawn(async move { service.update_transcription_inner(generation).await })
+            .await?
+    }
+
+    async fn update_transcription_inner(&self, _generation: u64) -> Result<()> {
         #[cfg(feature = "local-inference")]
         {
+            let mut running = self.transcription.lock().await;
+            if self.generation.load(Ordering::Acquire) != _generation {
+                return Ok(());
+            }
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let should_run =
                 state.transcription_armed && !state.armed_peers.is_empty() && state.room.is_some();
-            let mut running = self.transcription.lock().await;
             if should_run && running.is_none() {
                 let preferences = self
                     .preferences
@@ -1433,23 +1529,19 @@ fn configure_processing(preferences: &Preferences) {
 }
 
 fn configure_devices(audio: &PlatformAudio, preferences: &Preferences) -> Result<()> {
-    if !preferences.input_device.is_empty() {
-        if let Some(device) = audio
-            .recording_devices()
-            .take(64)
-            .find(|device| device.id.as_str() == preferences.input_device)
-        {
+    {
+        if let Some(device) = audio.recording_devices().take(64).find(|device| {
+            preferences.input_device.is_empty() || device.id.as_str() == preferences.input_device
+        }) {
             audio
                 .switch_recording_device(&device.id)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         }
     }
-    if !preferences.output_device.is_empty() {
-        if let Some(device) = audio
-            .playout_devices()
-            .take(64)
-            .find(|device| device.id.as_str() == preferences.output_device)
-        {
+    {
+        if let Some(device) = audio.playout_devices().take(64).find(|device| {
+            preferences.output_device.is_empty() || device.id.as_str() == preferences.output_device
+        }) {
             audio
                 .switch_playout_device(&device.id)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -1463,5 +1555,79 @@ fn video_key(identity: &str, source: TrackSource) -> String {
         format!("camera:{identity}")
     } else {
         identity.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VideoTasks;
+    #[test]
+    fn reconnect_and_leave_close_capture_before_the_command_worker_runs() {
+        use super::VoiceCommand;
+        use crate::{backend::Backend, config::Preferences};
+        use std::sync::{Arc, atomic::Ordering};
+        let directory = tempfile::tempdir().unwrap();
+        let preferences = Preferences {
+            push_to_talk: true,
+            ..Default::default()
+        };
+        let (backend, _) = Backend::with_vault(
+            directory.path().into(),
+            &preferences,
+            Arc::new(sion_matrix::CoffreMemoire::refusant()),
+        )
+        .unwrap();
+        backend.runtime.block_on(async {
+            backend.voice.generation.store(1, Ordering::Release);
+            backend.voice.capture_generation.store(1, Ordering::Release);
+            backend.voice.dispatch(VoiceCommand::Push(true));
+            assert!(sion_native_audio::device_capture_allowed());
+            backend.voice.dispatch(VoiceCommand::Push(false));
+            assert!(!sion_native_audio::device_capture_allowed());
+            backend.voice.dispatch(VoiceCommand::Push(true));
+            backend
+                .voice
+                .dispatch(VoiceCommand::Join("!new:invalid".into()));
+            assert!(!sion_native_audio::device_capture_allowed());
+            backend.voice.dispatch(VoiceCommand::Push(true));
+            assert!(!sion_native_audio::device_capture_allowed());
+            backend.voice.dispatch(VoiceCommand::Leave);
+            backend.voice.dispatch(VoiceCommand::Mute(false));
+            assert!(!sion_native_audio::device_capture_allowed());
+            backend.events.close();
+            backend.voice.leave().await;
+        });
+    }
+    #[tokio::test]
+    async fn aborting_the_event_loop_stops_its_video_tasks() {
+        struct Finished(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for Finished {
+            fn drop(&mut self) {
+                if let Some(sender) = self.0.take() {
+                    let _ = sender.send(());
+                }
+            }
+        }
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let (done, stopped) = tokio::sync::oneshot::channel();
+        let owner = tokio::spawn(async move {
+            let mut tasks = VideoTasks::default();
+            tasks.insert(
+                "camera:test".into(),
+                tokio::spawn(async move {
+                    let _finished = Finished(Some(done));
+                    let _ = ready.send(());
+                    std::future::pending::<()>().await;
+                }),
+            );
+            std::future::pending::<()>().await;
+        });
+        started.await.unwrap();
+        owner.abort();
+        let _ = owner.await;
+        tokio::time::timeout(std::time::Duration::from_secs(2), stopped)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

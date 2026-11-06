@@ -23,6 +23,7 @@ pub enum Query {
     Discover,
     Admin,
     AdminStats,
+    AdminAccounts,
     SpaceHierarchy,
     Ignored,
     Versions,
@@ -54,6 +55,9 @@ pub enum Mutation {
     CancelVerify,
     Recover,
     InitializeEncryption,
+    ConfirmQr,
+    PreferEmojis,
+    PublishImport,
     RecoveryKey,
     Ignore,
     Unignore,
@@ -61,6 +65,7 @@ pub enum Mutation {
     Vote,
     EndPoll,
     AdminCommand,
+    AdminAccount,
     BoardInitialize,
     EditSound,
     EditMeme,
@@ -72,6 +77,22 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    DiscardImport(PathBuf),
+    CancelOperation(u64),
+    MediaImport {
+        id: u64,
+        stage: String,
+        fields: Value,
+        board: Option<String>,
+    },
+    LoginQr {
+        id: u64,
+        password: String,
+    },
+    VerificationQr {
+        id: u64,
+        payload: String,
+    },
     Restore,
     Login {
         server: String,
@@ -151,6 +172,16 @@ pub enum Action {
 }
 
 pub enum Event {
+    Qr {
+        id: u64,
+        user: String,
+        image: Arc<gpui::RenderImage>,
+        expires_at: Option<i64>,
+    },
+    Notification {
+        target: crate::notifications::Target,
+        reply: Option<String>,
+    },
     Connection(EtatConnexion),
     Rooms(Vec<Salon>),
     Timeline(FilSalon),
@@ -199,10 +230,11 @@ pub enum Event {
     TtsEngine(String),
     CameraBackground(String),
     Shortcut {
+        generation: u64,
         action: String,
         pressed: bool,
     },
-    ShortcutsActive(bool),
+    ShortcutsActive(u64, bool),
     Progress {
         id: u64,
         operation: String,
@@ -230,13 +262,14 @@ pub enum Event {
 
 pub struct Backend {
     pub core: Arc<CoeurMatrix>,
-    pub runtime: Arc<tokio::runtime::Runtime>,
+    pub runtime: Arc<crate::runtime::Runtime>,
     pub directory: PathBuf,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
     image_fetches: Arc<tokio::sync::Semaphore>,
     preferences: std::sync::Mutex<(u64, Preferences)>,
     preference_write: tokio::sync::Mutex<()>,
+    pub notifications: crate::notifications::Service,
     #[cfg(feature = "native-voice")]
     pub voice: Arc<crate::voice::VoiceService>,
 }
@@ -250,18 +283,18 @@ impl Backend {
         Self::with_vault(directory, preferences, vault)
     }
 
-    fn with_vault(
+    pub(crate) fn with_vault(
         directory: PathBuf,
         preferences: &Preferences,
         vault: Arc<dyn sion_matrix::Coffre>,
     ) -> Result<(Arc<Self>, async_channel::Receiver<Event>)> {
-        let runtime = Arc::new(
+        let runtime = Arc::new(crate::runtime::Runtime::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
                 .thread_name("sion-io")
                 .enable_all()
                 .build()?,
-        );
+        ));
         let (events, receiver) = async_channel::bounded(256);
         let core = Arc::new(CoeurMatrix::nouveau(
             directory.join("matrix"),
@@ -270,13 +303,13 @@ impl Backend {
         ));
         let backend = Arc::new(Self {
             #[cfg(feature = "native-voice")]
-            voice: Arc::new(crate::voice::VoiceService::new(
+            voice: crate::voice::VoiceService::new(
                 core.clone(),
                 events.clone(),
                 runtime.clone(),
                 preferences.clone(),
                 directory.clone(),
-            )),
+            ),
             core,
             runtime,
             directory,
@@ -285,6 +318,7 @@ impl Backend {
             image_fetches: Arc::new(tokio::sync::Semaphore::new(4)),
             preferences: std::sync::Mutex::new((0, preferences.clone())),
             preference_write: tokio::sync::Mutex::new(()),
+            notifications: Default::default(),
         });
         backend.watch();
         if preferences.global_shortcuts {
@@ -379,16 +413,18 @@ impl Backend {
         let mut events = self.core.evenements_sion();
         let tx = self.events.clone();
         #[cfg(feature = "native-voice")]
-        let voice = self.voice.clone();
+        let voice = Arc::downgrade(&self.voice);
         self.runtime.spawn(async move {
             loop {
                 match events.recv().await {
                     Ok(event) => {
                         #[cfg(feature = "native-voice")]
                         if event.type_ == "com.sion.transcript.session" {
-                            voice.dispatch(crate::voice::VoiceCommand::TranscriptSession(
-                                event.clone(),
-                            ));
+                            if let Some(voice) = voice.upgrade() {
+                                voice.dispatch(crate::voice::VoiceCommand::TranscriptSession(
+                                    event.clone(),
+                                ));
+                            }
                         }
                         if tx.send(Event::Sion(event)).await.is_err() {
                             break;
@@ -406,6 +442,9 @@ impl Backend {
         self.runtime.spawn(async move {
             let id = match &action {
                 Action::Query { id, .. }
+                | Action::LoginQr { id, .. }
+                | Action::VerificationQr { id, .. }
+                | Action::MediaImport { id, .. }
                 | Action::Mutate { id, .. }
                 | Action::Native { id, .. } => Some(*id),
                 _ => None,
@@ -424,6 +463,79 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::DiscardImport(path) => {
+                if let (Ok(path), Ok(folder)) = (
+                    path.canonicalize(),
+                    self.directory.join("cache/imports").canonicalize(),
+                ) {
+                    if path.parent() == Some(folder.as_path()) && path.is_file() {
+                        let _ = tokio::fs::remove_file(path).await;
+                    }
+                }
+            }
+            Action::CancelOperation(id) => {
+                let request = format!("gpui-native-{id}");
+                sion_inference::cancel_media(request.clone());
+                sion_inference::tts::cancel_tts_generation(request.clone());
+                sion_inference::summarize::cancel_summary_generation(request);
+            }
+            Action::MediaImport {
+                id,
+                stage,
+                fields,
+                board,
+            } => self.media_import(id, &stage, fields, board).await?,
+            Action::LoginQr { id, password } => {
+                let _guard = self.authentication.lock().await;
+                let (token, lifetime) = self.core.jeton_connexion(&password).await?;
+                let client = self.core.client().await.context("Aucune session active")?;
+                let user = client
+                    .user_id()
+                    .context("Identifiant indisponible")?
+                    .to_string();
+                let mut url = reqwest::Url::parse("sion://connexion")?;
+                url.query_pairs_mut().extend_pairs([
+                    ("v", "1"),
+                    ("s", client.homeserver().as_str()),
+                    ("u", &user),
+                    ("t", &token),
+                ]);
+                let payload = url.as_str().as_bytes().to_vec();
+                let image =
+                    tokio::task::spawn_blocking(move || crate::qr::image(&payload)).await??;
+                let expires_at = chrono::Utc::now()
+                    .timestamp_millis()
+                    .saturating_add(lifetime.min(10 * 60 * 1000) as i64);
+                self.events
+                    .send(Event::Qr {
+                        id,
+                        user,
+                        image,
+                        expires_at: Some(expires_at),
+                    })
+                    .await?;
+            }
+            Action::VerificationQr { id, payload } => {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD.decode(payload)?;
+                let image = tokio::task::spawn_blocking(move || crate::qr::image(&bytes)).await??;
+                let user = self
+                    .core
+                    .client()
+                    .await
+                    .context("Aucune session active")?
+                    .user_id()
+                    .context("Identifiant indisponible")?
+                    .to_string();
+                self.events
+                    .send(Event::Qr {
+                        id,
+                        user,
+                        image,
+                        expires_at: None,
+                    })
+                    .await?;
+            }
             Action::Shortcuts(enabled) => {
                 crate::shortcuts::configure(&self.runtime, self.events.clone(), enabled)
             }
@@ -758,6 +870,7 @@ impl Backend {
             Query::Admin => {
                 json!({ "admins": self.core.admins_serveur().await?, "admin_room": self.core.salon_admin().await? })
             }
+            Query::AdminAccounts => self.admin_accounts(room).await?,
             Query::AdminStats => {
                 let version = self
                     .core
@@ -799,6 +912,12 @@ impl Backend {
         let board = (!room.is_empty()).then_some(room);
         let mut result = Value::Null;
         match kind {
+            Mutation::AdminAccount => {
+                result = self
+                    .admin_account_action(target, text("action"), room)
+                    .await?;
+            }
+            Mutation::PublishImport => self.publish_import(fields.clone()).await?,
             Mutation::Join => {
                 result = json!({ "room": self.core.rejoindre_avec_via(target, vec![]).await? });
             }
@@ -841,6 +960,8 @@ impl Backend {
             }
             Mutation::Verify => self.core.demarrer_verification().await?,
             Mutation::ConfirmSas => self.core.confirmer_emojis().await?,
+            Mutation::ConfirmQr => self.core.verification_confirmer_qr().await?,
+            Mutation::PreferEmojis => self.core.verification_emojis().await?,
             Mutation::RejectSas => self.core.refuser_emojis().await?,
             Mutation::CancelVerify => self.core.annuler_verification().await?,
             Mutation::Recover => {
@@ -1084,11 +1205,11 @@ impl Backend {
     }
 
     pub fn shutdown(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.events.close();
         let backend = self.clone();
         self.runtime.spawn(async move {
             crate::shortcuts::configure(&backend.runtime, backend.events.clone(), false);
             backend.flush_preferences().await;
-            #[cfg(feature = "local-inference")]
             let _ = tokio::task::spawn_blocking(sion_inference::shutdown).await;
             #[cfg(feature = "native-voice")]
             backend.voice.leave().await;

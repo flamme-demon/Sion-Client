@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -73,17 +73,42 @@ pub async fn play_clip(
     gain: f32,
     events: async_channel::Sender<Event>,
 ) -> Result<()> {
-    let output = tokio::process::Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
-        .arg(&path)
-        .args([
-            "-t", "20", "-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1",
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .context("FFmpeg est nécessaire pour lire les sons")?;
-    let _ = tokio::fs::remove_file(&path).await;
+    static CLIPS: LazyLock<Arc<tokio::sync::Semaphore>> =
+        LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(8)));
+    static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let permit = match CLIPS.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Ok(());
+        }
+    };
+    let decoder = DECODERS.acquire().await?;
+    let (output, permit) = tokio::task::spawn_blocking(move || {
+        let _decoder = decoder;
+        let mut command = crate::hidden_command("ffmpeg");
+        command
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-threads",
+                "1",
+                "-i",
+            ])
+            .arg(&path)
+            .args([
+                "-t", "20", "-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1",
+            ]);
+        let output =
+            sion_inference::decode_media(&mut command, Duration::from_secs(30), 20 * 48000 * 2 * 2);
+        let _ = std::fs::remove_file(&path);
+        output
+            .map(|output| (output, permit))
+            .map_err(anyhow::Error::msg)
+    })
+    .await??;
     anyhow::ensure!(output.status.success(), "Ce son ne peut pas être décodé");
     let pcm = output
         .stdout
@@ -94,6 +119,7 @@ pub async fn play_clip(
     std::thread::Builder::new()
         .name("sion-sound".into())
         .spawn(move || {
+            let _permit = permit;
             let stream = Stream::new(gain.clamp(0., 3.));
             let feeder = ClipFeeder::new(pcm, 2);
             if feeder.feed(&stream).is_err() {

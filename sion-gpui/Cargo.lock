@@ -8611,6 +8611,7 @@ dependencies = [
  "log",
  "mime_guess",
  "open",
+ "qrcode",
  "reqwest 0.13.5",
  "rfd",
  "rustls",
@@ -8626,6 +8627,7 @@ dependencies = [
  "uuid",
  "webrtc-sys",
  "windows 0.62.2",
+ "zbus",
 ]
 
 [[package]]

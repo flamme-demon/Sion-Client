@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 pub(crate) enum Engine {
     Tts,
     Summary,
+    Media,
 }
 
 #[derive(Default)]

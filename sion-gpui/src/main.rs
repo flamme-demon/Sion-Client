@@ -1,6 +1,8 @@
 use gpui::*;
 use gpui_component::Root;
+mod admin;
 mod assets;
+mod audio_controls;
 mod backend;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/camera_capture.rs"]
@@ -8,9 +10,13 @@ mod camera_capture;
 #[cfg(feature = "native-voice")]
 mod camera_effects;
 mod config;
+mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
 mod media;
+mod notifications;
+mod qr;
+mod runtime;
 mod shortcuts;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/system_audio.rs"]
@@ -39,6 +45,13 @@ pub fn hidden_command(program: &str) -> std::process::Command {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    // Frame generation layers target games, not a desktop chat renderer. This
+    // process-local switch is declared by LSFGVK's Vulkan layer manifest.
+    // SAFETY: this is the first operation, before starting any application thread.
+    unsafe {
+        std::env::set_var("DISABLE_LSFGVK", "1");
+    }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let preview = std::env::args()
@@ -120,13 +133,20 @@ fn main() {
                 .expect("ouvrir la fenêtre Sion GPUI");
             let main_id = AnyWindowHandle::from(main_window).window_id();
             cx.on_window_closed(move |cx| {
-                if !cx
-                    .windows()
-                    .iter()
-                    .any(|window| window.window_id() == main_id)
-                {
-                    cx.quit();
-                }
+                // X11 still borrows its client while delivering window close.
+                // Leave that callback before asking the platform to quit.
+                cx.spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
+                        if !cx
+                            .windows()
+                            .iter()
+                            .any(|window| window.window_id() == main_id)
+                        {
+                            cx.quit();
+                        }
+                    });
+                })
+                .detach();
             })
             .detach();
             cx.activate(true);

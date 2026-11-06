@@ -625,6 +625,22 @@ impl SionApp {
             )
             .child(categories_row)
             .child(grid)
+            .child(
+                self.button(
+                    if meme { "import-meme" } else { "import-sound" },
+                    "Importer et découper",
+                    UiAction::Form(
+                        if meme {
+                            FormKind::ImportMeme
+                        } else {
+                            FormKind::ImportSound
+                        },
+                        String::new(),
+                    ),
+                    cx,
+                )
+                .ghost(),
+            )
             .when(self.board.is_none(), |body| {
                 body.child(
                     self.button(
@@ -684,13 +700,7 @@ impl SionApp {
     }
 
     fn render_transcription(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let messages = self
-            .preferences
-            .active_room
-            .as_ref()
-            .and_then(|room| self.transcripts.get(room))
-            .cloned()
-            .unwrap_or_default();
+        let messages = self.selected_transcript();
         let mut body = div()
             .id("transcription-body")
             .p_3()
@@ -713,6 +723,34 @@ impl SionApp {
                 cx,
             ));
         }
+        let mut meetings = div().flex().flex_wrap().gap_2();
+        for (session, ts) in self.transcript_meetings() {
+            let label = if session.is_empty() {
+                "Anciennes transcriptions".into()
+            } else {
+                chrono::DateTime::from_timestamp_millis(ts)
+                    .map(|date| {
+                        date.with_timezone(&chrono::Local)
+                            .format("%d/%m à %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "Réunion".into())
+            };
+            let selected = messages
+                .first()
+                .is_some_and(|event| event.content["session"].as_str().unwrap_or("") == session);
+            meetings = meetings.child(
+                self.button(
+                    SharedString::from(format!("meeting-{session}")),
+                    label,
+                    UiAction::TranscriptSession(session),
+                    cx,
+                )
+                .ghost()
+                .selected(selected),
+            );
+        }
+        body = body.child(meetings);
         for message in &messages {
             if message.type_ != "com.sion.transcript" {
                 continue;

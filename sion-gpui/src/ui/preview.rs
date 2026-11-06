@@ -181,6 +181,16 @@ impl SionApp {
             "camera" => self.open_page(Page::Camera, window, cx),
             "models" => self.open_page(Page::Models, window, cx),
             "emoji" => self.open_page(Page::Emoji, window, cx),
+            "notifications" => self.open_page(Page::Notifications, window, cx),
+            "import-sound" => self.open_form(FormKind::ImportSound, String::new(), window, cx),
+            "import-video" => self.open_form(FormKind::ImportMeme, String::new(), window, cx),
+            "admin" => {
+                self.open_page(Page::Admin, window, cx);
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.request = None;
+                    overlay.data = json!({"admins": ["@apercu:sion.test"], "accounts": [{"id": "@camille:sion.test", "admin": false, "suspended": true, "isolated": true}, {"id": "@alex:sion.test", "admin": true, "suspended": false, "isolated": false}]});
+                }
+            }
             "poll" => self.open_form(FormKind::Poll, String::new(), window, cx),
             "members" => self.preferences.panels = vec!["members".into()],
             "light" => {
@@ -188,6 +198,7 @@ impl SionApp {
                 self.preferences.accent = 0x7553bf;
                 self.palette = Palette::new(&self.preferences);
                 Theme::change(ThemeMode::Light, Some(window), cx);
+                component_theme(&self.preferences, cx);
             }
             _ => {}
         }

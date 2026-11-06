@@ -16,6 +16,7 @@ impl SionApp {
             ("camera", "Caméra", Page::Camera),
             ("devices", "Appareils", Page::Devices),
             ("shortcuts", "Raccourcis", Page::Shortcuts),
+            ("notifications", "Notifications", Page::Notifications),
             ("ignored", "Personnes bloquées", Page::Ignored),
             ("about", "À propos", Page::About),
         ] {
@@ -48,6 +49,12 @@ impl SionApp {
                         cx,
                     ))
                     .child(self.button("change-avatar", "Changer ma photo", UiAction::Avatar, cx))
+                    .child(self.button(
+                        "phone-login-qr",
+                        "Connecter mon téléphone par QR",
+                        UiAction::Form(FormKind::LoginQr, String::new()),
+                        cx,
+                    ))
                     .child(self.button(
                         "change-password",
                         "Changer mon mot de passe",
@@ -461,6 +468,41 @@ impl SionApp {
                     if let Some(error) = &trust.erreur {
                         body = body.child(self.caption(error.clone()));
                     }
+                    if let Some(image) = &self.verification_qr {
+                        if trust.qr.is_some() {
+                            body = body
+                                .child(
+                                    img(image.clone())
+                                        .w(px(260.))
+                                        .h(px(260.))
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                                .child(self.caption(
+                                    "Scanne ce code depuis ton autre appareil pour le vérifier.",
+                                ))
+                                .child(self.button(
+                                    "prefer-verification-emojis",
+                                    "Comparer des emojis à la place",
+                                    UiAction::Mutate(
+                                        Mutation::PreferEmojis,
+                                        String::new(),
+                                        Value::Null,
+                                    ),
+                                    cx,
+                                ));
+                        }
+                    }
+                    if trust.etape == "qr-scanne" {
+                        body = body.child(
+                            self.button(
+                                "confirm-qr-scan",
+                                "C'est bien mon appareil qui a scanné",
+                                UiAction::Mutate(Mutation::ConfirmQr, String::new(), Value::Null),
+                                cx,
+                            )
+                            .primary(),
+                        );
+                    }
                     if !trust.emojis.is_empty() {
                         let mut emojis = div().flex().flex_wrap().gap_4();
                         for emoji in &trust.emojis {
@@ -503,7 +545,10 @@ impl SionApp {
                                 )),
                         );
                     }
-                    if !matches!(trust.etape, "repos" | "termine" | "annule") {
+                    if !matches!(
+                        trust.etape,
+                        "idle" | "done" | "cancelled" | "repos" | "termine" | "annule"
+                    ) {
                         body = body.child(self.button(
                             "cancel-verification",
                             "Annuler la vérification",
@@ -616,6 +661,27 @@ impl SionApp {
                     cx,
                 ));
             }
+            Page::Notifications => {
+                body = body.child(self.heading("Notifications système"));
+                for (mode, label) in [
+                    ("all", "Messages privés, mentions, réponses et salon vocal"),
+                    ("mentions", "Messages privés, mentions et réponses"),
+                    ("minimal", "Messages privés uniquement"),
+                    ("off", "Aucune notification"),
+                ] {
+                    body = body.child(
+                        self.button(
+                            SharedString::from(format!("notifications-{mode}")),
+                            label,
+                            UiAction::NotificationMode(mode.into()),
+                            cx,
+                        )
+                        .selected(self.preferences.notification_mode == mode),
+                    );
+                }
+                body = body.child(self.setting_toggle("notification-preview", "Afficher le contenu des messages", self.preferences.notification_preview, cx))
+                    .child(self.caption("Les notifications sont silencieuses lorsque tu utilises la fenêtre Sion. Le bureau permet d'ouvrir le salon et, s'il le prend en charge, de répondre directement."));
+            }
             Page::Shortcuts => {
                 body = body.child(self.heading("Raccourcis clavier"))
                     .child(self.setting_toggle("global-shortcuts", "Activer les raccourcis en arrière-plan", self.preferences.global_shortcuts, cx))
@@ -706,6 +772,7 @@ impl SionApp {
                     Some(window),
                     cx,
                 );
+                component_theme(&self.preferences, cx);
             }
             "sidebar" => self.preferences.sidebar_visible = !self.preferences.sidebar_visible,
             "echo" => self.preferences.echo_cancellation = !self.preferences.echo_cancellation,
@@ -720,6 +787,9 @@ impl SionApp {
                     .dispatch(Action::Shortcuts(self.preferences.global_shortcuts));
             }
             "push-to-talk" => self.preferences.push_to_talk = !self.preferences.push_to_talk,
+            "notification-preview" => {
+                self.preferences.notification_preview = !self.preferences.notification_preview
+            }
             _ => return,
         }
         self.persist();

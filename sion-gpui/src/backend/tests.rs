@@ -1,6 +1,35 @@
 use super::*;
 use std::time::Duration;
 
+#[cfg(feature = "native-voice")]
+#[test]
+fn releasing_push_closes_capture_while_connect_is_queued() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        push_to_talk: true,
+        ..Default::default()
+    };
+    let (backend, _events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        use crate::voice::VoiceCommand;
+        backend
+            .voice
+            .dispatch(VoiceCommand::Join("!test:invalid".into()));
+        backend.voice.dispatch(VoiceCommand::Push(true));
+        backend.voice.dispatch(VoiceCommand::Push(false));
+        // The capture callback sees release before the command worker gets
+        // any opportunity to complete a connection or a Matrix request.
+        assert!(!sion_native_audio::device_capture_allowed());
+        backend.events.close();
+        backend.voice.leave().await;
+    });
+}
+
 async fn wait_until(core: &CoeurMatrix, room: &str, condition: impl Fn(&FilSalon) -> bool) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {

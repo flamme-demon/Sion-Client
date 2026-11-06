@@ -39,6 +39,48 @@ pub fn shutdown() {
     process_output::shutdown();
 }
 
+/// Own a bounded media subprocess, including cancellation before dispatch.
+pub struct MediaJob(inference_job::InferenceJob);
+impl MediaJob {
+    pub fn reserve(request: String) -> Result<Self, String> {
+        inference_job::reserve(inference_job::Engine::Media, Some(request)).map(Self)
+    }
+    pub fn run(
+        &self,
+        command: &mut std::process::Command,
+        timeout: std::time::Duration,
+        stdout_limit: usize,
+    ) -> Result<std::process::Output, String> {
+        self.0.ensure_active()?;
+        process_output::output_with_limits(
+            command,
+            timeout,
+            self.0.cancelled(),
+            stdout_limit,
+            64 * 1024,
+        )
+    }
+}
+pub fn cancel_media(request: String) {
+    inference_job::cancel(inference_job::Engine::Media, request);
+}
+
+/// Bounded decoding that is stopped with the application's process registry.
+/// Playback has its own concurrency limit and must not reserve the import slot.
+pub fn decode_media(
+    command: &mut std::process::Command,
+    timeout: std::time::Duration,
+    stdout_limit: usize,
+) -> Result<std::process::Output, String> {
+    process_output::output_with_limits(
+        command,
+        timeout,
+        &std::sync::atomic::AtomicBool::new(false),
+        stdout_limit,
+        64 * 1024,
+    )
+}
+
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);

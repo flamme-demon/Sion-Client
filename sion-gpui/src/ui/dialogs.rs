@@ -8,7 +8,13 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(image) = self.login_qr.take() {
+            let _ = window.drop_image(image);
+        }
         let title = match kind {
+            FormKind::LoginQr => "Connecter un téléphone par QR",
+            FormKind::ImportSound => "Importer et découper un son",
+            FormKind::ImportMeme => "Importer et découper une vidéo",
             FormKind::CreateRoom => "Nouveau salon",
             FormKind::CreateSpace => "Nouvel espace",
             FormKind::JoinRoom => "Rejoindre un salon",
@@ -23,6 +29,14 @@ impl SionApp {
             FormKind::RemoveDevice => "Déconnecter cet appareil",
             FormKind::Poll => "Créer un sondage",
             FormKind::AdminCommand => "Commande d'administration",
+            FormKind::AdminAccount(action) => match action {
+                "approve" => "Admettre dans cet espace",
+                "suspend" => "Suspendre le compte",
+                "resume" => "Réactiver le compte",
+                "deactivate" => "Désactiver le compte",
+                "promote" => "Accorder l'administration du serveur",
+                _ => "Retirer l'administration du serveur",
+            },
             FormKind::EditSound => "Modifier le son",
             FormKind::EditMeme => "Modifier le mème",
             FormKind::UploadSound => "Ajouter un son",
@@ -46,6 +60,12 @@ impl SionApp {
         };
         let room = if matches!(kind, FormKind::Conservation) && !target.is_empty() {
             target.clone()
+        } else if matches!(kind, FormKind::AdminAccount(_)) {
+            self.preferences
+                .active_space
+                .clone()
+                .filter(|id| id != "@dm")
+                .unwrap_or_default()
         } else if matches!(
             kind,
             FormKind::CreateRoom
@@ -99,6 +119,62 @@ impl SionApp {
             });
         };
         match kind {
+            FormKind::AdminAccount(_) => add(
+                "target",
+                "Compte concerné (@personne:serveur)",
+                target.clone(),
+                true,
+                false,
+                false,
+            ),
+            FormKind::ImportSound | FormKind::ImportMeme => {
+                add(
+                    "source",
+                    "Fichier choisi",
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                );
+                add(
+                    "url",
+                    "Ou adresse HTTP/HTTPS",
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                );
+                add(
+                    "name",
+                    "Nom dans la bibliothèque",
+                    String::new(),
+                    true,
+                    false,
+                    false,
+                );
+                add("category", "Catégorie", "Autre".into(), false, false, false);
+                add(
+                    "start",
+                    "Début (secondes ou mm:ss)",
+                    "0".into(),
+                    true,
+                    false,
+                    false,
+                );
+                add(
+                    "end",
+                    "Fin (secondes ou mm:ss)",
+                    if matches!(kind, FormKind::ImportMeme) {
+                        "15"
+                    } else {
+                        "20"
+                    }
+                    .into(),
+                    true,
+                    false,
+                    false,
+                );
+            }
             FormKind::CreateRoom | FormKind::CreateSpace => {
                 add("name", "Nom", String::new(), true, false, false);
                 if matches!(kind, FormKind::CreateSpace) {
@@ -191,7 +267,7 @@ impl SionApp {
                 true,
                 true,
             ),
-            FormKind::InitializeEncryption | FormKind::RemoveDevice => add(
+            FormKind::InitializeEncryption | FormKind::RemoveDevice | FormKind::LoginQr => add(
                 "password",
                 "Mot de passe du compte",
                 String::new(),
@@ -389,8 +465,12 @@ impl SionApp {
             Page::Emoji => "Emojis",
             _ => "Réglages",
         };
-        let room = if page == Page::Space {
-            self.preferences.active_space.clone().unwrap_or_default()
+        let room = if matches!(page, Page::Space | Page::Admin) {
+            self.preferences
+                .active_space
+                .clone()
+                .filter(|id| id != "@dm")
+                .unwrap_or_default()
         } else {
             self.preferences.active_room.clone().unwrap_or_default()
         };
@@ -476,6 +556,9 @@ impl SionApp {
         }
         let kind = kind.clone();
         let mut fields = serde_json::Map::new();
+        if let FormKind::AdminAccount(action) = &kind {
+            fields.insert("action".into(), json!(action));
+        }
         for field in &overlay.fields {
             let value = field.input.read(cx).value().to_string();
             if field.required && value.trim().is_empty() {
@@ -487,6 +570,20 @@ impl SionApp {
         }
         for (key, value) in &overlay.flags {
             fields.insert((*key).into(), Value::Bool(*value));
+        }
+        if matches!(kind, FormKind::LoginQr) {
+            let password = fields["password"].as_str().unwrap_or_default().to_owned();
+            let id = self.next_request();
+            if let Some(overlay) = &mut self.overlay {
+                overlay.request = Some(id);
+                overlay.error = None;
+            }
+            self.backend.dispatch(Action::LoginQr { id, password });
+            return;
+        }
+        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            self.act(UiAction::ImportStage("prepare"), _window, cx);
+            return;
         }
         if matches!(kind, FormKind::Password) && fields.get("new") != fields.get("confirm") {
             overlay.error = Some("Les nouveaux mots de passe ne correspondent pas.".into());
@@ -571,6 +668,7 @@ impl SionApp {
             FormKind::RemoveDevice => Mutation::RemoveDevice,
             FormKind::Poll => Mutation::Poll,
             FormKind::AdminCommand => Mutation::AdminCommand,
+            FormKind::AdminAccount(_) => Mutation::AdminAccount,
             FormKind::EditSound => Mutation::EditSound,
             FormKind::EditMeme => Mutation::EditMeme,
             FormKind::LeaveRoom => Mutation::Leave,
@@ -738,6 +836,7 @@ impl SionApp {
                     | Page::Devices
                     | Page::Ignored
                     | Page::Shortcuts
+                    | Page::Notifications
                     | Page::About
             )
         }) {
@@ -815,7 +914,8 @@ impl SionApp {
             return div().into_any_element();
         };
         let mut body = div().flex().flex_col().gap_5();
-        let preview = overlay.data.get("conservation_preview").is_some();
+        let preview = overlay.data.get("conservation_preview").is_some()
+            || overlay.data.get("import_preview").is_some();
         if let Some(retention) = overlay.data.get("conservation") {
             body = body.child(self.caption(format!(
                     "Conservation actuelle : {}",
@@ -830,7 +930,7 @@ impl SionApp {
             }
         }
         for field in &overlay.fields {
-            let input = Input::new(&field.input).disabled(preview);
+            let input = Input::new(&field.input).disabled(preview || field.key == "source");
             body = body.child(
                 div()
                     .flex()
@@ -868,6 +968,20 @@ impl SionApp {
         }
         if let OverlayKind::Form(kind) = &overlay.kind {
             let description = match kind {
+                FormKind::AdminAccount(action) => Some(match *action {
+                    "approve" => {
+                        "Le compte sera réactivé et admis dans l'espace choisi et ses salons communs. Les salons privés conservent leurs invitations."
+                    }
+                    "deactivate" => {
+                        "Le compte ne pourra plus se connecter. Confirme uniquement si tu souhaites désactiver ce compte sur le serveur."
+                    }
+                    "suspend" => "Le compte sera suspendu sur le serveur jusqu'à sa réactivation.",
+                    "promote" => "Le compte recevra les droits d'administration du serveur.",
+                    "demote" => {
+                        "Le compte perdra ses droits dans le salon d'administration du serveur."
+                    }
+                    _ => "Le compte pourra de nouveau accéder au serveur.",
+                }),
                 FormKind::DeleteMessage | FormKind::DeleteBoardEntry => Some(
                     "Cette suppression sera publiée dans le salon et ne peut pas être annulée.",
                 ),
@@ -895,7 +1009,69 @@ impl SionApp {
                 body = body.child(self.caption(description));
             }
         }
-        if let Some(preview) = overlay.data.get("conservation_preview") {
+        if matches!(
+            overlay.kind,
+            OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
+        ) && !preview
+        {
+            body = body.child(div().flex().flex_wrap().gap_2()
+                .child(self.button("pick-import-file", "Choisir un fichier", UiAction::ImportStage("choose"), cx).disabled(overlay.request.is_some()))
+                .child(self.button("inspect-import-url", "Analyser l'URL", UiAction::ImportStage("inspect-url"), cx).disabled(overlay.request.is_some())))
+                .child(self.caption("Prépare un extrait de 20 secondes maximum pour un son, 15 secondes pour une vidéo. Tu pourras le lire avant de l'ajouter à la bibliothèque."));
+        }
+        if let Some(preview) = overlay.data.get("import_preview") {
+            let mut fields = overlay.data["import_fields"].clone();
+            fields["file"] = preview["file"].clone();
+            fields["board"] = overlay.data["board"].clone();
+            body = body
+                .child(self.heading("Extrait préparé"))
+                .child(self.button(
+                    "listen-import",
+                    "Préécouter / voir",
+                    UiAction::LocalPreview(preview["file"].as_str().unwrap_or_default().into()),
+                    cx,
+                ))
+                .child(
+                    self.button(
+                        "publish-import",
+                        "Ajouter à la bibliothèque",
+                        UiAction::Mutate(Mutation::PublishImport, String::new(), fields),
+                        cx,
+                    )
+                    .primary()
+                    .disabled(overlay.request.is_some()),
+                )
+                .child(self.button(
+                    "change-import-range",
+                    "Modifier l'extrait",
+                    UiAction::ImportReset,
+                    cx,
+                ));
+        } else if overlay.data["qr"] == true {
+            let valid = overlay.data["expires_at"]
+                .as_i64()
+                .is_some_and(|expires| chrono::Utc::now().timestamp_millis() < expires);
+            if valid {
+                if let Some(image) = &self.login_qr {
+                    body = body.child(
+                        img(image.clone())
+                            .w(px(300.))
+                            .h(px(300.))
+                            .object_fit(ObjectFit::Contain),
+                    );
+                }
+                body = body.child(self.caption("Scanne ce code avec Sion sur ton téléphone. Ce code de connexion est personnel et expire dans quelques minutes."));
+            } else {
+                body = body
+                    .child(self.caption("Le code a expiré."))
+                    .child(self.button(
+                        "renew-login-qr",
+                        "Créer un nouveau code",
+                        UiAction::Form(FormKind::LoginQr, String::new()),
+                        cx,
+                    ));
+            }
+        } else if let Some(preview) = overlay.data.get("conservation_preview") {
             body = body.child(self.heading("Aperçu avant application"))
                 .child(self.caption(format!("{} messages et {} fichiers concernés · {} fichiers protégés", preview["messages"], preview["files"], preview["protectedFiles"])))
                 .child(self.caption("Les éléments arrivés à expiration seront supprimés par le serveur. Cette opération est définitive."))
@@ -931,6 +1107,24 @@ impl SionApp {
                     .bg(self.palette.card)
                     .child(reply.to_owned()),
             );
+            if let Some(failures) = overlay.data["partial_failures"]
+                .as_array()
+                .filter(|failures| !failures.is_empty())
+            {
+                body = body.child(self.heading("Certains salons n'ont pas pu être rejoints"));
+                for failure in failures {
+                    body =
+                        body.child(self.caption(failure.as_str().unwrap_or_default().to_owned()));
+                }
+            }
+            if matches!(overlay.kind, OverlayKind::Form(FormKind::AdminAccount(_))) {
+                body = body.child(self.button(
+                    "back-to-admin",
+                    "Retour aux comptes",
+                    UiAction::Page(Page::Admin),
+                    cx,
+                ));
+            }
         } else {
             body = body.child(
                 div()
@@ -944,7 +1138,14 @@ impl SionApp {
                             if matches!(overlay.kind, OverlayKind::Form(FormKind::Conservation)) {
                                 "Voir l'aperçu"
                             } else {
-                                "Confirmer"
+                                if matches!(
+                                    overlay.kind,
+                                    OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
+                                ) {
+                                    "Préparer l'extrait"
+                                } else {
+                                    "Confirmer"
+                                }
                             },
                             UiAction::Submit,
                             cx,
@@ -978,6 +1179,7 @@ impl SionApp {
             | Page::Devices
             | Page::Ignored
             | Page::Shortcuts
+            | Page::Notifications
             | Page::About => self.render_settings(page, window, cx),
             Page::Room | Page::Space => self.render_room_management(page == Page::Space, cx),
             Page::Discover | Page::People => self.render_directory(page == Page::People, cx),
@@ -1356,6 +1558,12 @@ impl SionApp {
             }
             body = body
                 .child(self.button(
+                    "admin-accounts",
+                    "Comptes et admissions",
+                    UiAction::Query(Query::AdminAccounts, String::new()),
+                    cx,
+                ))
+                .child(self.button(
                     "admin-stats",
                     "Statistiques du serveur",
                     UiAction::Query(Query::AdminStats, String::new()),
@@ -1389,6 +1597,95 @@ impl SionApp {
                         .bg(self.palette.card)
                         .child(reply.to_owned()),
                 );
+            }
+            if let Some(error) = data["admission_error"].as_str() {
+                body = body.child(self.caption(error.to_owned()));
+            }
+            if let Some(accounts) = data["accounts"].as_array() {
+                let scope = self
+                    .preferences
+                    .active_space
+                    .as_ref()
+                    .and_then(|id| self.rooms.iter().find(|room| &room.id == id))
+                    .map(|room| room.name.as_str())
+                    .unwrap_or("aucun espace choisi");
+                body = body.child(self.heading(format!("Comptes · {scope}")));
+                for account in accounts {
+                    let user = account["id"].as_str().unwrap_or_default();
+                    let own = user == self.user_id();
+                    let inactive = account["inactive"] == true;
+                    let status = if inactive {
+                        "Désactivé"
+                    } else if account["suspended"] == true {
+                        "Suspendu"
+                    } else if account["isolated"] == true {
+                        "À admettre dans cet espace"
+                    } else if account["admin"] == true {
+                        "Administrateur du serveur"
+                    } else {
+                        "Compte actif"
+                    };
+                    let mut controls = div().flex().flex_wrap().gap_2();
+                    if !own && !inactive {
+                        let actions = [
+                            ("approve", "Admettre"),
+                            (
+                                if account["suspended"] == true {
+                                    "resume"
+                                } else {
+                                    "suspend"
+                                },
+                                if account["suspended"] == true {
+                                    "Réactiver"
+                                } else {
+                                    "Suspendre"
+                                },
+                            ),
+                            (
+                                if account["admin"] == true {
+                                    "demote"
+                                } else {
+                                    "promote"
+                                },
+                                if account["admin"] == true {
+                                    "Retirer les droits"
+                                } else {
+                                    "Administrateur"
+                                },
+                            ),
+                            ("deactivate", "Désactiver"),
+                        ];
+                        for (action, label) in actions {
+                            controls = controls.child(
+                                self.button(
+                                    SharedString::from(format!("account-{user}-{action}")),
+                                    label,
+                                    UiAction::Form(FormKind::AdminAccount(action), user.into()),
+                                    cx,
+                                )
+                                .ghost(),
+                            );
+                        }
+                    }
+                    body = body.child(
+                        div()
+                            .p_3()
+                            .rounded_lg()
+                            .bg(self.palette.card)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(user.to_owned())
+                            .child(self.caption(status))
+                            .child(controls),
+                    );
+                }
+                body = body.child(self.button(
+                    "account-manual",
+                    "Autre compte…",
+                    UiAction::Form(FormKind::AdminAccount("approve"), String::new()),
+                    cx,
+                ));
             }
             if data["version"].is_object() {
                 body = body.child(self.caption(format!(

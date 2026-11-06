@@ -33,6 +33,8 @@ pub struct Preferences {
     pub share_system_audio: bool,
     pub global_shortcuts: bool,
     pub recent_emojis: Vec<String>,
+    pub notification_mode: String,
+    pub notification_preview: bool,
     pub transcription_model: Option<String>,
     pub transcription_language: String,
     pub tts_engine: Option<String>,
@@ -67,6 +69,8 @@ impl Default for Preferences {
             share_system_audio: false,
             global_shortcuts: false,
             recent_emojis: vec![],
+            notification_mode: "mentions".into(),
+            notification_preview: true,
             transcription_model: None,
             transcription_language: "fr".into(),
             tts_engine: None,
@@ -119,6 +123,12 @@ impl Preferences {
         self.recent_emojis
             .retain(|value| !value.is_empty() && value.len() <= 128);
         self.recent_emojis.truncate(24);
+        if !matches!(
+            self.notification_mode.as_str(),
+            "all" | "mentions" | "minimal" | "off"
+        ) {
+            self.notification_mode = "mentions".into();
+        }
     }
 
     pub fn save(&self, directory: &Path) -> Result<()> {

@@ -21,7 +21,7 @@ pub struct Session {
 impl Session {
     pub async fn start(
         core: Arc<sion_matrix::CoeurMatrix>,
-        runtime: Arc<tokio::runtime::Runtime>,
+        runtime: Arc<crate::runtime::Runtime>,
         events: async_channel::Sender<Event>,
         directory: PathBuf,
         session_id: Arc<std::sync::Mutex<Option<String>>>,
