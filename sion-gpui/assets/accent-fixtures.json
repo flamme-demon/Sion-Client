@@ -1,0 +1,116 @@
+[
+  {
+    "source": "#7e57c2",
+    "mode": "dark",
+    "tokens": {
+      "color-primary": "#d4bbfc",
+      "color-on-primary": "#39255c",
+      "color-primary-container": "#503c74",
+      "color-on-primary-container": "#ebdcff",
+      "color-secondary": "#cdc2db",
+      "color-on-secondary": "#342d40",
+      "color-secondary-container": "#4b4358",
+      "color-on-secondary-container": "#eadef7",
+      "color-tertiary": "#f1b7c4",
+      "color-on-tertiary": "#4a252f",
+      "color-tertiary-container": "#643b45",
+      "color-on-tertiary-container": "#ffd9e0",
+      "color-accent": "#d4bbfc"
+    }
+  },
+  {
+    "source": "#7e57c2",
+    "mode": "light",
+    "tokens": {
+      "color-primary": "#69548d",
+      "color-on-primary": "#ffffff",
+      "color-primary-container": "#ebdcff",
+      "color-on-primary-container": "#503c74",
+      "color-secondary": "#635b70",
+      "color-on-secondary": "#ffffff",
+      "color-secondary-container": "#eadef7",
+      "color-on-secondary-container": "#4b4358",
+      "color-tertiary": "#7f525d",
+      "color-on-tertiary": "#ffffff",
+      "color-tertiary-container": "#ffd9e0",
+      "color-on-tertiary-container": "#643b45",
+      "color-accent": "#69548d"
+    }
+  },
+  {
+    "source": "#3a9d4a",
+    "mode": "dark",
+    "tokens": {
+      "color-primary": "#9ed49d",
+      "color-on-primary": "#053911",
+      "color-primary-container": "#205026",
+      "color-on-primary-container": "#baf0b7",
+      "color-secondary": "#b9ccb4",
+      "color-on-secondary": "#243424",
+      "color-secondary-container": "#3a4b39",
+      "color-on-secondary-container": "#d5e8d0",
+      "color-tertiary": "#a1ced5",
+      "color-on-tertiary": "#00363c",
+      "color-tertiary-container": "#1f4d53",
+      "color-on-tertiary-container": "#bcebf2",
+      "color-accent": "#9ed49d"
+    }
+  },
+  {
+    "source": "#3a9d4a",
+    "mode": "light",
+    "tokens": {
+      "color-primary": "#38693c",
+      "color-on-primary": "#ffffff",
+      "color-primary-container": "#baf0b7",
+      "color-on-primary-container": "#205026",
+      "color-secondary": "#526350",
+      "color-on-secondary": "#ffffff",
+      "color-secondary-container": "#d5e8d0",
+      "color-on-secondary-container": "#3a4b39",
+      "color-tertiary": "#39656b",
+      "color-on-tertiary": "#ffffff",
+      "color-tertiary-container": "#bcebf2",
+      "color-on-tertiary-container": "#1f4d53",
+      "color-accent": "#38693c"
+    }
+  },
+  {
+    "source": "#d81b60",
+    "mode": "dark",
+    "tokens": {
+      "color-primary": "#ffb2bf",
+      "color-on-primary": "#561d2b",
+      "color-primary-container": "#713341",
+      "color-on-primary-container": "#ffd9de",
+      "color-secondary": "#e4bdc2",
+      "color-on-secondary": "#43292e",
+      "color-secondary-container": "#5c3f44",
+      "color-on-secondary-container": "#ffd9de",
+      "color-tertiary": "#ebbe90",
+      "color-on-tertiary": "#462a08",
+      "color-tertiary-container": "#5f401d",
+      "color-on-tertiary-container": "#ffdcbb",
+      "color-accent": "#ffb2bf"
+    }
+  },
+  {
+    "source": "#d81b60",
+    "mode": "light",
+    "tokens": {
+      "color-primary": "#8e4958",
+      "color-on-primary": "#ffffff",
+      "color-primary-container": "#ffd9de",
+      "color-on-primary-container": "#713341",
+      "color-secondary": "#75565b",
+      "color-on-secondary": "#ffffff",
+      "color-secondary-container": "#ffd9de",
+      "color-on-secondary-container": "#5c3f44",
+      "color-tertiary": "#7a5832",
+      "color-on-tertiary": "#ffffff",
+      "color-tertiary-container": "#ffdcbb",
+      "color-on-tertiary-container": "#5f401d",
+      "color-accent": "#8e4958"
+    }
+  }
+]

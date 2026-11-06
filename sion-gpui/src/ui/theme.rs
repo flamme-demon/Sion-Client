@@ -1,0 +1,212 @@
+use super::*;
+use material_colors::{color::Rgb, hct::Hct, scheme::variant::SchemeTonalSpot};
+
+#[derive(Clone, Copy)]
+pub(super) struct Palette {
+    pub background: Hsla,
+    pub surface: Hsla,
+    pub card: Hsla,
+    pub high: Hsla,
+    pub border: Hsla,
+    pub outline: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub accent_container: Hsla,
+    pub on_accent_container: Hsla,
+    pub secondary_container: Hsla,
+    pub green: Hsla,
+    pub error: Hsla,
+}
+
+pub(super) fn tokens(preferences: &Preferences) -> BTreeMap<String, String> {
+    static THEMES: std::sync::LazyLock<BTreeMap<String, BTreeMap<String, String>>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../../assets/themes.json")).unwrap()
+        });
+    let id = if preferences.theme_id == "sion-amoled" {
+        "sion-amoled"
+    } else if preferences.dark {
+        "sion-dark"
+    } else {
+        "sion-light"
+    };
+    let mut colors = THEMES[id].clone();
+    colors.extend(preferences.theme_tokens.clone());
+    if let Some(source) = preferences.accent_custom {
+        let scheme =
+            SchemeTonalSpot::new(Hct::new(Rgb::from_u32(source)), preferences.dark, Some(0.))
+                .scheme;
+        for (key, value) in [
+            ("primary", scheme.primary()),
+            ("on-primary", scheme.on_primary()),
+            ("primary-container", scheme.primary_container()),
+            ("on-primary-container", scheme.on_primary_container()),
+            ("secondary", scheme.secondary()),
+            ("on-secondary", scheme.on_secondary()),
+            ("secondary-container", scheme.secondary_container()),
+            ("on-secondary-container", scheme.on_secondary_container()),
+            ("tertiary", scheme.tertiary()),
+            ("on-tertiary", scheme.on_tertiary()),
+            ("tertiary-container", scheme.tertiary_container()),
+            ("on-tertiary-container", scheme.on_tertiary_container()),
+        ] {
+            colors.insert(
+                format!("color-{key}"),
+                format!("#{:02x}{:02x}{:02x}", value.red, value.green, value.blue),
+            );
+        }
+    }
+    colors
+}
+pub(super) fn color(value: &str) -> Option<Hsla> {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        return match hex.len() {
+            6 => u32::from_str_radix(hex, 16)
+                .ok()
+                .map(|value| rgb(value).into()),
+            8 => u32::from_str_radix(hex, 16)
+                .ok()
+                .map(|value| rgba(value).into()),
+            _ => None,
+        };
+    }
+    if !value.starts_with("rgba(") {
+        let parsed = value.parse::<svgtypes::Color>().ok()?;
+        return Some(
+            gpui::Rgba {
+                r: parsed.red as f32 / 255.,
+                g: parsed.green as f32 / 255.,
+                b: parsed.blue as f32 / 255.,
+                a: parsed.alpha as f32 / 255.,
+            }
+            .into(),
+        );
+    }
+    let components: Vec<f32> = value
+        .strip_prefix("rgba(")?
+        .strip_suffix(')')?
+        .split(',')
+        .map(|value| value.trim().parse())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if components.len() != 4 || components.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    Some(
+        gpui::Rgba {
+            r: components[0] / 255.,
+            g: components[1] / 255.,
+            b: components[2] / 255.,
+            a: components[3].clamp(0., 1.),
+        }
+        .into(),
+    )
+}
+impl Palette {
+    pub(super) fn new(preferences: &Preferences) -> Self {
+        let values = tokens(preferences);
+        let get = |name: &str| {
+            values
+                .get(&format!("color-{name}"))
+                .and_then(|value| color(value))
+                .unwrap_or_else(|| rgb(0x191c20).into())
+        };
+        Self {
+            background: get("surface"),
+            surface: get("surface-container-low"),
+            card: get("surface-container"),
+            high: get("surface-container-high"),
+            border: get("border"),
+            outline: get("outline"),
+            text: get("on-surface"),
+            muted: get("on-surface-variant"),
+            accent: get("primary"),
+            on_accent: get("on-primary"),
+            accent_container: get("primary-container"),
+            on_accent_container: get("on-primary-container"),
+            secondary_container: get("secondary-container"),
+            green: get("green"),
+            error: get("error"),
+        }
+    }
+}
+pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
+    let p = Palette::new(preferences);
+    let theme = Theme::global_mut(cx);
+    theme.font_family = body_font(preferences);
+    theme.font_size = px(preferences.font_size);
+    theme.radius = px(10.);
+    theme.radius_lg = px(20.);
+    let c = &mut theme.colors;
+    c.background = p.background;
+    c.foreground = p.text;
+    c.primary = p.accent;
+    c.primary_foreground = p.on_accent;
+    c.primary_hover = Hsla {
+        l: (p.accent.l + 0.03).min(1.),
+        ..p.accent
+    };
+    c.primary_active = Hsla {
+        l: (p.accent.l - 0.03).max(0.),
+        ..p.accent
+    };
+    c.secondary = p.high;
+    c.secondary_foreground = p.text;
+    c.border = p.border;
+    c.input = p.high;
+    c.ring = p.accent;
+    c.muted = p.card;
+    c.muted_foreground = p.muted;
+    c.popover = p.high;
+    c.popover_foreground = p.text;
+    c.accent = p.high;
+    c.accent_foreground = p.accent;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tokens;
+    use crate::config::Preferences;
+    #[test]
+    fn native_material_accents_match_the_existing_tauri_calculation() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../assets/accent-fixtures.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let source =
+                u32::from_str_radix(case["source"].as_str().unwrap().trim_start_matches('#'), 16)
+                    .unwrap();
+            let prefs = Preferences {
+                dark: case["mode"] == "dark",
+                accent_custom: Some(source),
+                ..Default::default()
+            };
+            let actual = tokens(&prefs);
+            for (key, value) in case["tokens"].as_object().unwrap() {
+                if key != "color-accent" {
+                    assert_eq!(
+                        &actual[key],
+                        value.as_str().unwrap(),
+                        "{} {} {key}",
+                        case["source"],
+                        case["mode"]
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn body_font(preferences: &Preferences) -> SharedString {
+    preferences
+        .theme_tokens
+        .get("font-family-sans")
+        .and_then(|fonts| fonts.split(',').next())
+        .map(|family| family.trim().trim_matches(['\'', '"']))
+        .filter(|family| !family.is_empty())
+        .unwrap_or("Roboto")
+        .to_owned()
+        .into()
+}

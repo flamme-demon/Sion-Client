@@ -17,7 +17,7 @@ import tempfile
 import time
 
 
-def run_scenario(binary, destination, scenario, profile=None):
+def run_scenario(binary, destination, scenario, profile=None, exercise=None):
     environment = dict(os.environ, XDG_SESSION_TYPE="x11", RUST_LOG="warn")
     environment.pop("WAYLAND_DISPLAY", None)
     arguments = [] if profile else [f"--preview={scenario}"]
@@ -53,6 +53,8 @@ def run_scenario(binary, destination, scenario, profile=None):
                     break
             else:
                 raise RuntimeError(f"Capture vide après 15 secondes : {scenario}")
+            if exercise:
+                exercise(window, process, destination / f"{scenario}.log", destination)
             # One idle development preview, without login or media. This is a
             # diagnostic snapshot, not a comparison with the production client.
             memory_file = Path(f"/proc/{process.pid}/smaps_rollup")
@@ -97,7 +99,7 @@ def main():
         parser.error("Construire le binaire avant ce contrôle")
     if args.release_login:
         args.scenarios = ["login"]
-    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members"}
+    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating"}
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)

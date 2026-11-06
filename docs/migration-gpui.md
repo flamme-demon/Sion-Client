@@ -18,8 +18,8 @@ Binaire optimisé compilé sur cette machine, prêt pour les essais :
 Depuis l'archive Linux extraite, lancer `./lancer.sh` dans le dossier
 `sion-gpui`. L'archive se trouve dans
 `dist/gpui/sion-gpui-linux-x86_64.tar.gz`, avec son empreinte `.sha256`.
-Elle pèse environ 69,1 Mio ; le contenu extrait occupe environ 181,1 Mio,
-sans les modèles téléchargés à la demande ni les outils FFmpeg du système.
+Le paquet inclut les bibliothèques ASR nécessaires ; les modèles sont
+téléchargés à la demande et FFmpeg reste fourni par le système.
 
 Binaire de développement compilé sur cette machine :
 
@@ -109,6 +109,28 @@ extraits du client existant, qui conserve de minces adaptateurs Tauri.
 Le VAD Silero est inclus dans le binaire ; les gros modèles restent
 téléchargés à la demande.
 
+## Disposition et apparence natives
+
+Le suivi détaillé du chantier est dans `docs/suivi-gpui.md` dans le dépôt.
+Les couleurs Sion Dark, Light et AMOLED et les fontes Roboto/Outfit
+proviennent du client Tauri. Les accents Material sont calculés en Rust.
+Les réglages proposent aussi l'import/export de thèmes JSON Sion.
+
+La navigation des espaces se place sur les quatre bords. Le menu des salons
+se place à gauche ou à droite et passe entre déployé, rail et masqué avec
+Ctrl+B. Chaque zone possède sa propre taille. Les cinq modules peuvent
+rester ouverts ; les côtés empilent leurs cartes et les bandes du haut/bas
+les disposent côte à côte. Les poignées déplacent les modules avec aperçu,
+Échap annule, et les menus permettent de choisir le bord ou l'ordre.
+Les bords permettent le redimensionnement ; un double-clic rétablit la
+valeur par défaut. La disposition et les favoris sont enregistrés.
+
+Chaque module peut recevoir un fond image/GIF/vidéo avec opacité, voile/flou
+et ancrage. Les fonds animés restent silencieux, limités à 12 images/s,
+suspendus lorsque la fenêtre n'est pas active et libérés lorsque le module
+n'est plus affiché. Le partage peut rester intégré ou devenir une carte
+flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
+
 ## Vérifications réalisées
 
 - Compilation de développement GPUI avec voix et inférence locale réussie.
@@ -117,7 +139,11 @@ téléchargés à la demande.
   paquet sans `LD_LIBRARY_PATH`, fenêtre de connexion avec profil temporaire
   vide ouverte puis fermée normalement. Empreinte SHA-256 vérifiée.
 - `cargo check --lib` du client existant réussi après l'extraction des moteurs.
-- 18 tests du binaire natif réussis, dont une conversion audio FFmpeg réelle,
+- 24 tests natifs réussis pour ce passage de fidélité, dont migration des
+  préférences, tailles indépendantes, accents comparés au code Tauri et
+  boucle/pause/libération d'un fond animé. Les essais matériels partagent
+  l'état audio global et sont exécutés successivement.
+- La base précédente avait aussi validé une conversion audio FFmpeg réelle,
   le relâchement du maintien pour parler pendant une connexion et l'arrêt
   des tâches vidéo avec l'appel. 21 tests TTS/résumé réussis après les
   derniers changements ; 6 tests ASR réussis lors de l'extraction.
@@ -127,10 +153,15 @@ téléchargés à la demande.
   réponse, suppression et déconnexion. Vérification du type
   `m.room.encrypted` sur l'événement brut reçu par le serveur.
 - Fenêtre réelle GPUI lancée sous Wayland/Vulkan, connexion manuelle au
-  compte ; onze vues d'aperçu contrôlées sous X11 après les derniers
-  changements, avec captures ciblées et fermeture sans panique.
+  compte sur la base précédente ; 25 vues fictives contrôlées sous X11
+  pour les changements de disposition/design, avec captures ciblées et
+  fermeture sans panique. Les gestes de repli, placement, annulation,
+  ordre, navigation, favoris, taille et partage flottant ont été exercés
+  avec vérification des préférences enregistrées.
 - Absence de WebKit/WRY/Tauri dans le client GPUI et son édition de liens.
-  Aucun gain mémoire comparable à la production n'est encore établi.
+  Une session GPUI connectée a été relevée à 269 Mio PSS contre 592 Mio PSS
+  dans la capture Tauri 2.0.2 antérieure. Ces activités ne sont pas garanties
+  identiques ; cela ne mesure pas encore le vocal et le partage comparables.
 
 Les modes `--preview=workspace`, `login`, `settings`, `audio`, `poll`,
 `members`, `light`, `camera`, `models` et `emoji` sont réservés aux builds
@@ -150,7 +181,14 @@ bash build-scripts/run-gpui.sh --test -- --include-ignored --skip encrypted_roun
 ```
 
 Il ne capture que la fenêtre du processus d'aperçu lancé par le script,
-puis la ferme avant le scénario suivant. Captures et journaux restent
+puis la ferme avant le scénario suivant. La série de fidélité a ouvert et
+fermé 25 vues sans panique. Les gestes peuvent être revérifiés avec :
+
+```sh
+python3 build-scripts/check-gpui-layout.py
+```
+
+Captures et journaux restent
 dans `sion-gpui/artifacts`, ignoré par Git.
 
 Pour revérifier l'archive après extraction et démarrage avec un profil vide :
@@ -159,8 +197,8 @@ Pour revérifier l'archive après extraction et démarrage avec un profil vide :
 python3 build-scripts/check-gpui-package.py
 ```
 
-Les mesures `/proc` enregistrées à l'ouverture de la connexion optimisée
-étaient d'environ 142 Mio RSS et 57 Mio PSS, sans compte connecté, appel
+Les mesures `/proc` du paquet précédent, enregistrées à l'ouverture de la
+connexion optimisée, étaient d'environ 142 Mio RSS et 57 Mio PSS, sans compte connecté, appel
 ou modèle chargé. Ce relevé ne mesure pas le gain face à la production.
 
 ## Essais et fonctions restant à valider

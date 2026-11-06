@@ -42,8 +42,9 @@ impl SionApp {
                 .into_any_element();
         };
         let mut header = div()
-            .px_5()
-            .py_4()
+            .px(px(18.))
+            .py(px(14.))
+            .min_h(px(58.))
             .flex()
             .flex_wrap()
             .items_center()
@@ -80,6 +81,8 @@ impl SionApp {
             header = header.child(
                 self.button(key, label, UiAction::Panel(key), cx)
                     .ghost()
+                    .xsmall()
+                    .rounded(px(10.))
                     .selected(self.preferences.panels.iter().any(|panel| panel == key)),
             );
         }
@@ -158,58 +161,29 @@ impl SionApp {
             .h_full()
             .rounded(px(20.))
             .bg(p.surface)
+            .relative()
+            .border_1()
+            .border_color(p.border)
             .overflow_hidden()
             .flex()
             .flex_col()
+            .child(self.background_layer("chat", cx))
             .child(header);
         #[cfg(feature = "native-voice")]
-        if !self.videos.is_empty() {
-            let mut videos = div()
-                .h(px(260.))
-                .flex_shrink_0()
-                .p_3()
-                .flex()
-                .gap_3()
-                .bg(rgb(0x090a10));
-            let count = self.videos.len().min(4);
-            for (key, frame) in self.videos.iter().take(4) {
-                videos = videos.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .relative()
-                        .rounded(px(12.))
-                        .overflow_hidden()
-                        .child(
-                            img(frame.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom_2()
-                                .left_2()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgba(0x000000aa))
-                                .text_color(rgb(0xffffff))
-                                .text_xs()
-                                .child(key.clone()),
-                        )
-                        .child(div().absolute().top_2().right_2().child(self.button(
-                            SharedString::from(format!("popout-{key}")),
-                            "Détacher",
-                            UiAction::Popout(key.clone()),
-                            cx,
-                        ))),
-                );
-            }
-            if count > 0 {
-                conversation = conversation.child(videos);
-            }
+        if !self.videos.is_empty() && !self.preferences.layout.share_floating {
+            let height = (f32::from(window.viewport_size().height)
+                * self.preferences.layout.share_height_vh
+                / 100.)
+                .min((f32::from(window.viewport_size().height) - 280.).max(80.));
+            conversation = conversation.child(
+                div()
+                    .relative()
+                    .h(px(height))
+                    .flex_shrink_0()
+                    .mb_3()
+                    .child(self.render_shares(false, cx))
+                    .child(self.resize_handle("share", "bottom", cx)),
+            );
         }
         let has_more = self
             .timelines
@@ -234,8 +208,7 @@ impl SionApp {
         })
         .flex_1()
         .min_h_0()
-        .px_4()
-        .py_3();
+        .py(px(20.));
         conversation = conversation.child(message_list);
         if self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
             conversation =
@@ -317,7 +290,7 @@ impl SionApp {
             .unwrap_or_default();
         let date = chrono::DateTime::from_timestamp_millis(message.ts).map(|date| {
             date.with_timezone(&chrono::Local)
-                .format("%d %B %Y")
+                .format("%d/%m/%Y")
                 .to_string()
         });
         let previous_date = index
@@ -326,17 +299,17 @@ impl SionApp {
             .and_then(|previous| chrono::DateTime::from_timestamp_millis(previous.ts))
             .map(|date| {
                 date.with_timezone(&chrono::Local)
-                    .format("%d %B %Y")
+                    .format("%d/%m/%Y")
                     .to_string()
             });
         let avatar = if let Some(url) = &message.avatar_url {
-            self.image(url, 34.)
+            self.image(url, 36.)
         } else {
             div()
-                .size(px(34.))
+                .size(px(36.))
                 .rounded_full()
-                .bg(p.accent)
-                .text_color(p.background)
+                .bg(p.high)
+                .text_color(p.muted)
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -352,26 +325,51 @@ impl SionApp {
                 )
                 .into_any_element()
         };
-        let mut body = div().flex_1().min_w_0().flex().flex_col().gap_2().child(
-            div()
-                .flex()
-                .items_baseline()
-                .gap_2()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if mine { p.accent } else { p.text })
-                        .child(message.user.clone()),
-                )
-                .child(self.caption(time))
-                .when(message.edited == Some(true), |row| {
-                    row.child(self.caption("modifié"))
-                }),
-        );
+        let grouped = index
+            .checked_sub(1)
+            .and_then(|i| self.active_messages().get(i))
+            .is_some_and(|previous| {
+                previous.sender_id == message.sender_id
+                    && message.ts.saturating_sub(previous.ts) < 300_000
+                    && previous_date == date
+            });
+        let author = div()
+            .px_1()
+            .pb_1()
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if mine { p.accent } else { p.text })
+            .child(message.user.clone());
+        let mut body = div()
+            .min_w_0()
+            .max_w(relative(0.7))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(mine, |d| d.items_end())
+            .when(!mine, |d| d.items_start())
+            .when(!grouped, |d| d.child(author));
+        let mut bubble = div()
+            .min_w_0()
+            .rounded(px(20.))
+            .px(px(16.))
+            .pt(px(10.))
+            .pb(px(4.))
+            .when(mine, |d| {
+                d.rounded_br(px(4.)).when(grouped, |d| d.rounded_tr(px(4.)))
+            })
+            .when(!mine, |d| {
+                d.rounded_bl(px(4.)).when(grouped, |d| d.rounded_tl(px(4.)))
+            })
+            .bg(if mine { p.accent_container } else { p.high })
+            .text_color(if mine { p.on_accent_container } else { p.text })
+            .flex()
+            .flex_col()
+            .gap_2();
         if let Some(reply) = &message.reply_to {
             let action = UiAction::Jump(reply.event_id.clone());
-            body =
-                body.child(
+            bubble =
+                bubble.child(
                     div()
                         .id(SharedString::from(format!("reply-{}", message.id)))
                         .pl_3()
@@ -396,7 +394,7 @@ impl SionApp {
                 );
         }
         if !message.text.is_empty() {
-            body = body.child(
+            bubble = bubble.child(
                 TextView::markdown(
                     SharedString::from(format!("message-content-{}", message.id)),
                     message.text.clone(),
@@ -481,7 +479,7 @@ impl SionApp {
                             cx,
                         )),
                 );
-                body = body.child(file);
+                bubble = bubble.child(file);
             }
         }
         if let Some(poll) = &message.poll {
@@ -522,8 +520,19 @@ impl SionApp {
                     .ghost(),
                 );
             }
-            body = body.child(card);
+            bubble = bubble.child(card);
         }
+        bubble = bubble.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_1()
+                .text_size(px(10.))
+                .text_color(p.muted)
+                .when(message.edited == Some(true), |d| d.child("modifié ·"))
+                .child(time),
+        );
+        body = body.child(bubble);
         if let Some(reactions) = &message.reactions {
             let mut row = div().flex().flex_wrap().gap_2();
             for reaction in reactions {
@@ -542,72 +551,48 @@ impl SionApp {
         let mut actions = div()
             .invisible()
             .group_hover("chat-message", |style| style.visible())
+            .h(px(28.))
+            .flex_shrink_0()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_1()
             .child(
                 self.button(
-                    SharedString::from(format!("answer-{}", message.id)),
-                    "Répondre",
-                    UiAction::Reply(message.event_id.clone()),
+                    SharedString::from(format!("all-reactions-{}", message.id)),
+                    "☺",
+                    UiAction::EmojiPicker(message.event_id.clone()),
                     cx,
                 )
                 .ghost()
+                .xsmall()
                 .disabled(!self.can_write()),
             )
             .child(
                 self.button(
-                    SharedString::from(format!("copy-{}", message.id)),
-                    "Copier",
-                    UiAction::Copy(message.text.clone()),
-                    cx,
-                )
-                .ghost(),
-            );
-        for emoji in ["👍", "❤️", "😂", "🎉"] {
-            actions = actions.child(
-                self.button(
-                    SharedString::from(format!("react-{}-{emoji}", message.id)),
-                    emoji,
-                    UiAction::React(message.event_id.clone(), emoji.into()),
+                    SharedString::from(format!("answer-{}", message.id)),
+                    "↶",
+                    UiAction::Reply(message.event_id.clone()),
                     cx,
                 )
                 .ghost()
+                .xsmall()
                 .disabled(!self.can_write()),
             );
-        }
-        actions = actions.child(
-            self.button(
-                SharedString::from(format!("all-reactions-{}", message.id)),
-                "+",
-                UiAction::EmojiPicker(message.event_id.clone()),
-                cx,
-            )
-            .ghost()
-            .disabled(!self.can_write()),
-        );
         if self.can_manage() {
             actions = actions.child(
                 self.button(
                     SharedString::from(format!("pin-{}", message.id)),
-                    "Épingler",
+                    "♧",
                     UiAction::Pin(message.event_id.clone()),
                     cx,
                 )
-                .ghost(),
+                .ghost()
+                .xsmall(),
             );
         }
+        let mut items = vec![("Copier".into(), UiAction::Copy(message.text.clone()))];
         if mine {
-            actions = actions.child(
-                self.button(
-                    SharedString::from(format!("edit-{}", message.id)),
-                    "Modifier",
-                    UiAction::Edit(message.event_id.clone()),
-                    cx,
-                )
-                .ghost(),
-            );
+            items.push(("Modifier".into(), UiAction::Edit(message.event_id.clone())));
         }
         let can_delete = mine
             || self
@@ -617,16 +602,13 @@ impl SionApp {
                 .and_then(|id| self.details.get(id))
                 .is_some_and(|details| details.moi >= details.niveau_suppression);
         if can_delete {
-            actions = actions.child(
-                self.button(
-                    SharedString::from(format!("delete-{}", message.id)),
-                    "Supprimer",
-                    UiAction::Delete(message.event_id.clone()),
-                    cx,
-                )
-                .ghost(),
-            );
+            items.push((
+                "Supprimer".into(),
+                UiAction::Delete(message.event_id.clone()),
+            ));
         }
+        actions =
+            actions.child(self.action_menu(&format!("message-actions-{}", message.id), items, cx));
         body = body.child(actions);
         if let Some(readers) = self
             .preferences
@@ -649,11 +631,12 @@ impl SionApp {
         div()
             .id(SharedString::from(format!("message-{}", message.id)))
             .group("chat-message")
+            .px(px(24.))
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
-            .pb_4()
+            .pb(px(if grouped { 4. } else { 12. }))
             .when(date != previous_date, |view| {
                 view.child(
                     div()
@@ -666,20 +649,40 @@ impl SionApp {
                         .child(div().flex_1().h_px().bg(p.border)),
                 )
             })
-            .child(div().flex().items_start().gap_3().child(avatar).child(body))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .when(mine, |d| d.justify_end())
+                    .when(!mine, |d| {
+                        d.child(if grouped {
+                            div().w(px(36.)).into_any_element()
+                        } else {
+                            avatar
+                        })
+                    })
+                    .child(body),
+            )
             .into_any_element()
     }
 
     fn render_composer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut composer = div()
-            .p_4()
+            .mx(px(16.))
+            .mb(px(16.))
+            .mt(px(8.))
+            .rounded(px(16.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap_2()
-            .border_t_1()
-            .border_color(p.border);
+            .p_2();
         if let Some(id) = self.reply.as_ref().or(self.edit.as_ref()) {
             let preview = self
                 .active_messages()

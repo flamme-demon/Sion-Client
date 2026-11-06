@@ -26,8 +26,8 @@ impl SionApp {
                         div()
                             .size(px(54.))
                             .rounded(px(18.))
-                            .bg(p.accent)
-                            .text_color(p.background)
+                            .bg(p.high)
+                            .text_color(p.text)
                             .text_3xl()
                             .flex()
                             .items_center()
@@ -137,209 +137,11 @@ impl SionApp {
             .into_any_element()
     }
 
-    pub(super) fn render_workspace(
+    pub(super) fn render_sidebar(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use gpui_component::resizable::{h_resizable, resizable_panel};
-        let p = self.palette;
-        let width = f32::from(window.viewport_size().width);
-        let panels_visible = width >= 1100. && !self.preferences.panels.is_empty();
-        let sidebar = self.preferences.sidebar_visible && width >= 850.;
-        let rail = self.render_rail(cx);
-        let mut row = div()
-            .size_full()
-            .p_3()
-            .flex()
-            .gap_3()
-            .overflow_hidden()
-            .child(rail);
-        let mut workspace = h_resizable("workspace-columns");
-        if sidebar {
-            workspace = workspace.child(
-                resizable_panel()
-                    .size(px(self.preferences.sidebar_width))
-                    .size_range(px(200.)..px(420.))
-                    .child(self.render_sidebar(window, cx)),
-            );
-        }
-        let mut middle = div().size_full().flex().flex_col().gap_3();
-        if panels_visible && self.has_zone("top") {
-            middle = middle.child(self.render_zone("top", window, cx));
-        }
-        let mut conversation = div().flex_1().min_h_0().flex().gap_3();
-        if panels_visible && self.has_zone("left") {
-            conversation = conversation.child(self.render_zone("left", window, cx));
-        }
-        conversation = conversation.child(self.render_chat(window, cx));
-        if panels_visible && self.has_zone("right") {
-            conversation = conversation.child(self.render_zone("right", window, cx));
-        }
-        middle = middle.child(conversation);
-        if panels_visible && self.has_zone("bottom") {
-            middle = middle.child(self.render_zone("bottom", window, cx));
-        }
-        workspace = workspace.child(resizable_panel().child(middle));
-        let view = cx.entity().downgrade();
-        workspace = workspace.on_resize(move |state, _, cx| {
-            if sidebar {
-                let width = state.read(cx).sizes().first().copied();
-                if let Some(width) = width {
-                    let _ = view.update(cx, |view, _| {
-                        view.preferences.sidebar_width = f32::from(width).clamp(200., 420.);
-                        view.persist();
-                    });
-                }
-            }
-        });
-        row = row.child(div().h_full().flex_1().min_w_0().child(workspace));
-        if !panels_visible && !self.preferences.panels.is_empty() {
-            let panel = self.preferences.panels.last().cloned().unwrap_or_default();
-            row = row.child(
-                div()
-                    .absolute()
-                    .right_3()
-                    .top_3()
-                    .bottom_3()
-                    .w(px(self.preferences.panel_width.min(width - 100.)))
-                    .bg(p.surface)
-                    .rounded(px(20.))
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
-                    .child(self.render_panel(&panel, window, cx)),
-            );
-        }
-        if cx.has_active_drag() {
-            for (zone, label) in [
-                ("left", "À gauche"),
-                ("right", "À droite"),
-                ("top", "En haut"),
-                ("bottom", "En bas"),
-            ] {
-                let area = div()
-                    .id(SharedString::from(format!("dock-{zone}")))
-                    .absolute()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(p.accent.opacity(0.85))
-                    .text_color(p.background)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(zone == "left", |area| {
-                        area.left_3().top_3().bottom_3().w(px(90.))
-                    })
-                    .when(zone == "right", |area| {
-                        area.right_3().top_3().bottom_3().w(px(90.))
-                    })
-                    .when(zone == "top", |area| {
-                        area.top_3().left(px(120.)).right(px(120.)).h(px(70.))
-                    })
-                    .when(zone == "bottom", |area| {
-                        area.bottom_3().left(px(120.)).right(px(120.)).h(px(70.))
-                    })
-                    .on_drop(
-                        cx.listener(move |this, panel: &panels::DraggedPanel, window, cx| {
-                            this.act(
-                                UiAction::MovePanel(panel.key.clone(), zone.into()),
-                                window,
-                                cx,
-                            )
-                        }),
-                    )
-                    .child(label);
-                row = row.child(area);
-            }
-        }
-        row.into_any_element()
-    }
-
-    fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
-        let mut rail = div()
-            .w(px(62.))
-            .flex_shrink_0()
-            .h_full()
-            .rounded(px(20.))
-            .bg(p.surface)
-            .p_2()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .size(px(42.))
-                    .rounded(px(14.))
-                    .bg(p.accent)
-                    .text_color(p.background)
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child("S"),
-            )
-            .child(self.icon_button("sidebar-toggle", IconName::PanelLeft, UiAction::Sidebar, cx))
-            .child(self.icon_button("all-spaces", IconName::House, UiAction::Space(None), cx))
-            .child(self.icon_button(
-                "direct-messages",
-                IconName::MessageCircle,
-                UiAction::Space(Some("@dm".into())),
-                cx,
-            ))
-            .child(div().h_px().w_full().bg(p.border));
-        for space in self
-            .rooms
-            .iter()
-            .filter(|r| r.is_space && r.membership == "join")
-        {
-            let active = self.preferences.active_space.as_ref() == Some(&space.id);
-            let label: String = space.name.chars().take(2).collect();
-            rail = rail.child(
-                self.button(
-                    SharedString::from(format!("space-{}", space.id)),
-                    label,
-                    UiAction::Space(Some(space.id.clone())),
-                    cx,
-                )
-                .selected(active)
-                .w(px(42.))
-                .h(px(42.)),
-            );
-        }
-        rail = rail
-            .child(self.icon_button(
-                "add-space",
-                IconName::Plus,
-                UiAction::Form(FormKind::CreateSpace, String::new()),
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(self.icon_button(
-                "discover",
-                IconName::Search,
-                UiAction::Page(Page::Discover),
-                cx,
-            ))
-            .child(self.icon_button(
-                "find-people",
-                IconName::Users,
-                UiAction::Page(Page::People),
-                cx,
-            ))
-            .child(self.icon_button(
-                "settings",
-                IconName::Settings,
-                UiAction::Page(Page::Profile),
-                cx,
-            ));
-        rail.into_any_element()
-    }
-
-    fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let active_space = self.preferences.active_space.clone();
         let space = active_space
@@ -357,6 +159,10 @@ impl SionApp {
                 }
             });
         let header = div()
+            .flex_shrink_0()
+            .px(px(14.))
+            .py(px(16.))
+            .min_h(px(58.))
             .flex()
             .items_center()
             .justify_between()
@@ -414,6 +220,7 @@ impl SionApp {
                 .then(a.name.cmp(&b.name))
         });
         let mut list = div()
+            .px_2()
             .id("channel-list")
             .flex_1()
             .min_h_0()
@@ -529,21 +336,25 @@ impl SionApp {
         div()
             .w_full()
             .h_full()
-            .p_4()
             .rounded(px(20.))
             .bg(p.surface)
+            .relative()
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_3()
+            .child(self.background_layer("channels", cx))
             .child(header)
-            .child(Input::new(&self.search).cleanable(true))
+            .child(div().px_3().child(Input::new(&self.search).cleanable(true)))
             .child(list)
             .child(create)
             .child(profile)
             .into_any_element()
     }
 
-    fn render_profile_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_profile_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let user = self.user_id().to_owned();
         let display = user
@@ -553,9 +364,10 @@ impl SionApp {
             .unwrap_or("Compte")
             .to_owned();
         let mut card = div()
-            .rounded(px(14.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.border)
             .p_3()
-            .bg(p.card)
             .flex()
             .flex_col()
             .gap_3()
@@ -638,6 +450,8 @@ impl SionApp {
                             UiAction::Mute,
                             cx,
                         )
+                        .ghost()
+                        .xsmall()
                         .selected(self.voice.muted),
                     )
                     .child(
@@ -651,6 +465,8 @@ impl SionApp {
                             UiAction::Deafen,
                             cx,
                         )
+                        .ghost()
+                        .xsmall()
                         .selected(self.voice.deafened),
                     )
                     .when(self.voice.room.is_some(), |row| {

@@ -11,6 +11,12 @@ use sion_matrix::Coffre;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    #[serde(default)]
+    pub layout_revision: u32,
+    pub layout: crate::layout::DesktopLayout,
+    pub theme_id: String,
+    pub theme_tokens: BTreeMap<String, String>,
+    pub accent_custom: Option<u32>,
     pub server: String,
     pub dark: bool,
     pub accent: u32,
@@ -40,6 +46,8 @@ pub struct Preferences {
     pub tts_engine: Option<String>,
     pub camera_device: String,
     pub camera_settings: serde_json::Value,
+    pub sound_favorites: Vec<String>,
+    pub meme_favorites: Vec<String>,
     pub sound_counts: BTreeMap<String, u64>,
     pub meme_counts: BTreeMap<String, u64>,
 }
@@ -47,9 +55,14 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            layout_revision: 2,
+            layout: crate::layout::DesktopLayout::default(),
+            theme_id: "sion-dark".into(),
+            theme_tokens: BTreeMap::new(),
+            accent_custom: None,
             server: "https://sionchat.fr".into(),
             dark: true,
-            accent: 0xb4a1ff,
+            accent: 0xa8c7fa,
             font_size: 14.,
             sidebar_width: 260.,
             panel_width: 340.,
@@ -76,6 +89,8 @@ impl Default for Preferences {
             tts_engine: None,
             camera_device: String::new(),
             camera_settings: serde_json::json!({}),
+            sound_favorites: vec![],
+            meme_favorites: vec![],
             sound_counts: BTreeMap::new(),
             meme_counts: BTreeMap::new(),
         }
@@ -93,6 +108,18 @@ impl Preferences {
     }
 
     pub fn normalize(&mut self) {
+        if self.layout_revision < 2 {
+            self.layout.sidebar_width = self.sidebar_width;
+            self.layout.set_size("right", self.panel_width);
+            if !self.sidebar_visible {
+                self.layout.sidebar_mode = crate::layout::SidebarMode::Hidden;
+            }
+            if self.accent != 0xb4a1ff && self.accent != 0xa8c7fa {
+                self.accent_custom = Some(self.accent);
+            }
+            self.layout_revision = 2;
+        }
+        self.layout.normalize();
         fn bound(value: f32, min: f32, max: f32, default: f32) -> f32 {
             if value.is_finite() {
                 value.clamp(min, max)
@@ -228,6 +255,22 @@ impl Coffre for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn previous_gpui_layout_migrates_once_and_keeps_new_independent_sizes() {
+        let mut preferences:Preferences=serde_json::from_value(serde_json::json!({"sidebar_width":310,"panel_width":420,"sidebar_visible":false,"accent":0x7e57c2})).unwrap();
+        preferences.normalize();
+        assert_eq!(preferences.layout.sidebar_width, 310.);
+        assert_eq!(
+            preferences.layout.sidebar_mode,
+            crate::layout::SidebarMode::Hidden
+        );
+        assert_eq!(preferences.layout.size("right"), 420.);
+        assert_eq!(preferences.accent_custom, Some(0x7e57c2));
+        preferences.layout.set_size("right", 500.);
+        preferences.normalize();
+        assert_eq!(preferences.layout.size("right"), 500.);
+        assert_eq!(preferences.layout.size("left"), 360.);
+    }
     #[test]
     fn repairs_invalid_preferences_and_preserves_drafts() {
         let mut preferences = Preferences {

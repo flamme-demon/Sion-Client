@@ -77,6 +77,8 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    ThemeFile(Option<Value>),
+    PickPanelBackground(String),
     DiscardImport(PathBuf),
     CancelOperation(u64),
     MediaImport {
@@ -172,6 +174,16 @@ pub enum Action {
 }
 
 pub enum Event {
+    ThemeImported(Value),
+    PanelBackgroundPicked {
+        scope: String,
+        path: String,
+    },
+    BackgroundLoaded {
+        key: String,
+        image: Option<Arc<gpui::RenderImage>>,
+        player: Option<Arc<crate::media::Player>>,
+    },
     Qr {
         id: u64,
         user: String,
@@ -266,7 +278,7 @@ pub struct Backend {
     pub directory: PathBuf,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
-    image_fetches: Arc<tokio::sync::Semaphore>,
+    pub(crate) image_fetches: Arc<tokio::sync::Semaphore>,
     preferences: std::sync::Mutex<(u64, Preferences)>,
     preference_write: tokio::sync::Mutex<()>,
     pub notifications: crate::notifications::Service,
@@ -463,6 +475,8 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::ThemeFile(data) => self.theme_file(data).await?,
+            Action::PickPanelBackground(scope) => self.pick_panel_background(scope).await?,
             Action::DiscardImport(path) => {
                 if let (Ok(path), Ok(folder)) = (
                     path.canonicalize(),

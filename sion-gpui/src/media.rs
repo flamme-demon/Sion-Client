@@ -154,6 +154,8 @@ struct Clock {
 }
 
 pub struct Player {
+    background: bool,
+    blur: bool,
     pub id: u64,
     pub path: PathBuf,
     pub info: MediaInfo,
@@ -173,8 +175,29 @@ impl Player {
         offset_ms: u64,
         events: async_channel::Sender<Event>,
     ) -> Result<Arc<Self>> {
-        let info = info(&path)?;
+        Self::open_options(path, offset_ms, events, false, false)
+    }
+    pub fn open_background(
+        path: PathBuf,
+        events: async_channel::Sender<Event>,
+        blur: bool,
+    ) -> Result<Arc<Self>> {
+        Self::open_options(path, 0, events, true, blur)
+    }
+    fn open_options(
+        path: PathBuf,
+        offset_ms: u64,
+        events: async_channel::Sender<Event>,
+        background: bool,
+        blur: bool,
+    ) -> Result<Arc<Self>> {
+        let mut info = info(&path)?;
+        if background {
+            info.audio = false;
+        }
         let player = Arc::new(Self {
+            background,
+            blur,
             id: uuid::Uuid::new_v4().as_u64_pair().0,
             path,
             info,
@@ -196,6 +219,9 @@ impl Player {
         }
         if player.info.width > 0 && player.info.height > 0 {
             player.start_video(events.clone())?;
+        }
+        if background {
+            return Ok(player);
         }
         let stopped = player.stopped.clone();
         let id = player.id;
@@ -230,7 +256,12 @@ impl Player {
         self.paused.load(Ordering::Acquire)
     }
     pub fn toggle_pause(&self) {
-        let paused = !self.paused.fetch_xor(true, Ordering::AcqRel);
+        self.set_paused(!self.paused());
+    }
+    pub fn set_paused(&self, paused: bool) {
+        if self.paused.swap(paused, Ordering::AcqRel) == paused {
+            return;
+        }
         self.audio.paused.store(paused, Ordering::Release);
         let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
         if paused {
@@ -268,6 +299,10 @@ impl Player {
 
     fn command(&self) -> std::process::Command {
         let mut command = crate::hidden_command("ffmpeg");
+        command.args(["-threads", "1", "-filter_threads", "1"]);
+        if self.background {
+            command.args(["-stream_loop", "-1"]);
+        }
         command
             .args([
                 "-hide_banner",
@@ -344,16 +379,20 @@ impl Player {
     }
 
     fn start_video(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
-        let scale = (1280. / self.info.width as f32)
-            .min(720. / self.info.height as f32)
+        let scale = ((if self.background { 1024. } else { 1280. }) / self.info.width as f32)
+            .min((if self.background { 576. } else { 720. }) / self.info.height as f32)
             .min(1.);
         let width = ((self.info.width as f32 * scale) as u32 / 2 * 2).max(2);
         let height = ((self.info.height as f32 * scale) as u32 / 2 * 2).max(2);
         let mut command = self.command();
+        let fps = if self.background { 12 } else { 30 };
         command.args([
             "-an",
             "-vf",
-            &format!("scale={width}:{height},fps=30"),
+            &format!(
+                "scale={width}:{height},fps={fps}{}",
+                if self.blur { ",gblur=sigma=12" } else { "" }
+            ),
             "-pix_fmt",
             "bgra",
             "-f",
@@ -382,7 +421,7 @@ impl Player {
                     let Some(player) = player.upgrade() else {
                         break;
                     };
-                    let timestamp = player.offset_ms + index * 1000 / 30;
+                    let timestamp = player.offset_ms + index * 1000 / fps;
                     index += 1;
                     while !stopped.load(Ordering::Acquire)
                         && (player.paused() || player.position_ms() < timestamp)
@@ -413,6 +452,101 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+    #[test]
+    fn animated_background_loops_silently_pauses_and_releases_its_decoder() {
+        let directory =
+            std::env::temp_dir().join(format!("sion-background-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("loop.mkv");
+        let result = crate::hidden_command("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x24:rate=12",
+                "-t",
+                "0.25",
+                "-c:v",
+                "ffv1",
+                "-threads",
+                "1",
+                "-y",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let (events, _receiver) = async_channel::bounded(16);
+        let player = Player::open_background(path, events, true).unwrap();
+        struct Stop(Arc<Player>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.stop();
+            }
+        }
+        let guard = Stop(player.clone());
+        assert!(!player.info.audio);
+        let frame_before = |timeout: Duration| {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                if player.take_frame().is_some() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(
+            frame_before(Duration::from_secs(3)),
+            "première image absente"
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        player.take_frame();
+        assert!(
+            frame_before(Duration::from_secs(1)),
+            "la vidéo ne boucle pas après sa durée de 250 ms"
+        );
+        player.set_paused(true);
+        std::thread::sleep(Duration::from_millis(100));
+        player.take_frame();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            player.take_frame().is_none(),
+            "le décodage continue en pause"
+        );
+        player.set_paused(false);
+        assert!(
+            frame_before(Duration::from_secs(1)),
+            "la vidéo ne reprend pas"
+        );
+        let weak = Arc::downgrade(&player);
+        drop(guard);
+        drop(player);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while weak.upgrade().is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            weak.upgrade().is_none(),
+            "le lecteur reste retenu par son thread"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
 

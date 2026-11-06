@@ -1,0 +1,128 @@
+use super::*;
+
+impl SionApp {
+    pub(super) fn background_layer(&mut self, scope: &str, cx: &mut Context<Self>) -> AnyElement {
+        let Some(config) = self.preferences.layout.backgrounds.get(scope).cloned() else {
+            return div().into_any_element();
+        };
+        let key = crate::backgrounds::key(&config.path, config.mode == "blur");
+        self.background_seen.insert(key.clone());
+        let Some(image) = self.background_frames.get(&key).cloned() else {
+            if self.background_requests.insert(key.clone()) {
+                self.backend
+                    .request_background(config.path.into(), config.mode == "blur", key);
+            }
+            return div().into_any_element();
+        };
+        let anchor = config.anchor;
+        let _ = cx;
+        let palette = self.palette;
+        let image_layer = div()
+            .absolute()
+            .inset_0()
+            .opacity(config.opacity)
+            .child(
+                canvas(
+                    move |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let dimensions = image.size(0);
+                        let width = u32::from(dimensions.width) as f32;
+                        let height = u32::from(dimensions.height) as f32;
+                        let scale = (f32::from(bounds.size.width) / width)
+                            .max(f32::from(bounds.size.height) / height);
+                        let size = size(px(width * scale), px(height * scale));
+                        let x = match anchor.as_bytes().get(1) {
+                            Some(b'l') => 0.,
+                            Some(b'r') => 1.,
+                            _ => 0.5,
+                        };
+                        let y = match anchor.as_bytes().first() {
+                            Some(b't') => 0.,
+                            Some(b'b') => 1.,
+                            _ => 0.5,
+                        };
+                        let origin = point(
+                            bounds.left() + (bounds.size.width - size.width) * x,
+                            bounds.top() + (bounds.size.height - size.height) * y,
+                        );
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            let _ = window.paint_image(
+                                Bounds { origin, size },
+                                Corners::default(),
+                                image.clone(),
+                                0,
+                                false,
+                            );
+                        });
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element();
+        div()
+            .absolute()
+            .inset_0()
+            .child(image_layer)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        // GPUI's content masks are rectangular. Restore the outside of
+                        // each rounded corner after cover-positioning the native texture.
+                        let radius = 20f32
+                            .min(f32::from(bounds.size.width) / 2.)
+                            .min(f32::from(bounds.size.height) / 2.);
+                        let left = f32::from(bounds.left());
+                        let top = f32::from(bounds.top());
+                        let right = f32::from(bounds.right());
+                        let bottom = f32::from(bounds.bottom());
+                        for (corner, center, start) in [
+                            ((left, top), (left + radius, top + radius), 180f32),
+                            ((right, top), (right - radius, top + radius), 270.),
+                            ((right, bottom), (right - radius, bottom - radius), 0.),
+                            ((left, bottom), (left + radius, bottom - radius), 90.),
+                        ] {
+                            let mut path = PathBuilder::fill();
+                            path.move_to(point(px(corner.0), px(corner.1)));
+                            for step in 0..=12 {
+                                let angle = (start + step as f32 * 7.5).to_radians();
+                                path.line_to(point(
+                                    px(center.0 + radius * angle.cos()),
+                                    px(center.1 + radius * angle.sin()),
+                                ));
+                            }
+                            path.close();
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, palette.background);
+                            }
+                        }
+                        let mut border = outline(bounds, palette.border, BorderStyle::Solid);
+                        border.corner_radii = px(radius).into();
+                        window.paint_quad(border);
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+    pub(super) fn collect_backgrounds(&mut self, window: &mut Window) {
+        let stale: Vec<_> = self
+            .background_players
+            .keys()
+            .chain(self.background_frames.keys())
+            .filter(|key| !self.background_seen.contains(*key))
+            .cloned()
+            .collect();
+        self.background_requests
+            .retain(|key| self.background_seen.contains(key));
+        for key in stale {
+            if let Some(player) = self.background_players.remove(&key) {
+                player.stop();
+            }
+            if let Some(image) = self.background_frames.remove(&key) {
+                let _ = window.drop_image(image);
+            }
+            self.background_requests.remove(&key);
+        }
+    }
+}

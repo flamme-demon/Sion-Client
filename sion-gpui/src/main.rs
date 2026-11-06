@@ -4,6 +4,7 @@ mod admin;
 mod assets;
 mod audio_controls;
 mod backend;
+mod backgrounds;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/camera_capture.rs"]
 mod camera_capture;
@@ -13,6 +14,7 @@ mod config;
 mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
+mod layout;
 mod media;
 mod notifications;
 mod qr;
@@ -80,17 +82,19 @@ fn main() {
     let preferences = config::Preferences::load(&directory);
     let (backend, receiver) =
         backend::Backend::new(directory, &preferences).expect("services de Sion");
-    let (preview_sender, preview_receiver) = async_channel::bounded(1);
-    let receiver = if preview.is_some() {
-        preview_receiver
-    } else {
-        receiver
-    };
-    let _preview_sender = preview_sender;
     Application::new()
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
+            cx.text_system()
+                .add_fonts(vec![
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/roboto-latin.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!(
+                        "../assets/fonts/roboto-italic-latin.ttf"
+                    )),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/outfit-latin.ttf")),
+                ])
+                .expect("polices locales Sion");
             ui::initialize(cx);
             let shutdown = backend.clone();
             let main_window = cx

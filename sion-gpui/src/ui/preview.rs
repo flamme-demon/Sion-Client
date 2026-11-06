@@ -5,6 +5,7 @@ use super::*;
 impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.preview_mode = true;
+        eprintln!("sion-preview-profile: {}", self.backend.directory.display());
         if scenario == "login" {
             self.restoring = false;
             return;
@@ -135,7 +136,22 @@ impl SionApp {
         self.details.insert(
             room.clone(),
             DetailsSalon {
-                membres: vec![],
+                membres: [
+                    ("Camille", 100, "online"),
+                    ("Alex", 50, "online"),
+                    ("Aperçu", 0, "online"),
+                    ("Lou", 0, "unavailable"),
+                    ("Sam", 0, "offline"),
+                ]
+                .into_iter()
+                .map(|(name, power, presence)| sion_matrix::MembreSalon {
+                    user_id: format!("@{}:sion.test", name.to_lowercase()),
+                    display_name: name.into(),
+                    avatar_url: None,
+                    power_level: power,
+                    presence: Some(presence.into()),
+                })
+                .collect(),
                 adhesions: None,
                 moi: 100,
                 niveau_etat: 50,
@@ -174,7 +190,67 @@ impl SionApp {
         }
         self.preferences.panels = vec!["soundboard".into()];
         self.preferences.panel_positions.clear();
+        self.board = Some("!preview-board:sion.test".into());
         self.refresh_list();
+        if let Some(zone) = scenario.strip_prefix("nav-") {
+            self.preferences.layout.navigation_position = zone.into();
+        }
+        match scenario {
+            "rail" => self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail,
+            "hidden" => self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Hidden,
+            "amoled" => {
+                self.preferences.theme_id = "sion-amoled".into();
+                self.palette = Palette::new(&self.preferences);
+                component_theme(&self.preferences, cx);
+            }
+            "layout-many" => {
+                self.preferences.panels = crate::layout::PANELS
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                for (key, zone) in [
+                    ("members", "left"),
+                    ("soundboard", "bottom"),
+                    ("memeboard", "bottom"),
+                    ("pins", "right"),
+                    ("transcription", "top"),
+                ] {
+                    self.preferences
+                        .panel_positions
+                        .insert(key.into(), zone.into());
+                }
+                self.preferences.layout.set_size("top", 160.);
+                self.preferences.layout.set_size("bottom", 240.);
+            }
+            "background" => {
+                let file = self.backend.directory.join("background-preview.png");
+                image::RgbaImage::from_fn(240, 160, |x, y| {
+                    image::Rgba([(x * 255 / 240) as u8, (y * 255 / 160) as u8, 100, 255])
+                })
+                .save(&file)
+                .unwrap();
+                self.preferences.layout.backgrounds.insert(
+                    "chat".into(),
+                    crate::layout::Background {
+                        path: file.to_string_lossy().into(),
+                        opacity: 0.5,
+                        ..Default::default()
+                    },
+                );
+            }
+            #[cfg(feature = "native-voice")]
+            "share" | "share-floating" => {
+                self.preferences.layout.share_floating = scenario == "share-floating";
+                let image = image::RgbaImage::from_fn(640, 360, |x, y| {
+                    image::Rgba([80, (y * 180 / 360) as u8, (x * 180 / 640) as u8, 255])
+                });
+                self.videos.insert(
+                    "Partage fictif".into(),
+                    Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+                );
+            }
+            _ => {}
+        }
         match scenario {
             "settings" => self.open_page(Page::Appearance, window, cx),
             "audio" => self.open_page(Page::Audio, window, cx),
@@ -206,6 +282,7 @@ impl SionApp {
             "Aperçu de développement · données fictives, aucune session ouverte".into(),
             Instant::now(),
         ));
+        self.persist();
         cx.notify();
     }
 }

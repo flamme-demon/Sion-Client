@@ -71,36 +71,7 @@ impl SionApp {
                     .child(self.button("logout", "Déconnecter ce client", UiAction::Logout, cx));
             }
             Page::Appearance => {
-                body = body
-                    .child(self.heading("Apparence"))
-                    .child(self.setting_toggle("dark", "Thème sombre", self.preferences.dark, cx))
-                    .child(self.caption("COULEUR D'ACCENT"));
-                let mut accents = div().flex().flex_wrap().gap_2();
-                for (name, color) in [
-                    ("Lavande", 0xb4a1ff),
-                    ("Vert", 0x86d3a5),
-                    ("Bleu", 0x8ab9f9),
-                    ("Rose", 0xe8a0bf),
-                    ("Orange", 0xefb37a),
-                ] {
-                    accents = accents.child(
-                        self.button(
-                            SharedString::from(format!("accent-{color}")),
-                            name,
-                            UiAction::Accent(color),
-                            cx,
-                        )
-                        .selected(self.preferences.accent == color),
-                    );
-                }
-                body = body.child(accents)
-                    .child(div().flex().items_center().gap_3().child(self.caption(format!("Taille du texte : {} px", self.preferences.font_size as u32)))
-                        .child(self.button("font-minus", "−", UiAction::Font(-1.), cx)).child(self.button("font-plus", "+", UiAction::Font(1.), cx)))
-                    .child(self.setting_toggle("sidebar", "Afficher les salons", self.preferences.sidebar_visible, cx))
-                    .child(self.heading("Profil d'interface"))
-                    .child(self.caption("Les préférences exportées ne contiennent aucun jeton de connexion ni clé de chiffrement."))
-                    .child(div().flex().gap_3().child(self.button("export-preferences", "Exporter", UiAction::ExportPreferences, cx))
-                        .child(self.button("import-preferences", "Importer", UiAction::ImportPreferences, cx)));
+                body = self.appearance_controls(cx);
             }
             Page::Audio => {
                 body = body
@@ -774,7 +745,7 @@ impl SionApp {
                 );
                 component_theme(&self.preferences, cx);
             }
-            "sidebar" => self.preferences.sidebar_visible = !self.preferences.sidebar_visible,
+            "sidebar" => self.preferences.layout.cycle_sidebar(),
             "echo" => self.preferences.echo_cancellation = !self.preferences.echo_cancellation,
             "gain" => self.preferences.auto_gain_control = !self.preferences.auto_gain_control,
             "noise" => self.preferences.noise_suppression = !self.preferences.noise_suppression,

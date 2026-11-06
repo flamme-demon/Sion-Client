@@ -16,6 +16,8 @@ fi
 if [[ "${1:-}" == --build-only ]]; then gpui_build_only=true; shift; fi
 if [[ "${1:-}" == --test ]]; then gpui_test=true; shift; fi
 if "$gpui_test"; then
+  # Capture-gate tests share process-wide native audio state.
+  export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
   gpui_build=(cargo test --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}" "$@")
 else
   gpui_build=(cargo build --locked --jobs 1 --bin sion-gpui "${gpui_cargo_args[@]}")

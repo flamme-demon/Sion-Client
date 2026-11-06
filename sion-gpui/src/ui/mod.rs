@@ -1,4 +1,7 @@
+mod appearance;
+mod backgrounds;
 mod chat;
+mod desktop;
 mod dialogs;
 mod emoji;
 mod icons;
@@ -8,11 +11,14 @@ mod popout;
 #[cfg(debug_assertions)]
 mod preview;
 mod settings;
+mod shares;
 mod transcripts;
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -49,63 +55,8 @@ actions!(
     ]
 );
 
-#[derive(Clone, Copy)]
-struct Palette {
-    background: Hsla,
-    surface: Hsla,
-    card: Hsla,
-    border: Hsla,
-    text: Hsla,
-    muted: Hsla,
-    accent: Hsla,
-}
-
-impl Palette {
-    fn new(preferences: &Preferences) -> Self {
-        if preferences.dark {
-            Self {
-                background: rgb(0x0e1017).into(),
-                surface: rgb(0x191b26).into(),
-                card: rgb(0x222531).into(),
-                border: rgb(0x30333f).into(),
-                text: rgb(0xe9e9f1).into(),
-                muted: rgb(0x999dad).into(),
-                accent: rgb(preferences.accent).into(),
-            }
-        } else {
-            Self {
-                background: rgb(0xeaeaf2).into(),
-                surface: rgb(0xfafaff).into(),
-                card: rgb(0xeeeeF6).into(),
-                border: rgb(0xdcdce7).into(),
-                text: rgb(0x252536).into(),
-                muted: rgb(0x696b7b).into(),
-                accent: rgb(preferences.accent).into(),
-            }
-        }
-    }
-}
-
-fn component_theme(preferences: &Preferences, cx: &mut App) {
-    let accent: Hsla = rgb(preferences.accent).into();
-    let theme = Theme::global_mut(cx);
-    theme.font_size = px(preferences.font_size);
-    theme.colors.primary = accent;
-    theme.colors.primary_hover = Hsla {
-        l: (accent.l + 0.05).min(1.),
-        ..accent
-    };
-    theme.colors.primary_active = Hsla {
-        l: (accent.l - 0.05).max(0.),
-        ..accent
-    };
-    theme.colors.primary_foreground = if accent.l > 0.55 {
-        rgb(0x151322).into()
-    } else {
-        rgb(0xffffff).into()
-    };
-    theme.colors.ring = accent;
-}
+mod theme;
+use theme::{Palette, component_theme};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
@@ -207,6 +158,12 @@ enum UiAction {
     Room(String),
     Space(Option<String>),
     Sidebar,
+    SidebarReveal,
+    SidebarFull,
+    LayoutOption(&'static str, String),
+    ThemeFile(bool),
+    BackgroundPick(String),
+    BackgroundOption(String, &'static str, String),
     Panel(&'static str),
     Page(Page),
     Form(FormKind, String),
@@ -243,8 +200,10 @@ enum UiAction {
     Camera,
     Sound(String),
     Meme(String),
-    BoardCategory(String),
-    BoardTop,
+    BoardCategory(bool, String),
+    BoardTop(bool),
+    BoardFavorites(bool),
+    BoardFavorite(bool, String),
     Preview(String, String),
     Save(String, String),
     OpenImage(String, String),
@@ -285,6 +244,15 @@ struct PendingMessage {
 }
 
 pub struct SionApp {
+    accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
+    background_players: HashMap<String, Arc<crate::media::Player>>,
+    background_frames: HashMap<String, Arc<RenderImage>>,
+    background_requests: HashSet<String>,
+    background_seen: HashSet<String>,
+    resizing: Option<desktop::ResizeSession>,
+    share_gesture: Option<shares::ShareGesture>,
+    module_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    drop_target: Option<desktop::DropTarget>,
     backend: Arc<Backend>,
     preferences: Preferences,
     palette: Palette,
@@ -300,7 +268,7 @@ pub struct SionApp {
     trust: Option<EtatVerification>,
     composer: Entity<InputState>,
     search: Entity<InputState>,
-    board_search: Entity<InputState>,
+    board_search: [Entity<InputState>; 2],
     emoji_search: Entity<InputState>,
     server: Entity<InputState>,
     username: Entity<InputState>,
@@ -320,8 +288,9 @@ pub struct SionApp {
     sounds: Vec<Son>,
     memes: Vec<Meme>,
     board: Option<String>,
-    board_category: String,
-    board_top: bool,
+    board_category: [String; 2],
+    board_top: [bool; 2],
+    board_favorites: [bool; 2],
     images: HashMap<String, Arc<RenderImage>>,
     image_requests: HashSet<String>,
     notice: Option<(String, Instant)>,
@@ -369,9 +338,16 @@ impl SionApp {
         let registration_token =
             cx.new(|cx| InputState::new(window, cx).placeholder("Jeton d'inscription"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un salon…"));
-        let board_search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…"));
+        let board_search = [
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…")),
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…")),
+        ];
         let emoji_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Rechercher un emoji (ex. smile, cat, heart)…")
+        });
+        let accent_picker = cx.new(|cx| {
+            gpui_component::color_picker::ColorPickerState::new(window, cx)
+                .default_value(rgb(preferences.accent_custom.unwrap_or(preferences.accent)))
         });
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
@@ -388,6 +364,15 @@ impl SionApp {
                 .auto_grow(2, 7)
         });
         let subscriptions = vec![
+            cx.subscribe_in(&accent_picker, window, |this, _, event, window, cx| {
+                if let gpui_component::color_picker::ColorPickerEvent::Change(Some(color)) = event {
+                    let rgb = color.to_rgb();
+                    let source = ((rgb.r * 255.).round() as u32) << 16
+                        | ((rgb.g * 255.).round() as u32) << 8
+                        | (rgb.b * 255.).round() as u32;
+                    this.act(UiAction::Accent(source), window, cx);
+                }
+            }),
             cx.subscribe_in(
                 &composer,
                 window,
@@ -414,7 +399,8 @@ impl SionApp {
                 },
             ),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&board_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&board_search[0], |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&board_search[1], |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe_in(&password, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { secondary: false }) {
@@ -422,6 +408,9 @@ impl SionApp {
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| {
+                for player in this.background_players.values() {
+                    player.set_paused(!window.is_window_active());
+                }
                 if !window.is_window_active() && !this.shortcuts_active {
                     this.act(UiAction::Push(false), window, cx);
                 }
@@ -450,6 +439,15 @@ impl SionApp {
         );
         component_theme(&preferences, cx);
         let app = Self {
+            accent_picker,
+            background_players: HashMap::new(),
+            background_frames: HashMap::new(),
+            background_requests: HashSet::new(),
+            background_seen: HashSet::new(),
+            resizing: None,
+            share_gesture: None,
+            module_bounds: Rc::default(),
+            drop_target: None,
             backend: backend.clone(),
             preferences,
             palette,
@@ -485,8 +483,9 @@ impl SionApp {
             sounds: vec![],
             memes: vec![],
             board: None,
-            board_category: String::new(),
-            board_top: false,
+            board_category: [String::new(), String::new()],
+            board_top: [false; 2],
+            board_favorites: [false; 2],
             images: HashMap::new(),
             image_requests: HashSet::new(),
             notice: None,
@@ -516,7 +515,79 @@ impl SionApp {
     }
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        // Fixtures never open a Matrix session. Only local appearance/media
+        // events are accepted so background decoding can be exercised too.
+        if self.preview_mode
+            && !matches!(
+                &event,
+                Event::BackgroundLoaded { .. }
+                    | Event::PanelBackgroundPicked { .. }
+                    | Event::ThemeImported(_)
+                    | Event::PlayerTick(_)
+            )
+        {
+            return;
+        }
         match event {
+            Event::ThemeImported(value) => {
+                self.preferences.dark = value["mode"] == "dark";
+                self.preferences.theme_id =
+                    value["id"].as_str().unwrap_or("custom-theme").to_owned();
+                self.preferences.theme_tokens = value["tokens"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(key, value)| {
+                        value
+                            .as_str()
+                            .filter(|_| {
+                                key.starts_with("color-") || key.starts_with("font-family-")
+                            })
+                            .map(|value| (key.clone(), value.to_owned()))
+                    })
+                    .collect();
+                self.preferences.accent_custom = None;
+                Theme::change(
+                    if self.preferences.dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    },
+                    Some(window),
+                    cx,
+                );
+                self.palette = Palette::new(&self.preferences);
+                component_theme(&self.preferences, cx);
+                self.persist();
+            }
+            Event::PanelBackgroundPicked { scope, path } => {
+                let config = self
+                    .preferences
+                    .layout
+                    .backgrounds
+                    .entry(scope)
+                    .or_default();
+                config.path = path;
+                self.persist();
+            }
+            Event::BackgroundLoaded { key, image, player } => {
+                let current = self.preferences.layout.backgrounds.values().any(|config| {
+                    crate::backgrounds::key(&config.path, config.mode == "blur") == key
+                });
+                if current {
+                    if let Some(image) = image {
+                        if let Some(old) = self.background_frames.insert(key.clone(), image) {
+                            let _ = window.drop_image(old);
+                        }
+                    }
+                    if let Some(player) = player {
+                        player.set_paused(!window.is_window_active());
+                        self.background_players.insert(key, player);
+                    }
+                } else if let Some(player) = player {
+                    player.stop();
+                }
+            }
             Event::Qr {
                 id,
                 user,
@@ -964,6 +1035,15 @@ impl SionApp {
                 });
             }
             Event::PlayerTick(id) => {
+                for (key, player) in &self.background_players {
+                    if player.id == id {
+                        if let Some(image) = player.take_frame() {
+                            if let Some(old) = self.background_frames.insert(key.clone(), image) {
+                                let _ = window.drop_image(old);
+                            }
+                        }
+                    }
+                }
                 if let Some(Overlay {
                     kind: OverlayKind::Player(player),
                     ..
@@ -1212,7 +1292,7 @@ impl SionApp {
             self.board = board;
             self.sounds.clear();
             self.memes.clear();
-            self.board_category.clear();
+            self.board_category = [String::new(), String::new()];
             self.backend.dispatch(Action::Query {
                 id: 0,
                 kind: Query::Boards,
@@ -1255,13 +1335,37 @@ impl SionApp {
     }
     fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
-            .text_lg()
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_family("Outfit")
+            .text_size(px(13.))
+            .font_weight(FontWeight::BOLD)
             .child(text.into())
     }
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::ThemeFile(export) => {
+                self.backend.dispatch(Action::ThemeFile(if export {Some(json!({"format":1,"name":"Sion","id":self.preferences.theme_id,"mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)}))}else{None}));
+            }
+            UiAction::BackgroundPick(scope) => {
+                self.backend.dispatch(Action::PickPanelBackground(scope))
+            }
+            UiAction::BackgroundOption(scope, option, value) => {
+                if option == "clear" {
+                    self.preferences.layout.backgrounds.remove(&scope);
+                } else if let Some(config) = self.preferences.layout.backgrounds.get_mut(&scope) {
+                    match option {
+                        "mode" => config.mode = value,
+                        "anchor" => config.anchor = value,
+                        "opacity" => {
+                            if let Ok(value) = value.parse::<f32>() {
+                                config.opacity = value.clamp(0., 1.);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.persist();
+            }
             UiAction::ImportReset => {
                 if let Some(overlay) = &mut self.overlay {
                     if let Some(path) = overlay.data["import_preview"]["file"].as_str() {
@@ -1342,7 +1446,68 @@ impl SionApp {
                 self.persist();
             }
             UiAction::Sidebar => {
-                self.preferences.sidebar_visible = !self.preferences.sidebar_visible;
+                self.preferences.layout.cycle_sidebar();
+                self.persist();
+            }
+            UiAction::SidebarReveal => {
+                self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
+                self.persist();
+            }
+            UiAction::SidebarFull => {
+                self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Full;
+                self.persist();
+            }
+            UiAction::LayoutOption(key, value) => {
+                match key {
+                    "sidebar-side" => self.preferences.layout.sidebar_side = value,
+                    "sidebar-mode" => {
+                        self.preferences.layout.sidebar_mode = match value.as_str() {
+                            "rail" => crate::layout::SidebarMode::Rail,
+                            "hidden" => crate::layout::SidebarMode::Hidden,
+                            _ => crate::layout::SidebarMode::Full,
+                        }
+                    }
+                    "navigation" => self.preferences.layout.navigation_position = value,
+                    "share-dock" => self.preferences.layout.share_floating = value == "floating",
+                    "share-height" => {
+                        if let Ok(value) = value.parse::<f32>() {
+                            self.preferences.layout.share_height_vh = value.clamp(8., 85.);
+                        }
+                    }
+                    "reset-layout" => {
+                        let backgrounds = std::mem::take(&mut self.preferences.layout.backgrounds);
+                        self.preferences.layout = crate::layout::DesktopLayout::default();
+                        self.preferences.layout.backgrounds = backgrounds;
+                        self.preferences.panel_positions.clear();
+                    }
+                    key if key.starts_with("size-") => {
+                        if let Ok(value) = value.parse::<f32>() {
+                            self.preferences.layout.set_size(&key[5..], value);
+                        }
+                    }
+                    "theme" => {
+                        self.preferences.dark = value != "sion-light";
+                        self.preferences.theme_id = value;
+                        self.preferences.theme_tokens.clear();
+                        Theme::change(
+                            if self.preferences.dark {
+                                ThemeMode::Dark
+                            } else {
+                                ThemeMode::Light
+                            },
+                            Some(window),
+                            cx,
+                        );
+                        self.palette = Palette::new(&self.preferences);
+                        component_theme(&self.preferences, cx);
+                    }
+                    "accent-default" => {
+                        self.preferences.accent_custom = None;
+                        self.palette = Palette::new(&self.preferences);
+                        component_theme(&self.preferences, cx);
+                    }
+                    _ => {}
+                }
                 self.persist();
             }
             UiAction::Panel(panel) => {
@@ -1365,7 +1530,60 @@ impl SionApp {
                 self.persist();
             }
             UiAction::MovePanel(panel, position) => {
-                self.preferences.panel_positions.insert(panel, position);
+                if panel == "espaces" {
+                    self.preferences.layout.navigation_position = position;
+                } else if matches!(position.as_str(), "before" | "after") {
+                    let zone = self
+                        .preferences
+                        .panel_positions
+                        .get(&panel)
+                        .map(String::as_str)
+                        .unwrap_or("right");
+                    let neighbors: Vec<_> = self
+                        .preferences
+                        .panels
+                        .iter()
+                        .filter(|id| {
+                            self.preferences
+                                .panel_positions
+                                .get(*id)
+                                .map(String::as_str)
+                                .unwrap_or("right")
+                                == zone
+                        })
+                        .cloned()
+                        .collect();
+                    if let Some(index) = neighbors.iter().position(|id| id == &panel) {
+                        let other = if position == "before" {
+                            index.checked_sub(1)
+                        } else {
+                            Some(index + 1)
+                        };
+                        if let Some(other) = other.and_then(|index| neighbors.get(index)) {
+                            let a = self
+                                .preferences
+                                .panels
+                                .iter()
+                                .position(|id| id == &panel)
+                                .unwrap();
+                            let b = self
+                                .preferences
+                                .panels
+                                .iter()
+                                .position(|id| id == other)
+                                .unwrap();
+                            self.preferences.panels.swap(a, b);
+                        }
+                    }
+                } else {
+                    crate::layout::place(
+                        &mut self.preferences.panels,
+                        &mut self.preferences.panel_positions,
+                        &panel,
+                        &position,
+                        None,
+                    );
+                }
                 self.persist();
             }
             UiAction::Page(page) => self.open_page(page, window, cx),
@@ -1616,6 +1834,7 @@ impl SionApp {
             }
             UiAction::ToggleSetting(key) => self.toggle_setting(key, window, cx),
             UiAction::Accent(accent) => {
+                self.preferences.accent_custom = Some(accent);
                 self.preferences.accent = accent;
                 self.palette = Palette::new(&self.preferences);
                 component_theme(&self.preferences, cx);
@@ -1663,9 +1882,27 @@ impl SionApp {
                         self.preferences.clone(),
                     ));
             }
-            UiAction::BoardCategory(category) => self.board_category = category,
-            UiAction::BoardTop => {
-                self.board_top = !self.board_top;
+            UiAction::BoardCategory(meme, category) => {
+                self.board_category[usize::from(meme)] = category
+            }
+            UiAction::BoardTop(meme) => {
+                self.board_top[usize::from(meme)] = !self.board_top[usize::from(meme)];
+            }
+            UiAction::BoardFavorites(meme) => {
+                self.board_favorites[usize::from(meme)] = !self.board_favorites[usize::from(meme)];
+            }
+            UiAction::BoardFavorite(meme, id) => {
+                let favorites = if meme {
+                    &mut self.preferences.meme_favorites
+                } else {
+                    &mut self.preferences.sound_favorites
+                };
+                if favorites.contains(&id) {
+                    favorites.retain(|entry| entry != &id);
+                } else {
+                    favorites.push(id);
+                }
+                self.persist();
             }
             UiAction::Preview(url, name) => self.backend.dispatch(Action::OpenMedia { url, name }),
             UiAction::Save(url, name) => self.backend.dispatch(Action::SaveMedia { url, name }),
@@ -2010,6 +2247,10 @@ impl SionApp {
 
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.background_seen.clear();
+        if !cx.has_active_drag() {
+            self.drop_target = None;
+        }
         let connected = matches!(self.connection, EtatConnexion::Connecte { .. });
         let content = if connected {
             self.render_workspace(window, cx)
@@ -2020,14 +2261,39 @@ impl Render for SionApp {
             .id("sion")
             .key_context("Sion")
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.resize_move(event, window, cx);
+                this.move_share(event, window, cx)
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    if this.resizing.take().is_some() || this.share_gesture.take().is_some() {
+                        this.persist();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    if this.resizing.take().is_some() || this.share_gesture.take().is_some() {
+                        this.persist();
+                    }
+                }),
+            )
             .size_full()
             .relative()
-            .font_family("Roboto")
+            .font_family(theme::body_font(&self.preferences))
             .text_size(px(self.preferences.font_size))
             .bg(self.palette.background)
             .text_color(self.palette.text)
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                this.act(UiAction::Close, window, cx)
+                if cx.stop_active_drag(window) {
+                    this.drop_target = None;
+                    cx.notify();
+                } else {
+                    this.act(UiAction::Close, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 this.act(UiAction::Sidebar, window, cx)
@@ -2085,7 +2351,7 @@ impl Render for SionApp {
                     .right_4()
                     .p_3()
                     .rounded_lg()
-                    .bg(rgb(0x642a36))
+                    .bg(self.palette.error.opacity(0.3))
                     .text_color(rgb(0xffffff))
                     .flex()
                     .justify_between()
@@ -2109,6 +2375,7 @@ impl Render for SionApp {
                 );
             }
         }
+        self.collect_backgrounds(window);
         root
     }
 }
@@ -2129,4 +2396,17 @@ pub fn initialize(cx: &mut App) {
         KeyBinding::new("f8", ToggleMute, Some("Sion")),
         KeyBinding::new("f9", ToggleDeafen, Some("Sion")),
     ]);
+}
+
+impl Drop for SionApp {
+    fn drop(&mut self) {
+        for player in self.background_players.values() {
+            player.stop();
+        }
+        for overlay in self.overlay.iter().chain(self.previous_overlay.iter()) {
+            if let OverlayKind::Player(player) = &overlay.kind {
+                player.stop();
+            }
+        }
+    }
 }
