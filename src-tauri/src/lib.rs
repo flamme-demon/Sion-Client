@@ -39,8 +39,6 @@ mod cue_playback;
 mod audio_playback;
 mod process_output;
 #[cfg(not(target_os = "android"))]
-mod inference_job;
-#[cfg(not(target_os = "android"))]
 mod ytdlp_probe;
 #[cfg(not(target_os = "android"))]
 mod incrustation_lecteur;
@@ -2212,144 +2210,31 @@ async fn detect_ffmpeg(app: tauri::AppHandle<TauriRuntime>) -> Result<Option<Str
     })
 }
 
-/// Download a static ffmpeg build into `<app-data>/bin/` so the video
-/// transcode fallback works without the user installing anything. Streams the
-/// archive (emitting `ffmpeg-install-progress` percent events), extracts the
-/// ffmpeg binary via the system `tar` (bsdtar on Win10+, GNU tar on Linux —
-/// both auto-detect zip/tar.xz), and marks it executable. Returns the path.
+/// Bind the shared local inference engines to the existing app directory
+/// and progress events; the native GPUI client supplies its own context.
 #[cfg(not(target_os = "android"))]
-
-/// Map a user-facing ASR model key to its GGUF source: (HF repo under
-/// handy-computer, file). Q5_K_M quants — the size/quality sweet spot.
-/// transcribe.cpp runs every family through the same API, so adding a model
-/// here (+ a settings option) is the whole integration.
-/// Legacy keys ("base"…) map to their whisper equivalents: they can survive
-/// in persisted settings from the earlier whisper-rs iteration.
-#[cfg(not(target_os = "android"))]
-fn asr_model_source(model: &str) -> Option<(&'static str, &'static str)> {
-    match model {
-        "whisper-base" | "base" => Some(("whisper-base-gguf", "whisper-base-Q5_K_M.gguf")), // ~64 MB
-        "whisper-small" | "small" => Some(("whisper-small-gguf", "whisper-small-Q5_K_M.gguf")), // ~194 MB — default
-        "whisper-medium" | "medium" => Some(("whisper-medium-gguf", "whisper-medium-Q5_K_M.gguf")), // ~583 MB
-        "parakeet-v3" => Some((
-            "parakeet-tdt-0.6b-v3-gguf",
-            "parakeet-tdt-0.6b-v3-Q5_K_M.gguf",
-        )), // About 549 MB; supports 25 languages and fast CPU inference.
-        _ => None,
-    }
+fn inference_context(app: &tauri::AppHandle<TauriRuntime>) -> Result<sion_inference::Context, String> {
+    let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let events = app.clone();
+    Ok(sion_inference::Context::new(directory, move |name, payload| { let _ = events.emit(name, payload); }))
 }
 
-/// Remove a downloaded ASR model from disk (settings 🗑️ button). The next
-/// use simply re-downloads it.
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 fn delete_asr_model(app: tauri::AppHandle<TauriRuntime>, model: String) -> Result<(), String> {
-    let (_, file) = asr_model_source(&model).ok_or("modèle inconnu")?;
-    let path = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models")
-        .join(file);
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    sion_inference::asr_assets::delete_asr_model(inference_context(&app)?, model)
 }
 
-/// Return a downloaded ASR model under <app-data>/models, outside the
-/// webview profile and its cache purges.
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 fn detect_asr_model(app: tauri::AppHandle<TauriRuntime>, model: String) -> Option<String> {
-    let (_, file) = asr_model_source(&model)?;
-    let path = app.path().app_data_dir().ok()?.join("models").join(file);
-    if path.exists() {
-        Some(path.to_string_lossy().into_owned())
-    } else {
-        None
-    }
+    sion_inference::asr_assets::detect_asr_model(inference_context(&app).ok()?, model)
 }
 
-/// Download an ASR GGUF model from the handy-computer Hugging Face org into
-/// `<app-data>/models/`, emitting `asr-model-progress` percent events (same
-/// UX as the ffmpeg installer). Returns the model path.
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
-async fn download_asr_model(
-    app: tauri::AppHandle<TauriRuntime>,
-    model: String,
-) -> Result<String, String> {
-    use std::io::Write;
-    use tauri::Emitter;
-
-    let (repo, file) = asr_model_source(&model).ok_or("modèle inconnu")?;
-    let models_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("models");
-    std::fs::create_dir_all(&models_dir).map_err(|e| e.to_string())?;
-    let dest = models_dir.join(file);
-    if dest.exists() {
-        return Ok(dest.to_string_lossy().into_owned());
-    }
-
-    let url = format!("https://huggingface.co/handy-computer/{repo}/resolve/main/{file}");
-    let _ = app.emit("asr-model-progress", 0u64);
-
-    // Dedicated client: models are 60–540 MB, the shared client's timeout
-    // would abort mid-body (same rationale as the yt-dlp download).
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3600))
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent("Mozilla/5.0 (Sion ASR installer)")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-    let total = resp.content_length();
-    // Stream to a .part file, rename on success — a killed download never
-    // leaves a truncated model that whisper would then fail to load.
-    let part = models_dir.join(format!("{file}.part"));
-    let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let mut downloaded: u64 = 0;
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        out.write_all(&chunk).map_err(|e| e.to_string())?;
-        downloaded += chunk.len() as u64;
-        if let Some(t) = total {
-            if t > 0 {
-                let _ = app.emit("asr-model-progress", downloaded * 99 / t);
-            }
-        }
-    }
-    drop(out);
-    std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
-    let _ = app.emit("asr-model-progress", 100u64);
-    Ok(dest.to_string_lossy().into_owned())
-}
-
-/// Recursively search `dir` for a file named `name`; first match wins.
-#[cfg(not(target_os = "android"))]
-pub(crate) fn find_file(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut subdirs = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            subdirs.push(path);
-        } else if path.file_name().map(|n| n == name).unwrap_or(false) {
-            return Some(path);
-        }
-    }
-    for sub in subdirs {
-        if let Some(found) = find_file(&sub, name) {
-            return Some(found);
-        }
-    }
-    None
+async fn download_asr_model(app: tauri::AppHandle<TauriRuntime>, model: String) -> Result<String, String> {
+    sion_inference::asr_assets::download_asr_model(inference_context(&app)?, model).await
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -4218,6 +4103,7 @@ pub fn run() {
                 {
                     import_url_video_annuler();
                     process_output::shutdown();
+                    sion_inference::shutdown();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 let _ = win.destroy();

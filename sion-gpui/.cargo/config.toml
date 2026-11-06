@@ -1,0 +1,7 @@
+[build]
+jobs = 1
+target-dir = "../src-tauri/target"
+
+[env]
+CUDA_HOME = { value = "/opt/cuda", force = false }
+TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"

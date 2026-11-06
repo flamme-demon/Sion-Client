@@ -34,7 +34,7 @@ pub fn devices(_ffmpeg: &str) -> Result<Vec<CameraDevice>, String> {
     use std::os::fd::AsRawFd;
     #[repr(C)]
     struct Caps { driver: [u8; 16], card: [u8; 32], bus: [u8; 32], version: u32, caps: u32, device_caps: u32, reserved: [u32; 3] }
-    extern "C" { fn ioctl(fd: std::os::raw::c_int, request: std::os::raw::c_ulong, ...) -> std::os::raw::c_int; }
+    unsafe extern "C" { fn ioctl(fd: std::os::raw::c_int, request: std::os::raw::c_ulong, ...) -> std::os::raw::c_int; }
     let mut result = Vec::new();
     let Ok(entries) = std::fs::read_dir("/sys/class/video4linux") else { return Ok(result) };
     for entry in entries.flatten() {

@@ -1,0 +1,100 @@
+use super::*;
+use std::time::Duration;
+
+async fn wait_until(core: &CoeurMatrix, room: &str, condition: impl Fn(&FilSalon) -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if core
+                .fils_actuels()
+                .iter()
+                .any(|timeline| timeline.salon == room && condition(timeline))
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("le fil Matrix n'a pas atteint l'état attendu");
+}
+
+#[test]
+#[ignore = "serveur Matrix jetable : SION_GPUI_TEST_SERVER et SION_GPUI_TEST_TOKEN"]
+fn encrypted_roundtrip_through_the_gpui_backend() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let server = std::env::var("SION_GPUI_TEST_SERVER").expect("serveur de test");
+    let token = std::env::var("SION_GPUI_TEST_TOKEN").expect("jeton du serveur de test");
+    assert!(
+        server.starts_with("http://127.0.0.1:"),
+        "ce test ne doit utiliser qu'un serveur local jetable"
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let peer_directory = tempfile::tempdir().unwrap();
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &Preferences::default(),
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    let (peer, peer_events) = Backend::with_vault(
+        peer_directory.path().into(),
+        &Preferences::default(),
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        let account = format!("gpui-{}", uuid::Uuid::new_v4().simple());
+        backend.execute(Action::Login { server: server.clone(), username: account, password: uuid::Uuid::new_v4().to_string(), token: Some(token.clone()), register: true }).await.expect("inscription et connexion");
+        peer.execute(Action::Login { server: server.clone(), username: format!("gpui-peer-{}", uuid::Uuid::new_v4().simple()), password: uuid::Uuid::new_v4().to_string(), token: Some(token), register: true }).await.expect("inscription du deuxième appareil");
+        let drain = tokio::spawn(async move { while peer_events.recv().await.is_ok() {} });
+        assert!(matches!(backend.core.etat_actuel(), EtatConnexion::Connecte { .. }));
+        backend.execute(Action::Mutate { id: 42, kind: Mutation::CreateRoom, room: String::new(), target: String::new(), fields: json!({ "name": "Sion GPUI — test chiffré", "encrypted": true, "public": false, "voice": false }) }).await.unwrap();
+        let room = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Event::Completed { id: 42, data } = events.recv().await.unwrap() { break data["room"].as_str().unwrap().to_owned(); }
+            }
+        }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !backend.core.salons_actuels().iter().any(|channel| channel.id == room) { tokio::time::sleep(Duration::from_millis(100)).await; }
+        }).await.unwrap();
+        backend.execute(Action::Select(room.clone())).await.unwrap();
+        let peer_user = peer.core.client().await.unwrap().user_id().unwrap().to_string();
+        backend.core.inviter(&room, &peer_user).await.unwrap();
+        peer.execute(Action::Mutate { id: 43, kind: Mutation::Join, room: String::new(), target: room.clone(), fields: Value::Null }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !peer.core.salons_actuels().iter().any(|channel| channel.id == room && channel.membership == "join") { tokio::time::sleep(Duration::from_millis(100)).await; }
+        }).await.unwrap();
+        peer.execute(Action::More(room.clone())).await.unwrap();
+        assert!(backend.core.details_salon(&room).await.unwrap().peut_ecrire);
+        backend.execute(Action::Send { room: room.clone(), text: "Bonjour depuis GPUI 👋".into(), reply: None, edit: None, transaction: "gpui-roundtrip-1".into() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bonjour depuis GPUI 👋")).await;
+        wait_until(&peer.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bonjour depuis GPUI 👋")).await;
+        let original = backend.core.fils_actuels().iter().find(|timeline| timeline.salon == room).unwrap().messages.iter().find(|message| message.text == "Bonjour depuis GPUI 👋").unwrap().event_id.clone();
+        let mut raw_url = reqwest::Url::parse(&server).unwrap();
+        raw_url.path_segments_mut().unwrap().extend(["_matrix", "client", "v3", "rooms", &room, "event", &original]);
+        let raw: Value = reqwest::Client::new().get(raw_url).bearer_auth(backend.core.client().await.unwrap().access_token().unwrap()).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(raw["type"], "m.room.encrypted", "le serveur ne doit recevoir que le contenu chiffré");
+        backend.execute(Action::React { room: room.clone(), event: original.clone(), emoji: "👍".into() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.event_id == original && message.reactions.as_ref().is_some_and(|reactions| reactions.iter().any(|reaction| reaction.emoji == "👍")))).await;
+        backend.execute(Action::Pin { room: room.clone(), event: original.clone() }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !backend.core.epingles(&room).await.unwrap().iter().any(|pin| pin.event_id == original) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }).await.expect("synchronisation de l'épingle");
+        backend.execute(Action::Send { room: room.clone(), text: "Message modifié".into(), reply: None, edit: Some(original.clone()), transaction: "gpui-roundtrip-edit".into() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.event_id == original && message.text == "Message modifié")).await;
+        wait_until(&peer.core, &room, |timeline| timeline.messages.iter().any(|message| message.event_id == original && message.text == "Message modifié")).await;
+        peer.execute(Action::Send { room: room.clone(), text: "Bien reçu depuis le deuxième client".into(), reply: None, edit: None, transaction: "gpui-peer-reply".into() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bien reçu depuis le deuxième client")).await;
+        backend.execute(Action::Send { room: room.clone(), text: "Réponse chiffrée".into(), reply: Some(original.clone()), edit: None, transaction: "gpui-roundtrip-reply".into() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Réponse chiffrée" && message.reply_to.as_ref().is_some_and(|reply| reply.event_id == original))).await;
+        backend.execute(Action::Delete { room: room.clone(), event: original.clone() }).await.unwrap();
+        wait_until(&backend.core, &room, |timeline| !timeline.messages.iter().any(|message| message.event_id == original)).await;
+        backend.execute(Action::Logout).await.unwrap();
+        assert!(matches!(backend.core.etat_actuel(), EtatConnexion::Deconnecte));
+        assert!(!directory.path().join("matrix/session.json").exists());
+        peer.execute(Action::Logout).await.unwrap();
+        drain.abort();
+    });
+}

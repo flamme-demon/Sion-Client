@@ -1,0 +1,141 @@
+use gpui::*;
+use gpui_component::Root;
+mod assets;
+mod backend;
+#[cfg(feature = "native-voice")]
+#[path = "../../src-tauri/src/camera_capture.rs"]
+mod camera_capture;
+#[cfg(feature = "native-voice")]
+mod camera_effects;
+mod config;
+#[cfg(feature = "local-inference")]
+mod inference;
+mod media;
+mod shortcuts;
+#[cfg(feature = "native-voice")]
+#[path = "../../src-tauri/src/system_audio.rs"]
+mod system_audio;
+#[cfg(feature = "local-inference")]
+mod transcription;
+mod ui;
+#[cfg(feature = "native-voice")]
+mod voice;
+#[cfg(feature = "native-voice")]
+mod voice_native {
+    pub fn camera_failed(token: u64) {
+        crate::voice::camera_failed(token);
+    }
+}
+
+pub fn hidden_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    command
+}
+
+fn main() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let preview = std::env::args()
+        .find_map(|argument| argument.strip_prefix("--preview=").map(str::to_owned));
+    #[cfg(not(debug_assertions))]
+    if preview.is_some() {
+        eprintln!("Le mode aperçu est réservé aux compilations de développement.");
+        std::process::exit(2);
+    }
+    let directory = if preview.is_some() {
+        std::env::temp_dir().join(format!("sion-gpui-preview-{}", uuid::Uuid::new_v4()))
+    } else {
+        config::directory().expect("dossier des données GPUI")
+    };
+    std::fs::create_dir_all(&directory).expect("créer le dossier GPUI");
+    let _profile_lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(directory.join("profile.lock"))
+        .expect("verrou du profil GPUI");
+    if _profile_lock.try_lock().is_err() {
+        eprintln!("Sion GPUI utilise déjà ce profil. Reviens à la fenêtre ouverte.");
+        return;
+    }
+    let preferences = config::Preferences::load(&directory);
+    let (backend, receiver) =
+        backend::Backend::new(directory, &preferences).expect("services de Sion");
+    let (preview_sender, preview_receiver) = async_channel::bounded(1);
+    let receiver = if preview.is_some() {
+        preview_receiver
+    } else {
+        receiver
+    };
+    let _preview_sender = preview_sender;
+    Application::new()
+        .with_assets(assets::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            ui::initialize(cx);
+            let shutdown = backend.clone();
+            let main_window = cx
+                .open_window(
+                    WindowOptions {
+                        titlebar: Some(TitlebarOptions {
+                            title: Some(
+                                if preview.is_some() {
+                                    "Sion GPUI — aperçu de développement"
+                                } else {
+                                    "Sion GPUI"
+                                }
+                                .into(),
+                            ),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                            None,
+                            size(px(1440.), px(900.)),
+                            cx,
+                        ))),
+                        app_id: Some("com.sion.gpui".into()),
+                        window_min_size: Some(size(px(760.), px(560.))),
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        let view = cx.new(|cx| {
+                            #[allow(unused_mut)]
+                            let mut view =
+                                ui::SionApp::new(backend, receiver, preferences, window, cx);
+                            #[cfg(debug_assertions)]
+                            if let Some(scenario) = preview {
+                                view.preview(&scenario, window, cx);
+                            }
+                            view
+                        });
+                        cx.new(|cx| Root::new(view, window, cx))
+                    },
+                )
+                .expect("ouvrir la fenêtre Sion GPUI");
+            let main_id = AnyWindowHandle::from(main_window).window_id();
+            cx.on_window_closed(move |cx| {
+                if !cx
+                    .windows()
+                    .iter()
+                    .any(|window| window.window_id() == main_id)
+                {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+            cx.on_app_quit(move |_| {
+                let task = shutdown.shutdown();
+                async move {
+                    let _ = task.await;
+                }
+            })
+            .detach();
+        });
+}

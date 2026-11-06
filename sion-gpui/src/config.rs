@@ -1,0 +1,257 @@
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use sion_matrix::Coffre;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub server: String,
+    pub dark: bool,
+    pub accent: u32,
+    pub font_size: f32,
+    pub sidebar_width: f32,
+    pub panel_width: f32,
+    pub sidebar_visible: bool,
+    pub active_room: Option<String>,
+    pub active_space: Option<String>,
+    pub panels: Vec<String>,
+    pub panel_positions: BTreeMap<String, String>,
+    pub drafts: BTreeMap<String, String>,
+    pub input_device: String,
+    pub output_device: String,
+    pub echo_cancellation: bool,
+    pub auto_gain_control: bool,
+    pub noise_suppression: bool,
+    pub sound_volume: f32,
+    pub push_to_talk: bool,
+    pub share_system_audio: bool,
+    pub global_shortcuts: bool,
+    pub recent_emojis: Vec<String>,
+    pub transcription_model: Option<String>,
+    pub transcription_language: String,
+    pub tts_engine: Option<String>,
+    pub camera_device: String,
+    pub camera_settings: serde_json::Value,
+    pub sound_counts: BTreeMap<String, u64>,
+    pub meme_counts: BTreeMap<String, u64>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            server: "https://sionchat.fr".into(),
+            dark: true,
+            accent: 0xb4a1ff,
+            font_size: 14.,
+            sidebar_width: 260.,
+            panel_width: 340.,
+            sidebar_visible: true,
+            active_room: None,
+            active_space: None,
+            panels: vec![],
+            panel_positions: BTreeMap::new(),
+            drafts: BTreeMap::new(),
+            input_device: String::new(),
+            output_device: String::new(),
+            echo_cancellation: true,
+            auto_gain_control: true,
+            noise_suppression: true,
+            sound_volume: 0.7,
+            push_to_talk: false,
+            share_system_audio: false,
+            global_shortcuts: false,
+            recent_emojis: vec![],
+            transcription_model: None,
+            transcription_language: "fr".into(),
+            tts_engine: None,
+            camera_device: String::new(),
+            camera_settings: serde_json::json!({}),
+            sound_counts: BTreeMap::new(),
+            meme_counts: BTreeMap::new(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn load(directory: &Path) -> Self {
+        let mut preferences: Self = std::fs::read(directory.join("preferences.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        preferences.normalize();
+        preferences
+    }
+
+    pub fn normalize(&mut self) {
+        fn bound(value: f32, min: f32, max: f32, default: f32) -> f32 {
+            if value.is_finite() {
+                value.clamp(min, max)
+            } else {
+                default
+            }
+        }
+        self.font_size = bound(self.font_size, 11., 22., 14.);
+        self.sidebar_width = bound(self.sidebar_width, 200., 420., 260.);
+        self.panel_width = bound(self.panel_width, 280., 520., 340.);
+        self.sound_volume = bound(self.sound_volume, 0., 1., 0.7);
+        self.accent &= 0xffffff;
+        self.panels.retain(|p| {
+            matches!(
+                p.as_str(),
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
+            )
+        });
+        let mut seen = std::collections::HashSet::new();
+        self.panels.retain(|p| seen.insert(p.clone()));
+        self.panel_positions.retain(|key, value| {
+            matches!(
+                key.as_str(),
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
+            ) && matches!(value.as_str(), "left" | "right" | "top" | "bottom")
+        });
+        self.drafts.retain(|_, value| !value.trim().is_empty());
+        self.recent_emojis
+            .retain(|value| !value.is_empty() && value.len() <= 128);
+        self.recent_emojis.truncate(24);
+    }
+
+    pub fn save(&self, directory: &Path) -> Result<()> {
+        private_write(
+            &directory.join("preferences.json"),
+            &serde_json::to_vec_pretty(self)?,
+        )
+    }
+}
+
+pub fn directory() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("SION_GPUI_DATA_DIR") {
+        return Ok(PathBuf::from(path));
+    }
+    directories::ProjectDirs::from("fr", "sion", "sion-gpui")
+        .map(|project| project.data_dir().to_path_buf())
+        .context("Le dossier des données utilisateur est introuvable")
+}
+
+pub fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .context("Le fichier n'a pas de dossier parent")?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(".sion-{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| -> Result<()> {
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+pub struct SystemVault {
+    entry: Option<keyring::Entry>,
+}
+
+impl SystemVault {
+    pub fn new(directory: &Path) -> Arc<Self> {
+        // The directory is part of the key so separate test profiles cannot
+        // overwrite each other's encryption-store passphrase.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        directory.hash(&mut hash);
+        Arc::new(Self {
+            entry: keyring::Entry::new(
+                "com.sion.gpui.matrix",
+                &format!("session-{:016x}", hash.finish()),
+            )
+            .ok(),
+        })
+    }
+}
+
+impl Coffre for SystemVault {
+    fn lire(&self) -> Option<String> {
+        self.lire_verifie().ok().flatten()
+    }
+    fn lire_verifie(&self) -> Result<Option<String>, String> {
+        match self
+            .entry
+            .as_ref()
+            .ok_or("Trousseau système indisponible")?
+            .get_password()
+        {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+    fn ecrire(&self, secret: &str) -> bool {
+        self.entry.as_ref().is_some_and(|entry| {
+            entry.set_password(secret).is_ok()
+                && entry.get_password().ok().as_deref() == Some(secret)
+        })
+    }
+    fn effacer(&self) {
+        if let Some(entry) = &self.entry {
+            let _ = entry.delete_credential();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repairs_invalid_preferences_and_preserves_drafts() {
+        let mut preferences = Preferences {
+            font_size: f32::NAN,
+            sidebar_width: -10.,
+            panels: vec!["members".into(), "obsolete".into(), "members".into()],
+            ..Default::default()
+        };
+        preferences
+            .drafts
+            .insert("!one:server".into(), "brouillon".into());
+        preferences.normalize();
+        assert_eq!(preferences.font_size, 14.);
+        assert_eq!(preferences.sidebar_width, 200.);
+        assert_eq!(preferences.panels, vec!["members"]);
+        let directory = tempfile::tempdir().unwrap();
+        preferences.save(directory.path()).unwrap();
+        assert_eq!(
+            Preferences::load(directory.path()).drafts["!one:server"],
+            "brouillon"
+        );
+    }
+    #[test]
+    fn separate_profiles_and_private_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("nested/preferences.json");
+        private_write(&path, b"{}").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+}

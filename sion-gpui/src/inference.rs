@@ -1,0 +1,186 @@
+use crate::backend::{Backend, Event};
+use anyhow::{Context as _, Result};
+use serde_json::{Value, json};
+use sion_inference::{asr_assets, summarize, tts};
+
+impl Backend {
+    fn inference_context(&self, id: u64) -> sion_inference::Context {
+        let events = self.events.clone();
+        sion_inference::Context::new(self.directory.clone(), move |operation, value| {
+            let _ = events.try_send(Event::Progress {
+                id,
+                operation: operation.into(),
+                percent: value.as_u64().unwrap_or_default().min(100),
+            });
+        })
+    }
+
+    pub async fn inference_status(&self) -> Result<Value> {
+        let context = self.inference_context(0);
+        let summary = summarize::detect_summary_assets(context.clone())
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let asr = ["whisper-base", "whisper-small", "whisper-medium", "parakeet-v3"].map(|id| {
+            json!({ "id": id, "path": asr_assets::detect_asr_model(context.clone(), id.into()) })
+        });
+        Ok(json!({ "summary": summary, "tts": tts::list_tts_models(context), "asr": asr }))
+    }
+
+    pub async fn native_inference(&self, id: u64, command: &str, fields: Value) -> Result<()> {
+        let context = self.inference_context(id);
+        let text = |key: &str| fields[key].as_str().unwrap_or_default().to_owned();
+        let request_id = format!("gpui-native-{id}");
+        let data = match command {
+            "cancel" => {
+                let request_id = text("request");
+                tts::cancel_tts_generation(request_id.clone());
+                summarize::cancel_summary_generation(request_id);
+                return Ok(());
+            }
+            "tts-pick-engine" => {
+                if let Some(path) = tts::pick_tts_engine_path().await {
+                    let path = tts::detect_tts_engine(context, Some(path))
+                        .await
+                        .context("Ce fichier n'est pas un moteur audio.cpp utilisable")?;
+                    self.events.send(Event::TtsEngine(path)).await?;
+                }
+                self.inference_status().await?
+            }
+            "tts-generate" => {
+                let Some(reference) = rfd::AsyncFileDialog::new()
+                    .set_title("Choisir l'extrait vocal de référence")
+                    .add_filter("Audio", &["wav", "ogg", "mp3", "flac", "m4a"])
+                    .pick_file()
+                    .await
+                else {
+                    self.events
+                        .send(Event::Failed {
+                            id: Some(id),
+                            message: "Sélection de l'extrait annulée".into(),
+                        })
+                        .await?;
+                    return Ok(());
+                };
+                let path = tts::tts_generate(
+                    context,
+                    text("model"),
+                    text("text"),
+                    reference.path().to_string_lossy().into(),
+                    Some(text("reference")),
+                    Some(text("language")),
+                    fields["engine"].as_str().map(str::to_owned),
+                    Some(request_id),
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+                json!({ "local_audio": path, "label": text("name"), "model": text("model") })
+            }
+            "summary-generate" => {
+                let transcript = text("transcript");
+                anyhow::ensure!(
+                    !transcript.trim().is_empty(),
+                    "Aucune transcription à résumer"
+                );
+                let summary = summarize::summarize_transcript(
+                    context,
+                    transcript,
+                    "fr".into(),
+                    Some(request_id),
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+                json!({ "summary_text": summary })
+            }
+            "tts-publish" => {
+                let source = std::path::PathBuf::from(text("local_audio")).canonicalize()?;
+                anyhow::ensure!(
+                    source.starts_with(self.directory.join("tts-out").canonicalize()?),
+                    "Ce fichier n'est pas une voix générée par ce profil"
+                );
+                let output = source.with_extension("ogg");
+                let status = tokio::process::Command::new("ffmpeg")
+                    .args(["-v", "error", "-nostdin", "-y", "-i"])
+                    .arg(&source)
+                    .args(["-t", "20", "-vn", "-c:a", "libopus", "-b:a", "64k"])
+                    .arg(&output)
+                    .status()
+                    .await?;
+                anyhow::ensure!(status.success(), "Conversion du son impossible");
+                let bytes = tokio::fs::read(&output).await?;
+                let board = fields["board"].as_str().filter(|value| !value.is_empty());
+                self.core
+                    .ajouter_son_dans(
+                        board,
+                        bytes,
+                        "voix.ogg",
+                        "audio/ogg",
+                        None,
+                        &text("label"),
+                        "Voix générées",
+                        Some("🗣️"),
+                        1.,
+                        None,
+                        Some(&text("model")),
+                    )
+                    .await?;
+                self.load_boards(board.map(str::to_owned)).await?;
+                self.events
+                    .send(Event::Notice("Voix ajoutée au soundboard".into()))
+                    .await?;
+                Value::Null
+            }
+            _ => {
+                // Installations can target the same model directory; serialize
+                // them so repeated clicks never race on a .part file.
+                static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+                let _install = INSTALL.lock().await;
+                match command {
+                    "summary-engine" => {
+                        summarize::download_llama(context)
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                    }
+                    "summary-model" => {
+                        summarize::download_summary_model(context)
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                    }
+                    "summary-delete" => {
+                        summarize::delete_summary_assets(context).map_err(anyhow::Error::msg)?
+                    }
+                    "tts-engine" => {
+                        let path = tts::download_tts_engine(context)
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                        self.events.send(Event::TtsEngine(path)).await?;
+                    }
+                    "tts-model" => {
+                        tts::download_tts_model(context, text("model"))
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                    }
+                    "tts-delete" => {
+                        tts::delete_tts_model(context, text("model")).map_err(anyhow::Error::msg)?
+                    }
+                    "asr-model" => {
+                        let path = asr_assets::download_asr_model(context, text("model"))
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                        self.events.send(Event::TranscriptionModel(path)).await?;
+                    }
+                    "asr-select" => {
+                        let path = asr_assets::detect_asr_model(context, text("model"))
+                            .context("Modèle non installé")?;
+                        self.events.send(Event::TranscriptionModel(path)).await?;
+                    }
+                    "asr-delete" => asr_assets::delete_asr_model(context, text("model"))
+                        .map_err(anyhow::Error::msg)?,
+                    _ => anyhow::bail!("Action locale inconnue"),
+                }
+                self.inference_status().await?
+            }
+        };
+        self.events.send(Event::Completed { id, data }).await?;
+        Ok(())
+    }
+}

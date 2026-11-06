@@ -1,0 +1,1467 @@
+//! Native LiveKit transport. MatrixRTC owns membership and media keys;
+//! libwebrtc owns capture/playout and the shared Sion RNNoise processor.
+use anyhow::{Context, Result};
+use futures_util::StreamExt;
+use gpui::RenderImage;
+use livekit::{
+    e2ee::{
+        E2eeOptions, EncryptionType,
+        key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions},
+    },
+    options::{AudioEncoding, TrackPublishOptions, VideoEncoding},
+    prelude::*,
+};
+use serde_json::{Value, json};
+use sion_matrix::{CoeurMatrix, Meme, Son};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use crate::{backend::Event, config::Preferences};
+
+#[derive(Clone, Debug, Default)]
+pub struct VoiceSnapshot {
+    pub room: Option<String>,
+    pub connecting: bool,
+    pub reconnecting: bool,
+    pub muted: bool,
+    pub deafened: bool,
+    pub sharing: bool,
+    pub camera: bool,
+    pub participants: Vec<String>,
+    pub speakers: Vec<String>,
+    pub transcription_armed: bool,
+    pub transcribing: bool,
+    pub armed_peers: Vec<String>,
+}
+
+pub enum VoiceEvent {
+    State(VoiceSnapshot),
+    Frames,
+    RemoveVideo(String),
+    Devices(Value),
+    Error(String),
+    Meme(PathBuf),
+    Played { event: String, meme: bool },
+}
+
+pub enum VoiceCommand {
+    Join(String),
+    Leave,
+    Mute(bool),
+    Deafen(bool),
+    Share,
+    ShareFailed(uuid::Uuid),
+    Camera,
+    CameraFailed(u64),
+    Devices(Preferences),
+    Enumerate,
+    Sound(Son),
+    Meme(Meme),
+    Transcribe(Preferences),
+    Push(bool),
+    TranscriptSession(sion_matrix::EvenementSion),
+}
+
+/// At most one unpresented frame per stream. A slow UI can never accumulate
+/// a queue of decoded screen frames behind Matrix events.
+pub struct FrameMailbox {
+    frames: Mutex<HashMap<String, Arc<RenderImage>>>,
+    pending: AtomicBool,
+    events: async_channel::Sender<Event>,
+}
+
+impl FrameMailbox {
+    fn new(events: async_channel::Sender<Event>) -> Self {
+        Self {
+            frames: Mutex::new(HashMap::new()),
+            pending: AtomicBool::new(false),
+            events,
+        }
+    }
+    pub fn push(&self, key: String, frame: Arc<RenderImage>) {
+        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        if frames.len() < 8 || frames.contains_key(&key) {
+            frames.insert(key, frame);
+        }
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            if self
+                .events
+                .try_send(Event::Voice(VoiceEvent::Frames))
+                .is_err()
+            {
+                self.pending.store(false, Ordering::Release);
+            }
+        }
+    }
+    pub fn take(&self) -> HashMap<String, Arc<RenderImage>> {
+        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        self.pending.store(false, Ordering::Release);
+        std::mem::take(&mut *frames)
+    }
+    fn clear(&self) {
+        self.frames
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
+struct Capture {
+    stop: Arc<AtomicBool>,
+    sid: Option<TrackSid>,
+    audio_sid: Option<TrackSid>,
+    id: uuid::Uuid,
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if self.audio_sid.is_some() {
+            std::thread::spawn(crate::system_audio::system_audio_stop);
+        }
+    }
+}
+
+struct Camera {
+    capture: crate::camera_capture::CameraCapture,
+    sid: TrackSid,
+    preview: tokio::task::JoinHandle<()>,
+}
+impl Drop for Camera {
+    fn drop(&mut self) {
+        self.preview.abort();
+    }
+}
+
+struct Session {
+    room: Arc<Room>,
+    audio: PlatformAudio,
+    microphone: LocalAudioTrack,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    capture: Option<Capture>,
+    camera: Option<Camera>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+pub struct VoiceService {
+    core: Arc<CoeurMatrix>,
+    events: async_channel::Sender<Event>,
+    runtime: Arc<tokio::runtime::Runtime>,
+    directory: PathBuf,
+    session: tokio::sync::Mutex<Option<Session>>,
+    transition: tokio::sync::Mutex<()>,
+    state: Mutex<VoiceSnapshot>,
+    preferences: Mutex<Preferences>,
+    muted_before_deafen: Mutex<bool>,
+    push_down: AtomicBool,
+    transcript_id: Arc<Mutex<Option<String>>>,
+    transcript_start: Mutex<i64>,
+    keys: KeyProvider,
+    own_key: Mutex<Option<sion_matrix::CleMedia>>,
+    pub frames: Arc<FrameMailbox>,
+    meme_times: Mutex<HashMap<String, std::time::Instant>>,
+    #[cfg(feature = "local-inference")]
+    transcription: tokio::sync::Mutex<Option<crate::transcription::Session>>,
+}
+
+static CAMERA_SERVICE: OnceLock<Mutex<Weak<VoiceService>>> = OnceLock::new();
+
+pub fn camera_failed(token: u64) {
+    if let Some(service) = CAMERA_SERVICE
+        .get()
+        .and_then(|slot| slot.lock().ok()?.upgrade())
+    {
+        service.dispatch(VoiceCommand::CameraFailed(token));
+    }
+}
+
+impl VoiceService {
+    pub fn new(
+        core: Arc<CoeurMatrix>,
+        events: async_channel::Sender<Event>,
+        runtime: Arc<tokio::runtime::Runtime>,
+        preferences: Preferences,
+        directory: PathBuf,
+    ) -> Self {
+        let frames = Arc::new(FrameMailbox::new(events.clone()));
+        Self {
+            core,
+            events,
+            runtime,
+            frames,
+            directory,
+            session: tokio::sync::Mutex::new(None),
+            transition: tokio::sync::Mutex::new(()),
+            state: Mutex::new(VoiceSnapshot {
+                muted: preferences.push_to_talk,
+                ..Default::default()
+            }),
+            preferences: Mutex::new(preferences),
+            muted_before_deafen: Mutex::new(false),
+            push_down: AtomicBool::new(false),
+            transcript_id: Arc::new(Mutex::new(None)),
+            transcript_start: Mutex::new(0),
+            keys: KeyProvider::new(KeyProviderOptions {
+                ratchet_window_size: 10,
+                key_ring_size: 256,
+                failure_tolerance: 10,
+                key_derivation_algorithm: KeyDerivationAlgorithm::HKDF,
+                ..Default::default()
+            }),
+            own_key: Mutex::new(None),
+            meme_times: Mutex::new(HashMap::new()),
+            #[cfg(feature = "local-inference")]
+            transcription: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    pub fn dispatch(self: &Arc<Self>, command: VoiceCommand) {
+        let service = self.clone();
+        self.runtime.spawn(async move {
+            if let Err(error) = service.execute(command).await {
+                service.emit(VoiceEvent::Error(error.to_string())).await;
+            }
+        });
+    }
+
+    async fn emit(&self, event: VoiceEvent) {
+        let _ = self.events.send(Event::Voice(event)).await;
+    }
+    async fn change(&self, apply: impl FnOnce(&mut VoiceSnapshot)) {
+        let snapshot = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            apply(&mut state);
+            state.clone()
+        };
+        self.emit(VoiceEvent::State(snapshot)).await;
+    }
+
+    async fn execute(self: &Arc<Self>, command: VoiceCommand) -> Result<()> {
+        match command {
+            VoiceCommand::Join(room) => self.join(room).await?,
+            VoiceCommand::Leave => self.leave().await,
+            VoiceCommand::Mute(muted) => self.set_muted(muted).await,
+            VoiceCommand::Push(pressed) => {
+                if self
+                    .preferences
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .push_to_talk
+                {
+                    if self.push_down.swap(pressed, Ordering::AcqRel) != pressed {
+                        self.set_muted(!pressed).await;
+                    }
+                }
+            }
+            VoiceCommand::Deafen(deafened) => {
+                let current = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if deafened && !current.deafened {
+                    *self
+                        .muted_before_deafen
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = current.muted;
+                }
+                let push = self
+                    .preferences
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .push_to_talk;
+                let muted = deafened
+                    || *self
+                        .muted_before_deafen
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                    || (push && !self.push_down.load(Ordering::Acquire));
+                let session = self.session.lock().await;
+                if let Some(session) = session.as_ref() {
+                    for participant in session.room.remote_participants().values() {
+                        for publication in participant.track_publications().values() {
+                            if publication.kind() == TrackKind::Audio {
+                                publication.set_subscribed(!deafened);
+                            }
+                        }
+                    }
+                    if muted {
+                        session.microphone.mute();
+                    } else {
+                        session.microphone.unmute();
+                    }
+                }
+                sion_native_audio::set_device_capture_allowed(!muted);
+                self.core.etat_voix(muted, deafened).await;
+                self.change(|state| {
+                    state.deafened = deafened;
+                    state.muted = muted;
+                })
+                .await;
+                #[cfg(feature = "local-inference")]
+                sion_asr::note_native_mic_enabled(!muted && !deafened);
+            }
+            VoiceCommand::Share => self.toggle_share().await?,
+            VoiceCommand::ShareFailed(id) => {
+                let current = self
+                    .session
+                    .lock()
+                    .await
+                    .as_ref()
+                    .and_then(|session| session.capture.as_ref())
+                    .is_some_and(|capture| capture.id == id);
+                if current {
+                    self.toggle_share().await?;
+                    anyhow::bail!("Le partage d'écran a été annulé ou interrompu.");
+                }
+            }
+            VoiceCommand::Camera => self.toggle_camera().await?,
+            VoiceCommand::CameraFailed(token) => {
+                let failed = self
+                    .session
+                    .lock()
+                    .await
+                    .as_ref()
+                    .and_then(|session| session.camera.as_ref())
+                    .is_some_and(|camera| camera.capture.matches_token(token));
+                if failed {
+                    self.toggle_camera().await?;
+                    anyhow::bail!("La caméra a cessé de transmettre.");
+                }
+            }
+            VoiceCommand::Devices(preferences) => {
+                let push = preferences.push_to_talk;
+                *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) = preferences.clone();
+                configure_processing(&preferences);
+                if let Some(session) = self.session.lock().await.as_ref() {
+                    configure_devices(&session.audio, &preferences)?;
+                }
+                let settings =
+                    serde_json::from_value(preferences.camera_settings).unwrap_or_default();
+                tokio::task::spawn_blocking(move || {
+                    crate::camera_effects::control().configure(settings)
+                })
+                .await?
+                .map_err(anyhow::Error::msg)?;
+                if push && !self.push_down.load(Ordering::Acquire) {
+                    self.set_muted(true).await;
+                }
+            }
+            VoiceCommand::Enumerate => {
+                let devices = tokio::task::spawn_blocking(|| -> Result<Value> {
+                    let audio = PlatformAudio::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                    let inputs: Vec<_> = audio
+                        .recording_devices()
+                        .take(64)
+                        .filter(|device| !device.name.is_empty())
+                        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
+                        .collect();
+                    let outputs: Vec<_> = audio
+                        .playout_devices()
+                        .take(64)
+                        .filter(|device| !device.name.is_empty())
+                        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
+                        .collect();
+                    let cameras = crate::camera_capture::devices("ffmpeg").unwrap_or_default();
+                    Ok(json!({ "input": inputs, "output": outputs, "camera": cameras }))
+                })
+                .await??;
+                self.emit(VoiceEvent::Devices(devices)).await;
+            }
+            VoiceCommand::Sound(sound) => {
+                self.play_sound(&sound.mxc_url, sound.gain as f32).await?;
+                self.publish("sion-soundboard", json!({ "mxc": sound.mxc_url, "emoji": sound.emoji, "duration": sound.duration.unwrap_or(3000), "gain": sound.gain })).await?;
+                self.emit(VoiceEvent::Played {
+                    event: sound.event_id,
+                    meme: false,
+                })
+                .await;
+            }
+            VoiceCommand::Meme(meme) => {
+                if self.allow_meme("local") {
+                    self.play_meme(&meme.mxc_url).await?;
+                    self.publish("sion-memeboard", json!({ "mxc": meme.mxc_url, "emoji": "🎬", "duration": meme.duration_ms.unwrap_or(15000).min(15000), "gain": meme.gain })).await?;
+                    self.emit(VoiceEvent::Played {
+                        event: meme.event_id,
+                        meme: true,
+                    })
+                    .await;
+                } else {
+                    anyhow::bail!("Attends quelques secondes avant de relancer un mème.");
+                }
+            }
+            VoiceCommand::Transcribe(preferences) => {
+                anyhow::ensure!(
+                    self.state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .room
+                        .is_some(),
+                    "Rejoins un salon vocal pour participer à la transcription"
+                );
+                *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) = preferences;
+                self.change(|state| state.transcription_armed = !state.transcription_armed)
+                    .await;
+                let armed = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .transcription_armed;
+                self.publish("sion-transcribe-arm", json!({ "armed": armed }))
+                    .await?;
+                self.update_transcription().await?;
+            }
+            VoiceCommand::TranscriptSession(event) => {
+                if self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .room
+                    .as_deref()
+                    != Some(&event.salon)
+                {
+                    return Ok(());
+                }
+                let id = event.content["id"].as_str().unwrap_or_default();
+                let timestamp = event.content["ts"].as_i64().unwrap_or_default();
+                if id.is_empty()
+                    || chrono::Utc::now().timestamp_millis() - timestamp > 12 * 3600 * 1000
+                {
+                    return Ok(());
+                }
+                if event.content["action"] == "start" {
+                    let mut current = self
+                        .transcript_id
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let mut started = self
+                        .transcript_start
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    if current.is_none()
+                        || timestamp < *started
+                        || (timestamp == *started && current.as_deref().is_some_and(|old| id < old))
+                    {
+                        *current = Some(id.into());
+                        *started = timestamp;
+                    }
+                } else if event.content["action"] == "end" {
+                    let matches = self
+                        .transcript_id
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .as_deref()
+                        == Some(id);
+                    if matches {
+                        self.transcript_id
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .take();
+                        self.change(|state| state.transcription_armed = false).await;
+                        self.publish("sion-transcribe-arm", json!({ "armed": false }))
+                            .await?;
+                        self.update_transcription().await?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn set_muted(&self, muted: bool) {
+        let deafened = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .deafened;
+        let push = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push_to_talk;
+        if deafened {
+            *self
+                .muted_before_deafen
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = muted;
+        }
+        let muted = muted || deafened || (push && !self.push_down.load(Ordering::Acquire));
+        if let Some(session) = self.session.lock().await.as_ref() {
+            if muted {
+                session.microphone.mute();
+            } else {
+                session.microphone.unmute();
+            }
+            sion_native_audio::set_device_capture_allowed(!muted);
+        }
+        self.core.etat_voix(muted, deafened).await;
+        self.change(|state| state.muted = muted).await;
+        #[cfg(feature = "local-inference")]
+        sion_asr::note_native_mic_enabled(!muted && !deafened);
+    }
+
+    async fn join(self: &Arc<Self>, room_id: String) -> Result<()> {
+        let _transition = self.transition.lock().await;
+        self.leave_inner().await;
+        self.change(|state| {
+            state.connecting = true;
+        })
+        .await;
+        let result = self.connect(room_id).await;
+        if result.is_err() {
+            self.leave_inner().await;
+        }
+        result
+    }
+
+    async fn connect(self: &Arc<Self>, room_id: String) -> Result<()> {
+        let mut key_events = self.core.cles_voix();
+        let connection = self.core.rejoindre_voix(&room_id).await?;
+        for key in self.core.cles_voix_connues().await {
+            self.import_key(&key, None);
+        }
+        let mut options = RoomOptions::default();
+        options.dynacast = true;
+        if connection.chiffre {
+            options.encryption = Some(E2eeOptions {
+                encryption_type: EncryptionType::Gcm,
+                key_provider: self.keys.clone(),
+            });
+        }
+        let (room, mut events) = tokio::time::timeout(
+            Duration::from_secs(40),
+            Room::connect(&connection.url, &connection.jeton, options),
+        )
+        .await??;
+        let room = Arc::new(room);
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        configure_processing(&preferences);
+        let audio_preferences = preferences.clone();
+        let audio = tokio::task::spawn_blocking(move || -> Result<PlatformAudio> {
+            let audio = PlatformAudio::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            audio
+                .start_recording()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            configure_devices(&audio, &audio_preferences)?;
+            Ok(audio)
+        })
+        .await??;
+        let microphone = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
+        let desired = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if desired.muted || desired.deafened {
+            microphone.mute();
+        }
+        sion_native_audio::set_device_capture_allowed(!desired.muted && !desired.deafened);
+        room.local_participant()
+            .publish_track(
+                LocalTrack::Audio(microphone.clone()),
+                TrackPublishOptions {
+                    source: TrackSource::Microphone,
+                    audio_encoding: Some(AudioEncoding { max_bitrate: 96000 }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let identity = room.local_participant().identity().to_string();
+        for key in self.core.cles_voix_connues().await {
+            self.import_key(&key, Some(&room));
+        }
+        let service = self.clone();
+        let key_room = room.clone();
+        let key_task = self.runtime.spawn(async move {
+            loop {
+                match key_events.recv().await {
+                    Ok(key) => service.import_key(&key, Some(&key_room)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        for key in service.core.cles_voix_connues().await {
+                            service.import_key(&key, Some(&key_room));
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let service = self.clone();
+        let event_room = room.clone();
+        let event_task = self.runtime.spawn(async move {
+            let mut videos: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+            let mut participants = HashSet::new();
+            while let Some(event) = events.recv().await {
+                match event {
+                    RoomEvent::Connected {
+                        participants_with_tracks,
+                    } => {
+                        for (participant, publications) in participants_with_tracks {
+                            participants.insert(participant.identity().to_string());
+                            for publication in publications {
+                                if let Some(RemoteTrack::Video(track)) = publication.track() {
+                                    let key = video_key(
+                                        &participant.identity().to_string(),
+                                        publication.source(),
+                                    );
+                                    let handle = service.video_pump(key.clone(), track.rtc_track());
+                                    if let Some(old) = videos.insert(key, handle) {
+                                        old.abort();
+                                    }
+                                }
+                            }
+                        }
+                        service
+                            .change(|state| {
+                                state.participants = participants.iter().cloned().collect()
+                            })
+                            .await;
+                    }
+                    RoomEvent::ParticipantConnected(participant) => {
+                        participants.insert(participant.identity().to_string());
+                        service
+                            .change(|state| {
+                                state.participants = participants.iter().cloned().collect()
+                            })
+                            .await;
+                    }
+                    RoomEvent::ParticipantDisconnected(participant) => {
+                        let id = participant.identity().to_string();
+                        participants.remove(&id);
+                        for key in [id.clone(), format!("camera:{id}")] {
+                            if let Some(task) = videos.remove(&key) {
+                                task.abort();
+                            }
+                            service.emit(VoiceEvent::RemoveVideo(key)).await;
+                        }
+                        service
+                            .change(|state| {
+                                state.participants = participants.iter().cloned().collect()
+                            })
+                            .await;
+                        service
+                            .change(|state| state.armed_peers.retain(|peer| peer != &id))
+                            .await;
+                        let _ = service.update_transcription().await;
+                    }
+                    RoomEvent::ParticipantActive(_) => {
+                        let armed = service
+                            .state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .transcription_armed;
+                        if armed {
+                            let _ = service
+                                .publish("sion-transcribe-arm", json!({ "armed": true }))
+                                .await;
+                        }
+                    }
+                    RoomEvent::ActiveSpeakersChanged { speakers } => {
+                        service
+                            .change(|state| {
+                                state.speakers = speakers
+                                    .iter()
+                                    .map(|speaker| speaker.identity().to_string())
+                                    .collect()
+                            })
+                            .await
+                    }
+                    RoomEvent::TrackSubscribed {
+                        track,
+                        publication,
+                        participant,
+                    } => {
+                        if let RemoteTrack::Video(track) = track {
+                            let key = video_key(
+                                &participant.identity().to_string(),
+                                publication.source(),
+                            );
+                            if let Some(old) = videos
+                                .insert(key.clone(), service.video_pump(key, track.rtc_track()))
+                            {
+                                old.abort();
+                            }
+                        } else if service
+                            .state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .deafened
+                        {
+                            publication.set_subscribed(false);
+                        }
+                    }
+                    RoomEvent::TrackUnsubscribed {
+                        publication,
+                        participant,
+                        ..
+                    } => {
+                        if publication.kind() == TrackKind::Video {
+                            let key = video_key(
+                                &participant.identity().to_string(),
+                                publication.source(),
+                            );
+                            if let Some(task) = videos.remove(&key) {
+                                task.abort();
+                            }
+                            service.emit(VoiceEvent::RemoveVideo(key)).await;
+                        }
+                    }
+                    RoomEvent::Reconnecting => {
+                        service.change(|state| state.reconnecting = true).await
+                    }
+                    RoomEvent::Reconnected => {
+                        service.core.republier_voix().await;
+                        service.change(|state| state.reconnecting = false).await;
+                    }
+                    RoomEvent::Disconnected { reason } => {
+                        service
+                            .change(|state| {
+                                state.room = None;
+                                state.reconnecting = false;
+                                state.sharing = false;
+                                state.camera = false;
+                            })
+                            .await;
+                        service
+                            .emit(VoiceEvent::Error(format!("Appel interrompu : {reason:?}")))
+                            .await;
+                        service.dispatch(VoiceCommand::Leave);
+                        break;
+                    }
+                    RoomEvent::DataReceived {
+                        payload,
+                        topic,
+                        participant,
+                        ..
+                    } => {
+                        let data = serde_json::from_slice::<Value>(&payload).unwrap_or_default();
+                        if topic.as_deref() == Some("sion-transcribe-arm") {
+                            if let Some(participant) = participant {
+                                let identity = participant.identity().to_string();
+                                service
+                                    .change(|state| {
+                                        state.armed_peers.retain(|peer| peer != &identity);
+                                        if data["armed"] == true {
+                                            state.armed_peers.push(identity);
+                                        }
+                                    })
+                                    .await;
+                                if let Err(error) = service.update_transcription().await {
+                                    service.emit(VoiceEvent::Error(error.to_string())).await;
+                                }
+                            }
+                            continue;
+                        }
+                        if service
+                            .state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .deafened
+                        {
+                            continue;
+                        }
+                        let source = data["mxc"].as_str().unwrap_or_default().to_owned();
+                        if !source.starts_with("mxc://") {
+                            continue;
+                        }
+                        let service = service.clone();
+                        let sender = participant
+                            .map(|participant| participant.identity().to_string())
+                            .unwrap_or_default();
+                        service.runtime.clone().spawn(async move {
+                            let result = match topic.as_deref() {
+                                Some("sion-soundboard") => {
+                                    service
+                                        .play_sound(
+                                            &source,
+                                            data["gain"].as_f64().unwrap_or(1.).clamp(0., 3.)
+                                                as f32,
+                                        )
+                                        .await
+                                }
+                                Some("sion-memeboard") if service.allow_meme(&sender) => {
+                                    service.play_meme(&source).await
+                                }
+                                _ => Ok(()),
+                            };
+                            if let Err(error) = result {
+                                log::warn!("Lecture reçue : {error}");
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            for (_, task) in videos {
+                task.abort();
+            }
+            // Keep the room alive for all callbacks above, not for a detached UI.
+            drop(event_room);
+        });
+        *self.session.lock().await = Some(Session {
+            room,
+            audio,
+            microphone,
+            tasks: vec![key_task, event_task],
+            capture: None,
+            camera: None,
+        });
+        *CAMERA_SERVICE
+            .get_or_init(|| Mutex::new(Weak::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(self);
+        self.change(|state| {
+            state.room = Some(room_id);
+            state.connecting = false;
+        })
+        .await;
+        log::info!("[Sion GPUI] appel connecté : {identity}");
+        Ok(())
+    }
+
+    fn import_key(&self, key: &sion_matrix::CleMedia, room: Option<&Room>) {
+        self.keys.set_key(
+            &key.identite.clone().into(),
+            key.index as i32,
+            key.cle.clone(),
+        );
+        let own =
+            room.is_some_and(|room| room.local_participant().identity().as_str() == key.identite);
+        if own {
+            *self.own_key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+            if let Some(room) = room {
+                for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
+                    if identity.as_str() == key.identite {
+                        cryptor.set_key_index(key.index as i32);
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn leave(&self) {
+        let _transition = self.transition.lock().await;
+        self.leave_inner().await;
+    }
+    async fn leave_inner(&self) {
+        #[cfg(feature = "local-inference")]
+        if let Some(transcription) = self.transcription.lock().await.take() {
+            let _ = tokio::task::spawn_blocking(move || transcription.stop()).await;
+        }
+        if let Some(mut session) = self.session.lock().await.take() {
+            if let Some(mut capture) = session.capture.take() {
+                capture.stop.store(true, Ordering::Release);
+                if capture.audio_sid.take().is_some() {
+                    let _ =
+                        tokio::task::spawn_blocking(crate::system_audio::system_audio_stop).await;
+                }
+            }
+            session.camera.take();
+            for task in &session.tasks {
+                task.abort();
+            }
+            let _ = session.room.close().await;
+        }
+        self.core.quitter_voix().await;
+        self.transcript_id
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        self.frames.clear();
+        self.change(|state| {
+            let (muted, deafened) = (state.muted, state.deafened);
+            *state = VoiceSnapshot {
+                muted,
+                deafened,
+                ..Default::default()
+            };
+        })
+        .await;
+    }
+
+    fn video_pump(
+        &self,
+        key: String,
+        track: livekit::webrtc::video_track::RtcVideoTrack,
+    ) -> tokio::task::JoinHandle<()> {
+        let mailbox = self.frames.clone();
+        self.runtime.spawn(async move {
+            use livekit::webrtc::video_frame::{
+                VideoBuffer, VideoFormatType, native::VideoFrameBufferExt,
+            };
+            let mut stream = livekit::webrtc::video_stream::native::NativeVideoStream::new(track);
+            while let Some(frame) = stream.next().await {
+                let mut buffer = frame.buffer.to_i420();
+                let (mut width, mut height) = (buffer.width(), buffer.height());
+                if width == 0 || height == 0 || width > 16384 || height > 16384 {
+                    continue;
+                }
+                let scale = (1280. / width as f32).min(720. / height as f32).min(1.);
+                if scale < 1. {
+                    width = ((width as f32 * scale) as u32 / 2 * 2).max(2);
+                    height = ((height as f32 * scale) as u32 / 2 * 2).max(2);
+                    buffer = buffer.scale(width as i32, height as i32);
+                }
+                let mut bytes = vec![0; width as usize * height as usize * 4];
+                buffer.to_argb(
+                    VideoFormatType::ARGB,
+                    &mut bytes,
+                    width * 4,
+                    width as i32,
+                    height as i32,
+                );
+                if let Some(image) = image::RgbaImage::from_raw(width, height, bytes) {
+                    mailbox.push(
+                        key.clone(),
+                        Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+                    );
+                }
+            }
+        })
+    }
+
+    async fn toggle_share(self: &Arc<Self>) -> Result<()> {
+        let mut guard = self.session.lock().await;
+        let session = guard
+            .as_mut()
+            .context("Rejoins un salon vocal avant de partager ton écran")?;
+        if let Some(mut capture) = session.capture.take() {
+            capture.stop.store(true, Ordering::Release);
+            if let Some(sid) = &capture.sid {
+                session
+                    .room
+                    .local_participant()
+                    .unpublish_track(sid)
+                    .await?;
+            }
+            if let Some(sid) = capture.audio_sid.take() {
+                let _ = session.room.local_participant().unpublish_track(&sid).await;
+                let _ = tokio::task::spawn_blocking(crate::system_audio::system_audio_stop).await;
+            }
+            self.change(|state| state.sharing = false).await;
+            return Ok(());
+        }
+        use livekit::webrtc::{
+            desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
+            video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
+        };
+        let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
+        options.set_include_cursor(true);
+        let mut capturer = DesktopCapturer::new(options).context("Capture d'écran indisponible")?;
+        let source = capturer
+            .get_source_list()
+            .into_iter()
+            .next()
+            .context("Aucune source de capture disponible")?;
+        let video = NativeVideoSource::new(
+            VideoResolution {
+                width: 1920,
+                height: 1080,
+            },
+            true,
+        );
+        let track = LocalVideoTrack::create_video_track(
+            "screen-share",
+            RtcVideoSource::Native(video.clone()),
+        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let id = uuid::Uuid::new_v4();
+        let mut capture = Capture {
+            stop: stop.clone(),
+            sid: None,
+            audio_sid: None,
+            id,
+        };
+        let worker_stop = stop.clone();
+        let callback_stop = stop.clone();
+        let service = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("sion-gpui-capture".into())
+            .spawn(move || {
+                let start = std::time::Instant::now();
+                capturer.start_capture(Some(source), move |result| {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let frame = match result {
+                            Ok(frame) => frame,
+                            Err(livekit::webrtc::desktop_capturer::CaptureError::Temporary)
+                                if start.elapsed() < Duration::from_secs(120) =>
+                            {
+                                return;
+                            }
+                            Err(_) => {
+                                callback_stop.store(true, Ordering::Release);
+                                if let Some(service) = service.upgrade() {
+                                    service.dispatch(VoiceCommand::ShareFailed(id));
+                                }
+                                return;
+                            }
+                        };
+                        use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+                        let (width, height) =
+                            (frame.width().max(0) as u32, frame.height().max(0) as u32);
+                        if width < 2 || height < 2 || width > 16384 || height > 16384 {
+                            return;
+                        }
+                        let stride = frame.stride() as usize;
+                        if stride < width as usize * 4
+                            || frame.data().len() < stride * height as usize
+                        {
+                            return;
+                        }
+                        let mut buffer = I420Buffer::new(width, height);
+                        let (sy, su, sv) = buffer.strides();
+                        let (y, u, v) = buffer.data_mut();
+                        livekit::webrtc::native::yuv_helper::argb_to_i420(
+                            frame.data(),
+                            stride as u32,
+                            y,
+                            sy,
+                            u,
+                            su,
+                            v,
+                            sv,
+                            width as i32,
+                            height as i32,
+                        );
+                        let scale = (1920. / width as f32).min(1080. / height as f32).min(1.);
+                        if scale < 1. {
+                            buffer = buffer.scale(
+                                ((width as f32 * scale) as i32 / 2 * 2).max(2),
+                                ((height as f32 * scale) as i32 / 2 * 2).max(2),
+                            );
+                        }
+                        video
+                            .capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+                    }));
+                    if result.is_err() {
+                        callback_stop.store(true, Ordering::Release);
+                    }
+                });
+                while !worker_stop.load(Ordering::Acquire) {
+                    capturer.capture_frame();
+                    std::thread::sleep(Duration::from_millis(33));
+                }
+            })?;
+        let publication = session
+            .room
+            .local_participant()
+            .publish_track(
+                LocalTrack::Video(track),
+                TrackPublishOptions {
+                    source: TrackSource::Screenshare,
+                    video_encoding: Some(VideoEncoding {
+                        max_bitrate: 5_000_000,
+                        max_framerate: 30.,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        capture.sid = Some(publication.sid());
+        let share_audio = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .share_system_audio;
+        if share_audio {
+            match self.start_share_audio(&session.room, stop).await {
+                Ok(sid) => capture.audio_sid = Some(sid),
+                Err(error) => {
+                    self.emit(VoiceEvent::Error(format!(
+                        "Partage vidéo actif, mais capture du son indisponible : {error}"
+                    )))
+                    .await
+                }
+            }
+        }
+        session.capture = Some(capture);
+        self.change(|state| state.sharing = true).await;
+        Ok(())
+    }
+
+    async fn start_share_audio(&self, room: &Room, stop: Arc<AtomicBool>) -> Result<TrackSid> {
+        use livekit::webrtc::audio_source::{
+            AudioSourceOptions, RtcAudioSource, native::NativeAudioSource,
+        };
+        tokio::task::spawn_blocking(|| crate::system_audio::system_audio_start(None))
+            .await?
+            .map_err(anyhow::Error::msg)?;
+        let result = async {
+            let receiver = crate::system_audio::system_audio_subscribe()
+                .context("Capture audio système non prise en charge")?;
+            let source = NativeAudioSource::new(
+                AudioSourceOptions {
+                    echo_cancellation: false,
+                    noise_suppression: false,
+                    auto_gain_control: false,
+                },
+                48000,
+                1,
+                100,
+            );
+            let track = LocalAudioTrack::create_audio_track(
+                "screen-share-audio",
+                RtcAudioSource::Native(source.clone()),
+            );
+            let publication = room
+                .local_participant()
+                .publish_track(
+                    LocalTrack::Audio(track),
+                    TrackPublishOptions {
+                        source: TrackSource::ScreenshareAudio,
+                        dtx: false,
+                        red: false,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let runtime = self.runtime.handle().clone();
+            std::thread::Builder::new()
+                .name("sion-gpui-share-audio".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::Acquire) {
+                        let bytes = match receiver.recv_timeout(Duration::from_millis(50)) {
+                            Ok(bytes) => bytes,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(_) => break,
+                        };
+                        if bytes.len() < 3840 {
+                            continue;
+                        }
+                        let data = bytes[..3840]
+                            .chunks_exact(4)
+                            .map(|chunk| {
+                                (f32::from_le_bytes(chunk.try_into().unwrap()).clamp(-1., 1.)
+                                    * 32767.) as i16
+                            })
+                            .collect::<Vec<_>>();
+                        let frame = livekit::webrtc::audio_frame::AudioFrame {
+                            data: std::borrow::Cow::Owned(data),
+                            sample_rate: 48000,
+                            num_channels: 1,
+                            samples_per_channel: 960,
+                        };
+                        if runtime.block_on(source.capture_frame(&frame)).is_err() {
+                            break;
+                        }
+                    }
+                })?;
+            Ok::<_, anyhow::Error>(publication.sid())
+        }
+        .await;
+        if result.is_err() {
+            let _ = tokio::task::spawn_blocking(crate::system_audio::system_audio_stop).await;
+        }
+        result
+    }
+
+    async fn toggle_camera(self: &Arc<Self>) -> Result<()> {
+        let mut guard = self.session.lock().await;
+        let session = guard
+            .as_mut()
+            .context("Rejoins un salon vocal avant d'activer la caméra")?;
+        if let Some(camera) = session.camera.take() {
+            session
+                .room
+                .local_participant()
+                .unpublish_track(&camera.sid)
+                .await?;
+            drop(camera);
+            self.emit(VoiceEvent::RemoveVideo("camera:local-preview".into()))
+                .await;
+            self.change(|state| state.camera = false).await;
+            return Ok(());
+        }
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let settings = serde_json::from_value(preferences.camera_settings).unwrap_or_default();
+        let device = tokio::task::spawn_blocking(move || -> Result<_> {
+            crate::camera_effects::control()
+                .configure(settings)
+                .map_err(anyhow::Error::msg)?;
+            let devices = crate::camera_capture::devices("ffmpeg").map_err(anyhow::Error::msg)?;
+            devices
+                .iter()
+                .find(|device| device.id == preferences.camera_device)
+                .cloned()
+                .or_else(|| devices.into_iter().next())
+                .context("Aucune caméra disponible")
+        })
+        .await??;
+        use livekit::webrtc::video_source::{
+            RtcVideoSource, VideoResolution, native::NativeVideoSource,
+        };
+        let source = NativeVideoSource::new(
+            VideoResolution {
+                width: 1280,
+                height: 720,
+            },
+            false,
+        );
+        let track =
+            LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
+        let capture = tokio::task::spawn_blocking(move || {
+            crate::camera_capture::CameraCapture::start(device, "ffmpeg", source)
+        })
+        .await?
+        .map_err(anyhow::Error::msg)?;
+        let preview = self.video_pump("camera:local-preview".into(), track.rtc_track());
+        let publication = session
+            .room
+            .local_participant()
+            .publish_track(
+                LocalTrack::Video(track),
+                TrackPublishOptions {
+                    source: TrackSource::Camera,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        session.camera = Some(Camera {
+            capture,
+            sid: publication.sid(),
+            preview,
+        });
+        self.change(|state| state.camera = true).await;
+        Ok(())
+    }
+
+    async fn publish(&self, topic: &str, payload: Value) -> Result<()> {
+        if let Some(session) = self.session.lock().await.as_ref() {
+            if let Some(key) = self
+                .own_key
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                self.keys.set_key(
+                    &key.identite.clone().into(),
+                    key.index as i32,
+                    key.cle.clone(),
+                );
+            }
+            session
+                .room
+                .local_participant()
+                .publish_data(DataPacket {
+                    payload: serde_json::to_vec(&payload)?,
+                    topic: Some(topic.into()),
+                    reliable: true,
+                    ..Default::default()
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn media_path(&self, mxc: &str, extension: &str) -> Result<PathBuf> {
+        let url = self.core.url_media(mxc).context("Média indisponible")?;
+        let key = url
+            .split_once("localhost/")
+            .context("Adresse Matrix invalide")?
+            .1;
+        let bytes = self.core.media(key, false).await?;
+        let directory = self.directory.join("cache/voice");
+        let path = directory.join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
+        crate::config::private_write(&path, &bytes)?;
+        Ok(path)
+    }
+
+    async fn play_sound(&self, mxc: &str, gain: f32) -> Result<()> {
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deafened
+        {
+            return Ok(());
+        }
+        let path = self.media_path(mxc, "audio").await?;
+        crate::media::play_clip(path, gain * preferences.sound_volume, self.events.clone()).await
+    }
+
+    async fn play_meme(&self, mxc: &str) -> Result<()> {
+        let path = self.media_path(mxc, "webm").await?;
+        self.emit(VoiceEvent::Meme(path)).await;
+        Ok(())
+    }
+
+    fn allow_meme(&self, identity: &str) -> bool {
+        let mut times = self.meme_times.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        times.retain(|_, time| now.duration_since(*time) < Duration::from_secs(60));
+        if times
+            .get(identity)
+            .is_some_and(|time| time.elapsed() < Duration::from_secs(3))
+        {
+            return false;
+        }
+        times.insert(identity.into(), now);
+        true
+    }
+
+    async fn update_transcription(&self) -> Result<()> {
+        #[cfg(feature = "local-inference")]
+        {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let should_run =
+                state.transcription_armed && !state.armed_peers.is_empty() && state.room.is_some();
+            let mut running = self.transcription.lock().await;
+            if should_run && running.is_none() {
+                let preferences = self
+                    .preferences
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let model = preferences
+                    .transcription_model
+                    .context("Choisis un modèle de transcription dans les réglages audio")?;
+                let room = state.room.unwrap();
+                if self
+                    .transcript_id
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .is_none()
+                {
+                    let history = self
+                        .core
+                        .historique_filtre(&room, &["com.sion.transcript.session".into()])
+                        .await
+                        .unwrap_or_default();
+                    let ended: HashSet<&str> = history
+                        .iter()
+                        .filter(|event| event.content["action"] == "end")
+                        .filter_map(|event| event.content["id"].as_str())
+                        .collect();
+                    let now = chrono::Utc::now().timestamp_millis();
+                    let earliest = history
+                        .iter()
+                        .filter(|event| event.content["action"] == "start")
+                        .filter_map(|event| {
+                            let id = event.content["id"].as_str()?;
+                            let timestamp = event.content["ts"].as_i64()?;
+                            (now - timestamp < 12 * 3600 * 1000 && !ended.contains(id))
+                                .then_some((timestamp, id))
+                        })
+                        .min();
+                    if let Some((timestamp, id)) = earliest {
+                        *self
+                            .transcript_id
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) = Some(id.into());
+                        *self
+                            .transcript_start
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) = timestamp;
+                    }
+                }
+                if self
+                    .transcript_id
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .is_none()
+                {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    let timestamp = chrono::Utc::now().timestamp_millis();
+                    self.core
+                        .envoyer_evenement(
+                            &room,
+                            "com.sion.transcript.session",
+                            json!({ "action": "start", "id": id, "ts": timestamp, "v": 1 }),
+                        )
+                        .await?;
+                    let mut current = self
+                        .transcript_id
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    if current.is_none() {
+                        *current = Some(id);
+                        *self
+                            .transcript_start
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) = timestamp;
+                    }
+                }
+                let session = crate::transcription::Session::start(
+                    self.core.clone(),
+                    self.runtime.clone(),
+                    self.events.clone(),
+                    self.directory.clone(),
+                    self.transcript_id.clone(),
+                    room,
+                    model,
+                    preferences.transcription_language,
+                    !state.muted && !state.deafened,
+                )
+                .await?;
+                *running = Some(session);
+                self.change(|state| state.transcribing = true).await;
+            } else if !should_run {
+                if let Some(session) = running.take() {
+                    tokio::task::spawn_blocking(move || session.stop()).await?;
+                }
+                self.change(|state| state.transcribing = false).await;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn configure_processing(preferences: &Preferences) {
+    sion_native_audio::configure(sion_native_audio::Settings {
+        echo_cancellation: preferences.echo_cancellation,
+        auto_gain_control: preferences.auto_gain_control,
+        noise_suppression: preferences.noise_suppression,
+        mix: 1.,
+    });
+    webrtc_sys::sion_audio::ffi::configure_capture_processing();
+}
+
+fn configure_devices(audio: &PlatformAudio, preferences: &Preferences) -> Result<()> {
+    if !preferences.input_device.is_empty() {
+        if let Some(device) = audio
+            .recording_devices()
+            .take(64)
+            .find(|device| device.id.as_str() == preferences.input_device)
+        {
+            audio
+                .switch_recording_device(&device.id)
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        }
+    }
+    if !preferences.output_device.is_empty() {
+        if let Some(device) = audio
+            .playout_devices()
+            .take(64)
+            .find(|device| device.id.as_str() == preferences.output_device)
+        {
+            audio
+                .switch_playout_device(&device.id)
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+fn video_key(identity: &str, source: TrackSource) -> String {
+    if source == TrackSource::Camera {
+        format!("camera:{identity}")
+    } else {
+        identity.into()
+    }
+}

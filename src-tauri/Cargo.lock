@@ -6618,6 +6618,9 @@ dependencies = [
  "raw-window-handle",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "web-sys",
  "windows-sys 0.61.2",
 ]
@@ -7474,6 +7477,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "sion-asr"
+version = "0.1.0"
+dependencies = [
+ "earshot",
+ "log",
+ "serde_json",
+ "sion-native-audio",
+ "transcribe-cpp",
+ "tungstenite 0.30.0",
+]
+
+[[package]]
 name = "sion-camera-effects"
 version = "0.1.0"
 dependencies = [
@@ -7494,7 +7509,6 @@ dependencies = [
  "base64 0.23.1",
  "cpal",
  "dirs",
- "earshot",
  "futures-util",
  "gdkwayland-sys",
  "gtk",
@@ -7520,7 +7534,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sion-asr",
  "sion-camera-effects",
+ "sion-inference",
  "sion-matrix",
  "sion-native-audio",
  "softbuffer",
@@ -7535,7 +7551,6 @@ dependencies = [
  "tempfile",
  "tiny-skia 0.12.0",
  "tokio",
- "transcribe-cpp",
  "tungstenite 0.30.0",
  "urlencoding",
  "wayland-client",
@@ -7554,6 +7569,19 @@ dependencies = [
  "xkeysym",
  "zbus",
  "zip 9.0.2",
+]
+
+[[package]]
+name = "sion-inference"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "reqwest 0.13.5",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows",
 ]
 
 [[package]]

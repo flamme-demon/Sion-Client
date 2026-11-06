@@ -1,0 +1,450 @@
+//! Native FFmpeg decoding with bounded PCM and a single presentation frame.
+//! No browser, canvas, JPEG transport or JavaScript timer is involved.
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crate::backend::Event;
+use anyhow::{Context, Result};
+use gpui::RenderImage;
+use sion_native_audio::playback::{self, ClipFeeder, LOCAL, RenderSource, Stream, VOCAL};
+
+fn output(stream: Arc<Stream>, alive: impl Fn() -> bool) -> Result<()> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let source: Arc<dyn RenderSource> = stream.clone();
+    playback::register(&source);
+    let mut local = None;
+    while !stream.stopped.load(Ordering::Acquire) && !stream.status().2 && alive() {
+        let vocal = sion_native_audio::rendu_actif();
+        stream
+            .route
+            .store(if vocal { VOCAL } else { LOCAL }, Ordering::Release);
+        if vocal {
+            local.take();
+        } else if local.is_none() {
+            let device = cpal::default_host()
+                .default_output_device()
+                .context("Aucune sortie audio disponible")?;
+            let config = device.default_output_config()?;
+            let rate = config.sample_rate();
+            let channels = config.channels() as usize;
+            let callback_source = stream.clone();
+            let mut converted = Vec::new();
+            let output = match config.sample_format() {
+                cpal::SampleFormat::F32 => device.build_output_stream(
+                    config.into(),
+                    move |samples: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                        callback_source.output(samples, rate, channels)
+                    },
+                    |error| log::warn!("Sortie audio : {error}"),
+                    None,
+                )?,
+                cpal::SampleFormat::I16 => device.build_output_stream(
+                    config.into(),
+                    move |samples: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                        converted.resize(samples.len(), 0.);
+                        callback_source.output(&mut converted, rate, channels);
+                        for (sample, value) in samples.iter_mut().zip(converted.iter()) {
+                            *sample = (value.clamp(-1., 1.) * i16::MAX as f32) as i16;
+                        }
+                    },
+                    |error| log::warn!("Sortie audio : {error}"),
+                    None,
+                )?,
+                format => anyhow::bail!("Format de sortie audio non pris en charge : {format:?}"),
+            };
+            output.play()?;
+            local = Some(output);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+pub async fn play_clip(
+    path: PathBuf,
+    gain: f32,
+    events: async_channel::Sender<Event>,
+) -> Result<()> {
+    let output = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+        .arg(&path)
+        .args([
+            "-t", "20", "-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .context("FFmpeg est nécessaire pour lire les sons")?;
+    let _ = tokio::fs::remove_file(&path).await;
+    anyhow::ensure!(output.status.success(), "Ce son ne peut pas être décodé");
+    let pcm = output
+        .stdout
+        .chunks_exact(2)
+        .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
+        .collect::<Vec<_>>();
+    anyhow::ensure!(!pcm.is_empty(), "Le fichier ne contient pas de son");
+    std::thread::Builder::new()
+        .name("sion-sound".into())
+        .spawn(move || {
+            let stream = Stream::new(gain.clamp(0., 3.));
+            let feeder = ClipFeeder::new(pcm, 2);
+            if feeder.feed(&stream).is_err() {
+                return;
+            }
+            if let Err(error) = output_audio_clip(stream, feeder) {
+                let _ = events.try_send(Event::Failed {
+                    id: None,
+                    message: error.to_string(),
+                });
+            }
+        })?;
+    Ok(())
+}
+
+fn output_audio_clip(stream: Arc<Stream>, feeder: ClipFeeder) -> Result<()> {
+    output(stream.clone(), || feeder.feed(&stream).is_ok())
+}
+
+#[derive(Clone, Debug)]
+pub struct MediaInfo {
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub audio: bool,
+}
+
+struct Clock {
+    start: Instant,
+    paused: Option<Instant>,
+    stopped_for: Duration,
+}
+
+pub struct Player {
+    pub id: u64,
+    pub path: PathBuf,
+    pub info: MediaInfo,
+    pub offset_ms: u64,
+    pub audio: Arc<Stream>,
+    stopped: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    clock: Arc<Mutex<Clock>>,
+    frame: Arc<Mutex<Option<Arc<RenderImage>>>>,
+    notification: Arc<AtomicBool>,
+    children: Mutex<Vec<Arc<Mutex<Child>>>>,
+}
+
+impl Player {
+    pub fn open(
+        path: PathBuf,
+        offset_ms: u64,
+        events: async_channel::Sender<Event>,
+    ) -> Result<Arc<Self>> {
+        let info = info(&path)?;
+        let player = Arc::new(Self {
+            id: uuid::Uuid::new_v4().as_u64_pair().0,
+            path,
+            info,
+            offset_ms,
+            audio: Stream::new(0.8),
+            stopped: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+            clock: Arc::new(Mutex::new(Clock {
+                start: Instant::now(),
+                paused: None,
+                stopped_for: Duration::ZERO,
+            })),
+            frame: Arc::new(Mutex::new(None)),
+            notification: Arc::new(AtomicBool::new(false)),
+            children: Mutex::new(vec![]),
+        });
+        if player.info.audio {
+            player.start_audio(events.clone())?;
+        }
+        if player.info.width > 0 && player.info.height > 0 {
+            player.start_video(events.clone())?;
+        }
+        let stopped = player.stopped.clone();
+        let id = player.id;
+        std::thread::Builder::new()
+            .name("sion-player-clock".into())
+            .spawn(move || {
+                while !stopped.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if events.try_send(Event::PlayerTick(id)).is_err() && events.is_closed() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(player)
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        if self.info.audio {
+            self.offset_ms + self.audio.status().0
+        } else {
+            let clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+            let end = clock.paused.unwrap_or_else(Instant::now);
+            self.offset_ms
+                + end
+                    .duration_since(clock.start)
+                    .saturating_sub(clock.stopped_for)
+                    .as_millis() as u64
+        }
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+    pub fn toggle_pause(&self) {
+        let paused = !self.paused.fetch_xor(true, Ordering::AcqRel);
+        self.audio.paused.store(paused, Ordering::Release);
+        let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        if paused {
+            clock.paused = Some(Instant::now());
+        } else if let Some(since) = clock.paused.take() {
+            clock.stopped_for += since.elapsed();
+        }
+    }
+    pub fn take_frame(&self) -> Option<Arc<RenderImage>> {
+        let mut frame = self.frame.lock().unwrap_or_else(|e| e.into_inner());
+        self.notification.store(false, Ordering::Release);
+        frame.take()
+    }
+
+    pub fn stop(&self) {
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.audio.stopped.store(true, Ordering::Release);
+        for child in self
+            .children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            // Child stdout readers unblock after kill. Reap off the UI thread.
+            std::thread::spawn(move || {
+                let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = child.kill();
+                let _ = child.wait();
+            });
+        }
+        self.frame.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    fn command(&self) -> std::process::Command {
+        let mut command = crate::hidden_command("ffmpeg");
+        command
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-ss",
+                &format!("{:.3}", self.offset_ms as f64 / 1000.),
+                "-i",
+            ])
+            .arg(&self.path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn start_audio(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
+        let mut command = self.command();
+        command.args(["-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
+        let mut child = command
+            .spawn()
+            .context("Impossible de démarrer le décodage audio")?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .context("Sortie du décodeur audio absente")?;
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Arc::new(Mutex::new(child)));
+        let stream = self.audio.clone();
+        let stopped = self.stopped.clone();
+        std::thread::Builder::new()
+            .name("sion-audio-decode".into())
+            .spawn(move || {
+                let mut bytes = [0; 3840];
+                let mut pending = Vec::with_capacity(3844);
+                while !stopped.load(Ordering::Acquire) {
+                    while stream.status().1 >= 48000 && !stopped.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    match stdout.read(&mut bytes) {
+                        Ok(0) | Err(_) => break,
+                        Ok(length) => {
+                            pending.extend_from_slice(&bytes[..length]);
+                            let complete = pending.len() / 4 * 4;
+                            let pcm = pending[..complete]
+                                .chunks_exact(2)
+                                .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
+                                .collect::<Vec<_>>();
+                            if stream.push(&pcm, 2, false).is_err() {
+                                break;
+                            }
+                            pending.drain(..complete);
+                        }
+                    }
+                }
+                let _ = stream.push(&[], 2, true);
+            })?;
+        let stream = self.audio.clone();
+        let stopped = self.stopped.clone();
+        std::thread::Builder::new()
+            .name("sion-audio-output".into())
+            .spawn(move || {
+                if let Err(error) = output(stream, || !stopped.load(Ordering::Acquire)) {
+                    let _ = events.try_send(Event::Failed {
+                        id: None,
+                        message: error.to_string(),
+                    });
+                }
+            })?;
+        Ok(())
+    }
+
+    fn start_video(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
+        let scale = (1280. / self.info.width as f32)
+            .min(720. / self.info.height as f32)
+            .min(1.);
+        let width = ((self.info.width as f32 * scale) as u32 / 2 * 2).max(2);
+        let height = ((self.info.height as f32 * scale) as u32 / 2 * 2).max(2);
+        let mut command = self.command();
+        command.args([
+            "-an",
+            "-vf",
+            &format!("scale={width}:{height},fps=30"),
+            "-pix_fmt",
+            "bgra",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
+        let mut child = command
+            .spawn()
+            .context("Impossible de démarrer le décodage vidéo")?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .context("Sortie du décodeur vidéo absente")?;
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Arc::new(Mutex::new(child)));
+        let player = Arc::downgrade(self);
+        let stopped = self.stopped.clone();
+        std::thread::Builder::new()
+            .name("sion-video-decode".into())
+            .spawn(move || {
+                let mut bytes = vec![0; width as usize * height as usize * 4];
+                let mut index = 0u64;
+                while !stopped.load(Ordering::Acquire) && stdout.read_exact(&mut bytes).is_ok() {
+                    let Some(player) = player.upgrade() else {
+                        break;
+                    };
+                    let timestamp = player.offset_ms + index * 1000 / 30;
+                    index += 1;
+                    while !stopped.load(Ordering::Acquire)
+                        && (player.paused() || player.position_ms() < timestamp)
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if player.position_ms() > timestamp + 150 {
+                        continue;
+                    }
+                    let image = image::RgbaImage::from_raw(width, height, bytes.clone())
+                        .expect("taille du tampon vidéo");
+                    *player.frame.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
+                    if !player.notification.swap(true, Ordering::AcqRel) {
+                        if events.try_send(Event::PlayerTick(player.id)).is_err() {
+                            player.notification.store(false, Ordering::Release);
+                        }
+                    }
+                }
+            })?;
+        Ok(())
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn info(path: &Path) -> Result<MediaInfo> {
+    let output = crate::hidden_command("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .context("FFprobe est nécessaire pour lire les médias")?;
+    anyhow::ensure!(output.status.success(), "Ce fichier ne peut pas être lu");
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let streams = metadata["streams"]
+        .as_array()
+        .context("Aucune piste audio ou vidéo dans le fichier")?;
+    let video = streams
+        .iter()
+        .find(|stream| stream["codec_type"] == "video");
+    Ok(MediaInfo {
+        duration_ms: (metadata["format"]["duration"]
+            .as_str()
+            .and_then(|text| text.parse::<f64>().ok())
+            .unwrap_or_default()
+            .max(0.)
+            * 1000.) as u64,
+        width: video
+            .and_then(|video| video["width"].as_u64())
+            .unwrap_or_default()
+            .min(16384) as u32,
+        height: video
+            .and_then(|video| video["height"].as_u64())
+            .unwrap_or_default()
+            .min(16384) as u32,
+        audio: streams.iter().any(|stream| stream["codec_type"] == "audio"),
+    })
+}
+/// Decode on the I/O pool, with bounds before allocating decompressed pixels.
+pub fn decode_image(
+    bytes: Vec<u8>,
+    max_side: u32,
+) -> anyhow::Result<std::sync::Arc<gpui::RenderImage>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut rgba = reader.decode()?.thumbnail(max_side, max_side).to_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Ok(std::sync::Arc::new(gpui::RenderImage::new(vec![
+        image::Frame::new(rgba),
+    ])))
+}

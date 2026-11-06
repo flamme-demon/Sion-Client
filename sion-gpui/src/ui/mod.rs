@@ -1,0 +1,1828 @@
+mod chat;
+mod dialogs;
+mod emoji;
+mod icons;
+mod navigation;
+mod panels;
+mod popout;
+#[cfg(debug_assertions)]
+mod preview;
+mod settings;
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Disableable, Icon, Selectable, Sizable, Theme, ThemeMode,
+    button::{Button, ButtonVariants},
+    input::{Input, InputEvent, InputState},
+    text::TextView,
+};
+use icons::IconName;
+use serde_json::{Value, json};
+use sion_matrix::{
+    DetailsSalon, EtatConnexion, EtatVerification, FilSalon, LecturesSalon, Meme, Message, Salon,
+    Son,
+};
+
+use crate::{
+    backend::{Action, Backend, Event, Mutation, Query},
+    config::Preferences,
+};
+
+actions!(
+    sion,
+    [
+        CloseOverlay,
+        ToggleSidebar,
+        ShowSettings,
+        FocusSearch,
+        ToggleMute,
+        ToggleDeafen,
+        QuitApplication
+    ]
+);
+
+#[derive(Clone, Copy)]
+struct Palette {
+    background: Hsla,
+    surface: Hsla,
+    card: Hsla,
+    border: Hsla,
+    text: Hsla,
+    muted: Hsla,
+    accent: Hsla,
+}
+
+impl Palette {
+    fn new(preferences: &Preferences) -> Self {
+        if preferences.dark {
+            Self {
+                background: rgb(0x0e1017).into(),
+                surface: rgb(0x191b26).into(),
+                card: rgb(0x222531).into(),
+                border: rgb(0x30333f).into(),
+                text: rgb(0xe9e9f1).into(),
+                muted: rgb(0x999dad).into(),
+                accent: rgb(preferences.accent).into(),
+            }
+        } else {
+            Self {
+                background: rgb(0xeaeaf2).into(),
+                surface: rgb(0xfafaff).into(),
+                card: rgb(0xeeeeF6).into(),
+                border: rgb(0xdcdce7).into(),
+                text: rgb(0x252536).into(),
+                muted: rgb(0x696b7b).into(),
+                accent: rgb(preferences.accent).into(),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Page {
+    Profile,
+    Appearance,
+    Audio,
+    Camera,
+    Models,
+    Security,
+    Devices,
+    Ignored,
+    Shortcuts,
+    About,
+    Discover,
+    People,
+    Room,
+    Space,
+    Admin,
+    Summary,
+    Emoji,
+}
+
+#[derive(Clone, Debug)]
+enum FormKind {
+    CreateRoom,
+    CreateSpace,
+    JoinRoom,
+    DirectMessage,
+    Invite,
+    Rename,
+    Topic,
+    ProfileName,
+    Password,
+    Recover,
+    InitializeEncryption,
+    RemoveDevice,
+    Poll,
+    AdminCommand,
+    EditSound,
+    EditMeme,
+    UploadSound,
+    UploadMeme,
+    DeleteMessage,
+    LeaveRoom,
+    DeleteBoardEntry,
+    Kick,
+    Ban,
+    Power,
+    GenerateVoice,
+    Unban,
+    RecoveryKey,
+    SpaceRename,
+    SpaceTopic,
+    SpaceInvite,
+    SpaceLeave,
+    SpaceAttach,
+    SpaceDetach,
+    Conservation,
+}
+
+struct Field {
+    key: &'static str,
+    label: &'static str,
+    input: Entity<InputState>,
+    required: bool,
+    secret: bool,
+}
+
+enum OverlayKind {
+    Page(Page),
+    Form(FormKind),
+    Image {
+        image: Arc<RenderImage>,
+        name: String,
+    },
+    Player(Arc<crate::media::Player>),
+}
+
+struct Overlay {
+    kind: OverlayKind,
+    title: String,
+    room: String,
+    target: String,
+    fields: Vec<Field>,
+    flags: BTreeMap<&'static str, bool>,
+    data: Value,
+    request: Option<u64>,
+    error: Option<String>,
+    success: Option<String>,
+}
+
+#[derive(Clone)]
+enum UiAction {
+    Room(String),
+    Space(Option<String>),
+    Sidebar,
+    Panel(&'static str),
+    Page(Page),
+    Form(FormKind, String),
+    Close,
+    Submit,
+    Login,
+    Register,
+    Send,
+    Reply(String),
+    Edit(String),
+    CancelReply,
+    More,
+    Jump(String),
+    React(String, String),
+    Pin(String),
+    Delete(String),
+    Copy(String),
+    Upload,
+    Emoji(String),
+    Query(Query, String),
+    Mutate(Mutation, String, Value),
+    Check(&'static str),
+    ToggleSetting(&'static str),
+    Accent(u32),
+    Font(f32),
+    Volume(f32),
+    Logout,
+    Avatar,
+    Mute,
+    Deafen,
+    LeaveVoice,
+    JoinVoice(String),
+    Share,
+    Camera,
+    Sound(String),
+    Meme(String),
+    BoardCategory(String),
+    BoardTop,
+    Preview(String, String),
+    Save(String, String),
+    OpenImage(String, String),
+    Device(String, String),
+    RefreshBoards,
+    ExportPreferences,
+    ImportPreferences,
+    PlayerPause,
+    PlayerSeek(i64),
+    PlayerVolume(f32),
+    PickTranscriptionModel,
+    Transcribe,
+    MovePanel(String, String),
+    Native(&'static str, Value),
+    LocalPreview(PathBuf),
+    Summarize,
+    CameraOption(&'static str, Value),
+    PickCameraBackground,
+    Push(bool),
+    EmojiPicker(String),
+    PickEmoji(String),
+    EmojiGroup(i64),
+    #[cfg(feature = "native-voice")]
+    Popout(String),
+}
+
+struct PendingMessage {
+    room: String,
+    transaction: String,
+    text: String,
+    edit: Option<String>,
+    error: Option<String>,
+    server_event: Option<String>,
+}
+
+pub struct SionApp {
+    backend: Arc<Backend>,
+    preferences: Preferences,
+    palette: Palette,
+    connection: EtatConnexion,
+    rooms: Vec<Salon>,
+    timelines: HashMap<String, FilSalon>,
+    details: HashMap<String, DetailsSalon>,
+    receipts: HashMap<String, LecturesSalon>,
+    pins: HashMap<String, Vec<sion_matrix::ResumeEpingle>>,
+    transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
+    typing: HashMap<String, Vec<String>>,
+    trust: Option<EtatVerification>,
+    composer: Entity<InputState>,
+    search: Entity<InputState>,
+    board_search: Entity<InputState>,
+    emoji_search: Entity<InputState>,
+    server: Entity<InputState>,
+    username: Entity<InputState>,
+    password: Entity<InputState>,
+    registration_token: Entity<InputState>,
+    register: bool,
+    restoring: bool,
+    login_busy: bool,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+    list: ListState,
+    overlay: Option<Overlay>,
+    requests: u64,
+    reply: Option<String>,
+    edit: Option<String>,
+    pending: Vec<PendingMessage>,
+    sounds: Vec<Son>,
+    memes: Vec<Meme>,
+    board: Option<String>,
+    board_category: String,
+    board_top: bool,
+    images: HashMap<String, Arc<RenderImage>>,
+    image_requests: HashSet<String>,
+    notice: Option<(String, Instant)>,
+    error: Option<String>,
+    last_typing: Instant,
+    opening_media: Option<u64>,
+    player_image: Option<Arc<RenderImage>>,
+    previous_overlay: Option<Overlay>,
+    preview_mode: bool,
+    shortcuts_active: bool,
+    #[cfg(feature = "native-voice")]
+    voice: crate::voice::VoiceSnapshot,
+    #[cfg(feature = "native-voice")]
+    videos: HashMap<String, Arc<RenderImage>>,
+    #[cfg(feature = "native-voice")]
+    popouts: HashMap<String, WindowHandle<popout::VideoPopout>>,
+    #[cfg(feature = "native-voice")]
+    audio_devices: Value,
+}
+
+impl SionApp {
+    pub fn new(
+        backend: Arc<Backend>,
+        receiver: async_channel::Receiver<Event>,
+        preferences: Preferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let server = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://sionchat.fr")
+                .default_value(preferences.server.clone())
+        });
+        let username =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Identifiant ou @vous:serveur"));
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Mot de passe")
+                .masked(true)
+        });
+        let registration_token =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Jeton d'inscription"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un salon…"));
+        let board_search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…"));
+        let emoji_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Rechercher un emoji (ex. smile, cat, heart)…")
+        });
+        let composer = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Écrire un message…")
+                .default_value(
+                    preferences
+                        .active_room
+                        .as_ref()
+                        .and_then(|room| preferences.drafts.get(room))
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+                .multi_line(true)
+                .auto_grow(2, 7)
+        });
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { secondary: false } => {
+                        this.act(UiAction::Send, window, cx)
+                    }
+                    InputEvent::Change => {
+                        if let Some(room) = this.preferences.active_room.clone() {
+                            let value = this.composer.read(cx).value().to_string();
+                            this.preferences.drafts.insert(room.clone(), value.clone());
+                            this.persist();
+                            if this.last_typing.elapsed() > Duration::from_secs(4) {
+                                this.backend.dispatch(Action::Typing {
+                                    room,
+                                    active: !value.is_empty(),
+                                });
+                                this.last_typing = Instant::now();
+                            }
+                        }
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            ),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&board_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe_in(&password, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                    this.act(UiAction::Login, window, cx);
+                }
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() && !this.shortcuts_active {
+                    this.act(UiAction::Push(false), window, cx);
+                }
+            }),
+        ];
+        cx.spawn_in(window, async move |view, cx| {
+            while let Ok(event) = receiver.recv().await {
+                if view
+                    .update_in(cx, |this, window, cx| this.receive(event, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let palette = Palette::new(&preferences);
+        Theme::change(
+            if preferences.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            Some(window),
+            cx,
+        );
+        let app = Self {
+            backend: backend.clone(),
+            preferences,
+            palette,
+            connection: EtatConnexion::Deconnecte,
+            rooms: vec![],
+            timelines: HashMap::new(),
+            details: HashMap::new(),
+            receipts: HashMap::new(),
+            pins: HashMap::new(),
+            transcripts: HashMap::new(),
+            typing: HashMap::new(),
+            trust: None,
+            composer,
+            search,
+            board_search,
+            emoji_search,
+            server,
+            username,
+            password,
+            registration_token,
+            register: false,
+            restoring: true,
+            login_busy: false,
+            focus: cx.focus_handle(),
+            _subscriptions: subscriptions,
+            list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+            overlay: None,
+            requests: 0,
+            reply: None,
+            edit: None,
+            pending: vec![],
+            sounds: vec![],
+            memes: vec![],
+            board: None,
+            board_category: String::new(),
+            board_top: false,
+            images: HashMap::new(),
+            image_requests: HashSet::new(),
+            notice: None,
+            error: None,
+            last_typing: Instant::now() - Duration::from_secs(10),
+            opening_media: None,
+            player_image: None,
+            previous_overlay: None,
+            preview_mode: false,
+            shortcuts_active: false,
+            #[cfg(feature = "native-voice")]
+            voice: Default::default(),
+            #[cfg(feature = "native-voice")]
+            videos: HashMap::new(),
+            #[cfg(feature = "native-voice")]
+            popouts: HashMap::new(),
+            #[cfg(feature = "native-voice")]
+            audio_devices: Value::Null,
+        };
+        backend.dispatch(Action::Restore);
+        app
+    }
+
+    fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Connection(state) => {
+                self.restoring = false;
+                self.login_busy = matches!(state, EtatConnexion::Connexion);
+                if let EtatConnexion::Connecte { .. } = &state {
+                    self.password
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.error = None;
+                }
+                if matches!(state, EtatConnexion::Deconnecte) {
+                    self.rooms.clear();
+                    self.timelines.clear();
+                    self.pending.clear();
+                    self.details.clear();
+                    self.receipts.clear();
+                    self.typing.clear();
+                    self.sounds.clear();
+                    self.memes.clear();
+                    for (_, image) in self.images.drain() {
+                        let _ = window.drop_image(image);
+                    }
+                    self.image_requests.clear();
+                    self.overlay = None;
+                }
+                if let EtatConnexion::Erreur { message } = &state {
+                    self.error = Some(message.clone());
+                }
+                self.connection = state;
+            }
+            Event::Rooms(rooms) => {
+                self.rooms = rooms;
+                if !self.rooms.is_empty() {
+                    let active_valid = self.preferences.active_room.as_ref().is_some_and(|id| {
+                        self.rooms
+                            .iter()
+                            .any(|r| &r.id == id && r.membership == "join")
+                    });
+                    if active_valid {
+                        if let Some(room) = self
+                            .preferences
+                            .active_room
+                            .clone()
+                            .filter(|room| !self.details.contains_key(room))
+                        {
+                            self.select_room(room, window, cx);
+                        }
+                    } else {
+                        if let Some(room) = self
+                            .rooms
+                            .iter()
+                            .filter(|r| !r.is_space && !r.is_soundboard && r.membership == "join")
+                            .max_by_key(|r| r.last_activity)
+                            .map(|r| r.id.clone())
+                        {
+                            self.select_room(room, window, cx);
+                        }
+                    }
+                }
+            }
+            Event::Timeline(timeline) => {
+                let active = self.preferences.active_room.as_ref() == Some(&timeline.salon);
+                let scroll = self.list.logical_scroll_top();
+                let anchor = active
+                    .then(|| {
+                        self.active_messages()
+                            .get(scroll.item_ix)
+                            .map(|message| message.event_id.clone())
+                    })
+                    .flatten();
+                self.pending.retain(|pending| {
+                    pending.room != timeline.salon
+                        || !timeline.messages.iter().any(|message| {
+                            message.transaction_id.as_deref() == Some(&pending.transaction)
+                                || pending.server_event.as_ref() == Some(&message.event_id)
+                                || (pending.edit.as_ref() == Some(&message.event_id)
+                                    && pending.text == message.text)
+                        })
+                });
+                self.timelines.insert(timeline.salon.clone(), timeline);
+                if active {
+                    self.refresh_list();
+                    if let Some(index) = anchor.and_then(|anchor| {
+                        self.active_messages()
+                            .iter()
+                            .position(|message| message.event_id == anchor)
+                    }) {
+                        self.list.scroll_to(ListOffset {
+                            item_ix: index,
+                            offset_in_item: scroll.offset_in_item,
+                        });
+                    }
+                }
+            }
+            Event::Details { room, details } => {
+                self.details.insert(room, details);
+            }
+            Event::Typing(typing) => {
+                self.typing.insert(
+                    typing.salon,
+                    typing
+                        .personnes
+                        .into_iter()
+                        .filter(|p| p.id != self.user_id())
+                        .map(|p| p.nom)
+                        .collect(),
+                );
+            }
+            Event::Receipts(receipts) => {
+                self.receipts.insert(receipts.salon.clone(), receipts);
+            }
+            Event::Pins { room, pins } => {
+                self.pins.insert(room, pins);
+            }
+            Event::Sion(event) => {
+                if event.type_ == "com.sion.transcript"
+                    || event.type_ == "com.sion.transcript.session"
+                {
+                    let entries = self.transcripts.entry(event.salon.clone()).or_default();
+                    if !entries.iter().any(|entry| entry.event_id == event.event_id) {
+                        entries.push(event);
+                    }
+                    if entries.len() > 2000 {
+                        entries.drain(..entries.len() - 2000);
+                    }
+                } else if event.content.get("com.sion.soundboard").is_some()
+                    || event.content.get("com.sion.meme").is_some()
+                {
+                    if self
+                        .preferences
+                        .panels
+                        .iter()
+                        .any(|panel| panel == "soundboard" || panel == "memeboard")
+                    {
+                        self.backend.dispatch(Action::Query {
+                            id: 0,
+                            kind: Query::Boards,
+                            room: self.board.clone().unwrap_or_default(),
+                            term: String::new(),
+                        });
+                    }
+                }
+            }
+            Event::TranscriptHistory { room, events } => {
+                self.transcripts.insert(room, events);
+            }
+            Event::Trust(trust) => {
+                self.trust = Some(trust);
+            }
+            Event::Boards {
+                board,
+                sounds,
+                memes,
+            } if board == self.board => {
+                self.sounds = sounds;
+                self.memes = memes;
+            }
+            Event::Boards { .. } => {}
+            Event::Completed { id, data } => {
+                let created_room = data.get("room").and_then(Value::as_str).map(str::to_owned);
+                if let Some(space) = data.get("space").and_then(Value::as_str) {
+                    self.preferences.active_space = Some(space.into());
+                    self.persist();
+                }
+                if let Some(overlay) = &mut self.overlay {
+                    if overlay.request == Some(id) {
+                        overlay.request = None;
+                        overlay.error = None;
+                        if matches!(overlay.kind, OverlayKind::Form(_))
+                            && data.get("key").is_none()
+                            && data.get("reply").is_none()
+                            && data.get("local_audio").is_none()
+                            && data.get("conservation").is_none()
+                            && data.get("conservation_preview").is_none()
+                        {
+                            let room = data.get("room").and_then(Value::as_str).map(str::to_owned);
+                            self.overlay = None;
+                            self.notice = Some(("Modification enregistrée".into(), Instant::now()));
+                            if let Some(room) = room {
+                                self.select_room(room, window, cx);
+                            }
+                        } else if data.is_null() {
+                            overlay.success = Some("Modification enregistrée".into());
+                        } else if matches!(overlay.kind, OverlayKind::Page(Page::Admin))
+                            && overlay.data.is_object()
+                            && data.is_object()
+                        {
+                            for (key, value) in data.as_object().unwrap() {
+                                overlay.data[key] = value.clone();
+                            }
+                        } else {
+                            overlay.data = data;
+                        }
+                    }
+                }
+                if let Some(room) = created_room {
+                    self.select_room(room, window, cx);
+                }
+            }
+            Event::Failed { id, message } => {
+                self.restoring = false;
+                self.login_busy = false;
+                if let Some(overlay) = &mut self.overlay {
+                    if id.is_some() && overlay.request == id {
+                        overlay.request = None;
+                        overlay.error = Some(message);
+                    } else {
+                        self.error = Some(message);
+                    }
+                } else {
+                    self.error = Some(message);
+                }
+            }
+            Event::Sent {
+                room,
+                transaction,
+                event,
+            } => {
+                if let Some(pending) = self
+                    .pending
+                    .iter_mut()
+                    .find(|p| p.room == room && p.transaction == transaction)
+                {
+                    pending.server_event = Some(event);
+                }
+            }
+            Event::SendFailed {
+                room,
+                transaction,
+                message,
+            } => {
+                if let Some(pending) = self
+                    .pending
+                    .iter_mut()
+                    .find(|p| p.room == room && p.transaction == transaction)
+                {
+                    pending.error = Some(message);
+                }
+            }
+            Event::Notice(message) => {
+                self.notice = Some((message, Instant::now()));
+            }
+            Event::Preferences(preferences) => {
+                self.preferences = preferences;
+                self.palette = Palette::new(&self.preferences);
+                Theme::change(
+                    if self.preferences.dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    },
+                    Some(window),
+                    cx,
+                );
+                self.persist();
+                self.notice = Some(("Profil importé".into(), Instant::now()));
+            }
+            Event::TranscriptionModel(path) => {
+                self.preferences.transcription_model = Some(path);
+                self.persist();
+            }
+            Event::TtsEngine(path) => {
+                self.preferences.tts_engine = Some(path);
+                self.persist();
+            }
+            Event::CameraBackground(path) => {
+                self.preferences.camera_settings["backgroundPath"] = json!(path);
+                self.preferences.camera_settings["background"] = json!("image");
+                self.apply_camera_settings();
+            }
+            Event::Progress {
+                id,
+                operation,
+                percent,
+            } => {
+                if let Some(overlay) = &mut self.overlay {
+                    if overlay.request == Some(id) {
+                        overlay.success = Some(format!("{operation} : {percent} %"));
+                    }
+                }
+            }
+            Event::ShortcutsActive(active) => self.shortcuts_active = active,
+            Event::Shortcut { action, pressed } => match (action.as_str(), pressed) {
+                ("mute", true) => self.act(UiAction::Mute, window, cx),
+                ("deafen", true) => self.act(UiAction::Deafen, window, cx),
+                ("push", pressed) => self.act(UiAction::Push(pressed), window, cx),
+                _ => {}
+            },
+            Event::OpenFile(path) => {
+                // The native player opens the decrypted file; document formats
+                // are handed to the user's system application.
+                self.open_file(path, window, cx);
+            }
+            Event::PlayerOpened { request, player } => {
+                if self.opening_media != Some(request) {
+                    player.stop();
+                    return;
+                }
+                self.opening_media = None;
+                self.stop_player(window);
+                self.overlay = Some(Overlay {
+                    title: player
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into(),
+                    kind: OverlayKind::Player(player),
+                    room: String::new(),
+                    target: String::new(),
+                    fields: vec![],
+                    flags: BTreeMap::new(),
+                    data: Value::Null,
+                    request: None,
+                    error: None,
+                    success: None,
+                });
+            }
+            Event::PlayerTick(id) => {
+                if let Some(Overlay {
+                    kind: OverlayKind::Player(player),
+                    ..
+                }) = &self.overlay
+                {
+                    if player.id == id {
+                        if let Some(image) = player.take_frame() {
+                            if let Some(old) = self.player_image.replace(image) {
+                                let _ = window.drop_image(old);
+                            }
+                        }
+                    }
+                }
+            }
+            Event::PreviewImage {
+                request,
+                image,
+                name,
+                path,
+            } => {
+                if self.opening_media != Some(request) {
+                    return;
+                }
+                self.opening_media = None;
+                self.overlay = Some(Overlay {
+                    title: name.clone(),
+                    kind: OverlayKind::Image { image, name },
+                    room: String::new(),
+                    target: format!("local:{}", path.display()),
+                    fields: vec![],
+                    flags: BTreeMap::new(),
+                    data: Value::Null,
+                    request: None,
+                    error: None,
+                    success: None,
+                });
+            }
+            Event::Image { url, image } => {
+                if let Some(image) = image {
+                    if let Some(old) = self.images.insert(url.clone(), image) {
+                        let _ = window.drop_image(old);
+                    }
+                    while self.images.len() > 96
+                        || self
+                            .images
+                            .values()
+                            .map(|image| {
+                                let size = image.size(0);
+                                u32::from(size.width) as usize * u32::from(size.height) as usize * 4
+                            })
+                            .sum::<usize>()
+                            > 32 * 1024 * 1024
+                    {
+                        if let Some(key) = self.images.keys().find(|key| **key != url).cloned() {
+                            if let Some(image) = self.images.remove(&key) {
+                                let _ = window.drop_image(image);
+                            }
+                            self.image_requests.remove(&key);
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            #[cfg(feature = "native-voice")]
+            Event::Voice(event) => self.receive_voice(event, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn user_id(&self) -> &str {
+        match &self.connection {
+            EtatConnexion::Connecte { utilisateur, .. } => utilisateur,
+            _ => "",
+        }
+    }
+    fn active_room(&self) -> Option<&Salon> {
+        self.preferences
+            .active_room
+            .as_ref()
+            .and_then(|id| self.rooms.iter().find(|room| &room.id == id))
+    }
+    fn active_messages(&self) -> &[Message] {
+        self.preferences
+            .active_room
+            .as_ref()
+            .and_then(|id| self.timelines.get(id))
+            .map(|timeline| timeline.messages.as_slice())
+            .unwrap_or(&[])
+    }
+    fn can_write(&self) -> bool {
+        self.preferences
+            .active_room
+            .as_ref()
+            .and_then(|id| self.details.get(id))
+            .is_some_and(|details| details.peut_ecrire)
+    }
+    fn can_manage(&self) -> bool {
+        self.preferences
+            .active_room
+            .as_ref()
+            .and_then(|id| self.details.get(id))
+            .is_some_and(|details| details.moi >= details.niveau_etat)
+    }
+    fn persist(&self) {
+        self.backend.save_preferences(&self.preferences);
+    }
+    fn refresh_list(&self) {
+        self.list.reset(
+            self.active_messages().len()
+                + self
+                    .pending
+                    .iter()
+                    .filter(|p| self.preferences.active_room.as_ref() == Some(&p.room))
+                    .count(),
+        );
+    }
+    fn next_request(&mut self) -> u64 {
+        self.requests += 1;
+        self.requests
+    }
+
+    fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.active_room.as_ref() == Some(&room) && self.details.contains_key(&room)
+        {
+            return;
+        }
+        if let Some(previous) = self.preferences.active_room.clone() {
+            self.preferences
+                .drafts
+                .insert(previous, self.composer.read(cx).value().to_string());
+        }
+        self.preferences.active_room = Some(room.clone());
+        self.reply = None;
+        self.edit = None;
+        let draft = self
+            .preferences
+            .drafts
+            .get(&room)
+            .cloned()
+            .unwrap_or_default();
+        self.composer
+            .update(cx, |input, cx| input.set_value(draft, window, cx));
+        self.list = ListState::new(
+            self.active_messages().len(),
+            ListAlignment::Bottom,
+            px(600.),
+        );
+        self.backend.dispatch(Action::Select(room.clone()));
+        if !self.timelines.contains_key(&room) {
+            self.backend.dispatch(Action::More(room));
+        }
+        self.update_board();
+        self.persist();
+    }
+
+    fn update_board(&mut self) {
+        let room = self.active_room();
+        let space = self
+            .preferences
+            .active_space
+            .as_ref()
+            .and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        let board = space
+            .and_then(|s| s.board_room_id.clone())
+            .or_else(|| room.and_then(|r| r.board_room_id.clone()));
+        if board != self.board || self.sounds.is_empty() {
+            self.board = board;
+            self.sounds.clear();
+            self.memes.clear();
+            self.board_category.clear();
+            self.backend.dispatch(Action::Query {
+                id: 0,
+                kind: Query::Boards,
+                room: self.board.clone().unwrap_or_default(),
+                term: String::new(),
+            });
+        }
+    }
+
+    fn button(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .label(label)
+            .small()
+            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
+    }
+    fn icon_button(
+        &self,
+        id: impl Into<ElementId>,
+        icon: IconName,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .icon(icon)
+            .ghost()
+            .small()
+            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
+    }
+    fn caption(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_xs()
+            .text_color(self.palette.muted)
+            .child(text.into())
+    }
+    fn heading(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_lg()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(text.into())
+    }
+
+    fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            #[cfg(feature = "native-voice")]
+            UiAction::Popout(key) => {
+                let frame = self.videos.get(&key).cloned();
+                if let Some(handle) = self.popouts.get(&key) {
+                    if handle
+                        .update(cx, |_, window, _| window.activate_window())
+                        .is_ok()
+                    {
+                        return;
+                    }
+                }
+                let bounds = Bounds::centered(None, size(px(800.), px(450.)), cx);
+                match cx.open_window(
+                    WindowOptions {
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("Sion — vidéo détachée".into()),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        app_id: Some("com.sion.gpui".into()),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| popout::VideoPopout { frame }),
+                ) {
+                    Ok(handle) => {
+                        self.popouts.insert(key, handle);
+                    }
+                    Err(error) => self.error = Some(error.to_string()),
+                }
+            }
+            UiAction::Room(room) => self.select_room(room, window, cx),
+            UiAction::Space(space) => {
+                self.preferences.active_space = space;
+                self.update_board();
+                self.persist();
+            }
+            UiAction::Sidebar => {
+                self.preferences.sidebar_visible = !self.preferences.sidebar_visible;
+                self.persist();
+            }
+            UiAction::Panel(panel) => {
+                if self.preferences.panels.iter().any(|p| p == panel) {
+                    self.preferences.panels.retain(|p| p != panel);
+                } else {
+                    self.preferences.panels.push(panel.into());
+                }
+                if panel == "soundboard" || panel == "memeboard" {
+                    self.update_board();
+                }
+                if let Some(room) = &self.preferences.active_room {
+                    if panel == "pins" {
+                        self.backend.dispatch(Action::Pins(room.clone()));
+                    }
+                    if panel == "transcription" {
+                        self.backend.dispatch(Action::Transcripts(room.clone()));
+                    }
+                }
+                self.persist();
+            }
+            UiAction::MovePanel(panel, position) => {
+                self.preferences.panel_positions.insert(panel, position);
+                self.persist();
+            }
+            UiAction::Page(page) => self.open_page(page, window, cx),
+            UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
+            UiAction::Close => {
+                if let Some(id) = self.overlay.as_ref().and_then(|overlay| overlay.request) {
+                    self.backend.dispatch(Action::Native {
+                        id: 0,
+                        command: "cancel".into(),
+                        fields: json!({ "request": format!("gpui-native-{id}") }),
+                    });
+                }
+                self.opening_media = None;
+                self.stop_player(window);
+                self.overlay = self.previous_overlay.take();
+                self.error = None;
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::Submit => self.submit_form(window, cx),
+            UiAction::Register => {
+                self.register = !self.register;
+                self.error = None;
+            }
+            UiAction::Login => {
+                if self.login_busy {
+                    return;
+                }
+                let server = self.server.read(cx).value().trim().to_owned();
+                let username = self.username.read(cx).value().trim().to_owned();
+                let password = self.password.read(cx).value().to_string();
+                if server.is_empty() || username.is_empty() || password.is_empty() {
+                    self.error =
+                        Some("Renseigne le serveur, ton identifiant et ton mot de passe.".into());
+                } else {
+                    self.preferences.server = server.clone();
+                    self.persist();
+                    self.login_busy = true;
+                    self.error = None;
+                    let token = self.registration_token.read(cx).value().to_string();
+                    self.backend.dispatch(Action::Login {
+                        server,
+                        username,
+                        password,
+                        token: (!token.is_empty()).then_some(token),
+                        register: self.register,
+                    });
+                }
+            }
+            UiAction::Send => {
+                let Some(room) = self.preferences.active_room.clone() else {
+                    return;
+                };
+                let text = self.composer.read(cx).value().to_string();
+                if text.trim().is_empty() || !self.can_write() {
+                    return;
+                }
+                let transaction = uuid::Uuid::new_v4().to_string();
+                self.pending.push(PendingMessage {
+                    room: room.clone(),
+                    transaction: transaction.clone(),
+                    text: text.clone(),
+                    edit: self.edit.clone(),
+                    error: None,
+                    server_event: None,
+                });
+                self.backend.dispatch(Action::Send {
+                    room: room.clone(),
+                    text,
+                    reply: self.reply.take(),
+                    edit: self.edit.take(),
+                    transaction,
+                });
+                self.composer
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.preferences.drafts.remove(&room);
+                self.persist();
+                self.refresh_list();
+                self.backend.dispatch(Action::Typing {
+                    room,
+                    active: false,
+                });
+            }
+            UiAction::Reply(event) => {
+                self.reply = Some(event);
+                self.edit = None;
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::Edit(event) => {
+                if let Some(message) = self
+                    .active_messages()
+                    .iter()
+                    .find(|message| message.event_id == event)
+                {
+                    if message.sender_id != self.user_id() {
+                        return;
+                    }
+                    let text = message.text.clone();
+                    self.edit = Some(event);
+                    self.reply = None;
+                    self.composer
+                        .update(cx, |input, cx| input.set_value(text, window, cx));
+                    self.composer
+                        .update(cx, |input, cx| input.focus(window, cx));
+                }
+            }
+            UiAction::CancelReply => {
+                self.reply = None;
+                self.edit = None;
+            }
+            UiAction::More => {
+                if let Some(room) = &self.preferences.active_room {
+                    self.backend.dispatch(Action::More(room.clone()));
+                }
+            }
+            UiAction::Jump(event) => {
+                if let Some(index) = self
+                    .active_messages()
+                    .iter()
+                    .position(|message| message.event_id == event)
+                {
+                    self.list.scroll_to_reveal_item(index);
+                }
+            }
+            UiAction::React(event, emoji) => {
+                if let Some(room) = &self.preferences.active_room {
+                    let own_reaction = self
+                        .active_messages()
+                        .iter()
+                        .find(|message| message.event_id == event)
+                        .and_then(|message| message.reactions.as_ref())
+                        .and_then(|reactions| {
+                            reactions.iter().find(|reaction| reaction.emoji == emoji)
+                        })
+                        .and_then(|reaction| reaction.event_ids.get(self.user_id()))
+                        .cloned();
+                    if let Some(event) = own_reaction {
+                        self.backend.dispatch(Action::Delete {
+                            room: room.clone(),
+                            event,
+                        });
+                    } else {
+                        self.backend.dispatch(Action::React {
+                            room: room.clone(),
+                            event,
+                            emoji,
+                        });
+                    }
+                }
+            }
+            UiAction::Pin(event) => {
+                if let Some(room) = &self.preferences.active_room {
+                    self.backend.dispatch(Action::Pin {
+                        room: room.clone(),
+                        event,
+                    });
+                }
+            }
+            UiAction::Delete(event) => self.open_form(FormKind::DeleteMessage, event, window, cx),
+            UiAction::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.notice = Some(("Copié".into(), Instant::now()));
+            }
+            UiAction::Upload => {
+                if self.can_write() {
+                    if let Some(room) = &self.preferences.active_room {
+                        self.backend.dispatch(Action::Upload { room: room.clone() });
+                    }
+                }
+            }
+            UiAction::Emoji(emoji) => {
+                self.composer
+                    .update(cx, |input, cx| input.insert(emoji, window, cx));
+            }
+            UiAction::EmojiPicker(target) => {
+                self.open_page(Page::Emoji, window, cx);
+                self.emoji_search.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    input.focus(window, cx);
+                });
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.target = target;
+                }
+            }
+            UiAction::EmojiGroup(group) => {
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.data["group"] = json!(group);
+                }
+            }
+            UiAction::PickEmoji(emoji) => {
+                let target = self
+                    .overlay
+                    .as_ref()
+                    .map(|overlay| overlay.target.clone())
+                    .unwrap_or_default();
+                self.preferences
+                    .recent_emojis
+                    .retain(|value| value != &emoji);
+                self.preferences.recent_emojis.insert(0, emoji.clone());
+                self.preferences.recent_emojis.truncate(24);
+                self.persist();
+                self.overlay = None;
+                self.act(
+                    if target.is_empty() {
+                        UiAction::Emoji(emoji)
+                    } else {
+                        UiAction::React(target, emoji)
+                    },
+                    window,
+                    cx,
+                );
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::Query(kind, term) => self.overlay_query(kind, term),
+            UiAction::Mutate(kind, target, fields) => {
+                let id = self.next_request();
+                let room = self
+                    .overlay
+                    .as_ref()
+                    .map(|overlay| overlay.room.clone())
+                    .or_else(|| self.preferences.active_room.clone())
+                    .unwrap_or_default();
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.request = Some(id);
+                    overlay.error = None;
+                }
+                self.backend.dispatch(Action::Mutate {
+                    id,
+                    kind,
+                    room,
+                    target,
+                    fields,
+                });
+            }
+            UiAction::Check(key) => {
+                if let Some(overlay) = &mut self.overlay {
+                    let current = overlay.flags.entry(key).or_default();
+                    *current = !*current;
+                }
+            }
+            UiAction::ToggleSetting(key) => self.toggle_setting(key, window, cx),
+            UiAction::Accent(accent) => {
+                self.preferences.accent = accent;
+                self.palette = Palette::new(&self.preferences);
+                self.persist();
+            }
+            UiAction::Font(delta) => {
+                self.preferences.font_size = (self.preferences.font_size + delta).clamp(11., 22.);
+                self.persist();
+            }
+            UiAction::Volume(delta) => {
+                self.preferences.sound_volume =
+                    (self.preferences.sound_volume + delta).clamp(0., 1.);
+                self.persist();
+                #[cfg(feature = "native-voice")]
+                self.backend
+                    .voice
+                    .dispatch(crate::voice::VoiceCommand::Devices(
+                        self.preferences.clone(),
+                    ));
+            }
+            UiAction::Logout => {
+                self.backend.dispatch(Action::Logout);
+            }
+            UiAction::Avatar => {
+                self.backend.dispatch(Action::ProfileAvatar);
+            }
+            UiAction::PickTranscriptionModel => {
+                self.backend.dispatch(Action::PickTranscriptionModel)
+            }
+            UiAction::PickCameraBackground => self.backend.dispatch(Action::PickCameraBackground),
+            UiAction::CameraOption(key, value) => {
+                if key == "device" {
+                    self.preferences.camera_device = value.as_str().unwrap_or_default().into();
+                } else {
+                    self.preferences.camera_settings[key] = value;
+                }
+                self.apply_camera_settings();
+            }
+            UiAction::Transcribe => {
+                #[cfg(feature = "native-voice")]
+                self.backend
+                    .voice
+                    .dispatch(crate::voice::VoiceCommand::Transcribe(
+                        self.preferences.clone(),
+                    ));
+            }
+            UiAction::BoardCategory(category) => self.board_category = category,
+            UiAction::BoardTop => {
+                self.board_top = !self.board_top;
+            }
+            UiAction::Preview(url, name) => self.backend.dispatch(Action::OpenMedia { url, name }),
+            UiAction::Save(url, name) => self.backend.dispatch(Action::SaveMedia { url, name }),
+            UiAction::OpenImage(url, name) => {
+                if let Some(image) = self.images.get(&url).cloned() {
+                    self.overlay = Some(Overlay {
+                        kind: OverlayKind::Image {
+                            image,
+                            name: name.clone(),
+                        },
+                        title: name,
+                        room: String::new(),
+                        target: url,
+                        fields: vec![],
+                        flags: BTreeMap::new(),
+                        data: Value::Null,
+                        request: None,
+                        error: None,
+                        success: None,
+                    });
+                } else {
+                    self.backend.dispatch(Action::OpenMedia { url, name });
+                }
+            }
+            UiAction::RefreshBoards => {
+                self.backend.dispatch(Action::Query {
+                    id: 0,
+                    kind: Query::Boards,
+                    room: self.board.clone().unwrap_or_default(),
+                    term: String::new(),
+                });
+            }
+            UiAction::ExportPreferences => self.export_preferences(),
+            UiAction::ImportPreferences => self.import_preferences(cx),
+            UiAction::Native(command, fields) => {
+                if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|overlay| overlay.request.is_some())
+                {
+                    return;
+                }
+                let id = self.next_request();
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.request = Some(id);
+                    overlay.error = None;
+                    overlay.success = None;
+                }
+                self.backend.dispatch(Action::Native {
+                    id,
+                    command: command.into(),
+                    fields,
+                });
+            }
+            UiAction::LocalPreview(path) => {
+                self.previous_overlay = self.overlay.take();
+                self.open_file(path, window, cx);
+            }
+            UiAction::Summarize => {
+                let transcript = self
+                    .preferences
+                    .active_room
+                    .as_ref()
+                    .and_then(|room| self.transcripts.get(room))
+                    .map(|events| {
+                        events
+                            .iter()
+                            .filter(|event| event.type_ == "com.sion.transcript")
+                            .map(|event| {
+                                format!(
+                                    "{} : {}",
+                                    event.sender,
+                                    event.content["text"].as_str().unwrap_or_default()
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                self.open_page(Page::Summary, window, cx);
+                self.act(
+                    UiAction::Native("summary-generate", json!({ "transcript": transcript })),
+                    window,
+                    cx,
+                );
+            }
+            UiAction::PlayerPause => {
+                if let Some(Overlay {
+                    kind: OverlayKind::Player(player),
+                    ..
+                }) = &self.overlay
+                {
+                    player.toggle_pause();
+                }
+            }
+            UiAction::PlayerSeek(delta) => {
+                if let Some(Overlay {
+                    kind: OverlayKind::Player(player),
+                    ..
+                }) = &self.overlay
+                {
+                    let offset = (player.position_ms() as i64 + delta)
+                        .clamp(0, player.info.duration_ms.saturating_sub(1) as i64)
+                        as u64;
+                    let path = player.path.clone();
+                    self.stop_player(window);
+                    self.start_player(path, offset);
+                }
+            }
+            UiAction::PlayerVolume(delta) => {
+                self.preferences.sound_volume =
+                    (self.preferences.sound_volume + delta).clamp(0., 1.);
+                if let Some(Overlay {
+                    kind: OverlayKind::Player(player),
+                    ..
+                }) = &self.overlay
+                {
+                    let _ = player.audio.set_gain(self.preferences.sound_volume);
+                }
+                self.persist();
+            }
+            voice_action => self.voice_action(voice_action, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn image(&mut self, url: &str, size: f32) -> AnyElement {
+        if let Some(image) = self.images.get(url) {
+            return img(image.clone())
+                .size(px(size))
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element();
+        }
+        if !url.is_empty() && self.image_requests.insert(url.into()) {
+            self.backend.request_image(url.into());
+        }
+        div()
+            .size(px(size))
+            .rounded_full()
+            .bg(self.palette.card)
+            .into_any_element()
+    }
+
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, _cx: &mut Context<Self>) {
+        self.stop_player(window);
+        let mut mime = mime_guess::from_path(&path)
+            .first_or_octet_stream()
+            .to_string();
+        if mime == "application/octet-stream" {
+            use std::io::Read;
+            let mut header = [0; 64];
+            if let Ok(count) =
+                std::fs::File::open(&path).and_then(|mut file| file.read(&mut header))
+            {
+                mime = sion_matrix::type_mime(&header[..count]).into();
+            }
+        }
+        if mime.starts_with("image/") {
+            let request = self.next_request();
+            self.opening_media = Some(request);
+            let tx = self.backend.events.clone();
+            self.backend.runtime.spawn_blocking(move || {
+                let result = (|| -> anyhow::Result<Event> {
+                    let image = crate::media::decode_image(std::fs::read(&path)?, 4096)?;
+                    Ok(Event::PreviewImage {
+                        request,
+                        image,
+                        name: path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into(),
+                        path,
+                    })
+                })();
+                let _ = tx.send_blocking(result.unwrap_or_else(|error| Event::Failed {
+                    id: None,
+                    message: error.to_string(),
+                }));
+            });
+        } else if mime.starts_with("audio/") || mime.starts_with("video/") {
+            self.start_player(path, 0);
+        } else {
+            self.backend.runtime.spawn_blocking(move || {
+                if let Err(error) = open::that(path) {
+                    log::warn!("Ouverture du fichier : {error}");
+                }
+            });
+        }
+    }
+
+    fn start_player(&mut self, path: PathBuf, offset: u64) {
+        let request = self.next_request();
+        self.opening_media = Some(request);
+        self.notice = Some(("Chargement du média…".into(), Instant::now()));
+        let tx = self.backend.events.clone();
+        self.backend.runtime.spawn_blocking(move || {
+            let event = match crate::media::Player::open(path, offset, tx.clone()) {
+                Ok(player) => Event::PlayerOpened { request, player },
+                Err(error) => Event::Failed {
+                    id: None,
+                    message: error.to_string(),
+                },
+            };
+            let _ = tx.send_blocking(event);
+        });
+    }
+
+    fn stop_player(&mut self, window: &mut Window) {
+        if let Some(Overlay {
+            kind: OverlayKind::Image { image, .. },
+            ..
+        }) = &self.overlay
+        {
+            let _ = window.drop_image(image.clone());
+        }
+        if let Some(Overlay {
+            kind: OverlayKind::Player(player),
+            ..
+        }) = &self.overlay
+        {
+            player.stop();
+        }
+        if let Some(image) = self.player_image.take() {
+            let _ = window.drop_image(image);
+        }
+    }
+
+    fn voice_action(&mut self, action: UiAction, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(feature = "native-voice")]
+        {
+            use crate::voice::VoiceCommand;
+            let command = match action {
+                UiAction::JoinVoice(room) => VoiceCommand::Join(room),
+                UiAction::LeaveVoice => VoiceCommand::Leave,
+                UiAction::Mute => VoiceCommand::Mute(!self.voice.muted),
+                UiAction::Deafen => VoiceCommand::Deafen(!self.voice.deafened),
+                UiAction::Share => VoiceCommand::Share,
+                UiAction::Camera => VoiceCommand::Camera,
+                UiAction::Push(pressed) => VoiceCommand::Push(pressed),
+                UiAction::Device(kind, id) => {
+                    if kind == "input" {
+                        self.preferences.input_device = id.clone();
+                    } else {
+                        self.preferences.output_device = id.clone();
+                    }
+                    self.persist();
+                    VoiceCommand::Devices(self.preferences.clone())
+                }
+                UiAction::Sound(event) => {
+                    if let Some(sound) = self.sounds.iter().find(|sound| sound.event_id == event) {
+                        VoiceCommand::Sound(sound.clone())
+                    } else {
+                        return;
+                    }
+                }
+                UiAction::Meme(event) => {
+                    if let Some(meme) = self.memes.iter().find(|meme| meme.event_id == event) {
+                        VoiceCommand::Meme(meme.clone())
+                    } else {
+                        return;
+                    }
+                }
+                _ => return,
+            };
+            self.backend.voice.dispatch(command);
+        }
+        #[cfg(not(feature = "native-voice"))]
+        {
+            let _ = action;
+            self.error = Some("Cette compilation ne comporte pas le moteur vocal.".into());
+        }
+    }
+
+    #[cfg(feature = "native-voice")]
+    fn receive_voice(
+        &mut self,
+        event: crate::voice::VoiceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::voice::VoiceEvent;
+        match event {
+            VoiceEvent::State(state) => {
+                if state.room.is_none() {
+                    for (_, image) in self.videos.drain() {
+                        let _ = window.drop_image(image);
+                    }
+                    for (_, handle) in self.popouts.drain() {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    }
+                }
+                self.voice = state;
+            }
+            VoiceEvent::Frames => {
+                for (key, frame) in self.backend.voice.frames.take() {
+                    if self.voice.room.is_none() {
+                        continue;
+                    }
+                    if let Some(handle) = self.popouts.get(&key) {
+                        let current = frame.clone();
+                        if handle
+                            .update(cx, |view, _, cx| {
+                                view.frame = Some(current);
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            self.popouts.remove(&key);
+                        }
+                    }
+                    if let Some(old) = self.videos.insert(key, frame) {
+                        let _ = window.drop_image(old);
+                    }
+                }
+            }
+            VoiceEvent::RemoveVideo(key) => {
+                if let Some(handle) = self.popouts.remove(&key) {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                }
+                if let Some(image) = self.videos.remove(&key) {
+                    let _ = window.drop_image(image);
+                }
+            }
+            VoiceEvent::Devices(devices) => {
+                self.audio_devices = devices;
+            }
+            VoiceEvent::Error(error) => {
+                self.error = Some(error);
+            }
+            VoiceEvent::Meme(path) => self.open_file(path, window, cx),
+            VoiceEvent::Played { event, meme } => {
+                let counts = if meme {
+                    &mut self.preferences.meme_counts
+                } else {
+                    &mut self.preferences.sound_counts
+                };
+                *counts.entry(event).or_default() += 1;
+                self.persist();
+            }
+        }
+    }
+}
+
+impl Render for SionApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = matches!(self.connection, EtatConnexion::Connecte { .. });
+        let content = if connected {
+            self.render_workspace(window, cx)
+        } else {
+            self.render_login(window, cx)
+        };
+        let mut root = div()
+            .id("sion")
+            .key_context("Sion")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .font_family("Roboto")
+            .text_size(px(self.preferences.font_size))
+            .bg(self.palette.background)
+            .text_color(self.palette.text)
+            .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+                this.act(UiAction::Close, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                this.act(UiAction::Sidebar, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                this.act(UiAction::Page(Page::Profile), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search.update(cx, |input, cx| input.focus(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, window, cx| {
+                if !this.shortcuts_active {
+                    this.act(UiAction::Mute, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDeafen, window, cx| {
+                if !this.shortcuts_active {
+                    this.act(UiAction::Deafen, window, cx);
+                }
+            }))
+            .on_action(|_: &QuitApplication, _, cx| cx.quit())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "f10" && !this.shortcuts_active {
+                    this.act(UiAction::Push(true), window, cx);
+                }
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                if event.keystroke.key == "f10" && !this.shortcuts_active {
+                    this.act(UiAction::Push(false), window, cx);
+                }
+            }))
+            .child(content);
+        if self.overlay.is_some() {
+            root = root.child(self.render_overlay(window, cx));
+        }
+        if self.preview_mode {
+            root = root.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(0x674829))
+                    .text_color(rgb(0xffffff))
+                    .text_xs()
+                    .child("APERÇU · données fictives"),
+            );
+        }
+        if let Some(error) = &self.error {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom_4()
+                    .left_4()
+                    .right_4()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(rgb(0x642a36))
+                    .text_color(rgb(0xffffff))
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().flex_1().child(error.clone()))
+                    .child(self.button("dismiss-error", "Fermer", UiAction::Close, cx)),
+            );
+        } else if let Some((message, since)) = &self.notice {
+            if since.elapsed() < Duration::from_secs(5) {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_4()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(self.palette.card)
+                        .border_1()
+                        .border_color(self.palette.border)
+                        .child(message.clone()),
+                );
+            }
+        }
+        root
+    }
+}
+
+pub fn initialize(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseOverlay, Some("Sion")),
+        KeyBinding::new("ctrl-q", QuitApplication, Some("Sion")),
+        KeyBinding::new("ctrl-b", ToggleSidebar, Some("Sion")),
+        KeyBinding::new("ctrl-,", ShowSettings, Some("Sion")),
+        KeyBinding::new("ctrl-k", FocusSearch, Some("Sion")),
+        KeyBinding::new("f8", ToggleMute, Some("Sion")),
+        KeyBinding::new("f9", ToggleDeafen, Some("Sion")),
+    ]);
+}

@@ -16,8 +16,8 @@ use std::path::PathBuf;
 /// métadonnées Cargo. Ne jamais sélectionner un ancien build dans target/ :
 /// il peut encore contenir une ABI 0.1 et ne pas exporter les fonctions VAD.
 fn copy_transcribe_libs() {
-    println!("cargo:rerun-if-env-changed=DEP_TRANSCRIBE_CPP_LIB_DIR");
-    let Some(lib_dir) = std::env::var_os("DEP_TRANSCRIBE_CPP_LIB_DIR").map(PathBuf::from) else {
+    println!("cargo:rerun-if-env-changed=DEP_SION_ASR_LIB_DIR");
+    let Some(lib_dir) = std::env::var_os("DEP_SION_ASR_LIB_DIR").map(PathBuf::from) else {
         return; // Android : aucun moteur ASR desktop dans ce graphe.
     };
     let Some(target_dir) = std::env::var_os("OUT_DIR")
@@ -34,7 +34,7 @@ fn copy_transcribe_libs() {
 
     let mut directories = std::collections::BTreeSet::from([lib_dir]);
     for key in ["RUNTIME_DIR", "MODULE_DIR", "BIN_DIR"] {
-        let variable = format!("DEP_TRANSCRIBE_CPP_{key}");
+        let variable = format!("DEP_SION_ASR_{key}");
         println!("cargo:rerun-if-env-changed={variable}");
         if let Some(path) = std::env::var_os(variable) {
             directories.insert(PathBuf::from(path));

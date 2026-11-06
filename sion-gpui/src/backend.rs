@@ -1,0 +1,1173 @@
+//! Async application services. GPUI owns the UI thread; Tokio owns Matrix
+//! and media I/O. No access token or encryption key is sent to a view.
+use std::{path::PathBuf, sync::Arc};
+
+use anyhow::{Context, Result};
+use serde_json::{Value, json};
+use sion_matrix::{
+    CoeurMatrix, DetailsSalon, EtatConnexion, EtatVerification, FilSalon, Frappe, LecturesSalon,
+    Meme, Salon, Son,
+};
+
+use crate::config::{self, Preferences, SystemVault};
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug)]
+pub enum Query {
+    Devices,
+    Security,
+    Members,
+    Boards,
+    Directory,
+    Discover,
+    Admin,
+    AdminStats,
+    SpaceHierarchy,
+    Ignored,
+    Versions,
+    Models,
+    Conservation,
+}
+
+#[derive(Clone, Debug)]
+pub enum Mutation {
+    Join,
+    Leave,
+    CreateRoom,
+    CreateSpace,
+    DirectMessage,
+    RenameRoom,
+    RoomTopic,
+    RoomAccess,
+    Invite,
+    Kick,
+    Ban,
+    Unban,
+    Power,
+    ProfileName,
+    Password,
+    RemoveDevice,
+    Verify,
+    ConfirmSas,
+    RejectSas,
+    CancelVerify,
+    Recover,
+    InitializeEncryption,
+    RecoveryKey,
+    Ignore,
+    Unignore,
+    Poll,
+    Vote,
+    EndPoll,
+    AdminCommand,
+    BoardInitialize,
+    EditSound,
+    EditMeme,
+    DeleteBoardEntry,
+    SpaceAttach,
+    SpaceDetach,
+    ConservationPreview,
+    ConservationSave,
+}
+
+pub enum Action {
+    Restore,
+    Login {
+        server: String,
+        username: String,
+        password: String,
+        token: Option<String>,
+        register: bool,
+    },
+    Logout,
+    Select(String),
+    More(String),
+    Pins(String),
+    Transcripts(String),
+    Send {
+        room: String,
+        text: String,
+        reply: Option<String>,
+        edit: Option<String>,
+        transaction: String,
+    },
+    React {
+        room: String,
+        event: String,
+        emoji: String,
+    },
+    Delete {
+        room: String,
+        event: String,
+    },
+    Pin {
+        room: String,
+        event: String,
+    },
+    Typing {
+        room: String,
+        active: bool,
+    },
+    Query {
+        id: u64,
+        kind: Query,
+        room: String,
+        term: String,
+    },
+    Mutate {
+        id: u64,
+        kind: Mutation,
+        room: String,
+        target: String,
+        fields: Value,
+    },
+    Upload {
+        room: String,
+    },
+    ProfileAvatar,
+    PickTranscriptionModel,
+    PickCameraBackground,
+    Shortcuts(bool),
+    SaveMedia {
+        url: String,
+        name: String,
+    },
+    OpenMedia {
+        url: String,
+        name: String,
+    },
+    BoardUpload {
+        board: Option<String>,
+        meme: bool,
+        label: String,
+        category: String,
+    },
+    Native {
+        id: u64,
+        command: String,
+        fields: Value,
+    },
+}
+
+pub enum Event {
+    Connection(EtatConnexion),
+    Rooms(Vec<Salon>),
+    Timeline(FilSalon),
+    Typing(Frappe),
+    Receipts(LecturesSalon),
+    Pins {
+        room: String,
+        pins: Vec<sion_matrix::ResumeEpingle>,
+    },
+    Sion(sion_matrix::EvenementSion),
+    TranscriptHistory {
+        room: String,
+        events: Vec<sion_matrix::EvenementSion>,
+    },
+    Trust(EtatVerification),
+    Details {
+        room: String,
+        details: DetailsSalon,
+    },
+    Boards {
+        board: Option<String>,
+        sounds: Vec<Son>,
+        memes: Vec<Meme>,
+    },
+    Completed {
+        id: u64,
+        data: Value,
+    },
+    Failed {
+        id: Option<u64>,
+        message: String,
+    },
+    Sent {
+        room: String,
+        transaction: String,
+        event: String,
+    },
+    SendFailed {
+        room: String,
+        transaction: String,
+        message: String,
+    },
+    Notice(String),
+    Preferences(Preferences),
+    TranscriptionModel(String),
+    TtsEngine(String),
+    CameraBackground(String),
+    Shortcut {
+        action: String,
+        pressed: bool,
+    },
+    ShortcutsActive(bool),
+    Progress {
+        id: u64,
+        operation: String,
+        percent: u64,
+    },
+    OpenFile(PathBuf),
+    PlayerOpened {
+        request: u64,
+        player: Arc<crate::media::Player>,
+    },
+    PlayerTick(u64),
+    PreviewImage {
+        request: u64,
+        image: Arc<gpui::RenderImage>,
+        name: String,
+        path: PathBuf,
+    },
+    Image {
+        url: String,
+        image: Option<Arc<gpui::RenderImage>>,
+    },
+    #[cfg(feature = "native-voice")]
+    Voice(crate::voice::VoiceEvent),
+}
+
+pub struct Backend {
+    pub core: Arc<CoeurMatrix>,
+    pub runtime: Arc<tokio::runtime::Runtime>,
+    pub directory: PathBuf,
+    pub events: async_channel::Sender<Event>,
+    authentication: Arc<tokio::sync::Mutex<()>>,
+    image_fetches: Arc<tokio::sync::Semaphore>,
+    preferences: std::sync::Mutex<(u64, Preferences)>,
+    preference_write: tokio::sync::Mutex<()>,
+    #[cfg(feature = "native-voice")]
+    pub voice: Arc<crate::voice::VoiceService>,
+}
+
+impl Backend {
+    pub fn new(
+        directory: PathBuf,
+        preferences: &Preferences,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<Event>)> {
+        let vault = SystemVault::new(&directory);
+        Self::with_vault(directory, preferences, vault)
+    }
+
+    fn with_vault(
+        directory: PathBuf,
+        preferences: &Preferences,
+        vault: Arc<dyn sion_matrix::Coffre>,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<Event>)> {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .thread_name("sion-io")
+                .enable_all()
+                .build()?,
+        );
+        let (events, receiver) = async_channel::bounded(256);
+        let core = Arc::new(CoeurMatrix::nouveau(
+            directory.join("matrix"),
+            "Sion GPUI",
+            vault,
+        ));
+        let backend = Arc::new(Self {
+            #[cfg(feature = "native-voice")]
+            voice: Arc::new(crate::voice::VoiceService::new(
+                core.clone(),
+                events.clone(),
+                runtime.clone(),
+                preferences.clone(),
+                directory.clone(),
+            )),
+            core,
+            runtime,
+            directory,
+            events,
+            authentication: Arc::new(tokio::sync::Mutex::new(())),
+            image_fetches: Arc::new(tokio::sync::Semaphore::new(4)),
+            preferences: std::sync::Mutex::new((0, preferences.clone())),
+            preference_write: tokio::sync::Mutex::new(()),
+        });
+        backend.watch();
+        if preferences.global_shortcuts {
+            crate::shortcuts::configure(&backend.runtime, backend.events.clone(), true);
+        }
+        Ok((backend, receiver))
+    }
+
+    fn watch(self: &Arc<Self>) {
+        let mut connection = self.core.etat();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let event = Event::Connection(connection.borrow_and_update().clone());
+                if tx.send(event).await.is_err() || connection.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut rooms = self.core.salons();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let event = Event::Rooms(rooms.borrow_and_update().clone());
+                if tx.send(event).await.is_err() || rooms.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut timeline = self.core.messages();
+        let tx = self.events.clone();
+        let core = self.core.clone();
+        self.runtime.spawn(async move {
+            loop {
+                match timeline.recv().await {
+                    Ok(timeline) => {
+                        if tx.send(Event::Timeline(timeline)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        for timeline in core.fils_actuels() {
+                            if tx.send(Event::Timeline(timeline)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let mut trust = self.core.verification();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let event = Event::Trust(trust.borrow_and_update().clone());
+                if tx.send(event).await.is_err() || trust.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut typing = self.core.frappes();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                match typing.recv().await {
+                    Ok(value) => {
+                        if tx.send(Event::Typing(value)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        let mut receipts = self.core.lectures();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                match receipts.recv().await {
+                    Ok(value) => {
+                        if tx.send(Event::Receipts(value)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+        let mut events = self.core.evenements_sion();
+        let tx = self.events.clone();
+        #[cfg(feature = "native-voice")]
+        let voice = self.voice.clone();
+        self.runtime.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(event) => {
+                        #[cfg(feature = "native-voice")]
+                        if event.type_ == "com.sion.transcript.session" {
+                            voice.dispatch(crate::voice::VoiceCommand::TranscriptSession(
+                                event.clone(),
+                            ));
+                        }
+                        if tx.send(Event::Sion(event)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    pub fn dispatch(self: &Arc<Self>, action: Action) {
+        let backend = self.clone();
+        self.runtime.spawn(async move {
+            let id = match &action {
+                Action::Query { id, .. }
+                | Action::Mutate { id, .. }
+                | Action::Native { id, .. } => Some(*id),
+                _ => None,
+            };
+            if let Err(error) = backend.execute(action).await {
+                let _ = backend
+                    .events
+                    .send(Event::Failed {
+                        id,
+                        message: error.to_string(),
+                    })
+                    .await;
+            }
+        });
+    }
+
+    async fn execute(&self, action: Action) -> Result<()> {
+        match action {
+            Action::Shortcuts(enabled) => {
+                crate::shortcuts::configure(&self.runtime, self.events.clone(), enabled)
+            }
+            Action::Native {
+                id,
+                command,
+                fields,
+            } => {
+                #[cfg(feature = "local-inference")]
+                {
+                    self.native_inference(id, &command, fields).await?;
+                }
+                #[cfg(not(feature = "local-inference"))]
+                {
+                    let _ = (id, command, fields);
+                    anyhow::bail!("Les outils locaux ne sont pas inclus dans cette compilation");
+                }
+            }
+            Action::Restore => {
+                let _guard = self.authentication.lock().await;
+                self.core.reprendre().await?;
+            }
+            Action::Login {
+                server,
+                username,
+                password,
+                token,
+                register,
+            } => {
+                let _guard = self.authentication.lock().await;
+                if register {
+                    self.core
+                        .inscrire(&server, &username, &password, token.as_deref(), None)
+                        .await?;
+                } else {
+                    self.core.connecter(&server, &username, &password).await?;
+                }
+            }
+            Action::Logout => {
+                let _guard = self.authentication.lock().await;
+                #[cfg(feature = "native-voice")]
+                self.voice.leave().await;
+                self.core.deconnecter().await?;
+            }
+            Action::Select(room) => {
+                self.core.marquer_lu(&room).await?;
+                let details = self.core.details_salon(&room).await?;
+                self.events.send(Event::Details { room, details }).await?;
+            }
+            Action::More(room) => {
+                self.core.charger_historique(&room).await?;
+            }
+            Action::Pins(room) => {
+                let pins = self.core.epingles(&room).await?;
+                self.events.send(Event::Pins { room, pins }).await?;
+            }
+            Action::Transcripts(room) => {
+                let events = self
+                    .core
+                    .historique_filtre(
+                        &room,
+                        &[
+                            "com.sion.transcript".into(),
+                            "com.sion.transcript.session".into(),
+                        ],
+                    )
+                    .await?;
+                self.events
+                    .send(Event::TranscriptHistory { room, events })
+                    .await?;
+            }
+            Action::Send {
+                room,
+                text,
+                reply,
+                edit,
+                transaction,
+            } => {
+                let result = if let Some(event) = edit {
+                    self.core.editer(&room, &event, &text).await
+                } else if let Some(event) = reply {
+                    self.core
+                        .repondre_transaction(&room, &event, &text, Some(&transaction))
+                        .await
+                } else {
+                    self.core
+                        .envoyer_texte_transaction(&room, &text, Some(&transaction))
+                        .await
+                };
+                let event = match result {
+                    Ok(event) => Event::Sent {
+                        room,
+                        transaction,
+                        event,
+                    },
+                    Err(error) => Event::SendFailed {
+                        room,
+                        transaction,
+                        message: error.to_string(),
+                    },
+                };
+                self.events.send(event).await?;
+            }
+            Action::React { room, event, emoji } => {
+                self.core.reagir(&room, &event, &emoji).await?;
+            }
+            Action::Delete { room, event } => {
+                self.core.supprimer(&room, &event).await?;
+            }
+            Action::Pin { room, event } => {
+                self.core.epingler(&room, &event).await?;
+            }
+            Action::Typing { room, active } => {
+                self.core.ecrire(&room, active).await?;
+            }
+            Action::Query {
+                id,
+                kind,
+                room,
+                term,
+            } => {
+                let data = self.query(kind, &room, &term).await?;
+                self.events.send(Event::Completed { id, data }).await?;
+            }
+            Action::Mutate {
+                id,
+                kind,
+                room,
+                target,
+                fields,
+            } => {
+                let data = self.mutate(kind, &room, &target, fields).await?;
+                self.events.send(Event::Completed { id, data }).await?;
+            }
+            Action::Upload { room } => {
+                if let Some(files) = rfd::AsyncFileDialog::new()
+                    .set_title("Joindre des fichiers")
+                    .pick_files()
+                    .await
+                {
+                    for file in files {
+                        let name = file.file_name();
+                        let mime = mime_guess::from_path(file.path())
+                            .first_or_octet_stream()
+                            .to_string();
+                        let metadata = tokio::fs::metadata(file.path()).await?;
+                        anyhow::ensure!(
+                            metadata.len() <= 100 * 1024 * 1024,
+                            "Fichier trop volumineux (100 Mio maximum)"
+                        );
+                        self.core
+                            .envoyer_fichier(
+                                &room,
+                                file.read().await,
+                                &name,
+                                &mime,
+                                sion_matrix::InfosMedia::default(),
+                            )
+                            .await?;
+                    }
+                    self.notice("Fichiers envoyés").await;
+                }
+            }
+            Action::ProfileAvatar => {
+                if let Some(file) = rfd::AsyncFileDialog::new()
+                    .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                    .await
+                {
+                    let mime = mime_guess::from_path(file.path())
+                        .first_or_octet_stream()
+                        .to_string();
+                    self.core.changer_avatar(file.read().await, &mime).await?;
+                    self.notice("Photo de profil actualisée").await;
+                }
+            }
+            Action::PickTranscriptionModel => {
+                if let Some(file) = rfd::AsyncFileDialog::new()
+                    .set_title("Choisir un modèle ASR GGUF")
+                    .add_filter("Modèle de transcription", &["gguf"])
+                    .pick_file()
+                    .await
+                {
+                    self.events
+                        .send(Event::TranscriptionModel(
+                            file.path().to_string_lossy().into(),
+                        ))
+                        .await?;
+                }
+            }
+            Action::PickCameraBackground => {
+                #[cfg(feature = "native-voice")]
+                if let Some(file) = rfd::AsyncFileDialog::new()
+                    .set_title("Choisir le fond de caméra")
+                    .add_filter("Image ou GIF", &["png", "jpg", "jpeg", "webp", "gif"])
+                    .pick_file()
+                    .await
+                {
+                    anyhow::ensure!(
+                        tokio::fs::metadata(file.path()).await?.len() <= 40 * 1024 * 1024,
+                        "Le fond doit peser moins de 40 Mio"
+                    );
+                    let bytes = file.read().await;
+                    let extension = file
+                        .path()
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    let path = self.directory.join("camera-backgrounds").join(format!(
+                        "{}.{}",
+                        uuid::Uuid::new_v4(),
+                        extension
+                    ));
+                    config::private_write(&path, &bytes)?;
+                    let checked = path.clone();
+                    tokio::task::spawn_blocking(move || {
+                        sion_camera_effects::validate_background(&checked)
+                    })
+                    .await?
+                    .map_err(anyhow::Error::msg)?;
+                    self.events
+                        .send(Event::CameraBackground(path.to_string_lossy().into()))
+                        .await?;
+                }
+            }
+            Action::SaveMedia { url, name } => {
+                if let Some(file) = rfd::AsyncFileDialog::new()
+                    .set_file_name(&name)
+                    .save_file()
+                    .await
+                {
+                    let bytes = if let Some(local) = url.strip_prefix("local:") {
+                        let path = PathBuf::from(local).canonicalize()?;
+                        anyhow::ensure!(
+                            path.starts_with(self.directory.canonicalize()?),
+                            "Ce fichier n'appartient pas à ce profil"
+                        );
+                        tokio::fs::read(path).await?
+                    } else {
+                        self.media(&url).await?
+                    };
+                    file.write(&bytes).await?;
+                    self.notice("Fichier enregistré").await;
+                }
+            }
+            Action::OpenMedia { url, name } => {
+                let path = self.cached_media(&url, &name).await?;
+                self.events.send(Event::OpenFile(path)).await?;
+            }
+            Action::BoardUpload {
+                board,
+                meme,
+                label,
+                category,
+            } => {
+                let dialog = rfd::AsyncFileDialog::new().set_title(if meme {
+                    "Ajouter un mème"
+                } else {
+                    "Ajouter un son"
+                });
+                if let Some(file) = dialog.pick_file().await {
+                    let mime = mime_guess::from_path(file.path())
+                        .first_or_octet_stream()
+                        .to_string();
+                    if meme {
+                        // Media probing keeps the uploaded Matrix metadata faithful to the file.
+                        let metadata = probe(file.path()).await?;
+                        self.core
+                            .envoyer_meme_dans(
+                                board.as_deref(),
+                                file.read().await,
+                                &mime,
+                                metadata.0,
+                                metadata.1,
+                                metadata.2,
+                                None,
+                                &label,
+                                None,
+                                Some(&category),
+                            )
+                            .await?;
+                    } else {
+                        let metadata = probe(file.path()).await?;
+                        self.core
+                            .ajouter_son_dans(
+                                board.as_deref(),
+                                file.read().await,
+                                &file.file_name(),
+                                &mime,
+                                Some(metadata.2),
+                                &label,
+                                &category,
+                                None,
+                                1.,
+                                None,
+                                None,
+                            )
+                            .await?;
+                    }
+                    self.load_boards(board).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn notice(&self, message: &str) {
+        let _ = self.events.send(Event::Notice(message.into())).await;
+    }
+
+    async fn query(&self, kind: Query, room: &str, term: &str) -> Result<Value> {
+        Ok(match kind {
+            Query::Devices => serde_json::to_value(self.core.appareils().await?)?,
+            Query::Security => {
+                json!({ "verified": self.core.appareil_verifie().await?, "needs_setup": self.core.a_besoin_amorcage().await?, "verification": self.core.verification_actuelle() })
+            }
+            Query::Members => serde_json::to_value(self.core.details_salon_complet(room).await?)?,
+            Query::Boards => {
+                self.load_boards((!room.is_empty()).then(|| room.to_owned()))
+                    .await?;
+                Value::Null
+            }
+            Query::Directory => {
+                serde_json::to_value(self.core.rechercher_utilisateurs(term).await?)?
+            }
+            Query::Discover => {
+                let client = self.core.client().await.context("Aucune session active")?;
+                let response = client.public_rooms_filtered(Default::default()).await?;
+                serde_json::to_value(response.chunk)?
+            }
+            Query::SpaceHierarchy => self.core.hierarchie_espace(room, None).await?,
+            Query::Admin => {
+                json!({ "admins": self.core.admins_serveur().await?, "admin_room": self.core.salon_admin().await? })
+            }
+            Query::AdminStats => {
+                let version = self
+                    .core
+                    .requete_admin("GET", "/_continuwuity/server_version", None, false)
+                    .await?;
+                let users = self
+                    .core
+                    .requete_admin("GET", "/_continuwuity/local_user_count", None, false)
+                    .await?;
+                json!({ "version": version.corps, "users": users.corps })
+            }
+            Query::Ignored => serde_json::to_value(self.core.ignores().await?)?,
+            Query::Versions => serde_json::to_value(self.core.versions_salon(room).await?)?,
+            Query::Models => {
+                #[cfg(feature = "local-inference")]
+                {
+                    self.inference_status().await?
+                }
+                #[cfg(not(feature = "local-inference"))]
+                {
+                    Value::Null
+                }
+            }
+            Query::Conservation => {
+                json!({ "conservation": self.conservation(json!({ "action": "read", "scopeId": room })).await? })
+            }
+        })
+    }
+
+    async fn mutate(
+        &self,
+        kind: Mutation,
+        room: &str,
+        target: &str,
+        fields: Value,
+    ) -> Result<Value> {
+        let text = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or_default();
+        let flag = |key: &str| fields.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let board = (!room.is_empty()).then_some(room);
+        let mut result = Value::Null;
+        match kind {
+            Mutation::Join => {
+                result = json!({ "room": self.core.rejoindre_avec_via(target, vec![]).await? });
+            }
+            Mutation::Leave => self.core.quitter(room).await?,
+            Mutation::CreateRoom => {
+                result = json!({ "room": self.core.creer_salon_dans(text("name"), flag("voice"), flag("public"), flag("encrypted"), board, flag("library")).await? });
+            }
+            Mutation::CreateSpace => {
+                result = json!({ "space": self.core.creer_espace(text("name"), text("topic"), flag("public")).await? });
+            }
+            Mutation::DirectMessage => {
+                result = json!({ "room": self.core.mp_avec(target).await? });
+            }
+            Mutation::RenameRoom => self.core.renommer_salon(room, text("name")).await?,
+            Mutation::RoomTopic => self.core.changer_sujet(room, text("topic")).await?,
+            Mutation::RoomAccess => self.core.changer_regle_acces(room, flag("public")).await?,
+            Mutation::Invite => self.core.inviter(room, target).await?,
+            Mutation::Kick => {
+                self.core
+                    .expulser(room, target, Some(text("reason")))
+                    .await?
+            }
+            Mutation::Ban => self.core.bannir(room, target, Some(text("reason"))).await?,
+            Mutation::Unban => self.core.debannir(room, target).await?,
+            Mutation::Power => {
+                self.core
+                    .changer_niveau(room, target, fields["level"].as_i64().unwrap_or_default())
+                    .await?
+            }
+            Mutation::ProfileName => self.core.changer_nom(text("name")).await?,
+            Mutation::Password => {
+                self.core
+                    .changer_mot_de_passe(text("old"), text("new"))
+                    .await?
+            }
+            Mutation::RemoveDevice => {
+                self.core
+                    .supprimer_appareil(target, text("password"))
+                    .await?
+            }
+            Mutation::Verify => self.core.demarrer_verification().await?,
+            Mutation::ConfirmSas => self.core.confirmer_emojis().await?,
+            Mutation::RejectSas => self.core.refuser_emojis().await?,
+            Mutation::CancelVerify => self.core.annuler_verification().await?,
+            Mutation::Recover => {
+                result = json!({ "restored": self.core.restaurer_par_cle(text("key")).await? });
+            }
+            Mutation::InitializeEncryption => {
+                result = json!({ "key": self.core.amorcer(Some(text("password"))).await? });
+            }
+            Mutation::RecoveryKey => {
+                result = json!({ "key": self.core.nouvelle_cle_recuperation().await? });
+            }
+            Mutation::Ignore => self.core.ignorer(target).await?,
+            Mutation::Unignore => self.core.ne_plus_ignorer(target).await?,
+            Mutation::Poll => {
+                let options = text("answers")
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                anyhow::ensure!(
+                    (2..=20).contains(&options.len()),
+                    "Le sondage doit avoir entre 2 et 20 réponses"
+                );
+                self.core
+                    .creer_sondage(room, text("question"), &options, flag("secret"), 1, None)
+                    .await?;
+            }
+            Mutation::Vote => {
+                self.core
+                    .voter(room, target, &[text("answer").to_owned()])
+                    .await?;
+            }
+            Mutation::EndPoll => {
+                self.core.clore_sondage(room, target).await?;
+            }
+            Mutation::AdminCommand => {
+                result = json!({ "reply": self.core.commande_admin(text("command")).await? });
+            }
+            Mutation::BoardInitialize => {
+                result = serde_json::to_value(self.core.creer_ou_synchroniser_soundboard().await?)?;
+            }
+            Mutation::EditSound => {
+                self.core
+                    .modifier_son_dans(
+                        board,
+                        target,
+                        text("name"),
+                        text("category"),
+                        Some(text("emoji")),
+                        1.,
+                        None,
+                        None,
+                    )
+                    .await?;
+                self.load_boards(board.map(str::to_owned)).await?;
+            }
+            Mutation::EditMeme => {
+                self.core
+                    .modifier_meme_dans(
+                        board,
+                        target,
+                        text("name"),
+                        Some(text("emoji")),
+                        Some(text("category")),
+                    )
+                    .await?;
+                self.load_boards(board.map(str::to_owned)).await?;
+            }
+            Mutation::DeleteBoardEntry => {
+                self.core
+                    .supprimer_du_soundboard_dans(board, target)
+                    .await?;
+                self.load_boards(board.map(str::to_owned)).await?;
+            }
+            Mutation::SpaceAttach | Mutation::SpaceDetach => {
+                let via = self
+                    .core
+                    .client()
+                    .await
+                    .context("Aucune session active")?
+                    .user_id()
+                    .context("Utilisateur indisponible")?
+                    .server_name()
+                    .to_string();
+                let content = if matches!(kind, Mutation::SpaceAttach) {
+                    json!({ "via": [via], "suggested": true })
+                } else {
+                    json!({})
+                };
+                self.core
+                    .envoyer_etat(room, "m.space.child", target, content)
+                    .await?;
+            }
+            Mutation::ConservationPreview => {
+                let preview = self.conservation(json!({ "action": "preview", "scopeId": room, "changes": fields["changes"] })).await?;
+                result = json!({ "conservation_preview": preview, "changes": fields["changes"] });
+            }
+            Mutation::ConservationSave => {
+                anyhow::ensure!(
+                    !text("revision").is_empty(),
+                    "Un aperçu de conservation est nécessaire avant l'enregistrement"
+                );
+                self.conservation(json!({ "action": "save", "scopeId": room, "changes": fields["changes"], "revision": text("revision") })).await?;
+            }
+        }
+        Ok(result)
+    }
+
+    async fn conservation(&self, body: Value) -> Result<Value> {
+        let response = self
+            .core
+            .requete_admin(
+                "POST",
+                "/_continuwuity/sion/conservation/v1",
+                Some(body),
+                true,
+            )
+            .await?;
+        anyhow::ensure!(
+            (200..300).contains(&response.status),
+            "Conservation : {} (HTTP {})",
+            response.corps["error"]
+                .as_str()
+                .unwrap_or("service indisponible ou accès refusé"),
+            response.status
+        );
+        Ok(response.corps)
+    }
+
+    pub async fn load_boards(&self, board: Option<String>) -> Result<()> {
+        let (sounds, memes) = tokio::try_join!(
+            self.core.sons_dans(board.as_deref()),
+            self.core.memes_dans(board.as_deref())
+        )?;
+        self.events
+            .send(Event::Boards {
+                board,
+                sounds,
+                memes,
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn media(&self, url: &str) -> Result<Vec<u8>> {
+        if url.starts_with("sion-media:") || url.contains("sion-media.localhost/") {
+            let key = url
+                .split_once("localhost/")
+                .context("URL de média Sion invalide")?
+                .1;
+            let format = if url.contains("avatar=1") {
+                sion_matrix::FormatMedia::Avatar
+            } else if url.contains("vignette=1") {
+                sion_matrix::FormatMedia::Vignette
+            } else {
+                sion_matrix::FormatMedia::Original
+            };
+            return Ok(self
+                .core
+                .media_format(key.split('?').next().unwrap_or(key), format)
+                .await?);
+        }
+        if url.starts_with("mxc:") {
+            let url = self
+                .core
+                .url_media(url)
+                .context("Média Matrix indisponible")?;
+            let key = url
+                .split_once("localhost/")
+                .context("URL de média Sion invalide")?
+                .1;
+            return Ok(self.core.media(key, false).await?);
+        }
+        anyhow::ensure!(
+            url.starts_with("https://") || url.starts_with("http://"),
+            "Adresse média non prise en charge"
+        );
+        let mut response = reqwest::Client::new()
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?;
+        anyhow::ensure!(
+            response.content_length().unwrap_or(0) <= 100 * 1024 * 1024,
+            "Média trop volumineux"
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            anyhow::ensure!(
+                bytes.len() + chunk.len() <= 100 * 1024 * 1024,
+                "Média trop volumineux"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    pub async fn cached_media(&self, url: &str, name: &str) -> Result<PathBuf> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        url.hash(&mut hasher);
+        let safe_name: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .take(120)
+            .collect();
+        let path = self.directory.join("cache/media").join(format!(
+            "{:016x}-{}",
+            hasher.finish(),
+            safe_name
+        ));
+        if !path.is_file() {
+            let bytes = self.media(url).await?;
+            config::private_write(&path, &bytes)?;
+        }
+        Ok(path)
+    }
+
+    pub fn request_image(self: &Arc<Self>, url: String) {
+        let backend = self.clone();
+        self.runtime.spawn(async move {
+            let Ok(_permit) = backend.image_fetches.acquire().await else {
+                return;
+            };
+            let max_side = if url.contains("avatar=1") { 128 } else { 1024 };
+            let image = match backend.media(&url).await {
+                Ok(bytes) => {
+                    tokio::task::spawn_blocking(move || crate::media::decode_image(bytes, max_side))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                }
+                Err(error) => {
+                    log::debug!("Image indisponible : {error}");
+                    None
+                }
+            };
+            let _ = backend.events.send(Event::Image { url, image }).await;
+        });
+    }
+
+    pub fn shutdown(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let backend = self.clone();
+        self.runtime.spawn(async move {
+            crate::shortcuts::configure(&backend.runtime, backend.events.clone(), false);
+            backend.flush_preferences().await;
+            #[cfg(feature = "local-inference")]
+            let _ = tokio::task::spawn_blocking(sion_inference::shutdown).await;
+            #[cfg(feature = "native-voice")]
+            backend.voice.leave().await;
+            backend.core.fermer().await;
+        })
+    }
+
+    pub fn save_preferences(self: &Arc<Self>, preferences: &Preferences) {
+        let revision = {
+            let mut pending = self
+                .preferences
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            pending.0 += 1;
+            pending.1 = preferences.clone();
+            pending.0
+        };
+        let backend = self.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if backend
+                .preferences
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .0
+                == revision
+            {
+                backend.flush_preferences().await;
+            }
+        });
+    }
+
+    async fn flush_preferences(&self) {
+        let _write = self.preference_write.lock().await;
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .1
+            .clone();
+        let directory = self.directory.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || preferences.save(&directory))
+            .await
+            .unwrap_or_else(|error| Err(error.into()))
+        {
+            let _ = self.events.try_send(Event::Failed {
+                id: None,
+                message: format!("Réglages non enregistrés : {error}"),
+            });
+        }
+    }
+}
+
+async fn probe(path: &std::path::Path) -> Result<(i64, i64, i64)> {
+    let output = tokio::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_streams",
+            "-show_format",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .await
+        .context("ffprobe est nécessaire pour lire les informations du média")?;
+    anyhow::ensure!(output.status.success(), "Impossible de lire ce média");
+    let metadata: Value = serde_json::from_slice(&output.stdout)?;
+    let video = metadata["streams"]
+        .as_array()
+        .and_then(|s| s.iter().find(|s| s["codec_type"] == "video"));
+    Ok((
+        video.and_then(|v| v["width"].as_i64()).unwrap_or(0),
+        video.and_then(|v| v["height"].as_i64()).unwrap_or(0),
+        (metadata["format"]["duration"]
+            .as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or_default()
+            * 1000.) as i64,
+    ))
+}

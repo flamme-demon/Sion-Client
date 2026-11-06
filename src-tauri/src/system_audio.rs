@@ -127,6 +127,7 @@ mod linux_impl {
     /// connexion, soundboard, médias joués dans le chat).
     const SION_BINARY_NAMES: &[&str] = &[
         "sion-client",
+        "sion-gpui",
         "WebKitWebProcess",
         "WebKitNetworkProcess",
         "WebKitGPUProcess",

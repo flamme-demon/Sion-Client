@@ -82,7 +82,8 @@ mod tests {
 
     #[test]
     fn silero_bundled_silence_and_reset() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/silero-vad-v6.2-F32.gguf");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/silero-vad-v6.2-F32.gguf");
         let mut detector = SpeechDetector::new(Some(&path));
         assert!(detector.silero.is_some(), "le modèle livré doit se charger");
         for _ in 0..40 {

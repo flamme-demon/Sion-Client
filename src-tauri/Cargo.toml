@@ -124,8 +124,8 @@ cpal = "0.18"
 # portability; Vulkan/CUDA can be enabled later. Silero 6.2 gates the audio
 # reaching ASR; earshot 1.x provides a pure-Rust neural VAD fallback (16 ms
 # frames, Rust >= 1.87).
-transcribe-cpp = { version = "0.4", features = ["dynamic-backends"] }
-earshot = "1.2"
+sion-asr = { path = "../crates/sion-asr" }
+sion-inference = { path = "../crates/sion-inference" }
 
 # Native cursor-overlay window: painted outside the webview because a
 # transparent click-through webview is fragile across runtimes.
