@@ -77,6 +77,7 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    LoadProfile,
     ThemeFile(Option<Value>),
     PickPanelBackground(String),
     DiscardImport(PathBuf),
@@ -174,6 +175,11 @@ pub enum Action {
 }
 
 pub enum Event {
+    Profile {
+        user: String,
+        name: String,
+        avatar: Option<String>,
+    },
     ThemeImported(Value),
     PanelBackgroundPicked {
         scope: String,
@@ -196,6 +202,10 @@ pub enum Event {
     },
     Connection(EtatConnexion),
     Rooms(Vec<Salon>),
+    HistoryLoaded {
+        room: String,
+        error: Option<String>,
+    },
     Timeline(FilSalon),
     Typing(Frappe),
     Receipts(LecturesSalon),
@@ -217,6 +227,7 @@ pub enum Event {
         board: Option<String>,
         sounds: Vec<Son>,
         memes: Vec<Meme>,
+        can_upload: bool,
     },
     Completed {
         id: u64,
@@ -475,6 +486,7 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::LoadProfile => self.publish_profile().await?,
             Action::ThemeFile(data) => self.theme_file(data).await?,
             Action::PickPanelBackground(scope) => self.pick_panel_background(scope).await?,
             Action::DiscardImport(path) => {
@@ -600,7 +612,15 @@ impl Backend {
                 self.events.send(Event::Details { room, details }).await?;
             }
             Action::More(room) => {
-                self.core.charger_historique(&room).await?;
+                let error = self
+                    .core
+                    .charger_historique(&room)
+                    .await
+                    .err()
+                    .map(|e| e.to_string());
+                self.events
+                    .send(Event::HistoryLoaded { room, error })
+                    .await?;
             }
             Action::Pins(room) => {
                 let pins = self.core.epingles(&room).await?;
@@ -723,6 +743,7 @@ impl Backend {
                         .first_or_octet_stream()
                         .to_string();
                     self.core.changer_avatar(file.read().await, &mime).await?;
+                    self.publish_profile().await?;
                     self.notice("Photo de profil actualisée").await;
                 }
             }
@@ -856,6 +877,23 @@ impl Backend {
         Ok(())
     }
 
+    async fn publish_profile(&self) -> Result<()> {
+        let client = self.core.client().await.context("Aucune session active")?;
+        let user = client
+            .user_id()
+            .context("Identifiant indisponible")?
+            .to_string();
+        let name = self
+            .core
+            .nom_utilisateur(&user)
+            .await?
+            .unwrap_or_else(|| user.clone());
+        let avatar = self.core.avatar_utilisateur(&user).await?;
+        self.events
+            .send(Event::Profile { user, name, avatar })
+            .await?;
+        Ok(())
+    }
     async fn notice(&self, message: &str) {
         let _ = self.events.send(Event::Notice(message.into())).await;
     }
@@ -961,7 +999,10 @@ impl Backend {
                     .changer_niveau(room, target, fields["level"].as_i64().unwrap_or_default())
                     .await?
             }
-            Mutation::ProfileName => self.core.changer_nom(text("name")).await?,
+            Mutation::ProfileName => {
+                self.core.changer_nom(text("name")).await?;
+                self.publish_profile().await?;
+            }
             Mutation::Password => {
                 self.core
                     .changer_mot_de_passe(text("old"), text("new"))
@@ -1107,6 +1148,16 @@ impl Backend {
     }
 
     pub async fn load_boards(&self, board: Option<String>) -> Result<()> {
+        let legacy = if board.is_none() {
+            self.core.salon_soundboard().await?
+        } else {
+            None
+        };
+        let can_upload = if let Some(room) = board.as_deref().or(legacy.as_deref()) {
+            self.core.details_salon(room).await?.peut_ecrire
+        } else {
+            false
+        };
         let (sounds, memes) = tokio::try_join!(
             self.core.sons_dans(board.as_deref()),
             self.core.memes_dans(board.as_deref())
@@ -1116,6 +1167,7 @@ impl Backend {
                 board,
                 sounds,
                 memes,
+                can_upload,
             })
             .await?;
         Ok(())

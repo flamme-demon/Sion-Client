@@ -4,9 +4,11 @@ use material_colors::{color::Rgb, hct::Hct, scheme::variant::SchemeTonalSpot};
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
     pub background: Hsla,
+    pub lowest: Hsla,
     pub surface: Hsla,
     pub card: Hsla,
     pub high: Hsla,
+    pub highest: Hsla,
     pub border: Hsla,
     pub outline: Hsla,
     pub text: Hsla,
@@ -116,9 +118,11 @@ impl Palette {
         };
         Self {
             background: get("surface"),
+            lowest: get("surface-container-lowest"),
             surface: get("surface-container-low"),
             card: get("surface-container"),
             high: get("surface-container-high"),
+            highest: get("surface-container-highest"),
             border: get("border"),
             outline: get("outline"),
             text: get("on-surface"),
@@ -133,11 +137,37 @@ impl Palette {
         }
     }
 }
+fn sion_highlight_theme() -> Arc<gpui_component::highlighter::HighlightTheme> {
+    static THEME: std::sync::OnceLock<Arc<gpui_component::highlighter::HighlightTheme>> =
+        std::sync::OnceLock::new();
+    THEME
+        .get_or_init(|| {
+            let mut theme = (*gpui_component::highlighter::HighlightTheme::default_dark()).clone();
+            theme.name = "Sion GitHub Dark".into();
+            let color = |value| {
+                serde_json::from_value(json!({"color": Hsla::from(rgb(value))}))
+                    .expect("static syntax color")
+            };
+            let syntax = &mut theme.style.syntax;
+            syntax.keyword = Some(color(0xff7b72));
+            syntax.function = Some(color(0xd2a8ff));
+            syntax.string = Some(color(0xa5d6ff));
+            syntax.number = Some(color(0x79c0ff));
+            syntax.boolean = Some(color(0x79c0ff));
+            syntax.comment = Some(color(0x8b949e));
+            Arc::new(theme)
+        })
+        .clone()
+}
+
 pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     let p = Palette::new(preferences);
     let theme = Theme::global_mut(cx);
     theme.font_family = body_font(preferences);
     theme.font_size = px(preferences.font_size);
+    theme.mono_font_family = "Sion Mono".into();
+    theme.mono_font_size = px(12.);
+    theme.highlight_theme = sion_highlight_theme();
     theme.radius = px(10.);
     theme.radius_lg = px(20.);
     let c = &mut theme.colors;
@@ -164,6 +194,8 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     c.popover_foreground = p.text;
     c.accent = p.high;
     c.accent_foreground = p.accent;
+    c.slider_bar = p.accent;
+    c.slider_thumb = p.accent;
 }
 
 #[cfg(test)]
@@ -200,13 +232,16 @@ mod tests {
 }
 
 pub(super) fn body_font(preferences: &Preferences) -> SharedString {
-    preferences
+    let name = preferences
         .theme_tokens
         .get("font-family-sans")
         .and_then(|fonts| fonts.split(',').next())
         .map(|family| family.trim().trim_matches(['\'', '"']))
         .filter(|family| !family.is_empty())
-        .unwrap_or("Roboto")
-        .to_owned()
-        .into()
+        .unwrap_or("Roboto");
+    match name {
+        "Roboto" => "Sion Sans".into(),
+        "Outfit" => "Sion Heading".into(),
+        name => name.to_owned().into(),
+    }
 }

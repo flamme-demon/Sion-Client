@@ -381,6 +381,10 @@ impl SionApp {
                 false,
             ),
             FormKind::GenerateVoice => {
+                let voice = self
+                    .sounds
+                    .iter()
+                    .find(|voice| voice.event_id == target && voice.kind == "voice");
                 add(
                     "name",
                     "Nom du son généré",
@@ -392,7 +396,9 @@ impl SionApp {
                 add(
                     "model",
                     "Modèle installé (chatterbox, higgs_v3 ou qwen3_tts)",
-                    "chatterbox".into(),
+                    voice
+                        .and_then(|voice| voice.tts_model.clone())
+                        .unwrap_or_else(|| "chatterbox".into()),
                     true,
                     false,
                     false,
@@ -408,7 +414,9 @@ impl SionApp {
                 add(
                     "reference",
                     "Transcription exacte de l'extrait de référence (Higgs et Qwen3)",
-                    String::new(),
+                    voice
+                        .and_then(|voice| voice.ref_text.clone())
+                        .unwrap_or_default(),
                     false,
                     false,
                     true,
@@ -628,6 +636,13 @@ impl SionApp {
             .to_owned();
         if matches!(kind, FormKind::GenerateVoice) {
             fields.insert("engine".into(), json!(self.preferences.tts_engine));
+            if let Some(voice) = self
+                .sounds
+                .iter()
+                .find(|voice| voice.event_id == target && voice.kind == "voice")
+            {
+                fields.insert("reference_mxc".into(), json!(voice.mxc_url));
+            }
             self.act(
                 UiAction::Native("tts-generate", Value::Object(fields)),
                 _window,
@@ -809,10 +824,7 @@ impl SionApp {
                                 UiAction::PlayerVolume(-0.1),
                                 cx,
                             ))
-                            .child(self.caption(format!(
-                                "{} %",
-                                (self.preferences.sound_volume * 100.).round()
-                            )))
+                            .child(self.caption(format!("{} %", (self.player_gain * 100.).round())))
                             .child(self.button(
                                 "player-volume-plus",
                                 "+",

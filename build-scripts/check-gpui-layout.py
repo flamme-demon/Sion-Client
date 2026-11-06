@@ -131,8 +131,11 @@ def exercise(window, process, log, destination):
     drag((panel[0] - 6, panel[1] + panel[3] / 2), (panel[0] - 56, panel[1] + panel[3] / 2))
     wait_for(lambda: state()["layout"]["zone_sizes"]["right"] > old_width + 30, "Redimensionnement du panneau")
     card=bounds("board-card-$sound-1")
-    xdo("mousemove","--window",window,round(card[0]+card[2]-12),round(card[1]+12))
-    xdo("click",1)
+    xdo("mousemove","--window",window,round(card[0]+card[2]/2),round(card[1]+card[3]/2))
+    xdo("click",3)
+    time.sleep(0.3)
+    key("Down")
+    key("Return")
     wait_for(lambda:"$sound-1" in state()["sound_favorites"],"Favori non enregistré")
     capture("favorite")
     for zone in ("left","top","right","bottom"):

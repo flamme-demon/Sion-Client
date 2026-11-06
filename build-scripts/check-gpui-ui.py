@@ -32,6 +32,11 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
             deadline = time.monotonic() + 20
             window = None
             while time.monotonic() < deadline and process.poll() is None:
+                # A lost XWayland connection can make upstream GPUI log in a
+                # tight loop. Stop only this fixture before it fills the disk.
+                log_path = destination / f"{scenario}.log"
+                if log_path.stat().st_size > 4 * 1024 * 1024:
+                    raise RuntimeError(f"Journal graphique en boucle : {scenario} ; arrêt du test")
                 found = subprocess.run(
                     ["xdotool", "search", "--onlyvisible", "--pid", str(process.pid)],
                     capture_output=True, text=True, check=False,
@@ -48,11 +53,20 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 time.sleep(0.5)
                 if process.poll() is not None:
                     raise RuntimeError(f"Le processus s'est arrêté avant le rendu : {scenario}")
+                if (destination / f"{scenario}.log").stat().st_size > 4 * 1024 * 1024:
+                    raise RuntimeError(f"Journal graphique en boucle : {scenario} ; arrêt du test")
                 subprocess.run(["import", "-window", window, str(screenshot)], check=True, timeout=10)
                 if screenshot.stat().st_size >= 4096:
                     break
             else:
                 raise RuntimeError(f"Capture vide après 15 secondes : {scenario}")
+            if not profile:
+                lines = (destination / f"{scenario}.log").read_text().splitlines()
+                selected = next((line.removeprefix("sion-preview-profile: ") for line in lines if line.startswith("sion-preview-profile: ")), None)
+                if selected and Path(selected).name.startswith("sion-gpui-preview-"):
+                    geometry = Path(selected) / "preview-layout.json"
+                    if geometry.is_file():
+                        (destination / f"{scenario}.layout.json").write_text(geometry.read_text())
             if exercise:
                 exercise(window, process, destination / f"{scenario}.log", destination)
             # One idle development preview, without login or media. This is a
@@ -99,7 +113,7 @@ def main():
         parser.error("Construire le binaire avant ce contrôle")
     if args.release_login:
         args.scenarios = ["login"]
-    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating"}
+    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating", "parity-memeboard", "parity-memeboard-bottom", "parity-soundboard", "parity-soundboard-bottom", "parity-shell", "parity-rail", "parity-hidden", "parity-sidebar-right", "parity-nav-left", "parity-nav-top", "parity-nav-right"}
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)

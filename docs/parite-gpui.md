@@ -23,14 +23,14 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 
 | Lot | État constaté dans GPUI | Travail restant / critère de validation |
 | --- | --- | --- |
-| 1. Composants visuels et écran principal | Couleurs et polices reprises, mais boutons, onglets, icônes, espacements et proportions encore génériques. | Reconstituer les composants Sion et la géométrie de l'écran principal à partir de la référence ; comparaison côte à côte. |
-| 2. Navigation, salons et compte | Barre d'espaces avec initiales, liste de salons simplifiée, compte dérivé de l'identifiant. | Logos et avatars réels, non-lus, invitations, états et commandes contextuelles ; retrouver l'organisation des salons/MP et le panneau de compte. |
-| 3. Conversation et médias | Bulles, réponses, réactions et édition présentes ; saisie et menus différents. Pièces jointes présentées en cartes et lecture séparée. | Reproduire l'en-tête, la saisie et les actions ; sélection multiple et menus contextuels ; albums d'images, galerie et lecteurs intégrés selon les parcours Tauri. |
-| 4. Soundboard, memeboard et voix générées | Grille commune texte/emoji ; favoris et recherches présents. Onglet Voix remplacé par une commande de formulaire ; volume commun sons/mèmes. | Vignettes et aperçus des mèmes, vraies cartes et navigation de catégories, onglet Voix intégré, commandes de volume/activation indépendantes et parcours de raccourcis de bibliothèque. |
+| 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
+| 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. | Non-lus, invitations détaillées, participants, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
+| 3. Conversation et médias | En-tête, saisie, bulles, actions SVG et menu contextuel repris ; historique automatique. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple, albums, galerie et lecteurs intégrés. |
+| 4. Soundboard, memeboard et voix générées | Cartes de sons, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Onglet Voix avec galerie initiale et référence enregistrée raccordée. | Finir le parcours Voix dans le panneau, les imports/modales, les aperçus animés et raccourcis ; vérifier les panneaux très bas et les bibliothèques réelles. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; affichage commun « Partage et caméras », limité à quatre flux dans le rendu. Carte flottante et fenêtres détachées présentes. | Reproduire les vues et commandes de l'appel, la bande caméra distincte et la présentation du partage ; essais réels émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Données et commandes partiellement raccordées, présentation simplifiée et nombreux formulaires génériques. | Reprendre les sections, cartes, aperçus, contrôles, états et modales correspondants dans Tauri, notamment les réglages audio et la présentation des réunions/transcriptions. |
-| 7. Équivalence de la modularité | Quatre bords, repli, ordre et tailles fonctionnels sur les cas testés. L'aperçu montre une zone de dépôt. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
-| 8. Validation finale | Démarrage et gestes testés sur fixtures ; archive exécutable. | Comparaison des vues Tauri/GPUI puis parcours sur compte réel, tests vocaux avec Picsou et mesures à activité comparable. Fabriquer la release finale après ces validations. |
+| 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
+| 8. Validation finale | Onze captures natives comparables ; sept dispositions passent le contrôle de rectangles, 25 tests natifs réussis et deux ignorés. | Terminer les comparaisons et parcours réels, le vocal avec Picsou, puis fabriquer une nouvelle release ; celle livrée auparavant reste inchangée. |
 
 ## Ce qui peut être conservé
 
@@ -56,5 +56,22 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 - Réglages : `SettingsPanel.tsx`, `NativeAudioSettings.tsx` ; GPUI :
   `ui/settings.rs`, `ui/appearance.rs` et les formulaires de `ui/dialogs.rs`.
 
-Prochain lot : **composants visuels, navigation et écran principal**.
-Présenter une comparaison de ce lot avant de le déclarer conforme.
+Point au 6 novembre, 23 h 39 : les composants de l'écran principal ont été
+repris et les premières comparaisons existent. Le cadre et les messages
+se rapprochent de la référence ; la série de dispositions reste à finir,
+ainsi que le rendu du code. Les captures de référence des bibliothèques
+sont prêtes ; leur nouveau rendu natif est le prochain travail.
+Le détail pour reprendre se trouve dans [suivi-gpui.md](suivi-gpui.md).
+La parité complète n'est pas validée et la release précédente reste inchangée.
+
+## Relevé du 7 novembre, 0 h 05
+
+Le lot écran principal/bibliothèques existe désormais en développement.
+Le comparateur `sion-gpui/artifacts/matched/comparison.html` permet la vue
+côte à côte ou superposée. Il utilise les composants React du client Tauri
+rendus dans Chromium isolé, pas une capture de la session de production.
+Les références et les profils natifs emploient les mêmes données fictives.
+Les contrôles de rectangles acceptent 2 px pour les cadres, 4 px pour les
+bulles (arrondis des métriques de texte). Ils ne valident pas les couleurs
+ni les interactions. Les trois scénarios de gestes ont réussi sur le nouveau rendu ; le détail est dans
+`suivi-gpui.md`.

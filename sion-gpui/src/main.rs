@@ -88,11 +88,23 @@ fn main() {
             gpui_component::init(cx);
             cx.text_system()
                 .add_fonts(vec![
-                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/roboto-latin.ttf")),
                     std::borrow::Cow::Borrowed(include_bytes!(
-                        "../assets/fonts/roboto-italic-latin.ttf"
+                        "../assets/fonts/roboto-regular.ttf"
                     )),
-                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/outfit-latin.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/roboto-medium.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!(
+                        "../assets/fonts/roboto-semibold.ttf"
+                    )),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/roboto-bold.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/roboto-italic.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!(
+                        "../assets/fonts/outfit-regular.ttf"
+                    )),
+                    std::borrow::Cow::Borrowed(include_bytes!(
+                        "../assets/fonts/outfit-semibold.ttf"
+                    )),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/outfit-bold.ttf")),
+                    std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/sion-mono.ttf")),
                 ])
                 .expect("polices locales Sion");
             ui::initialize(cx);

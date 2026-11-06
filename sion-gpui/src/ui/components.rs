@@ -1,0 +1,119 @@
+//! Sion controls with the dimensions of the Tauri components. Native GPUI
+//! elements keep the same commands without imposing a library button theme.
+use super::*;
+
+impl SionApp {
+    pub(super) fn control(
+        &self,
+        id: impl Into<ElementId>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(10.))
+            .text_color(self.palette.muted)
+            .line_height(relative(1.5))
+            .cursor_pointer()
+            .hover(|style| style.bg(self.palette.high))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
+    }
+    pub(super) fn icon_control(
+        &self,
+        id: impl Into<ElementId>,
+        icon: IconName,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.control(id, action, cx)
+            .p(px(8.))
+            .child(Icon::new(icon).size(px(icon.pixels())))
+    }
+    pub(super) fn panel_tab(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        icon: IconName,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.control(id, UiAction::Panel(id), cx)
+            .px(px(10.))
+            .py(px(7.))
+            .gap(px(6.))
+            .text_size(px(11.))
+            .when(self.preferences.panels.iter().any(|key| key == id), |d| {
+                d.bg(self.palette.high).text_color(self.palette.accent)
+            })
+            .child(Icon::new(icon).size(px(16.)))
+            .child(title)
+    }
+    pub(super) fn avatar_tile(
+        &mut self,
+        url: Option<&str>,
+        name: &str,
+        dimension: f32,
+        round: bool,
+    ) -> AnyElement {
+        let p = self.palette;
+        let mut tile = div()
+            .size(px(dimension))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .bg(p.highest)
+            .text_color(p.muted)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(if dimension >= 32. {
+                14.
+            } else {
+                dimension * 0.5
+            }))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(round, |d| d.rounded_full())
+            .when(!round, |d| d.rounded(px(6.)));
+        if let Some(url) = url {
+            if let Some(image) = self.images.get(url) {
+                return tile
+                    .child(
+                        img(image.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .when(round, |d| d.rounded_full())
+                            .when(!round, |d| d.rounded(px(6.))),
+                    )
+                    .into_any_element();
+            }
+            if self.image_requests.insert(url.to_owned()) {
+                self.backend.request_image(url.to_owned());
+            }
+        }
+        tile = tile.child(
+            name.chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
+        );
+        tile.into_any_element()
+    }
+    pub(super) fn channel_icon(&mut self, room: &Salon, compact: bool) -> AnyElement {
+        if room.icon.is_some() || compact || room.is_dm {
+            self.avatar_tile(
+                room.icon.as_deref(),
+                &room.name,
+                if compact { 20. } else { 18. },
+                room.is_dm,
+            )
+        } else {
+            Icon::new(IconName::Hash)
+                .size(px(14.))
+                .text_color(self.palette.outline)
+                .into_any_element()
+        }
+    }
+}

@@ -5,6 +5,7 @@ use super::*;
 impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.preview_mode = true;
+        self.preview_label = !scenario.starts_with("parity-");
         eprintln!("sion-preview-profile: {}", self.backend.directory.display());
         if scenario == "login" {
             self.restoring = false;
@@ -15,6 +16,7 @@ impl SionApp {
             appareil: "APERCU".into(),
         };
         self.restoring = false;
+        self.profile_name = Some("Aperçu".into());
         let mut rooms = vec![];
         for (index, name, vocal) in [
             (0, "Général", false),
@@ -37,7 +39,7 @@ impl SionApp {
                 icon: None,
                 has_voice: vocal,
                 voice_users: vec![],
-                created_at: 0,
+                created_at: index as i64,
                 last_activity: 0,
                 is_dm: false,
                 dm_user_id: None,
@@ -191,6 +193,7 @@ impl SionApp {
         self.preferences.panels = vec!["soundboard".into()];
         self.preferences.panel_positions.clear();
         self.board = Some("!preview-board:sion.test".into());
+        self.board_can_upload = true;
         self.refresh_list();
         if let Some(zone) = scenario.strip_prefix("nav-") {
             self.preferences.layout.navigation_position = zone.into();
@@ -282,6 +285,91 @@ impl SionApp {
             "Aperçu de développement · données fictives, aucune session ouverte".into(),
             Instant::now(),
         ));
+        if let Some(scenario) = scenario.strip_prefix("parity-") {
+            self.preferences.panels.clear();
+            self.notice = None;
+            #[cfg(feature = "native-voice")]
+            if scenario.starts_with("soundboard") || scenario.starts_with("memeboard") {
+                self.voice.room = Some("!preview-3:sion.test".into());
+                let panel = if scenario.starts_with("memeboard") {
+                    "memeboard"
+                } else {
+                    "soundboard"
+                };
+                self.preferences.panels = vec![panel.into()];
+                self.preferences.panel_positions.insert(
+                    panel.into(),
+                    if scenario.ends_with("bottom") {
+                        "bottom"
+                    } else {
+                        "right"
+                    }
+                    .into(),
+                );
+                self.preferences.meme_volume = 0.5;
+                self.board_sliders[1].update(cx, |slider, cx| slider.set_value(0.5, window, cx));
+                let thumbnail = "mxc://sion.test/meme-preview";
+                let mut image =
+                    image::load_from_memory(include_bytes!("../../../public/branding/favicon.png"))
+                        .unwrap()
+                        .into_rgba8();
+                for pixel in image.pixels_mut() {
+                    pixel.0.swap(0, 2);
+                }
+                self.images.insert(
+                    thumbnail.into(),
+                    Arc::new(RenderImage::new(vec![image::Frame::new(image)])),
+                );
+                for (i, label) in ["Ça alors !", "Victoire", "On y va", "Pause café"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    self.memes.push(Meme {
+                        event_id: format!("$meme-{i}"),
+                        mxc_url: format!("mxc://sion.test/meme-{i}"),
+                        apercu_mxc: Some(thumbnail.into()),
+                        label: label.into(),
+                        category: if i % 2 == 1 { "Jeux" } else { "Réactions" }.into(),
+                        emoji: Some("🎬".into()),
+                        gain: 1.,
+                        duration_ms: Some(3000),
+                        largeur: Some(256),
+                        hauteur: Some(256),
+                        sender_id: "@apercu:sion.test".into(),
+                        timestamp: 1793952000000,
+                    });
+                }
+                self.preferences.sound_volume = 0.2;
+                self.board_sliders[0].update(cx, |slider, cx| slider.set_value(0.2, window, cx));
+            }
+            if let Some(details) = self.details.get_mut(&room) {
+                details.moi = 0;
+            }
+            self.composer.update(cx, |input, cx| {
+                input.set_placeholder("Message #Général", window, cx)
+            });
+            match scenario {
+                "rail" => self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail,
+                "hidden" => {
+                    self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Hidden
+                }
+                "sidebar-right" => self.preferences.layout.sidebar_side = "right".into(),
+                _ => {}
+            }
+            if let Some(zone) = scenario.strip_prefix("nav-") {
+                self.preferences.layout.navigation_position = zone.into();
+            }
+        }
+        #[cfg(feature = "native-voice")]
+        if !scenario.starts_with("parity-")
+            && self
+                .preferences
+                .panels
+                .iter()
+                .any(|panel| matches!(panel.as_str(), "soundboard" | "memeboard"))
+        {
+            self.voice.room = Some("!preview-3:sion.test".into());
+        }
         self.persist();
         cx.notify();
     }

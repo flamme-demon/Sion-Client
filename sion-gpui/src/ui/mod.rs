@@ -1,6 +1,8 @@
 mod appearance;
 mod backgrounds;
+mod boards;
 mod chat;
+mod components;
 mod desktop;
 mod dialogs;
 mod emoji;
@@ -28,6 +30,7 @@ use gpui_component::{
     Disableable, Icon, Selectable, Sizable, Theme, ThemeMode,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    slider::{Slider, SliderEvent, SliderState},
     text::TextView,
 };
 use icons::IconName;
@@ -155,6 +158,7 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    Noop,
     Room(String),
     Space(Option<String>),
     Sidebar,
@@ -204,6 +208,9 @@ enum UiAction {
     BoardTop(bool),
     BoardFavorites(bool),
     BoardFavorite(bool, String),
+    BoardVolume(bool, f32),
+    BoardEnabled(bool),
+    BoardTab(bool),
     Preview(String, String),
     Save(String, String),
     OpenImage(String, String),
@@ -297,11 +304,20 @@ pub struct SionApp {
     error: Option<String>,
     last_typing: Instant,
     opening_media: Option<u64>,
+    player_gain: f32,
     player_image: Option<Arc<RenderImage>>,
     previous_overlay: Option<Overlay>,
     preview_mode: bool,
+    preview_label: bool,
+    board_sliders: [Entity<SliderState>; 2],
+    board_voice_tab: bool,
+    board_can_upload: bool,
     shortcuts_active: bool,
     connected_at: i64,
+    profile_name: Option<String>,
+    profile_avatar: Option<String>,
+    last_space: Option<String>,
+    history_loading: Option<String>,
     qr_request: Option<u64>,
     verification_qr: Option<Arc<RenderImage>>,
     login_qr: Option<Arc<RenderImage>>,
@@ -339,8 +355,8 @@ impl SionApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("Jeton d'inscription"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un salon…"));
         let board_search = [
-            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…")),
-            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher…")),
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un son…")),
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un mème…")),
         ];
         let emoji_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Rechercher un emoji (ex. smile, cat, heart)…")
@@ -361,9 +377,26 @@ impl SionApp {
                         .unwrap_or_default(),
                 )
                 .multi_line(true)
-                .auto_grow(2, 7)
+                .auto_grow(1, 5)
+        });
+        let board_sliders = [preferences.sound_volume, preferences.meme_volume].map(|volume| {
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.)
+                    .max(1.)
+                    .step(0.05)
+                    .default_value(volume)
+            })
         });
         let subscriptions = vec![
+            cx.subscribe_in(&board_sliders[0], window, |this, _, event, window, cx| {
+                let SliderEvent::Change(value) = event;
+                this.act(UiAction::BoardVolume(false, value.end()), window, cx);
+            }),
+            cx.subscribe_in(&board_sliders[1], window, |this, _, event, window, cx| {
+                let SliderEvent::Change(value) = event;
+                this.act(UiAction::BoardVolume(true, value.end()), window, cx);
+            }),
             cx.subscribe_in(&accent_picker, window, |this, _, event, window, cx| {
                 if let gpui_component::color_picker::ColorPickerEvent::Change(Some(color)) = event {
                     let rgb = color.to_rgb();
@@ -438,6 +471,8 @@ impl SionApp {
             cx,
         );
         component_theme(&preferences, cx);
+        let board_category = preferences.board_categories.clone();
+        let board_top = preferences.board_top;
         let app = Self {
             accent_picker,
             background_players: HashMap::new(),
@@ -483,8 +518,8 @@ impl SionApp {
             sounds: vec![],
             memes: vec![],
             board: None,
-            board_category: [String::new(), String::new()],
-            board_top: [false; 2],
+            board_category,
+            board_top,
             board_favorites: [false; 2],
             images: HashMap::new(),
             image_requests: HashSet::new(),
@@ -492,11 +527,20 @@ impl SionApp {
             error: None,
             last_typing: Instant::now() - Duration::from_secs(10),
             opening_media: None,
+            player_gain: 0.7,
             player_image: None,
             previous_overlay: None,
             preview_mode: false,
+            preview_label: true,
+            board_sliders,
+            board_voice_tab: false,
+            board_can_upload: false,
             shortcuts_active: false,
             connected_at: chrono::Utc::now().timestamp_millis(),
+            profile_name: None,
+            profile_avatar: None,
+            last_space: None,
+            history_loading: None,
             qr_request: None,
             verification_qr: None,
             login_qr: None,
@@ -529,6 +573,20 @@ impl SionApp {
             return;
         }
         match event {
+            Event::HistoryLoaded { room, error } => {
+                if self.history_loading.as_ref() == Some(&room) {
+                    self.history_loading = None;
+                    if let Some(error) = error {
+                        self.error = Some(error);
+                    }
+                }
+            }
+            Event::Profile { user, name, avatar } => {
+                if user == self.user_id() {
+                    self.profile_name = Some(name);
+                    self.profile_avatar = avatar;
+                }
+            }
             Event::ThemeImported(value) => {
                 self.preferences.dark = value["mode"] == "dark";
                 self.preferences.theme_id =
@@ -646,6 +704,7 @@ impl SionApp {
                 self.login_busy = matches!(state, EtatConnexion::Connexion);
                 if let EtatConnexion::Connecte { .. } = &state {
                     self.connected_at = chrono::Utc::now().timestamp_millis();
+                    self.backend.dispatch(Action::LoadProfile);
                     self.password
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     self.error = None;
@@ -657,6 +716,9 @@ impl SionApp {
                     {
                         let _ = window.drop_image(image);
                     }
+                    self.profile_name = None;
+                    self.profile_avatar = None;
+                    self.history_loading = None;
                     self.rooms.clear();
                     self.timelines.clear();
                     self.pending.clear();
@@ -815,9 +877,11 @@ impl SionApp {
                 board,
                 sounds,
                 memes,
+                can_upload,
             } if board == self.board => {
                 self.sounds = sounds;
                 self.memes = memes;
+                self.board_can_upload = can_upload;
             }
             Event::Boards { .. } => {}
             Event::Completed { id, data } => {
@@ -1015,6 +1079,7 @@ impl SionApp {
                     return;
                 }
                 self.opening_media = None;
+                let _ = player.audio.set_gain(self.player_gain);
                 self.stop_player(window);
                 self.overlay = Some(Overlay {
                     title: player
@@ -1255,6 +1320,7 @@ impl SionApp {
                 .insert(previous, self.composer.read(cx).value().to_string());
         }
         self.preferences.active_room = Some(room.clone());
+        self.history_loading = None;
         self.reply = None;
         self.edit = None;
         let draft = self
@@ -1263,8 +1329,16 @@ impl SionApp {
             .get(&room)
             .cloned()
             .unwrap_or_default();
-        self.composer
-            .update(cx, |input, cx| input.set_value(draft, window, cx));
+        let placeholder = self
+            .rooms
+            .iter()
+            .find(|r| r.id == room)
+            .map(|r| format!("Message #{}", r.name))
+            .unwrap_or_else(|| "Message".into());
+        self.composer.update(cx, |input, cx| {
+            input.set_value(draft, window, cx);
+            input.set_placeholder(placeholder, window, cx);
+        });
         self.list = ListState::new(
             self.active_messages().len(),
             ListAlignment::Bottom,
@@ -1292,7 +1366,7 @@ impl SionApp {
             self.board = board;
             self.sounds.clear();
             self.memes.clear();
-            self.board_category = [String::new(), String::new()];
+            self.board_can_upload = false;
             self.backend.dispatch(Action::Query {
                 id: 0,
                 kind: Query::Boards,
@@ -1335,7 +1409,7 @@ impl SionApp {
     }
     fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
-            .font_family("Outfit")
+            .font_family("Sion Heading")
             .text_size(px(13.))
             .font_weight(FontWeight::BOLD)
             .child(text.into())
@@ -1343,6 +1417,7 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::Noop => {}
             UiAction::ThemeFile(export) => {
                 self.backend.dispatch(Action::ThemeFile(if export {Some(json!({"format":1,"name":"Sion","id":self.preferences.theme_id,"mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)}))}else{None}));
             }
@@ -1441,7 +1516,13 @@ impl SionApp {
             }
             UiAction::Room(room) => self.select_room(room, window, cx),
             UiAction::Space(space) => {
+                if self.preferences.active_space.as_deref() != Some("@dm") {
+                    self.last_space = self.preferences.active_space.clone();
+                }
                 self.preferences.active_space = space;
+                if self.preferences.layout.sidebar_mode == crate::layout::SidebarMode::Hidden {
+                    self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
+                }
                 self.update_board();
                 self.persist();
             }
@@ -1485,6 +1566,7 @@ impl SionApp {
                             self.preferences.layout.set_size(&key[5..], value);
                         }
                     }
+                    "channel-sort" => self.preferences.channel_sort = value,
                     "theme" => {
                         self.preferences.dark = value != "sion-light";
                         self.preferences.theme_id = value;
@@ -1702,8 +1784,14 @@ impl SionApp {
                 self.edit = None;
             }
             UiAction::More => {
-                if let Some(room) = &self.preferences.active_room {
-                    self.backend.dispatch(Action::More(room.clone()));
+                if let Some(room) = self
+                    .preferences
+                    .active_room
+                    .clone()
+                    .filter(|_| self.history_loading.is_none())
+                {
+                    self.history_loading = Some(room.clone());
+                    self.backend.dispatch(Action::More(room));
                 }
             }
             UiAction::Jump(event) => {
@@ -1883,13 +1971,52 @@ impl SionApp {
                     ));
             }
             UiAction::BoardCategory(meme, category) => {
-                self.board_category[usize::from(meme)] = category
+                self.board_category[usize::from(meme)] = category;
+                self.board_top[usize::from(meme)] = false;
+                self.preferences.board_categories = self.board_category.clone();
+                self.preferences.board_top = self.board_top;
+                self.persist();
             }
+            UiAction::BoardTab(voices) => self.board_voice_tab = voices,
             UiAction::BoardTop(meme) => {
                 self.board_top[usize::from(meme)] = !self.board_top[usize::from(meme)];
+                self.board_category[usize::from(meme)].clear();
+                self.preferences.board_categories = self.board_category.clone();
+                self.preferences.board_top = self.board_top;
+                self.persist();
             }
             UiAction::BoardFavorites(meme) => {
                 self.board_favorites[usize::from(meme)] = !self.board_favorites[usize::from(meme)];
+            }
+            UiAction::BoardVolume(meme, value) => {
+                if value.is_finite() {
+                    if meme {
+                        self.preferences.meme_volume = value.clamp(0., 1.);
+                    } else {
+                        self.preferences.sound_volume = value.clamp(0., 1.);
+                    }
+                    self.persist();
+                    #[cfg(feature = "native-voice")]
+                    self.backend
+                        .voice
+                        .dispatch(crate::voice::VoiceCommand::Devices(
+                            self.preferences.clone(),
+                        ));
+                }
+            }
+            UiAction::BoardEnabled(meme) => {
+                if meme {
+                    self.preferences.memeboard_enabled = !self.preferences.memeboard_enabled;
+                } else {
+                    self.preferences.soundboard_enabled = !self.preferences.soundboard_enabled;
+                }
+                self.persist();
+                #[cfg(feature = "native-voice")]
+                self.backend
+                    .voice
+                    .dispatch(crate::voice::VoiceCommand::Devices(
+                        self.preferences.clone(),
+                    ));
             }
             UiAction::BoardFavorite(meme, id) => {
                 let favorites = if meme {
@@ -2006,18 +2133,17 @@ impl SionApp {
                         as u64;
                     let path = player.path.clone();
                     self.stop_player(window);
-                    self.start_player(path, offset);
+                    self.start_player_gain(path, offset, self.player_gain);
                 }
             }
             UiAction::PlayerVolume(delta) => {
-                self.preferences.sound_volume =
-                    (self.preferences.sound_volume + delta).clamp(0., 1.);
+                self.player_gain = (self.player_gain + delta).clamp(0., 1.);
                 if let Some(Overlay {
                     kind: OverlayKind::Player(player),
                     ..
                 }) = &self.overlay
                 {
-                    let _ = player.audio.set_gain(self.preferences.sound_volume);
+                    let _ = player.audio.set_gain(self.player_gain);
                 }
                 self.persist();
             }
@@ -2093,6 +2219,11 @@ impl SionApp {
     }
 
     fn start_player(&mut self, path: PathBuf, offset: u64) {
+        self.start_player_gain(path, offset, self.preferences.sound_volume);
+    }
+
+    fn start_player_gain(&mut self, path: PathBuf, offset: u64, gain: f32) {
+        self.player_gain = gain.clamp(0., 3.);
         let request = self.next_request();
         self.opening_media = Some(request);
         self.notice = Some(("Chargement du média…".into(), Instant::now()));
@@ -2151,6 +2282,9 @@ impl SionApp {
                     VoiceCommand::Devices(self.preferences.clone())
                 }
                 UiAction::Sound(event) => {
+                    if !self.preferences.soundboard_enabled {
+                        return;
+                    }
                     if let Some(sound) = self.sounds.iter().find(|sound| sound.event_id == event) {
                         VoiceCommand::Sound(sound.clone())
                     } else {
@@ -2158,6 +2292,9 @@ impl SionApp {
                     }
                 }
                 UiAction::Meme(event) => {
+                    if !self.preferences.memeboard_enabled {
+                        return;
+                    }
                     if let Some(meme) = self.memes.iter().find(|meme| meme.event_id == event) {
                         VoiceCommand::Meme(meme.clone())
                     } else {
@@ -2231,7 +2368,11 @@ impl SionApp {
             VoiceEvent::Error(error) => {
                 self.error = Some(error);
             }
-            VoiceEvent::Meme(path) => self.open_file(path, window, cx),
+            VoiceEvent::Meme { path, gain } => {
+                if self.preferences.memeboard_enabled {
+                    self.start_player_gain(path, 0, gain);
+                }
+            }
             VoiceEvent::Played { event, meme } => {
                 let counts = if meme {
                     &mut self.preferences.meme_counts
@@ -2284,6 +2425,7 @@ impl Render for SionApp {
             .size_full()
             .relative()
             .font_family(theme::body_font(&self.preferences))
+            .line_height(relative(1.5))
             .text_size(px(self.preferences.font_size))
             .bg(self.palette.background)
             .text_color(self.palette.text)
@@ -2328,7 +2470,7 @@ impl Render for SionApp {
         if self.overlay.is_some() {
             root = root.child(self.render_overlay(window, cx));
         }
-        if self.preview_mode {
+        if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
                     .absolute()

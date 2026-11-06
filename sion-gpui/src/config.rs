@@ -21,6 +21,7 @@ pub struct Preferences {
     pub dark: bool,
     pub accent: u32,
     pub font_size: f32,
+    pub channel_sort: String,
     pub sidebar_width: f32,
     pub panel_width: f32,
     pub sidebar_visible: bool,
@@ -35,6 +36,9 @@ pub struct Preferences {
     pub auto_gain_control: bool,
     pub noise_suppression: bool,
     pub sound_volume: f32,
+    pub meme_volume: f32,
+    pub soundboard_enabled: bool,
+    pub memeboard_enabled: bool,
     pub push_to_talk: bool,
     pub share_system_audio: bool,
     pub global_shortcuts: bool,
@@ -50,6 +54,8 @@ pub struct Preferences {
     pub meme_favorites: Vec<String>,
     pub sound_counts: BTreeMap<String, u64>,
     pub meme_counts: BTreeMap<String, u64>,
+    pub board_categories: [String; 2],
+    pub board_top: [bool; 2],
 }
 
 impl Default for Preferences {
@@ -64,6 +70,7 @@ impl Default for Preferences {
             dark: true,
             accent: 0xa8c7fa,
             font_size: 14.,
+            channel_sort: "created".into(),
             sidebar_width: 260.,
             panel_width: 340.,
             sidebar_visible: true,
@@ -77,7 +84,10 @@ impl Default for Preferences {
             echo_cancellation: true,
             auto_gain_control: true,
             noise_suppression: true,
-            sound_volume: 0.7,
+            sound_volume: 0.2,
+            meme_volume: 0.5,
+            soundboard_enabled: true,
+            memeboard_enabled: true,
             push_to_talk: false,
             share_system_audio: false,
             global_shortcuts: false,
@@ -93,11 +103,24 @@ impl Default for Preferences {
             meme_favorites: vec![],
             sound_counts: BTreeMap::new(),
             meme_counts: BTreeMap::new(),
+            board_categories: [String::new(), String::new()],
+            board_top: [false; 2],
         }
     }
 }
 
 impl Preferences {
+    /// The two libraries have independent receiver controls. Disabling one
+    /// must not silence the other or change a media player's volume.
+    pub fn board_gain(&self, meme: bool, gain: f32) -> Option<f32> {
+        let (enabled, volume) = if meme {
+            (self.memeboard_enabled, self.meme_volume)
+        } else {
+            (self.soundboard_enabled, self.sound_volume)
+        };
+        (enabled && gain.is_finite() && volume.is_finite())
+            .then(|| gain.clamp(0., 5.) * volume.clamp(0., 1.))
+    }
     pub fn load(directory: &Path) -> Self {
         let mut preferences: Self = std::fs::read(directory.join("preferences.json"))
             .ok()
@@ -130,7 +153,8 @@ impl Preferences {
         self.font_size = bound(self.font_size, 11., 22., 14.);
         self.sidebar_width = bound(self.sidebar_width, 200., 420., 260.);
         self.panel_width = bound(self.panel_width, 280., 520., 340.);
-        self.sound_volume = bound(self.sound_volume, 0., 1., 0.7);
+        self.sound_volume = bound(self.sound_volume, 0., 1., 0.2);
+        self.meme_volume = bound(self.meme_volume, 0., 1., 0.5);
         self.accent &= 0xffffff;
         self.panels.retain(|p| {
             matches!(
@@ -255,6 +279,33 @@ impl Coffre for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_volumes_and_enabled_states_are_independent_and_persisted() {
+        let mut preferences: Preferences = serde_json::from_str(r#"{"sound_volume":0.3}"#).unwrap();
+        assert_eq!(preferences.sound_volume, 0.3); // Preserve an existing profile.
+        assert_eq!(preferences.meme_volume, 0.5);
+        preferences.meme_volume = 0.8;
+        assert_eq!(preferences.board_gain(false, 2.), Some(0.6));
+        assert_eq!(preferences.board_gain(true, 2.), Some(1.6));
+        preferences.soundboard_enabled = false;
+        assert_eq!(preferences.board_gain(false, 1.), None);
+        assert_eq!(preferences.board_gain(true, 1.), Some(0.8));
+        preferences.memeboard_enabled = false;
+        preferences.soundboard_enabled = true;
+        assert_eq!(preferences.board_gain(false, 1.), Some(0.3));
+        assert_eq!(preferences.board_gain(true, 1.), None);
+        assert_eq!(preferences.board_gain(false, f32::NAN), None);
+        preferences.board_categories[1] = "Films/Comédies".into();
+        preferences.board_top[0] = true;
+        let directory = tempfile::tempdir().unwrap();
+        preferences.save(directory.path()).unwrap();
+        let restored = Preferences::load(directory.path());
+        assert_eq!(restored.board_gain(true, 1.), None);
+        assert_eq!(restored.board_gain(false, 1.), Some(0.3));
+        assert_eq!(restored.board_categories[1], "Films/Comédies");
+        assert!(restored.board_top[0]);
+    }
     #[test]
     fn previous_gpui_layout_migrates_once_and_keeps_new_independent_sizes() {
         let mut preferences:Preferences=serde_json::from_value(serde_json::json!({"sidebar_width":310,"panel_width":420,"sidebar_visible":false,"accent":0x7e57c2})).unwrap();

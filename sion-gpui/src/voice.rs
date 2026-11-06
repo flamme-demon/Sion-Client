@@ -47,7 +47,7 @@ pub enum VoiceEvent {
     RemoveVideo(String),
     Devices(Value),
     Error(String),
-    Meme(PathBuf),
+    Meme { path: PathBuf, gain: f32 },
     Played { event: String, meme: bool },
 }
 
@@ -461,7 +461,7 @@ impl VoiceService {
             }
             VoiceCommand::Meme(meme) => {
                 if self.allow_meme("local") {
-                    self.play_meme(&meme.mxc_url).await?;
+                    self.play_meme(&meme.mxc_url, meme.gain as f32).await?;
                     self.publish("sion-memeboard", json!({ "mxc": meme.mxc_url, "emoji": "🎬", "duration": meme.duration_ms.unwrap_or(15000).min(15000), "gain": meme.gain })).await?;
                     self.emit(VoiceEvent::Played {
                         event: meme.event_id,
@@ -856,7 +856,13 @@ impl VoiceService {
                                         .await
                                 }
                                 Some("sion-memeboard") if service.allow_meme(&sender) => {
-                                    service.play_meme(&source).await
+                                    service
+                                        .play_meme(
+                                            &source,
+                                            data["gain"].as_f64().unwrap_or(1.).clamp(0., 3.)
+                                                as f32,
+                                        )
+                                        .await
                                 }
                                 _ => Ok(()),
                             };
@@ -1366,6 +1372,9 @@ impl VoiceService {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let Some(gain) = preferences.board_gain(false, gain) else {
+            return Ok(());
+        };
         if self
             .state
             .lock()
@@ -1375,12 +1384,20 @@ impl VoiceService {
             return Ok(());
         }
         let path = self.media_path(mxc, "audio").await?;
-        crate::media::play_clip(path, gain * preferences.sound_volume, self.events.clone()).await
+        crate::media::play_clip(path, gain, self.events.clone()).await
     }
 
-    async fn play_meme(&self, mxc: &str) -> Result<()> {
+    async fn play_meme(&self, mxc: &str, gain: f32) -> Result<()> {
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(gain) = preferences.board_gain(true, gain) else {
+            return Ok(());
+        };
         let path = self.media_path(mxc, "webm").await?;
-        self.emit(VoiceEvent::Meme(path)).await;
+        self.emit(VoiceEvent::Meme { path, gain }).await;
         Ok(())
     }
 

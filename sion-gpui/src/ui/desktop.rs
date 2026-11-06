@@ -9,6 +9,40 @@ pub(super) struct ResizeSession {
 }
 
 impl SionApp {
+    pub(super) fn labeled_menu(
+        &self,
+        id: String,
+        label: String,
+        items: Vec<(String, UiAction)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.entity().downgrade();
+        Button::new(SharedString::from(id))
+            .label(label)
+            .ghost()
+            .xsmall()
+            .h(px(28.))
+            .w(px(126.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(self.palette.border)
+            .bg(self.palette.high)
+            .text_size(px(11.))
+            .dropdown_menu(move |mut menu, _, _| {
+                for (label, action) in &items {
+                    let view = view.clone();
+                    let action = action.clone();
+                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                        move |_, window, cx| {
+                            let _ =
+                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
+    }
     pub(super) fn action_menu(
         &self,
         id: &str,
@@ -17,9 +51,16 @@ impl SionApp {
     ) -> AnyElement {
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(id.to_owned()))
-            .icon(IconName::Ellipsis)
+            .icon(if id == "sort-channels" {
+                IconName::Sort
+            } else {
+                IconName::Ellipsis
+            })
             .ghost()
             .xsmall()
+            .when(id == "sort-channels", |b| {
+                b.w(px(22.)).h(px(22.)).p(px(4.)).rounded(px(4.))
+            })
             .dropdown_menu(move |mut menu, _, _| {
                 for (label, action) in &items {
                     let view = view.clone();
@@ -47,20 +88,24 @@ impl SionApp {
                 .unwrap_or("right")
         };
         let label = match zone {
-            "left" => "Gauche",
-            "top" => "Haut",
-            "bottom" => "Bas",
-            _ => "Droite",
+            "left" => "À gauche",
+            "top" => "En haut",
+            "bottom" => "En bas",
+            _ => "À droite",
         };
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(format!("position-{key}")))
             .label(if key == "espaces" {
                 "⌄".to_owned()
             } else {
-                format!("{label} ⌄")
+                label.to_owned()
             })
             .ghost()
             .xsmall()
+            .w(px(90.))
+            .h(px(24.))
+            .text_size(px(10.))
+            .font_weight(FontWeight::NORMAL)
             .dropdown_menu(move |mut menu, _, _| {
                 for (zone, label) in [
                     ("left", "À gauche"),
@@ -113,6 +158,11 @@ impl SionApp {
                 CursorStyle::ResizeUpDown
             } else {
                 CursorStyle::ResizeLeftRight
+            })
+            .when(key == "sidebar", |d| {
+                d.w(px(6.))
+                    .when(side == "right", |d| d.right_0())
+                    .when(side == "left", |d| d.left_0())
             })
             .hover(|style| style.bg(self.palette.accent.opacity(0.3)))
             .on_mouse_down(
@@ -320,29 +370,42 @@ impl SionApp {
         row.into_any_element()
     }
     fn render_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mode = &self.preferences.layout.sidebar_mode;
-        if *mode == SidebarMode::Hidden {
+        if self.preferences.layout.sidebar_mode == SidebarMode::Hidden {
             return div()
+                .relative()
                 .w(px(8.))
                 .h_full()
                 .flex_shrink_0()
-                .flex()
-                .items_center()
+                .child(self.record_bounds("channels"))
                 .child(
-                    self.button("reveal-sidebar", "›", UiAction::SidebarReveal, cx)
-                        .ghost()
-                        .w(px(8.))
-                        .h(px(64.)),
+                    div()
+                        .id("reveal-sidebar")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(UiAction::SidebarReveal, window, cx)
+                        }))
+                        .absolute()
+                        .top(relative(0.5))
+                        .mt(px(-32.))
+                        .w(px(6.))
+                        .h(px(64.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(self.palette.outline.opacity(0.5))
+                        .bg(self.palette.card)
+                        .hover(|d| d.w(px(20.)).bg(self.palette.high))
+                        .child("›"),
                 )
                 .into_any_element();
         }
-        let compact = *mode == SidebarMode::Rail || f32::from(window.viewport_size().width) < 850.;
-        let side = if self.preferences.layout.sidebar_side == "left" {
-            "right"
+        let compact = self.preferences.layout.sidebar_mode == SidebarMode::Rail
+            || f32::from(window.viewport_size().width) < 850.;
+        let width = if compact {
+            72.
         } else {
-            "left"
+            self.preferences.layout.sidebar_width
         };
-        let handle = self.resize_handle("sidebar", side, cx);
+        let right = self.preferences.layout.sidebar_side == "right";
         let body = if compact {
             self.render_compact_channels(cx)
         } else {
@@ -350,84 +413,275 @@ impl SionApp {
         };
         div()
             .relative()
+            .flex()
             .flex_shrink_0()
-            .w(px(if compact {
-                72.
-            } else {
-                self.preferences.layout.sidebar_width
-            }))
+            .w(px(width + 6.))
             .h_full()
-            .child(body)
-            .child(handle)
+            .child(self.record_bounds("channels"))
+            .when(right, |d| d.child(div().w(px(6.)).h_full()))
+            .child(div().w(px(width)).h_full().flex_shrink_0().child(body))
+            .when(!right, |d| d.child(div().w(px(6.)).h_full()))
+            .child(self.resize_handle("sidebar", if right { "left" } else { "right" }, cx))
             .into_any_element()
     }
     fn render_compact_channels(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut column = div()
-            .id("compact-channels")
-            .size_full()
-            .rounded(px(20.))
-            .border_1()
-            .border_color(self.palette.border)
-            .bg(self.palette.surface)
-            .p_2()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_3();
-        column = column.child(self.icon_button(
-            "expand-channels",
-            IconName::PanelLeft,
-            UiAction::SidebarFull,
-            cx,
-        ));
+        let p = self.palette;
+        let dm = self.preferences.active_space.as_deref() == Some("@dm");
         let space = self
             .preferences
             .active_space
             .as_ref()
-            .and_then(|id| self.rooms.iter().find(|room| &room.id == id));
-        for room in self.rooms.iter().filter(|room| {
-            !room.is_space
-                && !room.is_soundboard
-                && room.membership == "join"
-                && space.is_none_or(|space| space.space_children.contains(&room.id))
-        }) {
-            column = column.child(
-                self.button(
-                    SharedString::from(format!("compact-{}", room.id)),
-                    if room.has_voice {
-                        "◖".into()
+            .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
+            .cloned();
+        let rooms: Vec<_> = self
+            .rooms
+            .iter()
+            .filter(|r| {
+                !r.is_space
+                    && !r.is_soundboard
+                    && if dm {
+                        r.is_dm
                     } else {
-                        room.name.chars().take(2).collect::<String>()
-                    },
+                        !r.is_dm
+                            && space
+                                .as_ref()
+                                .is_none_or(|s| s.space_children.contains(&r.id))
+                    }
+            })
+            .cloned()
+            .collect();
+        let mut list = div()
+            .id("compact-channel-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(6.))
+            .py(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+        if !dm && space.is_some() {
+            list = list.child(
+                self.control("compact-browse", UiAction::Page(Page::Space), cx)
+                    .py(px(9.))
+                    .my(px(4.))
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded(px(12.))
+                    .child(Icon::new(IconName::Plus).size(px(16.))),
+            );
+        }
+        for room in rooms {
+            let icon = self.channel_icon(&room, true);
+            list = list.child(
+                self.control(
+                    SharedString::from(format!("compact-{}", room.id)),
                     UiAction::Room(room.id.clone()),
                     cx,
                 )
-                .ghost()
-                .w(px(48.))
-                .h(px(42.))
-                .selected(self.preferences.active_room.as_ref() == Some(&room.id)),
+                .w_full()
+                .py(px(9.))
+                .rounded(px(12.))
+                .when(
+                    self.preferences.active_room.as_ref() == Some(&room.id),
+                    |d| d.bg(p.high),
+                )
+                .child(icon),
             );
         }
-        column
-            .child(div().flex_1())
-            .child(self.icon_button(
-                "compact-profile",
-                IconName::Users,
-                UiAction::Page(Page::Profile),
-                cx,
-            ))
-            .child(self.icon_button(
-                "compact-settings",
-                IconName::Settings,
-                UiAction::Page(Page::Appearance),
-                cx,
-            ))
+        div()
+            .relative()
+            .size_full()
+            .rounded(px(20.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(self.background_layer("channels", cx))
+            .child(list)
+            .child(self.render_account_card(true, cx))
             .into_any_element()
     }
     fn render_navigation(&mut self, zone: &str, cx: &mut Context<Self>) -> AnyElement {
         let horizontal = layout::horizontal(zone);
         let p = self.palette;
-        let mut nav = div()
+        let hidden = self.preferences.layout.sidebar_mode == SidebarMode::Hidden;
+        let tools_width = if hidden { 157. } else { 70. };
+        let drag = div()
+            .id("move-spaces")
+            .w(px(18.))
+            .flex_shrink_0()
+            .cursor_move()
+            .text_size(px(18.))
+            .text_color(p.outline)
+            .child("⠿")
+            .on_drag(
+                panels::DraggedPanel {
+                    key: "espaces".into(),
+                    title: "Espaces".into(),
+                },
+                |panel, _, _, cx| cx.new(|_| panel.clone()),
+            );
+        let dm = self
+            .control("direct-messages", UiAction::Space(Some("@dm".into())), cx)
+            .size(px(40.))
+            .rounded_full()
+            .bg(p.high)
+            .when(
+                self.preferences.active_space.as_deref() == Some("@dm"),
+                |d| d.bg(p.high),
+            )
+            .child(Icon::new(IconName::MessageCircle).size(px(24.)));
+        let left = div()
+            .relative()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .when(horizontal, |d| d.w(px(tools_width)).h_full())
+            .when(!horizontal, |d| d.flex_col().w_full().gap(px(10.)))
+            .child(drag)
+            .child(
+                div()
+                    .when(horizontal, |d| d.absolute().left(px(30.)))
+                    .child(dm),
+            );
+        let mut spaces = div()
+            .id("spaces-list")
+            .min_w_0()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .when(horizontal, |d| {
+                d.justify_center().overflow_x_scroll().px(px(4.)).py(px(6.))
+            })
+            .when(!horizontal, |d| d.flex_col().overflow_y_scroll());
+        let rooms: Vec<_> = self.rooms.iter().filter(|r| r.is_space).cloned().collect();
+        for space in rooms {
+            let selected = self.preferences.active_space.as_ref() == Some(&space.id);
+            let image = if space.icon.is_some() {
+                self.avatar_tile(space.icon.as_deref(), &space.name, 40., true)
+            } else {
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .bg(if selected {
+                        p.high.blend(p.accent.opacity(0.12))
+                    } else {
+                        p.high
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(14.))
+                    .child(
+                        space
+                            .name
+                            .chars()
+                            .take(2)
+                            .collect::<String>()
+                            .to_uppercase(),
+                    )
+                    .into_any_element()
+            };
+            let selected = self.preferences.active_space.as_ref() == Some(&space.id);
+            spaces = spaces.child(
+                self.control(
+                    SharedString::from(format!("space-{}", space.id)),
+                    UiAction::Space(Some(space.id.clone())),
+                    cx,
+                )
+                .relative()
+                .size(px(40.))
+                .rounded_full()
+                .child(image)
+                .when(selected, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(px(-5.))
+                            .left(px(12.))
+                            .w(px(16.))
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(p.accent),
+                    )
+                })
+                .when(space.membership == "invite", |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .text_size(px(10.))
+                            .rounded_full()
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .child("!"),
+                    )
+                }),
+            );
+        }
+        spaces = spaces.child(
+            self.control(
+                "add-space",
+                UiAction::Form(FormKind::CreateSpace, String::new()),
+                cx,
+            )
+            .size(px(40.))
+            .rounded_full()
+            .border_1()
+            .border_dashed()
+            .border_color(p.outline)
+            .child(Icon::new(IconName::Plus).size(px(24.))),
+        );
+        let mut tools = div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(12.))
+            .flex_shrink_0()
+            .when(horizontal, |d| d.w(px(tools_width)))
+            .when(!horizontal, |d| d.w_full().flex_col());
+        tools = tools
+            .child(
+                div()
+                    .when(horizontal, |d| d.w(px(1.)).h(px(24.)))
+                    .when(!horizontal, |d| d.w(px(24.)).h(px(1.)))
+                    .bg(p.border),
+            )
+            .child(
+                self.control("sidebar-toggle", UiAction::Sidebar, cx)
+                    .size(px(40.))
+                    .rounded_full()
+                    .child(Icon::new(IconName::ExpandSidebar).size(px(24.))),
+            );
+        if hidden {
+            let name = self
+                .profile_name
+                .clone()
+                .unwrap_or_else(|| self.user_id().into());
+            let url = self.profile_avatar.clone();
+            let avatar = self.avatar_tile(url.as_deref(), &name, 36., true);
+            tools = tools
+                .child(
+                    self.control("hidden-account", UiAction::Page(Page::Profile), cx)
+                        .size(px(40.))
+                        .rounded_full()
+                        .child(avatar),
+                )
+                .child(
+                    self.control("settings", UiAction::Page(Page::Appearance), cx)
+                        .size(px(40.))
+                        .rounded_full()
+                        .child(Icon::new(IconName::Settings).size(px(24.))),
+                );
+        }
+        div()
             .id("spaces-navigation")
             .relative()
             .rounded(px(20.))
@@ -438,104 +692,15 @@ impl SionApp {
             .flex()
             .items_center()
             .gap(px(12.))
-            .p_2()
-            .when(horizontal, |d| d.w_full().h(px(64.)))
-            .when(!horizontal, |d| d.w(px(64.)).h_full().flex_col());
-        nav = nav.child(
-            div()
-                .id("move-spaces")
-                .cursor_move()
-                .text_color(p.outline)
-                .child("⠿")
-                .on_drag(
-                    panels::DraggedPanel {
-                        key: "espaces".into(),
-                        title: "Espaces".into(),
-                    },
-                    |panel, _, _, cx| cx.new(|_| panel.clone()),
-                ),
-        );
-        nav = nav.child(
-            self.icon_button(
-                "direct-messages",
-                IconName::MessageCircle,
-                UiAction::Space(Some("@dm".into())),
-                cx,
-            )
-            .w(px(40.))
-            .h(px(40.)),
-        );
-        let mut spaces = div()
-            .id("spaces-list")
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .gap(px(12.))
-            .items_center()
-            .when(horizontal, |d| d.justify_center().overflow_x_scroll())
-            .when(!horizontal, |d| d.flex_col().overflow_y_scroll());
-        for space in self
-            .rooms
-            .iter()
-            .filter(|room| room.is_space && room.membership == "join")
-        {
-            spaces = spaces.child(
-                self.button(
-                    SharedString::from(format!("space-{}", space.id)),
-                    space.name.chars().take(2).collect::<String>(),
-                    UiAction::Space(Some(space.id.clone())),
-                    cx,
-                )
-                .ghost()
-                .w(px(40.))
-                .h(px(40.))
-                .rounded_full()
-                .font_family("Outfit")
-                .text_color(p.accent)
-                .bg(
-                    if self.preferences.active_space.as_ref() == Some(&space.id) {
-                        p.accent_container
-                    } else {
-                        p.high
-                    },
-                ),
-            );
-        }
-        spaces = spaces.child(
-            self.icon_button(
-                "add-space",
-                IconName::Plus,
-                UiAction::Form(FormKind::CreateSpace, String::new()),
-                cx,
-            )
-            .w(px(40.))
-            .h(px(40.)),
-        );
-        nav = nav
+            .when(horizontal, |d| d.w_full().h(px(64.)).px(px(10.)).py(px(8.)))
+            .when(!horizontal, |d| {
+                d.w(px(64.)).h_full().px(px(6.)).py(px(10.)).flex_col()
+            })
+            .child(left)
             .child(spaces)
-            .child(self.layout_menu("espaces", cx))
-            .child(
-                self.icon_button("sidebar-toggle", IconName::PanelLeft, UiAction::Sidebar, cx)
-                    .w(px(40.))
-                    .h(px(40.)),
-            )
-            .child(
-                self.icon_button("all-spaces", IconName::House, UiAction::Space(None), cx)
-                    .w(px(40.))
-                    .h(px(40.)),
-            )
-            .child(
-                self.icon_button(
-                    "settings",
-                    IconName::Settings,
-                    UiAction::Page(Page::Appearance),
-                    cx,
-                )
-                .w(px(40.))
-                .h(px(40.)),
-            );
-        nav.child(self.record_bounds("espaces")).into_any_element()
+            .child(tools)
+            .child(self.record_bounds("espaces"))
+            .into_any_element()
     }
 }
 

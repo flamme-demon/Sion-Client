@@ -47,25 +47,37 @@ impl Backend {
                 self.inference_status().await?
             }
             "tts-generate" => {
-                let Some(reference) = rfd::AsyncFileDialog::new()
-                    .set_title("Choisir l'extrait vocal de référence")
-                    .add_filter("Audio", &["wav", "ogg", "mp3", "flac", "m4a"])
-                    .pick_file()
-                    .await
-                else {
-                    self.events
-                        .send(Event::Failed {
-                            id: Some(id),
-                            message: "Sélection de l'extrait annulée".into(),
-                        })
-                        .await?;
-                    return Ok(());
+                let reference_directory = tempfile::tempdir()?;
+                let reference = if let Some(mxc) = fields["reference_mxc"]
+                    .as_str()
+                    .filter(|url| url.starts_with("mxc://"))
+                {
+                    let path = reference_directory.path().join("reference.audio");
+                    let bytes = self.core.media(mxc, false).await?;
+                    crate::config::private_write(&path, &bytes)?;
+                    path
+                } else {
+                    let Some(reference) = rfd::AsyncFileDialog::new()
+                        .set_title("Choisir l'extrait vocal de référence")
+                        .add_filter("Audio", &["wav", "ogg", "mp3", "flac", "m4a"])
+                        .pick_file()
+                        .await
+                    else {
+                        self.events
+                            .send(Event::Failed {
+                                id: Some(id),
+                                message: "Sélection de l'extrait annulée".into(),
+                            })
+                            .await?;
+                        return Ok(());
+                    };
+                    reference.path().to_path_buf()
                 };
                 let path = tts::tts_generate(
                     context,
                     text("model"),
                     text("text"),
-                    reference.path().to_string_lossy().into(),
+                    reference.to_string_lossy().into(),
                     Some(text("reference")),
                     Some(text("language")),
                     fields["engine"].as_str().map(str::to_owned),

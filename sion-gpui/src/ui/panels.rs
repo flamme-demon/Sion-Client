@@ -19,14 +19,30 @@ impl Render for DraggedPanel {
 }
 
 impl SionApp {
+    fn panel_visible(&self, key: &str) -> bool {
+        if !matches!(key, "soundboard" | "memeboard") {
+            return true;
+        }
+        #[cfg(feature = "native-voice")]
+        {
+            self.voice.room.is_some()
+        }
+        #[cfg(not(feature = "native-voice"))]
+        {
+            false
+        }
+    }
+
     pub(super) fn has_zone(&self, zone: &str) -> bool {
         self.preferences.panels.iter().any(|panel| {
-            self.preferences
-                .panel_positions
-                .get(panel)
-                .map(String::as_str)
-                .unwrap_or("right")
-                == zone
+            self.panel_visible(panel)
+                && self
+                    .preferences
+                    .panel_positions
+                    .get(panel)
+                    .map(String::as_str)
+                    .unwrap_or("right")
+                    == zone
         })
     }
 
@@ -41,12 +57,14 @@ impl SionApp {
             .panels
             .iter()
             .filter(|panel| {
-                self.preferences
-                    .panel_positions
-                    .get(*panel)
-                    .map(String::as_str)
-                    .unwrap_or("right")
-                    == zone
+                self.panel_visible(panel)
+                    && self
+                        .preferences
+                        .panel_positions
+                        .get(*panel)
+                        .map(String::as_str)
+                        .unwrap_or("right")
+                        == zone
             })
             .cloned()
             .collect();
@@ -62,9 +80,9 @@ impl SionApp {
         } else {
             let sidebar = match self.preferences.layout.sidebar_mode {
                 crate::layout::SidebarMode::Hidden => 8.,
-                crate::layout::SidebarMode::Rail => 72.,
-                _ if width < 850. => 72.,
-                _ => self.preferences.layout.sidebar_width,
+                crate::layout::SidebarMode::Rail => 78.,
+                _ if width < 850. => 78.,
+                _ => self.preferences.layout.sidebar_width + 6.,
             };
             let remaining = width
                 - 24.
@@ -150,7 +168,7 @@ impl SionApp {
             _ => ("transcription", "Transcription"),
         };
         let count = match key {
-            "soundboard" => self.sounds.len(),
+            "soundboard" => self.sounds.iter().filter(|s| s.kind != "voice").count(),
             "memeboard" => self.memes.len(),
             "members" => self
                 .preferences
@@ -203,7 +221,7 @@ impl SionApp {
                     .child(div().text_color(self.palette.outline).child("⠿"))
                     .child(
                         div()
-                            .font_family("Outfit")
+                            .font_family("Sion Heading")
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(13.))
                             .text_ellipsis()
@@ -219,7 +237,18 @@ impl SionApp {
                         .bg(self.palette.high)
                         .text_size(px(10.))
                         .text_color(self.palette.muted)
-                        .child(count.to_string()),
+                        .child(match key {
+                            "soundboard" => {
+                                format!("{count} son{}", if count == 1 { "" } else { "s" })
+                            }
+                            "memeboard" => {
+                                format!("{count} mème{}", if count == 1 { "" } else { "s" })
+                            }
+                            "members" => {
+                                format!("{count} membre{}", if count == 1 { "" } else { "s" })
+                            }
+                            _ => count.to_string(),
+                        }),
                 )
             })
             .child(div().flex_1())
@@ -256,7 +285,7 @@ impl SionApp {
                         .pb_2()
                         .text_size(px(10.))
                         .text_color(self.palette.muted)
-                        .child(format!("Bibliothèque · {}", space.name)),
+                        .child(format!("Vocal · {}", space.name)),
                 );
             }
         }
@@ -518,451 +547,6 @@ impl SionApp {
         }
         body.into_any_element()
     }
-    fn render_board(
-        &mut self,
-        meme: bool,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette;
-        let index = usize::from(meme);
-        let panel = if meme { "memeboard" } else { "soundboard" };
-        let horizontal = crate::layout::horizontal(
-            self.preferences
-                .panel_positions
-                .get(panel)
-                .map(String::as_str)
-                .unwrap_or("right"),
-        );
-        let favorites = if meme {
-            &self.preferences.meme_favorites
-        } else {
-            &self.preferences.sound_favorites
-        };
-        let search = self.board_search[index].read(cx).value().to_lowercase();
-        let counts = if meme {
-            &self.preferences.meme_counts
-        } else {
-            &self.preferences.sound_counts
-        };
-        let mut entries: Vec<(String, String, String, String)> = if meme {
-            self.memes
-                .iter()
-                .map(|entry| {
-                    (
-                        entry.event_id.clone(),
-                        entry.label.clone(),
-                        entry.category.clone(),
-                        entry.emoji.clone().unwrap_or_else(|| "🎬".into()),
-                    )
-                })
-                .collect()
-        } else {
-            self.sounds
-                .iter()
-                .map(|entry| {
-                    (
-                        entry.event_id.clone(),
-                        entry.label.clone(),
-                        entry.category.clone(),
-                        entry.emoji.clone().unwrap_or_else(|| "♫".into()),
-                    )
-                })
-                .collect()
-        };
-        let mut categories: Vec<String> = entries.iter().map(|entry| entry.2.clone()).collect();
-        categories.sort();
-        categories.dedup();
-        entries.retain(|entry| {
-            (self.board_category[index].is_empty()
-                || entry.2 == self.board_category[index]
-                || entry
-                    .2
-                    .starts_with(&format!("{}/", self.board_category[index])))
-                && (search.is_empty()
-                    || format!("{} {}", entry.1, entry.2)
-                        .to_lowercase()
-                        .contains(&search))
-                && (!self.board_favorites[index] || favorites.contains(&entry.0))
-                && (!self.board_top[index] || counts.get(&entry.0).copied().unwrap_or_default() > 0)
-        });
-        entries.sort_by(|a, b| {
-            if self.board_top[index] {
-                counts.get(&b.0).cmp(&counts.get(&a.0)).then(a.1.cmp(&b.1))
-            } else {
-                a.1.cmp(&b.1)
-            }
-        });
-        let mut categories_row = div().flex().flex_wrap().gap_1().child(
-            self.button(
-                if meme {
-                    "meme-all-categories"
-                } else {
-                    "sound-all-categories"
-                },
-                "Toutes",
-                UiAction::BoardCategory(meme, String::new()),
-                cx,
-            )
-            .ghost()
-            .selected(self.board_category[index].is_empty()),
-        );
-        for category in categories {
-            categories_row = categories_row.child(
-                self.button(
-                    SharedString::from(format!(
-                        "category-{}-{category}",
-                        if meme { "meme" } else { "sound" }
-                    )),
-                    category.clone(),
-                    UiAction::BoardCategory(meme, category.clone()),
-                    cx,
-                )
-                .ghost()
-                .selected(self.board_category[index] == category),
-            );
-        }
-        let mut grid = div()
-            .id(if meme { "meme-grid" } else { "sound-grid" })
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .content_start()
-            .gap(px(10.))
-            .when(!horizontal, |d| d.overflow_y_scroll().flex_wrap())
-            .when(horizontal, |d| d.overflow_x_scroll().items_start());
-        if entries.is_empty() {
-            grid = grid.child(div().p_3().child(self.caption(if self.board_top[index] {
-                "Ton TOP se remplira avec les prochains lancements."
-            } else {
-                "Aucun média dans cette sélection."
-            })));
-        }
-        for (id, label, category, emoji) in entries {
-            let action = if meme {
-                UiAction::Meme(id.clone())
-            } else {
-                UiAction::Sound(id.clone())
-            };
-            let mut card = div()
-                .id(SharedString::from(format!(
-                    "board-{}-{id}",
-                    if meme { "meme" } else { "sound" }
-                )))
-                .group("board-card")
-                .relative()
-                .min_w_0()
-                .when(!horizontal, |d| d.w(relative(0.48)).min_h(px(116.)))
-                .when(horizontal, |d| d.w(px(210.)).h(px(82.)).flex_shrink_0())
-                .p_3()
-                .rounded(px(14.))
-                .bg(p.high)
-                .border_1()
-                .border_color(p.border)
-                .cursor_pointer()
-                .hover(|style| style.border_color(p.accent))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)),
-                )
-                .flex()
-                .when(!horizontal, |d| d.flex_col())
-                .when(horizontal, |d| d.items_center())
-                .gap_2()
-                .child(
-                    div()
-                        .size(px(38.))
-                        .flex_shrink_0()
-                        .rounded(px(10.))
-                        .bg(p.secondary_container)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(20.))
-                        .child(emoji),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_ellipsis()
-                                .child(label),
-                        )
-                        .child(self.caption(category)),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("favorite-wrap-{id}")))
-                        .absolute()
-                        .top_1()
-                        .right_1()
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            self.button(
-                                SharedString::from(format!("favorite-{id}")),
-                                if favorites.contains(&id) {
-                                    "★"
-                                } else {
-                                    "☆"
-                                },
-                                UiAction::BoardFavorite(meme, id.clone()),
-                                cx,
-                            )
-                            .ghost()
-                            .xsmall()
-                            .text_color(p.accent),
-                        ),
-                );
-            let can_edit = if meme {
-                self.memes
-                    .iter()
-                    .find(|entry| entry.event_id == id)
-                    .is_some_and(|entry| entry.sender_id == self.user_id())
-            } else {
-                self.sounds
-                    .iter()
-                    .find(|entry| entry.event_id == id)
-                    .is_some_and(|entry| entry.sender_id == self.user_id())
-            } || self.can_manage();
-            if can_edit {
-                // Stop card bubbling so editing never also starts playback.
-                card = card.child(
-                    div()
-                        .id(SharedString::from(format!("edit-board-{id}")))
-                        .absolute()
-                        .bottom_1()
-                        .right_1()
-                        .invisible()
-                        .group_hover("board-card", |s| s.visible())
-                        .bg(p.high)
-                        .rounded(px(8.))
-                        .flex()
-                        .gap_1()
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            self.button(
-                                SharedString::from(format!("edit-entry-{id}")),
-                                "Modifier",
-                                UiAction::Form(
-                                    if meme {
-                                        FormKind::EditMeme
-                                    } else {
-                                        FormKind::EditSound
-                                    },
-                                    id.clone(),
-                                ),
-                                cx,
-                            )
-                            .ghost()
-                            .xsmall(),
-                        )
-                        .child(self.icon_button(
-                            SharedString::from(format!("delete-entry-{id}")),
-                            IconName::Trash,
-                            UiAction::Form(FormKind::DeleteBoardEntry, id.clone()),
-                            cx,
-                        )),
-                );
-            }
-            grid = grid.child(card.child(self.record_bounds(&format!("board-card-{id}"))));
-        }
-        let mut items = vec![(
-            "Importer et découper".into(),
-            UiAction::Form(
-                if meme {
-                    FormKind::ImportMeme
-                } else {
-                    FormKind::ImportSound
-                },
-                String::new(),
-            ),
-        )];
-        if self.board.is_none() {
-            items.push((
-                "Créer ou synchroniser ma bibliothèque".into(),
-                UiAction::Mutate(Mutation::BoardInitialize, String::new(), Value::Null),
-            ));
-        }
-        if !meme {
-            items.push((
-                "Générer une voix".into(),
-                UiAction::Form(FormKind::GenerateVoice, String::new()),
-            ));
-        }
-        let tools = self.action_menu(if meme { "meme-tools" } else { "sound-tools" }, items, cx);
-        let mut category_items = vec![(
-            "Toutes les catégories".into(),
-            UiAction::BoardCategory(meme, String::new()),
-        )];
-        let mut categories: Vec<_> = if meme {
-            self.memes.iter().map(|e| e.category.clone()).collect()
-        } else {
-            self.sounds.iter().map(|e| e.category.clone()).collect()
-        };
-        categories.sort();
-        categories.dedup();
-        category_items.extend(
-            categories
-                .into_iter()
-                .map(|category| (category.clone(), UiAction::BoardCategory(meme, category))),
-        );
-        let category_menu = self.action_menu(
-            if meme {
-                "meme-categories"
-            } else {
-                "sound-categories"
-            },
-            category_items,
-            cx,
-        );
-        let controls = div()
-            .id(if meme {
-                "meme-controls"
-            } else {
-                "sound-controls"
-            })
-            .when(horizontal, |d| {
-                d.overflow_x_scroll().items_center().h(px(34.))
-            })
-            .flex()
-            .gap_2()
-            .min_w_0()
-            .when(!horizontal, |d| d.flex_col());
-        let controls = controls
-            .min_h_0()
-            .gap_2()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .when(horizontal, |d| d.w(px(240.)).flex_shrink_0())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&self.board_search[index]).cleanable(true)),
-                    )
-                    .child(tools)
-                    .child(self.icon_button(
-                        if meme { "add-meme" } else { "add-sound" },
-                        IconName::Plus,
-                        UiAction::Form(
-                            if meme {
-                                FormKind::UploadMeme
-                            } else {
-                                FormKind::UploadSound
-                            },
-                            String::new(),
-                        ),
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        self.button(
-                            if meme { "meme-top" } else { "sound-top" },
-                            if self.board_top[index] { "TOP" } else { "Tous" },
-                            UiAction::BoardTop(meme),
-                            cx,
-                        )
-                        .selected(self.board_top[index]),
-                    )
-                    .child(
-                        self.button(
-                            if meme {
-                                "meme-favorites"
-                            } else {
-                                "sound-favorites"
-                            },
-                            "★",
-                            UiAction::BoardFavorites(meme),
-                            cx,
-                        )
-                        .ghost()
-                        .xsmall()
-                        .selected(self.board_favorites[index]),
-                    )
-                    .child(self.icon_button(
-                        if meme {
-                            "meme-refresh"
-                        } else {
-                            "sound-refresh"
-                        },
-                        IconName::RefreshCw,
-                        UiAction::RefreshBoards,
-                        cx,
-                    )),
-            )
-            .when(horizontal, |d| d.child(category_menu))
-            .when(!horizontal, |d| d.child(categories_row));
-        let mut volume = Some(
-            div()
-                .flex_shrink_0()
-                .h(px(30.))
-                .border_t_1()
-                .border_color(p.border)
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(self.caption(format!(
-                    "Volume {} %",
-                    (self.preferences.sound_volume * 100.).round()
-                )))
-                .child(self.button(
-                    if meme {
-                        "meme-volume-minus"
-                    } else {
-                        "sound-volume-minus"
-                    },
-                    "−",
-                    UiAction::Volume(-0.1),
-                    cx,
-                ))
-                .child(self.button(
-                    if meme {
-                        "meme-volume-plus"
-                    } else {
-                        "sound-volume-plus"
-                    },
-                    "+",
-                    UiAction::Volume(0.1),
-                    cx,
-                )),
-        );
-        let controls = if horizontal {
-            controls.child(volume.take().unwrap())
-        } else {
-            controls
-        };
-        let body = div()
-            .px(px(12.))
-            .pb_2()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(controls)
-            .child(grid);
-        let body = if horizontal {
-            body
-        } else {
-            body.child(volume.take().unwrap())
-        };
-        body.into_any_element()
-    }
-
     fn render_transcription(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let messages = self.selected_transcript();
         let horizontal = crate::layout::horizontal(

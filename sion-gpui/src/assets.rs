@@ -5,6 +5,47 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        let original: Option<&'static [u8]> = match path {
+            "sion-real/CameraOn.svg" => Some(include_bytes!("../assets/icons/CameraOn.svg")),
+            "sion-real/CameraOff.svg" => Some(include_bytes!("../assets/icons/CameraOff.svg")),
+            "sion-real/DirectMessages.svg" => {
+                Some(include_bytes!("../assets/icons/DirectMessages.svg"))
+            }
+            "sion-real/Emoji.svg" => Some(include_bytes!("../assets/icons/Emoji.svg")),
+            "sion-real/ExpandSidebar.svg" => {
+                Some(include_bytes!("../assets/icons/ExpandSidebar.svg"))
+            }
+            "sion-real/Hash.svg" => Some(include_bytes!("../assets/icons/Hash.svg")),
+            "sion-real/Headphone.svg" => Some(include_bytes!("../assets/icons/Headphone.svg")),
+            "sion-real/HeadphoneOff.svg" => {
+                Some(include_bytes!("../assets/icons/HeadphoneOff.svg"))
+            }
+            "sion-real/Memeboard.svg" => Some(include_bytes!("../assets/icons/Memeboard.svg")),
+            "sion-real/Mic.svg" => Some(include_bytes!("../assets/icons/Mic.svg")),
+            "sion-real/MicOff.svg" => Some(include_bytes!("../assets/icons/MicOff.svg")),
+            "sion-real/Paperclip.svg" => Some(include_bytes!("../assets/icons/Paperclip.svg")),
+            "sion-real/Pencil.svg" => Some(include_bytes!("../assets/icons/Pencil.svg")),
+            "sion-real/PhoneHangup.svg" => Some(include_bytes!("../assets/icons/PhoneHangup.svg")),
+            "sion-real/Pin.svg" => Some(include_bytes!("../assets/icons/Pin.svg")),
+            "sion-real/Plus.svg" => Some(include_bytes!("../assets/icons/Plus.svg")),
+            "sion-real/Poll.svg" => Some(include_bytes!("../assets/icons/Poll.svg")),
+            "sion-real/Screen.svg" => Some(include_bytes!("../assets/icons/Screen.svg")),
+            "sion-real/Send.svg" => Some(include_bytes!("../assets/icons/Send.svg")),
+            "sion-real/Server.svg" => Some(include_bytes!("../assets/icons/Server.svg")),
+            "sion-real/Settings.svg" => Some(include_bytes!("../assets/icons/Settings.svg")),
+            "sion-real/Sort.svg" => Some(include_bytes!("../assets/icons/Sort.svg")),
+            "sion-real/Soundboard.svg" => Some(include_bytes!("../assets/icons/Soundboard.svg")),
+            "sion-real/Speaker.svg" => Some(include_bytes!("../assets/icons/Speaker.svg")),
+            "sion-real/Users.svg" => Some(include_bytes!("../assets/icons/Users.svg")),
+            "sion-real/Video.svg" => Some(include_bytes!("../assets/icons/Video.svg")),
+            "sion-real/Reply.svg" => Some(include_bytes!("../assets/icons/Reply.svg")),
+            "sion-real/Crown.svg" => Some(include_bytes!("../assets/icons/Crown.svg")),
+            "sion-real/Shield.svg" => Some(include_bytes!("../assets/icons/Shield.svg")),
+            _ => None,
+        };
+        if let Some(bytes) = original {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         let shape = match path {
             "sion/house.svg" => "<path d='m3 10 9-7 9 7v11h-6v-7H9v7H3z'/>",
             "sion/message.svg" => {

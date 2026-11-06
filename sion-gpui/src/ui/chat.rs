@@ -1,4 +1,9 @@
 use super::*;
+use gpui_component::{
+    ActiveTheme,
+    menu::{ContextMenuExt, PopupMenuItem},
+    text::TextViewStyle,
+};
 
 impl SionApp {
     pub(super) fn render_chat(
@@ -41,120 +46,112 @@ impl SionApp {
                 ))
                 .into_any_element();
         };
+        let channel_icon = self.channel_icon(&room, false);
         let mut header = div()
+            .relative()
             .px(px(18.))
             .py(px(14.))
             .min_h(px(58.))
+            .flex_shrink_0()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x(px(12.))
+            .gap_y(px(8.))
             .border_b_1()
             .border_color(p.border)
-            .child(
-                Icon::new(if room.has_voice {
-                    IconName::Volume2
-                } else {
-                    IconName::Hash
-                })
-                .size_5()
-                .text_color(p.accent),
-            )
+            .child(self.record_bounds("header"))
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(120.))
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(self.heading(room.name.clone()))
-                    .when(room.topic.is_some(), |view| {
-                        view.child(self.caption(room.topic.clone().unwrap_or_default()))
-                    }),
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(13.))
+                    .child(channel_icon)
+                    .child(
+                        div()
+                            .max_w(px(180.))
+                            .text_ellipsis()
+                            .child(room.name.clone()),
+                    ),
             );
-        for (key, label) in [
-            ("soundboard", "♫ Sons"),
-            ("memeboard", "▣ Mèmes"),
-            ("members", "Membres"),
-            ("pins", "Épinglés"),
-        ] {
-            header = header.child(
-                self.button(key, label, UiAction::Panel(key), cx)
-                    .ghost()
-                    .xsmall()
-                    .rounded(px(10.))
-                    .selected(self.preferences.panels.iter().any(|panel| panel == key)),
-            );
-        }
-        if room.has_voice {
+        let connected = {
             #[cfg(feature = "native-voice")]
             {
-                let connected = self.voice.room.as_ref() == Some(&room.id);
-                header = header
-                    .child(
-                        self.button(
-                            "voice-toggle",
-                            if connected {
-                                "Raccrocher"
-                            } else {
-                                "Rejoindre le vocal"
-                            },
-                            if connected {
-                                UiAction::LeaveVoice
-                            } else {
-                                UiAction::JoinVoice(room.id.clone())
-                            },
-                            cx,
-                        )
-                        .primary()
-                        .disabled(self.voice.connecting),
-                    )
-                    .when(connected, |header| {
-                        header
-                            .child(
-                                self.button(
-                                    "share-screen",
-                                    if self.voice.sharing {
-                                        "Arrêter le partage"
-                                    } else {
-                                        "Partager l'écran"
-                                    },
-                                    UiAction::Share,
-                                    cx,
-                                )
-                                .selected(self.voice.sharing),
-                            )
-                            .child(
-                                self.button(
-                                    "share-camera",
-                                    if self.voice.camera {
-                                        "Arrêter la caméra"
-                                    } else {
-                                        "Caméra"
-                                    },
-                                    UiAction::Camera,
-                                    cx,
-                                )
-                                .selected(self.voice.camera),
-                            )
-                            .child(
-                                self.button(
-                                    "transcription-toggle",
-                                    "Transcription",
-                                    UiAction::Panel("transcription"),
-                                    cx,
-                                )
-                                .ghost(),
-                            )
-                    });
+                self.voice.room.is_some()
             }
+            #[cfg(not(feature = "native-voice"))]
+            {
+                false
+            }
+        };
+        let mut tabs = div().flex().flex_wrap().items_center().gap(px(4.));
+        if room.has_voice || connected {
+            tabs = tabs.child(self.panel_tab("transcription", "Transcription", IconName::Mic, cx));
         }
-        header = header.child(self.icon_button(
-            "room-settings",
-            IconName::Ellipsis,
-            UiAction::Page(Page::Room),
-            cx,
-        ));
+        if connected {
+            tabs = tabs
+                .child(self.panel_tab("soundboard", "Soundboard", IconName::Soundboard, cx))
+                .child(self.panel_tab("memeboard", "Memeboard", IconName::Memeboard, cx));
+        }
+        header = header.child(tabs).child(div().flex_1());
+        let mut actions = div().flex().items_center().gap(px(2.)).child(
+            self.icon_control("pins", IconName::Pin, UiAction::Panel("pins"), cx)
+                .when(self.preferences.panels.iter().any(|s| s == "pins"), |d| {
+                    d.bg(p.accent_container).text_color(p.accent)
+                }),
+        );
+        if !room.is_dm {
+            actions = actions.child(
+                self.icon_control("members", IconName::Users, UiAction::Panel("members"), cx)
+                    .when(
+                        self.preferences.panels.iter().any(|s| s == "members"),
+                        |d| d.bg(p.accent_container).text_color(p.accent),
+                    ),
+            );
+        }
+        #[cfg(feature = "native-voice")]
+        if connected {
+            actions = actions
+                .child(
+                    self.icon_control(
+                        "share-camera",
+                        if self.voice.camera {
+                            IconName::CameraOn
+                        } else {
+                            IconName::CameraOff
+                        },
+                        UiAction::Camera,
+                        cx,
+                    )
+                    .when(self.voice.camera, |d| {
+                        d.bg(p.error.opacity(0.2)).text_color(p.error)
+                    }),
+                )
+                .child(
+                    self.icon_control("share-screen", IconName::Screen, UiAction::Share, cx)
+                        .when(self.voice.sharing, |d| {
+                            d.bg(p.error.opacity(0.2)).text_color(p.error)
+                        }),
+                );
+        }
+        if self.can_manage() {
+            actions = actions.child(self.action_menu(
+                "room-settings",
+                vec![
+                    ("Paramètres du salon".into(), UiAction::Page(Page::Room)),
+                    (
+                        "Inviter".into(),
+                        UiAction::Form(FormKind::Invite, String::new()),
+                    ),
+                ],
+                cx,
+            ));
+        }
+        header = header.child(actions);
         let mut conversation = div()
             .flex_1()
             .min_w_0()
@@ -167,6 +164,7 @@ impl SionApp {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .child(self.record_bounds("chat"))
             .child(self.background_layer("chat", cx))
             .child(header);
         #[cfg(feature = "native-voice")]
@@ -185,23 +183,33 @@ impl SionApp {
                     .child(self.resize_handle("share", "bottom", cx)),
             );
         }
-        let has_more = self
-            .timelines
-            .get(&room.id)
-            .is_some_and(|timeline| timeline.a_plus);
-        if has_more {
+        if self.history_loading.as_ref() == Some(&room.id) {
             conversation = conversation.child(
-                div().px_4().py_1().flex().justify_center().child(
-                    self.button(
-                        "history-more",
-                        "Charger les messages précédents",
-                        UiAction::More,
-                        cx,
-                    )
-                    .ghost(),
-                ),
+                div()
+                    .px_4()
+                    .py_1()
+                    .child(self.caption("Chargement des messages…")),
             );
         }
+        let view = cx.entity().downgrade();
+        self.list.set_scroll_handler(move |event, _, cx| {
+            if event.is_scrolled && event.visible_range.start < 2 {
+                let _ = view.update(cx, |this, cx| {
+                    if !this.preview_mode && this.history_loading.is_none() {
+                        if let Some(room) = this
+                            .preferences
+                            .active_room
+                            .clone()
+                            .filter(|room| this.timelines.get(room).is_some_and(|t| t.a_plus))
+                        {
+                            this.history_loading = Some(room.clone());
+                            this.backend.dispatch(Action::More(room));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        });
         let entity = cx.entity();
         let message_list = list(self.list.clone(), move |index, window, cx| {
             entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
@@ -302,29 +310,7 @@ impl SionApp {
                     .format("%d/%m/%Y")
                     .to_string()
             });
-        let avatar = if let Some(url) = &message.avatar_url {
-            self.image(url, 36.)
-        } else {
-            div()
-                .size(px(36.))
-                .rounded_full()
-                .bg(p.high)
-                .text_color(p.muted)
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    message
-                        .user
-                        .chars()
-                        .next()
-                        .unwrap_or('?')
-                        .to_uppercase()
-                        .to_string(),
-                )
-                .into_any_element()
-        };
+        let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
         let grouped = index
             .checked_sub(1)
             .and_then(|i| self.active_messages().get(i))
@@ -335,26 +321,27 @@ impl SionApp {
             });
         let author = div()
             .px_1()
-            .pb_1()
+            .mb_1()
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if mine { p.accent } else { p.text })
+            .text_color(p.text)
             .child(message.user.clone());
         let mut body = div()
             .min_w_0()
             .max_w(relative(0.7))
             .flex()
             .flex_col()
-            .gap_1()
             .when(mine, |d| d.items_end())
             .when(!mine, |d| d.items_start())
             .when(!grouped, |d| d.child(author));
         let mut bubble = div()
+            .relative()
+            .line_height(relative(1.55))
             .min_w_0()
             .rounded(px(20.))
             .px(px(16.))
             .pt(px(10.))
-            .pb(px(4.))
+            .pb(px(20.))
             .when(mine, |d| {
                 d.rounded_br(px(4.)).when(grouped, |d| d.rounded_tr(px(4.)))
             })
@@ -394,15 +381,85 @@ impl SionApp {
                 );
         }
         if !message.text.is_empty() {
-            bubble = bubble.child(
-                TextView::markdown(
-                    SharedString::from(format!("message-content-{}", message.id)),
-                    message.text.clone(),
-                    window,
-                    cx,
-                )
-                .selectable(true),
-            );
+            // Simple prose paragraphs need the same collapsed 2px margins as
+            // MarkdownRenderer. Keep lists, tables and fenced blocks together.
+            let prose = message.text.contains("\n\n")
+                && !message.text.lines().any(|line| {
+                    let line = line.trim_start();
+                    line.starts_with(['#', '>', '|', '`', '~', '-', '*', '+'])
+                        || line.chars().next().is_some_and(|c| c.is_ascii_digit())
+                });
+            let paragraphs: Vec<_> = if prose {
+                message.text.split("\n\n").collect()
+            } else {
+                vec![message.text.as_str()]
+            };
+            let mut content = div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .when(prose, |d| d.py(px(2.)));
+            for (paragraph_index, paragraph) in paragraphs.into_iter().enumerate() {
+                content = content.child(
+                    TextView::markdown(
+                        SharedString::from(format!(
+                            "message-content-{}-{paragraph_index}",
+                            message.id
+                        )),
+                        paragraph.to_owned(),
+                        window,
+                        cx,
+                    )
+                    .style(
+                        TextViewStyle {
+                            is_dark: self.preferences.dark,
+                            highlight_theme: cx.theme().highlight_theme.clone(),
+                            ..Default::default()
+                        }
+                        .paragraph_gap(rems(0.5))
+                        .code_block(
+                            div()
+                                .bg(p.lowest)
+                                .rounded(px(16.))
+                                .border_1()
+                                .border_color(p.border)
+                                .p(px(16.))
+                                .my(px(8.))
+                                .font_family("Sion Mono")
+                                .text_size(px(12.))
+                                .line_height(relative(1.55))
+                                .style()
+                                .clone(),
+                        ),
+                    )
+                    .text_size(px(14.))
+                    .line_height(px(21.7))
+                    .py(px(if prose || paragraph.trim_start().starts_with("```") {
+                        0.
+                    } else {
+                        2.
+                    }))
+                    .code_block_actions(move |block, _, _| {
+                        let code = block.code();
+                        div()
+                            .id("copy-code")
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(8.))
+                            .bg(p.high)
+                            .text_color(p.muted)
+                            .text_size(px(11.))
+                            .cursor_pointer()
+                            .child("⎘")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
+                            })
+                    })
+                    .selectable(true),
+                );
+            }
+            bubble = bubble.child(content);
         }
         if let Some(attachments) = &message.attachments {
             for attachment in attachments {
@@ -524,14 +581,29 @@ impl SionApp {
         }
         bubble = bubble.child(
             div()
-                .flex()
-                .justify_end()
-                .gap_1()
+                .absolute()
+                .bottom(px(4.))
+                .right(px(10.))
                 .text_size(px(10.))
-                .text_color(p.muted)
-                .when(message.edited == Some(true), |d| d.child("modifié ·"))
-                .child(time),
+                .text_color(if mine {
+                    p.on_accent_container
+                } else {
+                    p.outline
+                })
+                .opacity(0.65)
+                .child(format!(
+                    "{}{}",
+                    if message.edited == Some(true) {
+                        "modifié · "
+                    } else {
+                        ""
+                    },
+                    time
+                )),
         );
+        if self.preview_mode {
+            bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
+        }
         body = body.child(bubble);
         if let Some(reactions) = &message.reactions {
             let mut row = div().flex().flex_wrap().gap_2();
@@ -548,67 +620,60 @@ impl SionApp {
             }
             body = body.child(row);
         }
-        let mut actions = div()
-            .invisible()
-            .group_hover("chat-message", |style| style.visible())
-            .h(px(28.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                self.button(
-                    SharedString::from(format!("all-reactions-{}", message.id)),
-                    "☺",
-                    UiAction::EmojiPicker(message.event_id.clone()),
-                    cx,
-                )
-                .ghost()
-                .xsmall()
-                .disabled(!self.can_write()),
-            )
-            .child(
-                self.button(
-                    SharedString::from(format!("answer-{}", message.id)),
-                    "↶",
-                    UiAction::Reply(message.event_id.clone()),
-                    cx,
-                )
-                .ghost()
-                .xsmall()
-                .disabled(!self.can_write()),
-            );
+        let mut items: Vec<(String, UiAction)> = vec![
+            ("Répondre".into(), UiAction::Reply(message.event_id.clone())),
+            (
+                "Réagir".into(),
+                UiAction::EmojiPicker(message.event_id.clone()),
+            ),
+            ("Copier".into(), UiAction::Copy(message.text.clone())),
+        ];
         if self.can_manage() {
-            actions = actions.child(
-                self.button(
-                    SharedString::from(format!("pin-{}", message.id)),
-                    "♧",
-                    UiAction::Pin(message.event_id.clone()),
-                    cx,
-                )
-                .ghost()
-                .xsmall(),
-            );
+            items.push(("Épingler".into(), UiAction::Pin(message.event_id.clone())));
         }
-        let mut items = vec![("Copier".into(), UiAction::Copy(message.text.clone()))];
         if mine {
             items.push(("Modifier".into(), UiAction::Edit(message.event_id.clone())));
         }
-        let can_delete = mine
+        if mine
             || self
                 .preferences
                 .active_room
                 .as_ref()
                 .and_then(|id| self.details.get(id))
-                .is_some_and(|details| details.moi >= details.niveau_suppression);
-        if can_delete {
+                .is_some_and(|d| d.moi >= d.niveau_suppression)
+        {
             items.push((
                 "Supprimer".into(),
                 UiAction::Delete(message.event_id.clone()),
             ));
         }
-        actions =
-            actions.child(self.action_menu(&format!("message-actions-{}", message.id), items, cx));
+        let view = cx.entity().downgrade();
+        let actions = div()
+            .flex()
+            .gap(px(2.))
+            .p(px(1.))
+            .mt(px(2.))
+            .flex_shrink_0()
+            .child(
+                self.control(
+                    SharedString::from(format!("all-reactions-{}", message.id)),
+                    UiAction::EmojiPicker(message.event_id.clone()),
+                    cx,
+                )
+                .p(px(3.))
+                .rounded(px(8.))
+                .child(Icon::new(IconName::Emoji).size(px(14.))),
+            )
+            .child(
+                self.control(
+                    SharedString::from(format!("answer-{}", message.id)),
+                    UiAction::Reply(message.event_id.clone()),
+                    cx,
+                )
+                .p(px(3.))
+                .rounded(px(8.))
+                .child(Icon::new(IconName::Reply).size(px(14.))),
+            );
         body = body.child(actions);
         if let Some(readers) = self
             .preferences
@@ -631,12 +696,19 @@ impl SionApp {
         div()
             .id(SharedString::from(format!("message-{}", message.id)))
             .group("chat-message")
-            .px(px(24.))
+            .pl(px(25.))
+            .pr(px(29.))
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
-            .pb(px(if grouped { 4. } else { 12. }))
+            .pt(px(if grouped {
+                4.
+            } else if index == 0 {
+                0.
+            } else {
+                20.
+            }))
             .when(date != previous_date, |view| {
                 view.child(
                     div()
@@ -663,48 +735,73 @@ impl SionApp {
                             avatar
                         })
                     })
-                    .child(body),
+                    .child(body)
+                    .when(mine, |d| {
+                        d.child(self.avatar_tile(
+                            message.avatar_url.as_deref(),
+                            &message.user,
+                            36.,
+                            true,
+                        ))
+                    }),
             )
+            .context_menu(move |mut menu, _, _| {
+                for (label, action) in &items {
+                    let view = view.clone();
+                    let action = action.clone();
+                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                        move |_, window, cx| {
+                            let _ =
+                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+                        },
+                    ));
+                }
+                menu
+            })
             .into_any_element()
     }
 
     fn render_composer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let mut composer = div()
-            .mx(px(16.))
-            .mb(px(16.))
-            .mt(px(8.))
-            .rounded(px(16.))
-            .bg(p.card)
-            .border_1()
-            .border_color(p.border)
+        let can_write = self.can_write();
+        let available = |a| if can_write { a } else { UiAction::Noop };
+        let mut wrapper = div()
+            .relative()
+            .px(px(20.))
+            .pt(px(8.))
+            .pb(px(20.))
             .flex_shrink_0()
+            .child(self.record_bounds("composer"));
+        let mut field = div()
+            .rounded(px(14.))
+            .border_2()
+            .border_color(Hsla::transparent_black())
+            .bg(p.high)
+            .overflow_hidden()
             .flex()
-            .flex_col()
-            .gap_2()
-            .p_2();
+            .flex_col();
         if let Some(id) = self.reply.as_ref().or(self.edit.as_ref()) {
             let preview = self
                 .active_messages()
                 .iter()
-                .find(|message| &message.event_id == id)
-                .map(|message| format!("{} : {}", message.user, message.text))
+                .find(|m| &m.event_id == id)
+                .map(|m| format!("{} : {}", m.user, m.text))
                 .unwrap_or_default();
-            composer = composer.child(
+            field = field.child(
                 div()
+                    .px_3()
+                    .py_2()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(self.caption(format!(
-                        "{} · {preview}",
-                        if self.edit.is_some() {
-                            "Modification"
-                        } else {
-                            "Réponse"
-                        }
-                    )))
-                    .child(self.icon_button(
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child(preview),
+                    )
+                    .child(self.icon_control(
                         "cancel-reply",
                         IconName::X,
                         UiAction::CancelReply,
@@ -712,61 +809,101 @@ impl SionApp {
                     )),
             );
         }
-        let can_write = self.can_write();
-        composer = composer.child(Input::new(&self.composer).disabled(!can_write));
-        let mut toolbar = div()
+        field = field.child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(4.))
+                .pl(px(4.))
+                .pr(px(8.))
+                .py(px(6.))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.composer)
+                            .appearance(false)
+                            .bordered(false)
+                            .disabled(!can_write)
+                            .px(px(4.))
+                            .py(px(8.))
+                            .text_size(px(14.))
+                            .line_height(relative(1.5)),
+                    ),
+                )
+                .child(self.icon_control(
+                    "emoji-picker",
+                    IconName::Emoji,
+                    available(UiAction::EmojiPicker(String::new())),
+                    cx,
+                )),
+        );
+        let enabled = can_write && !self.composer.read(cx).value().trim().is_empty();
+        let toolbar = div()
+            .border_t_1()
+            .border_color(p.border)
+            .px(px(10.))
+            .py(px(6.))
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(px(4.))
             .child(
-                self.icon_button("attach-file", IconName::Paperclip, UiAction::Upload, cx)
-                    .disabled(!can_write),
+                self.control("mention", available(UiAction::Emoji("@".into())), cx)
+                    .p(px(7.))
+                    .rounded(px(8.))
+                    .text_size(px(16.))
+                    .child("@"),
             )
             .child(
-                self.button("emoji-smile", "☺", UiAction::EmojiPicker(String::new()), cx)
-                    .ghost()
-                    .disabled(!can_write),
-            )
-            .child(
-                self.button("emoji-heart", "♡", UiAction::Emoji("❤️".into()), cx)
-                    .ghost()
-                    .disabled(!can_write),
-            )
-            .child(
-                self.button("mention", "@", UiAction::Emoji("@".into()), cx)
-                    .ghost()
-                    .disabled(!can_write),
-            )
-            .child(
-                self.button(
-                    "create-poll",
-                    "Sondage",
-                    UiAction::Form(FormKind::Poll, String::new()),
+                self.icon_control(
+                    "attach-video",
+                    IconName::Video,
+                    available(UiAction::Upload),
                     cx,
                 )
-                .ghost()
-                .disabled(!can_write),
+                .p(px(7.))
+                .rounded(px(8.)),
             )
-            .child(div().flex_1());
-        if !can_write {
-            toolbar = toolbar.child(self.caption("Tu ne peux pas écrire dans ce salon."));
-        }
-        toolbar = toolbar.child(
-            self.button(
-                "send-message",
-                if self.edit.is_some() {
-                    "Enregistrer"
-                } else {
-                    "Envoyer"
-                },
-                UiAction::Send,
-                cx,
+            .child(
+                self.icon_control(
+                    "attach-file",
+                    IconName::Paperclip,
+                    available(UiAction::Upload),
+                    cx,
+                )
+                .p(px(7.))
+                .rounded(px(8.)),
             )
-            .primary()
-            .disabled(!can_write || self.composer.read(cx).value().trim().is_empty()),
-        );
-        composer.child(toolbar).into_any_element()
+            .child(
+                self.icon_control(
+                    "create-poll",
+                    IconName::Poll,
+                    available(UiAction::Form(FormKind::Poll, String::new())),
+                    cx,
+                )
+                .p(px(7.))
+                .rounded(px(8.)),
+            )
+            .child(div().flex_1())
+            .child(
+                self.control(
+                    "send-message",
+                    if enabled {
+                        UiAction::Send
+                    } else {
+                        UiAction::Noop
+                    },
+                    cx,
+                )
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .bg(p.accent)
+                .text_color(p.on_accent)
+                .when(!enabled, |d| d.opacity(0.4))
+                .child(Icon::new(IconName::Send).size(px(18.))),
+            );
+        field = field.child(toolbar);
+        wrapper = wrapper.child(field);
+        wrapper.into_any_element()
     }
 }
 
