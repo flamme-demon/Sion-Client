@@ -9,6 +9,18 @@ vocaux à plusieurs restent à valider.
 
 ## Lancement
 
+Binaire optimisé compilé sur cette machine, prêt pour les essais :
+
+```sh
+./sion-gpui/target-release/release/sion-gpui
+```
+
+Depuis l'archive Linux extraite, lancer `./lancer.sh` dans le dossier
+`sion-gpui`. L'archive se trouve dans
+`dist/gpui/sion-gpui-linux-x86_64.tar.gz`, avec son empreinte `.sha256`.
+Elle pèse environ 69,1 Mio ; le contenu extrait occupe environ 181,1 Mio,
+sans les modèles téléchargés à la demande ni les outils FFmpeg du système.
+
 Binaire de développement compilé sur cette machine :
 
 ```sh
@@ -27,7 +39,7 @@ d'un cœur, avec un seuil mémoire de 6 Gio et une limite de 12 Gio. Cela
 inclut les compilateurs C++ et LLVM. Les variables `SION_BUILD_CPU_QUOTA`,
 `SION_BUILD_MEMORY_HIGH` et `SION_BUILD_MEMORY_MAX` ajustent ces limites.
 
-Lorsque la machine est disponible :
+Reconstruire la version optimisée ou fabriquer l'archive :
 
 ```sh
 bash build-scripts/run-gpui.sh --release
@@ -100,6 +112,10 @@ téléchargés à la demande.
 ## Vérifications réalisées
 
 - Compilation de développement GPUI avec voix et inférence locale réussie.
+- Compilation optimisée avec les mêmes fonctionnalités réussie. Archive
+  extraite dans un autre dossier, bibliothèques ASR chargées depuis ce
+  paquet sans `LD_LIBRARY_PATH`, fenêtre de connexion avec profil temporaire
+  vide ouverte puis fermée normalement. Empreinte SHA-256 vérifiée.
 - `cargo check --lib` du client existant réussi après l'extraction des moteurs.
 - 18 tests du binaire natif réussis, dont une conversion audio FFmpeg réelle,
   le relâchement du maintien pour parler pendant une connexion et l'arrêt
@@ -111,7 +127,8 @@ téléchargés à la demande.
   réponse, suppression et déconnexion. Vérification du type
   `m.room.encrypted` sur l'événement brut reçu par le serveur.
 - Fenêtre réelle GPUI lancée sous Wayland/Vulkan, connexion manuelle au
-  compte ; captures ciblées des vues d'aperçu sous X11.
+  compte ; onze vues d'aperçu contrôlées sous X11 après les derniers
+  changements, avec captures ciblées et fermeture sans panique.
 - Absence de WebKit/WRY/Tauri dans le client GPUI et son édition de liens.
   Aucun gain mémoire comparable à la production n'est encore établi.
 
@@ -135,6 +152,16 @@ bash build-scripts/run-gpui.sh --test -- --include-ignored --skip encrypted_roun
 Il ne capture que la fenêtre du processus d'aperçu lancé par le script,
 puis la ferme avant le scénario suivant. Captures et journaux restent
 dans `sion-gpui/artifacts`, ignoré par Git.
+
+Pour revérifier l'archive après extraction et démarrage avec un profil vide :
+
+```sh
+python3 build-scripts/check-gpui-package.py
+```
+
+Les mesures `/proc` enregistrées à l'ouverture de la connexion optimisée
+étaient d'environ 142 Mio RSS et 57 Mio PSS, sans compte connecté, appel
+ou modèle chargé. Ce relevé ne mesure pas le gain face à la production.
 
 ## Essais et fonctions restant à valider
 

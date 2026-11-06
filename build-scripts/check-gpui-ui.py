@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
 """Capture only the test process's X11 window, using an isolated preview profile.
 
-Requires a development build, XWayland, xdotool and ImageMagick import.
+Requires XWayland, xdotool and ImageMagick import. Development builds
+provide the fixture scenarios; --release-login uses an empty temporary profile.
 Each process is closed before the next scenario. No desktop capture or
 production account is used.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import tempfile
 import time
 
 
-def run_scenario(binary, destination, scenario):
+def run_scenario(binary, destination, scenario, profile=None):
     environment = dict(os.environ, XDG_SESSION_TYPE="x11", RUST_LOG="warn")
     environment.pop("WAYLAND_DISPLAY", None)
+    arguments = [] if profile else [f"--preview={scenario}"]
+    if profile:
+        environment["SION_GPUI_DATA_DIR"] = profile
     with (destination / f"{scenario}.log").open("w") as log:
         process = subprocess.Popen(
-            ["nice", "-n", "15", str(binary), f"--preview={scenario}"],
+            ["nice", "-n", "15", str(binary), *arguments],
             env=environment, stdout=log, stderr=log, start_new_session=True,
         )
         try:
@@ -56,7 +62,7 @@ def run_scenario(binary, destination, scenario):
                     key, separator, value = line.partition(":")
                     if separator and key in {"Rss", "Pss", "Swap", "Private_Clean", "Private_Dirty"}:
                         memory[key + "_kib"] = int(value.split()[0])
-                (destination / f"{scenario}.memory.json").write_text(json.dumps({"scenario": scenario, "build": "development", "account": "isolated_preview", **memory}, indent=2) + "\n")
+                (destination / f"{scenario}.memory.json").write_text(json.dumps({"scenario": scenario, "build": "release" if profile else "development", "account": "isolated_empty_profile" if profile else "isolated_preview", **memory}, indent=2) + "\n")
             # WM_DELETE_WINDOW works even when the compositor has declined
             # activation. Synthetic keyboard shortcuts depend on focus.
             subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True)
@@ -83,17 +89,21 @@ def main():
     parser.add_argument("scenarios", nargs="*", default=["workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin"])
     parser.add_argument("--binary", type=Path, default=repository / "src-tauri/target/debug/sion-gpui")
     parser.add_argument("--destination", type=Path, default=repository / "sion-gpui/artifacts")
+    parser.add_argument("--release-login", action="store_true", help="Ouvrir uniquement la connexion, avec un profil temporaire vide")
     args = parser.parse_args()
     if not os.environ.get("DISPLAY"):
         parser.error("Une session X11 ou XWayland est nécessaire")
     if not args.binary.is_file():
-        parser.error("Construire le binaire de développement avant ce contrôle")
+        parser.error("Construire le binaire avant ce contrôle")
+    if args.release_login:
+        args.scenarios = ["login"]
     allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members"}
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)
-    for scenario in args.scenarios:
-        run_scenario(args.binary.resolve(), args.destination, scenario)
+    with (tempfile.TemporaryDirectory(prefix="sion-gpui-ui-") if args.release_login else nullcontext(None)) as profile:
+        for scenario in args.scenarios:
+            run_scenario(args.binary.resolve(), args.destination, scenario, profile)
 
 
 if __name__ == "__main__":
