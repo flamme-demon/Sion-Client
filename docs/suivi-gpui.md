@@ -15,7 +15,16 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
-**Binaire optimisé et archive actualisés, prêts pour les essais.**
+**Retour utilisateur après relance : la parité avec Tauri n'est pas atteinte.
+Une part importante du portage de l'interface reste à faire.**
+
+Le reste à faire et les critères de validation sont détaillés dans
+[parite-gpui.md](parite-gpui.md). Priorité actuelle : composants visuels,
+navigation et écran principal, puis conversation et bibliothèques.
+Les tests précédents valident le démarrage et certains gestes du prototype.
+Leur réussite ne prouve pas la fidélité demandée.
+
+Le binaire optimisé et l'archive du prototype sont disponibles pour les essais.
 La compilation optimisée a terminé en 36 min 02 s sous la limite d'un cœur.
 L'archive a été extraite dans un autre dossier : empreinte vérifiée,
 bibliothèques ASR chargées depuis le paquet, aucune dépendance WebView
@@ -33,13 +42,13 @@ La version installée en production reste inchangée.
 
 | Étape | État | Résultat / vérification restante |
 | --- | --- | --- |
-| 1. Inventaire Tauri | Terminé | Composants, CSS, thèmes et règles de disposition consultés. |
+| 1. Inventaire Tauri | À approfondir | Sources consultées ; nouvel inventaire des écarts et parcours dans parite-gpui.md. |
 | 2. Fondations | Compilé et testé | Couleurs Dark/Light/AMOLED, accents Material, Outfit/Roboto, modèle de disposition et migration des anciennes préférences GPUI. |
 | 3. Modularité | Gestes validés sur profils fictifs | Quatre bords, ordre, fermeture isolée, repli, taille, navigation et persistance. Menu des salons à gauche/droite raccordé. |
-| 4. Design des vues | Rendu porté, comparaison réelle à faire ensemble | Bulles, alignement, heures, titres, saisie, cartes, membres, épinglés et panneaux horizontaux. Une identité au pixel près n'est pas déclarée. |
+| 4. Design des vues | Parité non atteinte, travail important restant | Composants et écrans encore simplifiés ; reprendre navigation, chat, bibliothèques, vocal et réglages selon la référence. |
 | 5. Personnalisation | Compilé, premiers essais validés | Thèmes JSON, accents libres, fonds par module, voile/flou/ancrage, partage intégré/flottant. Sélecteurs natifs à essayer sur le profil réel. |
 | 6. Vérifications | Automatisations réussies ; essais réels restants | 24 tests natifs, 25 vues fictives, gestes de disposition et de partage. Vocal réel avec Picsou non validé. |
-| 7. Livraison | Binaire et archive vérifiés | Code, documentation et contrôles prêts pour les essais sur la branche dédiée. |
+| 7. Livraison | Prototype empaqueté ; livraison fidèle restante | Archive techniquement vérifiée. Une release de parité attend la reprise des vues et leur comparaison avec Tauri. |
 
 ## Ce qui était à reprendre dans le prototype
 
@@ -115,8 +124,9 @@ constituent pas encore une comparaison visuelle sur le compte réel.
 
 ## À faire ensuite
 
-1. Comparer le rendu natif au client Tauri sur les écrans et la disposition
-   habituels de l'utilisateur ; noter les écarts visuels restants.
+1. Reprendre les lots de `parite-gpui.md`, en commençant par les composants
+   visuels, la navigation et l'écran principal. Comparer chaque lot à Tauri
+   avant de le déclarer terminé.
 2. Avec Picsou, dans le Chihuahuatistant : émission/réception, sourdine,
    périphériques, reconnexion, écran/son, caméra et bibliothèques entre
    GPUI et le client de production.
@@ -139,3 +149,7 @@ activité identique et ne valide pas la comparaison en vocal/partage.
 
 À chaque reprise : lire ce fichier et `git status` avant de travailler ;
 conserver les modifications utilisateur 2.0.3/Android hors des commits GPUI.
+
+Dernier retour utilisateur : « on est très loin ». Le bilan précédent était
+trop optimiste sur le portage des vues. Le prototype reste utilisable pour
+développer et tester ; la reproduction fidèle de Sion reste le travail actif.
