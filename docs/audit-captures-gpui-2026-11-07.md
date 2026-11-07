@@ -186,3 +186,31 @@ Conserver la virtualisation des membres/messages, le cache d’images borné
 et les tests d’absence de superposition. Reproduire ces états dans les
 fixtures avant de déclarer chaque capture corrigée. Vérifier séparément
 l’alignement des préférences de thème, fonds, favoris et volumes.
+
+## Corrections vérifiées depuis ce relevé
+
+- **183330, 185039 — bandeau Membres :** recherche dans l’en-tête et cartes
+  compactes virtualisées. Trois contrôles graphiques passent : bandes de
+  100 px en haut et en bas, puis 1 500 membres avec recherche du dernier.
+  Ces essais ne valident pas encore toutes les couleurs/dimensions des
+  profils et n’effacent pas les autres écarts des deux captures.
+- **184143 — cible du clic droit :** menu dédié au participant dans le
+  survol vocal, les membres et la liste vocale. Les contrôles avec et sans
+  droits confirment la bonne identité/le bon salon et l’absence du menu
+  du message derrière.
+- **184133 — menu participant, partiellement porté :** MP, poke privé,
+  salons communs, blocage, volume individuel/coupure, rôles et modération
+  raccordés. Persistance et gestes vérifiés. L’écoute réelle entre deux
+  personnes, la vue de latence et les derniers détails visuels restent à
+  confirmer/terminer.
+- **Ajout utilisateur — Paramètres :** le bouton est désormais conservé
+  après Sourdine pendant un appel. Ouverture vérifiée dans le rail connecté.
+- **Ajout utilisateur — langue :** choix Système/Français/English,
+  persistance, mise à jour immédiate, catalogues Tauri partagés et compléments
+  natifs. 600 clés référencées contrôlées en FR/EN ; fenêtres anglaises
+  inspectées et trois choix actionnés dans le menu réel. Les données des
+  conversations ne sont pas traduites.
+
+Les autres points des 16 captures restent ouverts. Ces corrections sont
+en source sur `feat/gpui-interface` ; le paquet optimisé précédent reste
+celui de `0bbc909` tant qu’une nouvelle construction n’a pas été livrée.

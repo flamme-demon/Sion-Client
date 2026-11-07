@@ -128,6 +128,28 @@ impl SionApp {
             if person.deafened {
                 row = row.child(Icon::new(IconName::HeadphoneOff).size(px(12.)));
             }
+            let (user, name, avatar, room_id) = (
+                person.id.clone(),
+                person.name.clone(),
+                person.avatar.clone(),
+                room.id.clone(),
+            );
+            row = row.capture_any_mouse_down(cx.listener(
+                move |this, event: &MouseDownEvent, window, cx| {
+                    if event.button == MouseButton::Right {
+                        this.open_member_menu(
+                            user.clone(),
+                            name.clone(),
+                            avatar.clone(),
+                            room_id.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }
+                },
+            ));
             roster = roster.child(row);
         }
         roster.into_any_element()
@@ -172,7 +194,7 @@ impl SionApp {
                             .flex()
                             .flex_col()
                             .child(self.heading("Sion"))
-                            .child(self.caption("Tes espaces, tes conversations.")),
+                            .child(self.caption(t("gpui.ui.your_spaces_your_conversations"))),
                     ),
             )
             .child(
@@ -180,9 +202,9 @@ impl SionApp {
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if self.register {
-                        "Créer un compte"
+                        t("gpui.ui.create_an_account")
                     } else {
-                        "Content de te retrouver"
+                        t("gpui.ui.welcome_back")
                     }),
             )
             .child(
@@ -190,7 +212,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(self.caption("SERVEUR MATRIX"))
+                    .child(self.caption(t("gpui.ui.matrix_server")))
                     .child(Input::new(&self.server)),
             )
             .child(
@@ -198,7 +220,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(self.caption("IDENTIFIANT"))
+                    .child(self.caption(t("gpui.ui.username")))
                     .child(Input::new(&self.username)),
             )
             .child(
@@ -206,7 +228,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(self.caption("MOT DE PASSE"))
+                    .child(self.caption(t("gpui.ui.password")))
                     .child(Input::new(&self.password).mask_toggle()),
             );
         if self.register {
@@ -215,7 +237,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(self.caption("JETON D'INSCRIPTION · SI DEMANDÉ PAR LE SERVEUR"))
+                    .child(self.caption(t("gpui.ui.registration_token_if_required_by_the_server")))
                     .child(Input::new(&self.registration_token)),
             );
         }
@@ -225,11 +247,11 @@ impl SionApp {
                 self.button(
                     "login",
                     if busy {
-                        "Connexion en cours…"
+                        t("gpui.ui.signing_in")
                     } else if self.register {
-                        "Créer mon compte"
+                        t("gpui.ui.create_my_account")
                     } else {
-                        "Se connecter"
+                        t("auth.login")
                     },
                     UiAction::Login,
                     cx,
@@ -242,9 +264,9 @@ impl SionApp {
                 self.button(
                     "registration",
                     if self.register {
-                        "J'ai déjà un compte"
+                        t("gpui.ui.i_already_have_an_account")
                     } else {
-                        "Créer un compte"
+                        t("gpui.ui.create_an_account")
                     },
                     UiAction::Register,
                     cx,
@@ -261,11 +283,9 @@ impl SionApp {
             .justify_center()
             .gap_6()
             .child(form)
-            .child(
-                self.caption(
-                    "Tes messages restent chiffrés de bout en bout dans les salons chiffrés.",
-                ),
-            )
+            .child(self.caption(t(
+                "gpui.ui.your_messages_remain_end_to_end_encrypted_in_encrypted_channels",
+            )))
             .into_any_element()
     }
 
@@ -283,7 +303,7 @@ impl SionApp {
             .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
             .cloned();
         let title = if dm {
-            "Messages privés".into()
+            t("channels.directMessages").into()
         } else {
             space.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| {
                 self.preferences
@@ -300,9 +320,9 @@ impl SionApp {
                 .map(|r| r.name.clone())
                 .unwrap_or_else(|| "Sion".into())
         } else if space.is_some() {
-            "Gérer et explorer l’Espace".into()
+            t("spaces.manage").into()
         } else {
-            "En ligne".into()
+            t("server.online").into()
         };
         let header = self
             .control(
@@ -347,15 +367,15 @@ impl SionApp {
             "sort-channels",
             vec![
                 (
-                    "Date de création".into(),
+                    t("gpui.ui.creation_date").into(),
                     UiAction::LayoutOption("channel-sort", "created".into()),
                 ),
                 (
-                    "Nom".into(),
+                    t("channels.editName").into(),
                     UiAction::LayoutOption("channel-sort", "name".into()),
                 ),
                 (
-                    "Activité récente".into(),
+                    t("gpui.ui.recent_activity").into(),
                     UiAction::LayoutOption("channel-sort", "activity".into()),
                 ),
             ],
@@ -375,7 +395,11 @@ impl SionApp {
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
-                        .child(if dm { "MP" } else { "Salons" }),
+                        .child(if dm {
+                            t("channels.tabDM")
+                        } else {
+                            t("layout.channels")
+                        }),
                 )
                 .child(sort),
         );
@@ -393,7 +417,7 @@ impl SionApp {
                     .border_color(p.border)
                     .text_size(px(12.))
                     .child(Icon::new(IconName::Plus).size(px(14.)))
-                    .child("Parcourir les salons"),
+                    .child(t("spaces.browseRooms")),
             );
         }
         let mut rooms: Vec<_> = self
@@ -481,7 +505,7 @@ impl SionApp {
                     )
                     .text_size(px(10.))
                     .text_color(p.accent)
-                    .child("Rejoindre"),
+                    .child(t("transcript.joinShort")),
                 );
             } else if room.has_voice {
                 if !people.is_empty() {
@@ -560,11 +584,11 @@ impl SionApp {
                     .as_ref()
                     .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
                     .map(|r| r.name.clone())
-                    .unwrap_or_else(|| "En ligne".into())
+                    .unwrap_or_else(|| t("server.online").into())
             }
             #[cfg(not(feature = "native-voice"))]
             {
-                "En ligne".into()
+                t("server.online").into()
             }
         };
         let account = self

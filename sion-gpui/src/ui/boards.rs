@@ -141,13 +141,20 @@ impl SionApp {
                 UiAction::BoardTop(meme),
                 cx,
             ))
-            .child(self.board_pill(
-                format!("{panel}-all"),
-                if meme { "Tous" } else { "Toutes" }.into(),
-                !self.board_top[index] && selected.is_empty(),
-                UiAction::BoardCategory(meme, String::new()),
-                cx,
-            ));
+            .child(
+                self.board_pill(
+                    format!("{panel}-all"),
+                    if meme {
+                        t("memeboard.all")
+                    } else {
+                        t("soundboard.allCategories")
+                    }
+                    .into(),
+                    !self.board_top[index] && selected.is_empty(),
+                    UiAction::BoardCategory(meme, String::new()),
+                    cx,
+                ),
+            );
         for path in paths.iter().filter(|path| !path.contains('/')) {
             filters = filters.child(self.board_pill(
                 format!("{panel}-cat-{path}"),
@@ -200,7 +207,10 @@ impl SionApp {
                 ))
                 .child(self.board_pill(
                     format!("{panel}-category-all"),
-                    format!("Tout {}", anchor.rsplit('/').next().unwrap_or(&anchor)),
+                    t_args(
+                        "soundboard.allOf",
+                        &[("name", anchor.rsplit('/').next().unwrap_or(&anchor).into())],
+                    ),
                     selected == anchor,
                     UiAction::BoardCategory(meme, anchor.clone()),
                     cx,
@@ -274,7 +284,12 @@ impl SionApp {
             let mut category_items = vec![
                 ("🔥 Top".into(), UiAction::BoardTop(meme)),
                 (
-                    if meme { "Tous" } else { "Toutes" }.into(),
+                    if meme {
+                        t("memeboard.all")
+                    } else {
+                        t("soundboard.allCategories")
+                    }
+                    .into(),
                     UiAction::BoardCategory(meme, String::new()),
                 ),
             ];
@@ -291,7 +306,12 @@ impl SionApp {
                     if self.board_top[index] {
                         "🔥 Top".into()
                     } else if selected.is_empty() {
-                        if meme { "Tous" } else { "Toutes" }.into()
+                        if meme {
+                            t("memeboard.all")
+                        } else {
+                            t("soundboard.allCategories")
+                        }
+                        .into()
                     } else {
                         selected.replace('/', " · ")
                     },
@@ -333,9 +353,9 @@ impl SionApp {
                     .text_size(px(12.))
                     .text_color(p.outline)
                     .child(if self.board_top[index] {
-                        "Ton TOP se remplira avec les prochains lancements."
+                        t("gpui.ui.your_top_will_fill_up_as_you_play_items")
                     } else {
-                        "Aucun média dans cette sélection."
+                        t("gpui.ui.no_media_in_this_selection")
                     })
                     .into_any_element()
             } else if horizontal {
@@ -594,16 +614,16 @@ impl SionApp {
         }
         let mut items = vec![(
             if favorites.contains(&id) {
-                "Retirer des favoris"
+                t("gpui.ui.remove_from_favorites")
             } else {
-                "Ajouter aux favoris"
+                t("gpui.ui.add_to_favorites")
             }
             .to_owned(),
             UiAction::BoardFavorite(meme, id.clone()),
         )];
         if entry.editable {
             items.push((
-                "Modifier".into(),
+                t("memeboard.edit").into(),
                 UiAction::Form(
                     if meme {
                         FormKind::EditMeme
@@ -696,7 +716,10 @@ impl SionApp {
             .when(!compact, |d| {
                 d.px(px(16.)).border_b_1().border_color(p.border)
             });
-        for (voices, label) in [(false, "Sons"), (true, "Voix")] {
+        for (voices, label) in [
+            (false, t("soundboard.tabSounds")),
+            (true, t("layout.presetVoice")),
+        ] {
             tabs = tabs.child(
                 self.control(
                     if voices {
@@ -745,7 +768,7 @@ impl SionApp {
                 .line_height(relative(1.5))
                 .text_color(p.muted)
                 .mb(px(12.))
-                .child("Choisis une voix pour lui faire prononcer ton texte."),
+                .child(t("gpui.ui.choose_a_voice_to_speak_your_text")),
         );
         if voices.is_empty() {
             body = body.child(
@@ -753,7 +776,7 @@ impl SionApp {
                     .text_size(px(12.))
                     .text_color(p.outline)
                     .mb(px(12.))
-                    .child("Aucune voix enregistrée pour le moment."),
+                    .child(t("gpui.ui.no_saved_voices_yet")),
             );
         }
         let mut grid = div().flex().flex_wrap().gap(px(10.));
@@ -801,7 +824,7 @@ impl SionApp {
                 .border_1()
                 .border_color(p.border)
                 .text_size(px(12.))
-                .child("+ Nouvelle voix"),
+                .child(t("gpui.ui.new_voice")),
             )
             .into_any_element()
     }

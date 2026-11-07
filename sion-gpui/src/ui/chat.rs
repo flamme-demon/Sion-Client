@@ -71,16 +71,14 @@ impl SionApp {
                 .items_center()
                 .justify_center()
                 .gap_4()
-                .child(self.heading("Bienvenue dans Sion"))
-                .child(
-                    self.caption(
-                        "Choisis un salon, rejoins un espace ou démarre une conversation.",
-                    ),
-                )
+                .child(self.heading(t("gpui.ui.welcome_to_sion")))
+                .child(self.caption(t(
+                    "gpui.ui.choose_a_channel_join_a_space_or_start_a_conversation",
+                )))
                 .child(
                     self.button(
                         "welcome-discover",
-                        "Découvrir les salons",
+                        t("gpui.ui.discover_channels"),
                         UiAction::Page(Page::Discover),
                         cx,
                     )
@@ -88,7 +86,7 @@ impl SionApp {
                 )
                 .child(self.button(
                     "welcome-join",
-                    "Rejoindre par identifiant",
+                    t("gpui.ui.join_by_id"),
                     UiAction::Form(FormKind::JoinRoom, String::new()),
                     cx,
                 ))
@@ -190,9 +188,12 @@ impl SionApp {
             actions = actions.child(self.action_menu(
                 "room-settings",
                 vec![
-                    ("Paramètres du salon".into(), UiAction::Page(Page::Room)),
                     (
-                        "Inviter".into(),
+                        t("gpui.ui.channel_settings").into(),
+                        UiAction::Page(Page::Room),
+                    ),
+                    (
+                        t("channels.invite").into(),
                         UiAction::Form(FormKind::Invite, String::new()),
                     ),
                 ],
@@ -240,7 +241,7 @@ impl SionApp {
                     .when(self.preview_mode, |d| {
                         d.child(self.record_bounds("history-loading"))
                     })
-                    .child(self.caption("Chargement des messages…")),
+                    .child(self.caption(t("gpui.ui.loading_messages"))),
             );
         }
         let view = cx.entity().downgrade();
@@ -277,20 +278,27 @@ impl SionApp {
         .py(px(20.));
         conversation = conversation.child(message_list);
         if self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
-            conversation =
-                conversation.child(div().p_4().child(self.caption("Chargement des messages…")));
+            conversation = conversation.child(
+                div()
+                    .p_4()
+                    .child(self.caption(t("gpui.ui.loading_messages"))),
+            );
         }
         if let Some(people) = self
             .typing
             .get(&room.id)
             .filter(|people| !people.is_empty())
         {
-            conversation = conversation.child(
-                div()
-                    .px_5()
-                    .py_1()
-                    .child(self.caption(format!("{} écrit…", people.join(", ")))),
-            );
+            let typing = match people.as_slice() {
+                [name] => t_args("chat.typingOne", &[("nom", name.clone())]),
+                [a, b] => t_args("chat.typingTwo", &[("a", a.clone()), ("b", b.clone())]),
+                [a, b, c] => t_args(
+                    "chat.typingThree",
+                    &[("a", a.clone()), ("b", b.clone()), ("c", c.clone())],
+                ),
+                _ => t("chat.typingMany").to_owned(),
+            };
+            conversation = conversation.child(div().px_5().py_1().child(self.caption(typing)));
         }
         conversation = conversation.child(self.render_composer(window, cx));
         conversation.into_any_element()
@@ -324,18 +332,16 @@ impl SionApp {
                                 .error
                                 .as_ref()
                                 .map(|error| {
-                                    format!(
-                                        "Échec : {error} · le brouillon peut être copié ci-dessous"
-                                    )
+                                    t_args("gpui.pendingFailed", &[("error", error.clone())])
                                 })
-                                .unwrap_or_else(|| "Envoi…".into()),
+                                .unwrap_or_else(|| t("memeboard.sending").into()),
                         ),
                     )
                     .when(pending.error.is_some(), |row| {
                         row.child(
                             self.button(
                                 SharedString::from(format!("copy-pending-{}", pending.transaction)),
-                                "Copier pour réessayer",
+                                t("gpui.ui.copy_to_try_again"),
                                 UiAction::Copy(pending.text.clone()),
                                 cx,
                             )
@@ -356,7 +362,7 @@ impl SionApp {
             .unwrap_or_default();
         let date = chrono::DateTime::from_timestamp_millis(message.ts).map(|date| {
             date.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y")
+                .format(t("gpui.dateFormat"))
                 .to_string()
         });
         let previous_date = index
@@ -365,7 +371,7 @@ impl SionApp {
             .and_then(|previous| chrono::DateTime::from_timestamp_millis(previous.ts))
             .map(|date| {
                 date.with_timezone(&chrono::Local)
-                    .format("%d/%m/%Y")
+                    .format(t("gpui.dateFormat"))
                     .to_string()
             });
         let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
@@ -437,7 +443,7 @@ impl SionApp {
                                     .text
                                     .as_deref()
                                     .or(reply.attachment_name.as_deref())
-                                    .unwrap_or("Pièce jointe")
+                                    .unwrap_or(t("gpui.ui.attachment"))
                             ))),
                 );
         }
@@ -537,13 +543,13 @@ impl SionApp {
                         .child(self.button(
                             SharedString::from(format!("open-{}", attachment.id)),
                             if is_image {
-                                "Ouvrir"
+                                t("download.open")
                             } else if attachment.mime_type.starts_with("video/")
                                 || attachment.mime_type.starts_with("audio/")
                             {
-                                "Lire"
+                                t("chat.play")
                             } else {
-                                "Ouvrir"
+                                t("download.open")
                             },
                             UiAction::Preview(attachment.url.clone(), attachment.name.clone()),
                             cx,
@@ -587,12 +593,12 @@ impl SionApp {
                 );
             }
             if poll.ended {
-                card = card.child(self.caption("Sondage clôturé"));
+                card = card.child(self.caption(t("gpui.ui.poll_closed")));
             } else if mine {
                 card = card.child(
                     self.button(
                         SharedString::from(format!("poll-end-{}", message.id)),
-                        "Clôturer",
+                        t("gpui.ui.close_poll"),
                         UiAction::Mutate(Mutation::EndPoll, message.event_id.clone(), Value::Null),
                         cx,
                     )
@@ -616,7 +622,7 @@ impl SionApp {
                 .child(format!(
                     "{}{}",
                     if message.edited == Some(true) {
-                        "modifié · "
+                        t("gpui.editedPrefix")
                     } else {
                         ""
                     },
@@ -666,18 +672,30 @@ impl SionApp {
             body = body.child(row);
         }
         let mut items: Vec<(String, UiAction)> = vec![
-            ("Répondre".into(), UiAction::Reply(message.event_id.clone())),
             (
-                "Réagir".into(),
+                t("chat.reply").into(),
+                UiAction::Reply(message.event_id.clone()),
+            ),
+            (
+                t("chat.react").into(),
                 UiAction::EmojiPicker(message.event_id.clone()),
             ),
-            ("Copier".into(), UiAction::Copy(message.text.clone())),
+            (
+                t("gpui.ui.copy").into(),
+                UiAction::Copy(message.text.clone()),
+            ),
         ];
         if self.can_manage() {
-            items.push(("Épingler".into(), UiAction::Pin(message.event_id.clone())));
+            items.push((
+                t("chat.pinMessage").into(),
+                UiAction::Pin(message.event_id.clone()),
+            ));
         }
         if mine {
-            items.push(("Modifier".into(), UiAction::Edit(message.event_id.clone())));
+            items.push((
+                t("memeboard.edit").into(),
+                UiAction::Edit(message.event_id.clone()),
+            ));
         }
         if mine
             || self
@@ -688,7 +706,7 @@ impl SionApp {
                 .is_some_and(|d| d.moi >= d.niveau_suppression)
         {
             items.push((
-                "Supprimer".into(),
+                t("soundboard.deleteHint").into(),
                 UiAction::Delete(message.event_id.clone()),
             ));
         }
@@ -735,17 +753,23 @@ impl SionApp {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let suffix = if readers.len() > 3 {
-                    format!(" et {} autres", readers.len() - 3)
+                    t_args(
+                        "gpui.moreReaders",
+                        &[("count", (readers.len() - 3).to_string())],
+                    )
                 } else {
                     String::new()
                 };
                 body = body.child(
-                    self.caption(format!("Lu par {names}{suffix}"))
-                        .relative()
-                        .line_clamp(2)
-                        .when(self.preview_mode, |d| {
-                            d.child(self.record_bounds(&format!("readers-{}", message.id)))
-                        }),
+                    self.caption(t_args(
+                        "gpui.readBy",
+                        &[("names", names), ("suffix", suffix)],
+                    ))
+                    .relative()
+                    .line_clamp(2)
+                    .when(self.preview_mode, |d| {
+                        d.child(self.record_bounds(&format!("readers-{}", message.id)))
+                    }),
                 );
             }
         }
@@ -805,7 +829,16 @@ impl SionApp {
                         ))
                     }),
             )
-            .context_menu(move |mut menu, _, _| {
+            .context_menu(move |mut menu, _, cx| {
+                #[cfg(debug_assertions)]
+                let _ = view.update(cx, |this, _| {
+                    if this.preview_mode {
+                        let _ = std::fs::write(
+                            this.backend.directory.join("preview-chat-menu-opened"),
+                            "message",
+                        );
+                    }
+                });
                 for (label, action) in &items {
                     let view = view.clone();
                     let action = action.clone();
@@ -969,10 +1002,16 @@ impl SionApp {
 
 pub(super) fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} Mio", bytes as f64 / (1024. * 1024.))
+        t_args(
+            "gpui.mibCount",
+            &[("size", format!("{:.1}", bytes as f64 / (1024. * 1024.)))],
+        )
     } else if bytes >= 1024 {
-        format!("{:.0} Kio", bytes as f64 / 1024.)
+        t_args(
+            "gpui.kibCount",
+            &[("size", format!("{:.0}", bytes as f64 / 1024.))],
+        )
     } else {
-        format!("{bytes} octets")
+        t_args("gpui.byteCount", &[("size", bytes.to_string())])
     }
 }

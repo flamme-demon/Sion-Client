@@ -1,5 +1,6 @@
 //! Native LiveKit transport. MatrixRTC owns membership and media keys;
 //! libwebrtc owns capture/playout and the shared Sion RNNoise processor.
+use crate::i18n::t;
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use gpui::RenderImage;
@@ -69,6 +70,7 @@ pub enum VoiceCommand {
     Push(bool),
     TranscriptSession(sion_matrix::EvenementSion),
     ModerationEvent(sion_matrix::EvenementSion),
+    ParticipantVolumes(Preferences),
 }
 
 /// At most one unpresented frame per stream. A slow UI can never accumulate
@@ -316,6 +318,10 @@ impl VoiceService {
                         .lock()
                         .unwrap_or_else(|error| error.into_inner()) = preferences.clone();
                 }
+                VoiceCommand::ParticipantVolumes(preferences) => {
+                    *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) =
+                        preferences.clone();
+                }
                 _ => {}
             }
             feedback = match &command {
@@ -381,7 +387,7 @@ impl VoiceService {
     fn enqueue(&self, generation: u64, command: VoiceCommand) {
         if self.commands.try_send((generation, command)).is_err() {
             let _ = self.events.try_send(Event::Voice(VoiceEvent::Error(
-                "Une opération vocale est déjà en cours. Réessaie dans un instant.".into(),
+                t("gpui.ui.a_voice_operation_is_already_in_progress_try_again_in_a_moment").into(),
             )));
         }
     }
@@ -439,6 +445,7 @@ impl VoiceService {
 
     async fn execute(self: &Arc<Self>, command: VoiceCommand, generation: u64) -> Result<()> {
         match command {
+            VoiceCommand::ParticipantVolumes(_) => self.apply_participant_volumes().await,
             VoiceCommand::ModerationEvent(event) => {
                 self.moderation_event(event, generation).await?
             }
@@ -461,7 +468,7 @@ impl VoiceService {
                     .is_some_and(|capture| capture.id == id);
                 if current {
                     self.toggle_share().await?;
-                    anyhow::bail!("Le partage d'écran a été annulé ou interrompu.");
+                    anyhow::bail!(t("gpui.ui.screen_sharing_was_canceled_or_interrupted"));
                 }
             }
             VoiceCommand::Camera => self.toggle_camera().await?,
@@ -475,7 +482,7 @@ impl VoiceService {
                     .is_some_and(|camera| camera.capture.matches_token(token));
                 if failed {
                     self.toggle_camera().await?;
-                    anyhow::bail!("La caméra a cessé de transmettre.");
+                    anyhow::bail!(t("gpui.ui.the_camera_stopped_transmitting"));
                 }
             }
             VoiceCommand::Devices(_) => {
@@ -580,7 +587,7 @@ impl VoiceService {
                     })
                     .await;
                 } else {
-                    anyhow::bail!("Attends quelques secondes avant de relancer un mème.");
+                    anyhow::bail!(t("gpui.ui.wait_a_few_seconds_before_playing_another_meme"));
                 }
             }
             VoiceCommand::Transcribe(preferences) => {
@@ -590,7 +597,7 @@ impl VoiceService {
                         .unwrap_or_else(|e| e.into_inner())
                         .room
                         .is_some(),
-                    "Rejoins un salon vocal pour participer à la transcription"
+                    t("gpui.ui.join_a_voice_channel_to_participate_in_transcription")
                 );
                 *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) = preferences;
                 self.change(|state| state.transcription_armed = !state.transcription_armed)
@@ -791,6 +798,14 @@ impl VoiceService {
                         for (participant, publications) in participants_with_tracks {
                             participants.insert(participant.identity().to_string());
                             for publication in publications {
+                                if publication.source() == TrackSource::Microphone {
+                                    if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                                        service.apply_participant_gain(
+                                            &participant.identity().to_string(),
+                                            &track,
+                                        );
+                                    }
+                                }
                                 if let Some(RemoteTrack::Video(track)) = publication.track() {
                                     let key = video_key(
                                         &participant.identity().to_string(),
@@ -883,6 +898,14 @@ impl VoiceService {
                         publication,
                         participant,
                     } => {
+                        if let RemoteTrack::Audio(track) = &track {
+                            if publication.source() == TrackSource::Microphone {
+                                service.apply_participant_gain(
+                                    &participant.identity().to_string(),
+                                    track,
+                                );
+                            }
+                        }
                         if let RemoteTrack::Video(track) = track {
                             let key = video_key(
                                 &participant.identity().to_string(),
@@ -942,7 +965,10 @@ impl VoiceService {
                             })
                             .await;
                         service
-                            .emit(VoiceEvent::Error(format!("Appel interrompu : {reason:?}")))
+                            .emit(VoiceEvent::Error(crate::i18n::args(
+                                "gpui.callInterrupted",
+                                &[("reason", format!("{reason:?}"))],
+                            )))
                             .await;
                         service.enqueue(generation, VoiceCommand::ConnectionLost);
                         break;
@@ -1100,6 +1126,31 @@ impl VoiceService {
         self.play_cue(crate::cues::Cue::Join);
         log::info!("[Sion GPUI] appel connecté : {identity}");
         Ok(())
+    }
+
+    fn apply_participant_gain(&self, identity: &str, track: &RemoteAudioTrack) {
+        let preferences = self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+        let gain = preferences.participant_gain(identity);
+        if !track.rtc_track().set_volume(gain as f64) {
+            log::warn!("Volume individuel refusé par WebRTC");
+        }
+    }
+
+    async fn apply_participant_volumes(&self) {
+        if let Some(session) = self.session.lock().await.as_ref() {
+            for participant in session.room.remote_participants().values() {
+                for publication in participant.track_publications().values() {
+                    if publication.source() == TrackSource::Microphone {
+                        if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                            self.apply_participant_gain(
+                                &participant.identity().to_string(),
+                                &track,
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn recently_kicked(&self, id: &str) -> bool {
@@ -1324,7 +1375,7 @@ impl VoiceService {
         let mut guard = self.session.lock().await;
         let session = guard
             .as_mut()
-            .context("Rejoins un salon vocal avant de partager ton écran")?;
+            .context(t("gpui.ui.join_a_voice_channel_before_sharing_your_screen"))?;
         if let Some(mut capture) = session.capture.take() {
             capture.stop.store(true, Ordering::Release);
             if let Some(sid) = &capture.sid {
@@ -1347,12 +1398,13 @@ impl VoiceService {
         };
         let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
         options.set_include_cursor(true);
-        let mut capturer = DesktopCapturer::new(options).context("Capture d'écran indisponible")?;
+        let mut capturer =
+            DesktopCapturer::new(options).context(t("gpui.ui.screen_capture_unavailable"))?;
         let source = capturer
             .get_source_list()
             .into_iter()
             .next()
-            .context("Aucune source de capture disponible")?;
+            .context(t("gpui.ui.no_capture_source_available"))?;
         let video = NativeVideoSource::new(
             VideoResolution {
                 width: 1920,
@@ -1467,8 +1519,9 @@ impl VoiceService {
             match self.start_share_audio(&session.room, stop).await {
                 Ok(sid) => capture.audio_sid = Some(sid),
                 Err(error) => {
-                    self.emit(VoiceEvent::Error(format!(
-                        "Partage vidéo actif, mais capture du son indisponible : {error}"
+                    self.emit(VoiceEvent::Error(crate::i18n::args(
+                        "gpui.shareAudioUnavailable",
+                        &[("error", error.to_string())],
                     )))
                     .await
                 }
@@ -1488,7 +1541,7 @@ impl VoiceService {
             .map_err(anyhow::Error::msg)?;
         let result = async {
             let receiver = crate::system_audio::system_audio_subscribe()
-                .context("Capture audio système non prise en charge")?;
+                .context(t("gpui.ui.system_audio_capture_is_not_supported"))?;
             let source = NativeAudioSource::new(
                 AudioSourceOptions {
                     echo_cancellation: false,
@@ -1559,7 +1612,7 @@ impl VoiceService {
         let mut guard = self.session.lock().await;
         let session = guard
             .as_mut()
-            .context("Rejoins un salon vocal avant d'activer la caméra")?;
+            .context(t("gpui.ui.join_a_voice_channel_before_enabling_the_camera"))?;
         if let Some(camera) = session.camera.take() {
             session
                 .room
@@ -1588,7 +1641,7 @@ impl VoiceService {
                 .find(|device| device.id == preferences.camera_device)
                 .cloned()
                 .or_else(|| devices.into_iter().next())
-                .context("Aucune caméra disponible")
+                .context(t("camera.noDevice"))
         })
         .await??;
         use livekit::webrtc::video_source::{
@@ -1663,15 +1716,18 @@ impl VoiceService {
         extension: &str,
         max_bytes: Option<usize>,
     ) -> Result<PathBuf> {
-        let url = self.core.url_media(mxc).context("Média indisponible")?;
+        let url = self
+            .core
+            .url_media(mxc)
+            .context(t("gpui.ui.media_unavailable"))?;
         let key = url
             .split_once("localhost/")
-            .context("Adresse Matrix invalide")?
+            .context(t("gpui.ui.invalid_matrix_address"))?
             .1;
         let bytes = self.core.media(key, false).await?;
         anyhow::ensure!(
             max_bytes.is_none_or(|max| bytes.len() <= max),
-            "Mème trop volumineux (6 Mio maximum)"
+            t("gpui.ui.meme_too_large_maximum_6_mib")
         );
         let directory = self.directory.join("cache/voice");
         let path = directory.join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
@@ -1799,7 +1855,7 @@ impl VoiceService {
                     .clone();
                 let model = preferences
                     .transcription_model
-                    .context("Choisis un modèle de transcription dans les réglages audio")?;
+                    .context(t("gpui.ui.choose_a_transcription_model_in_audio_settings"))?;
                 let room = state.room.unwrap();
                 if self
                     .transcript_id
@@ -1934,22 +1990,30 @@ fn configure_devices(
             choose_audio_device(audio.recording_devices(), &preferences.input_device, |d| {
                 (d.id.as_str(), &d.name)
             })
-            .context("Aucun microphone disponible : énumération audio en attente")?;
+            .context(t(
+                "gpui.ui.no_microphone_available_waiting_for_audio_devices",
+            ))?;
         audio
             .switch_recording_device(&input.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
-            .with_context(|| format!("Sélection du microphone « {} »", input.name))?;
+            .with_context(|| {
+                crate::i18n::args("gpui.deviceMicrophone", &[("name", input.name.to_owned())])
+            })?;
     }
     if previous.is_none_or(|old| old[1] != preferences.output_device) {
         let output =
             choose_audio_device(audio.playout_devices(), &preferences.output_device, |d| {
                 (d.id.as_str(), &d.name)
             })
-            .context("Aucune sortie audio disponible : énumération audio en attente")?;
+            .context(t(
+                "gpui.ui.no_audio_output_available_waiting_for_audio_devices",
+            ))?;
         audio
             .switch_playout_device(&output.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
-            .with_context(|| format!("Sélection de la sortie audio « {} »", output.name))?;
+            .with_context(|| {
+                crate::i18n::args("gpui.deviceOutput", &[("name", output.name.to_owned())])
+            })?;
     }
     Ok(())
 }
@@ -1957,7 +2021,7 @@ fn configure_devices(
 fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
     let audio = PlatformAudio::new()
         .map_err(|e| anyhow::anyhow!(e.to_string()))
-        .context("Initialisation du moteur audio")?;
+        .context(t("gpui.ui.initializing_the_audio_engine"))?;
     // Enumeration can be empty or expose provisional GUIDs until ADM wakes.
     // A failed first start is recoverable; it must not abort joining the room.
     let _ = audio.start_recording();
@@ -1967,14 +2031,14 @@ fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
             audio
                 .start_recording()
                 .map_err(|e| anyhow::anyhow!(e.to_string()))
-                .context("Démarrage du microphone")
+                .context(t("gpui.ui.starting_the_microphone"))
         });
         match result {
             Ok(()) => return Ok(audio),
             Err(error) if std::time::Instant::now() >= deadline => {
-                return Err(error.context(
-                    "Connexion vocale : périphériques audio indisponibles après initialisation",
-                ));
+                return Err(error.context(t(
+                    "gpui.ui.voice_connection_audio_devices_unavailable_after_initialization",
+                )));
             }
             Err(_) => std::thread::sleep(Duration::from_millis(200)),
         }

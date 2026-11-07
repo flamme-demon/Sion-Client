@@ -46,13 +46,17 @@ impl SionApp {
                     div()
                         .text_color(rgb(0xffffff))
                         .text_size(px(12.))
-                        .child("⠿ Partage et caméras"),
+                        .child(t("gpui.ui.sharing_and_cameras")),
                 )
                 .child(div().flex_1())
                 .child(
                     self.button(
                         "share-dock",
-                        if floating { "Intégrer" } else { "Flotter" },
+                        if floating {
+                            t("gpui.ui.embed")
+                        } else {
+                            t("gpui.ui.float")
+                        },
                         UiAction::LayoutOption(
                             "share-dock",
                             if floating { "inline" } else { "floating" }.into(),
@@ -95,7 +99,7 @@ impl SionApp {
                         div().absolute().top_2().right_2().child(
                             self.button(
                                 SharedString::from(format!("popout-{key}")),
-                                "Détacher",
+                                t("gpui.ui.detach"),
                                 UiAction::Popout(key.clone()),
                                 cx,
                             )

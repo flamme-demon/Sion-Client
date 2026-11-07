@@ -8664,6 +8664,7 @@ dependencies = [
  "sion-matrix",
  "sion-native-audio",
  "svgtypes",
+ "sys-locale",
  "tempfile",
  "tiny-skia 0.12.0",
  "tokio",

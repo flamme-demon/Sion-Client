@@ -1,4 +1,5 @@
 use crate::backend::{Backend, Event};
+use crate::i18n::t;
 use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 use sion_inference::{asr_assets, summarize, tts};
@@ -41,7 +42,7 @@ impl Backend {
                 if let Some(path) = tts::pick_tts_engine_path().await {
                     let path = tts::detect_tts_engine(context, Some(path))
                         .await
-                        .context("Ce fichier n'est pas un moteur audio.cpp utilisable")?;
+                        .context(t("gpui.ui.this_file_is_not_a_usable_audio_cpp_engine"))?;
                     self.events.send(Event::TtsEngine(path)).await?;
                 }
                 self.inference_status().await?
@@ -58,7 +59,7 @@ impl Backend {
                     path
                 } else {
                     let Some(reference) = rfd::AsyncFileDialog::new()
-                        .set_title("Choisir l'extrait vocal de référence")
+                        .set_title(t("gpui.ui.choose_the_reference_voice_clip"))
                         .add_filter("Audio", &["wav", "ogg", "mp3", "flac", "m4a"])
                         .pick_file()
                         .await
@@ -66,7 +67,7 @@ impl Backend {
                         self.events
                             .send(Event::Failed {
                                 id: Some(id),
-                                message: "Sélection de l'extrait annulée".into(),
+                                message: t("gpui.ui.reference_clip_selection_canceled").into(),
                             })
                             .await?;
                         return Ok(());
@@ -91,7 +92,7 @@ impl Backend {
                 let transcript = text("transcript");
                 anyhow::ensure!(
                     !transcript.trim().is_empty(),
-                    "Aucune transcription à résumer"
+                    t("gpui.ui.no_transcript_to_summarize")
                 );
                 let summary = summarize::summarize_transcript(
                     context,
@@ -107,7 +108,7 @@ impl Backend {
                 let source = std::path::PathBuf::from(text("local_audio")).canonicalize()?;
                 anyhow::ensure!(
                     source.starts_with(self.directory.join("tts-out").canonicalize()?),
-                    "Ce fichier n'est pas une voix générée par ce profil"
+                    t("gpui.ui.this_file_is_not_a_voice_generated_by_this_profile")
                 );
                 let output = source.with_extension("ogg");
                 let status = tokio::process::Command::new("ffmpeg")
@@ -128,7 +129,7 @@ impl Backend {
                         "audio/ogg",
                         None,
                         &text("label"),
-                        "Voix générées",
+                        t("tts.settings.title"),
                         Some("🗣️"),
                         1.,
                         None,
@@ -137,7 +138,9 @@ impl Backend {
                     .await?;
                 self.load_boards(board.map(str::to_owned)).await?;
                 self.events
-                    .send(Event::Notice("Voix ajoutée au soundboard".into()))
+                    .send(Event::Notice(
+                        t("gpui.ui.voice_added_to_the_soundboard").into(),
+                    ))
                     .await?;
                 Value::Null
             }
@@ -182,7 +185,7 @@ impl Backend {
                     }
                     "asr-select" => {
                         let path = asr_assets::detect_asr_model(context, text("model"))
-                            .context("Modèle non installé")?;
+                            .context(t("gpui.ui.model_not_installed"))?;
                         self.events.send(Event::TranscriptionModel(path)).await?;
                     }
                     "asr-delete" => asr_assets::delete_asr_model(context, text("model"))

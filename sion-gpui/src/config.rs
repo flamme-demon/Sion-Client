@@ -10,11 +10,38 @@ use sion_matrix::Coffre;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ParticipantVolume {
+    pub volume: f32,
+    pub muted: bool,
+}
+impl Default for ParticipantVolume {
+    fn default() -> Self {
+        Self {
+            volume: 1.,
+            muted: false,
+        }
+    }
+}
+impl ParticipantVolume {
+    pub fn gain(&self) -> f32 {
+        if self.muted {
+            0.
+        } else if self.volume.is_finite() {
+            self.volume.clamp(0., 2.)
+        } else {
+            1.
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Preferences {
     #[serde(default)]
     pub layout_revision: u32,
     pub layout: crate::layout::DesktopLayout,
     pub theme_id: String,
+    pub language: String,
     pub theme_tokens: BTreeMap<String, String>,
     pub accent_custom: Option<u32>,
     pub server: String,
@@ -32,6 +59,7 @@ pub struct Preferences {
     pub drafts: BTreeMap<String, String>,
     pub input_device: String,
     pub output_device: String,
+    pub participant_volumes: BTreeMap<String, ParticipantVolume>,
     pub echo_cancellation: bool,
     pub auto_gain_control: bool,
     pub noise_suppression: bool,
@@ -69,6 +97,7 @@ impl Default for Preferences {
             layout_revision: 2,
             layout: crate::layout::DesktopLayout::default(),
             theme_id: "sion-dark".into(),
+            language: String::new(),
             theme_tokens: BTreeMap::new(),
             accent_custom: None,
             server: "https://sionchat.fr".into(),
@@ -86,6 +115,7 @@ impl Default for Preferences {
             drafts: BTreeMap::new(),
             input_device: String::new(),
             output_device: String::new(),
+            participant_volumes: BTreeMap::new(),
             echo_cancellation: true,
             auto_gain_control: true,
             noise_suppression: true,
@@ -120,6 +150,18 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn participant_gain(&self, identity: &str) -> f32 {
+        self.participant_volumes
+            .iter()
+            .find(|(user, _)| {
+                identity == user.as_str()
+                    || identity
+                        .strip_prefix(user.as_str())
+                        .is_some_and(|suffix| suffix.starts_with(':'))
+            })
+            .map(|(_, value)| value.gain())
+            .unwrap_or(1.)
+    }
     /// The two libraries have independent receiver controls. Disabling one
     /// must not silence the other or change a media player's volume.
     pub fn board_gain(&self, meme: bool, gain: f32) -> Option<f32> {
@@ -141,6 +183,9 @@ impl Preferences {
     }
 
     pub fn normalize(&mut self) {
+        if !matches!(self.language.as_str(), "" | "fr" | "en") {
+            self.language.clear();
+        }
         if self.layout_revision < 2 {
             self.layout.sidebar_width = self.sidebar_width;
             self.layout.set_size("right", self.panel_width);
@@ -165,6 +210,10 @@ impl Preferences {
         self.panel_width = bound(self.panel_width, 280., 520., 340.);
         self.sound_volume = bound(self.sound_volume, 0., 1., 0.2);
         self.meme_volume = bound(self.meme_volume, 0., 1., 0.5);
+        self.participant_volumes.retain(|user, volume| {
+            volume.volume = bound(volume.volume, 0., 2., 1.);
+            !user.is_empty()
+        });
         self.accent &= 0xffffff;
         self.panels.retain(|p| {
             matches!(
@@ -289,6 +338,52 @@ impl Coffre for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_choice_survives_restart_and_legacy_profiles_follow_the_system() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut preferences: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(preferences.language.is_empty());
+        for language in ["en", "fr", ""] {
+            preferences.language = language.into();
+            preferences.save(directory.path()).unwrap();
+            assert_eq!(Preferences::load(directory.path()).language, language);
+        }
+        preferences.language = "unsupported".into();
+        preferences.normalize();
+        assert!(preferences.language.is_empty());
+    }
+
+    #[test]
+    fn individual_listening_volume_keeps_mute_separate_and_matches_all_devices() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut preferences = Preferences::default();
+        preferences.participant_volumes.insert(
+            "@alice:sion.test".into(),
+            ParticipantVolume {
+                volume: 0.35,
+                muted: false,
+            },
+        );
+        assert_eq!(preferences.participant_gain("@alice:sion.test:PC"), 0.35);
+        assert_eq!(preferences.participant_gain("@alice:sion.test:PHONE"), 0.35);
+        assert_eq!(preferences.participant_gain("@alice:sion.test.evil:PC"), 1.);
+        preferences
+            .participant_volumes
+            .get_mut("@alice:sion.test")
+            .unwrap()
+            .muted = true;
+        assert_eq!(preferences.participant_gain("@alice:sion.test:PC"), 0.);
+        preferences.save(directory.path()).unwrap();
+        let mut restored = Preferences::load(directory.path());
+        assert_eq!(restored.participant_gain("@alice:sion.test:PHONE"), 0.);
+        restored
+            .participant_volumes
+            .get_mut("@alice:sion.test")
+            .unwrap()
+            .muted = false;
+        assert_eq!(restored.participant_gain("@alice:sion.test:PHONE"), 0.35);
+    }
 
     #[test]
     fn library_volumes_and_enabled_states_are_independent_and_persisted() {

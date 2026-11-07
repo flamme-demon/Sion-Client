@@ -1,5 +1,6 @@
 //! Direct subscription to the shared native ASR engine. Only resulting text
 //! is published to Matrix; microphone PCM stays in the local audio callback.
+use crate::i18n::t;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -62,7 +63,7 @@ impl Session {
                                     }
                                 }
                             }
-                            Some("ready") => { let _ = events.send_blocking(Event::Notice("Le modèle de transcription est prêt".into())); }
+                            Some("ready") => { let _ = events.send_blocking(Event::Notice(t("gpui.ui.the_transcription_model_is_ready").into())); }
                             Some("error") => { let _ = events.send_blocking(Event::Failed { id: None, message: value["message"].as_str().unwrap_or("Erreur du moteur de transcription").into() }); }
                             _ => {}
                         }

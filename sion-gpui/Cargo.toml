@@ -36,6 +36,7 @@ serde_json = "1"
 markdown = "=1.0.0"
 rustybuzz = "=0.20.1"
 svgtypes = "=0.15.3"
+sys-locale = "0.3.2"
 sion-matrix = { path = "../src-tauri/sion-matrix" }
 sion-native-audio = { path = "../src-tauri/native-audio" }
 sion-asr = { path = "../crates/sion-asr", optional = true }

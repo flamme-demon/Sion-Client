@@ -14,6 +14,7 @@ mod config;
 #[cfg(feature = "native-voice")]
 mod cues;
 mod emoji_image;
+mod i18n;
 mod image_cache;
 mod imports;
 #[cfg(feature = "local-inference")]

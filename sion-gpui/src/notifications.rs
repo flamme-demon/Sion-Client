@@ -1,4 +1,5 @@
 use crate::backend::Event;
+use crate::i18n::t;
 use std::{path::Path, sync::Arc};
 
 pub fn should_notify(mode: &str, direct: bool, mention: bool, reply: bool, voice: bool) -> bool {
@@ -43,7 +44,9 @@ impl Service {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (directory, events, title, body, target);
-            anyhow::bail!("Notifications système non disponibles sur cette plateforme");
+            anyhow::bail!(t(
+                "gpui.ui.system_notifications_are_unavailable_on_this_platform"
+            ));
         }
         Ok(())
     }
@@ -162,16 +165,16 @@ mod linux {
 
     impl Inner {
         pub async fn show(&self, title: &str, body: &str, target: Target) -> anyhow::Result<()> {
-            let mut actions = vec!["default", "Ouvrir"];
+            let mut actions = vec!["default", t("download.open")];
             let mut hints = HashMap::from([
                 ("desktop-entry", Value::from("com.sion.gpui")),
                 ("category", Value::from("im.received")),
             ]);
             if self.reply {
-                actions.extend(["inline-reply", "Répondre"]);
+                actions.extend(["inline-reply", t("chat.reply")]);
                 hints.insert(
                     "x-kde-reply-placeholder-text",
-                    Value::from("Votre réponse…"),
+                    Value::from(t("gpui.ui.your_reply")),
                 );
                 hints.insert("x-kde-reply-submit-button-text", Value::from("Envoyer"));
             }

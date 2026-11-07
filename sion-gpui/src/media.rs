@@ -1,5 +1,6 @@
 //! Native FFmpeg decoding with bounded PCM and a single presentation frame.
 //! No browser, canvas, JPEG transport or JavaScript timer is involved.
+use crate::i18n::t;
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -31,7 +32,7 @@ fn output(stream: Arc<Stream>, alive: impl Fn() -> bool) -> Result<()> {
         } else if local.is_none() {
             let device = cpal::default_host()
                 .default_output_device()
-                .context("Aucune sortie audio disponible")?;
+                .context(t("gpui.ui.no_audio_output_available"))?;
             let config = device.default_output_config()?;
             let rate = config.sample_rate();
             let channels = config.channels() as usize;
@@ -58,7 +59,10 @@ fn output(stream: Arc<Stream>, alive: impl Fn() -> bool) -> Result<()> {
                     |error| log::warn!("Sortie audio : {error}"),
                     None,
                 )?,
-                format => anyhow::bail!("Format de sortie audio non pris en charge : {format:?}"),
+                format => anyhow::bail!(crate::i18n::args(
+                    "gpui.audioFormatUnsupported",
+                    &[("format", format!("{format:?}"))]
+                )),
             };
             output.play()?;
             local = Some(output);
@@ -109,13 +113,16 @@ pub async fn play_clip(
             .map_err(anyhow::Error::msg)
     })
     .await??;
-    anyhow::ensure!(output.status.success(), "Ce son ne peut pas être décodé");
+    anyhow::ensure!(
+        output.status.success(),
+        t("gpui.ui.cannot_decode_this_sound")
+    );
     let pcm = output
         .stdout
         .chunks_exact(2)
         .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
         .collect::<Vec<_>>();
-    anyhow::ensure!(!pcm.is_empty(), "Le fichier ne contient pas de son");
+    anyhow::ensure!(!pcm.is_empty(), t("gpui.ui.the_file_contains_no_audio"));
     std::thread::Builder::new()
         .name("sion-sound".into())
         .spawn(move || {
@@ -350,11 +357,11 @@ impl Player {
         command.args(["-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
         let mut child = command
             .spawn()
-            .context("Impossible de démarrer le décodage audio")?;
+            .context(t("gpui.ui.cannot_start_audio_decoding"))?;
         let mut stdout = child
             .stdout
             .take()
-            .context("Sortie du décodeur audio absente")?;
+            .context(t("gpui.ui.audio_decoder_output_missing"))?;
         self.children
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -426,11 +433,11 @@ impl Player {
         ]);
         let mut child = command
             .spawn()
-            .context("Impossible de démarrer le décodage vidéo")?;
+            .context(t("gpui.ui.cannot_start_video_decoding"))?;
         let mut stdout = child
             .stdout
             .take()
-            .context("Sortie du décodeur vidéo absente")?;
+            .context(t("gpui.ui.video_decoder_output_missing"))?;
         self.children
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -587,12 +594,12 @@ pub(crate) fn info(path: &Path) -> Result<MediaInfo> {
         ])
         .arg(path)
         .output()
-        .context("FFprobe est nécessaire pour lire les médias")?;
-    anyhow::ensure!(output.status.success(), "Ce fichier ne peut pas être lu");
+        .context(t("gpui.ui.ffprobe_is_required_to_play_media"))?;
+    anyhow::ensure!(output.status.success(), t("gpui.ui.cannot_play_this_file"));
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let streams = metadata["streams"]
         .as_array()
-        .context("Aucune piste audio ou vidéo dans le fichier")?;
+        .context(t("gpui.ui.no_audio_or_video_track_in_this_file"))?;
     let video = streams
         .iter()
         .find(|stream| stream["codec_type"] == "video");

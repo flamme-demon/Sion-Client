@@ -141,3 +141,26 @@ captures inspectés. La lecture reçue en véritable salon, le son entre
 participants et le comportement au-dessus d’un jeu restent à confirmer.
 L’ancienne mention « overlay absent » ci-dessus est historique ; consulter
 le dernier point de reprise pour la compilation/livraison de ce nouveau lot.
+
+## Suite du 7 novembre — membres, Paramètres et langues
+
+Le bouton Paramètres est conservé pendant un appel, après Sourdine. Les
+bandes Membres de 100 px rendent leurs cartes de 34 px et leur recherche
+d’en-tête, avec virtualisation horizontale. Trois scénarios passent, dont
+1 500 personnes. Le menu des participants cible maintenant le compte
+cliqué et intercepte le clic droit avant le message masqué. Le volume
+individuel et sa coupure sont persistants ; l’essai audio réel reste à faire.
+
+L’interface native reprend le choix **Système / Français / English** et
+les catalogues Tauri embarqués. Le choix est enregistré, prioritaire sur
+le système, avec repli français ; le changement rafraîchit les textes et
+les champs. 600 clés sont vérifiées dans les deux langues. Les messages,
+les noms et les catégories des utilisateurs restent leurs données. Les
+diagnostics des moteurs externes conservent leur texte d’origine.
+
+49 tests natifs réussissent, deux restent volontairement ignorés. Les
+essais graphiques de sélection de langue, édition, menu vocal, droits,
+raccourcis et bandeaux Membres passent. Les réglages anglais et trois vues
+anglaises supplémentaires ont été inspectés/capturés dans des profils
+isolés. Voir le suivi et l’audit pour les limites ; la parité complète
+des 16 captures et une nouvelle release optimisée ne sont pas déclarées.

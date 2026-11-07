@@ -15,16 +15,31 @@ impl SionApp {
             .pb(px(8.))
             .flex_shrink_0();
         for (id, label, icon, target) in [
-            ("general", "Général", IconName::Settings, Page::Appearance),
-            ("audio", "Audio", IconName::Headphone, Page::Audio),
-            ("channel", "Canal", IconName::Hash, Page::Room),
+            (
+                "general",
+                "settings.tabGeneral",
+                IconName::Settings,
+                Page::Appearance,
+            ),
+            (
+                "audio",
+                "settings.tabAudio",
+                IconName::Headphone,
+                Page::Audio,
+            ),
+            ("channel", "settings.tabChannel", IconName::Hash, Page::Room),
             (
                 "shortcuts",
-                "Raccourcis",
+                "settings.tabShortcuts",
                 IconName::Keyboard,
                 Page::Shortcuts,
             ),
-            ("advanced", "Avancé", IconName::Wrench, Page::About),
+            (
+                "advanced",
+                "settings.tabAdvanced",
+                IconName::Wrench,
+                Page::About,
+            ),
         ] {
             let selected = page == target
                 || (target == Page::About
@@ -49,7 +64,7 @@ impl SionApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
                 .child(Icon::new(icon).size(px(16.)))
-                .child(div().whitespace_nowrap().child(label))
+                .child(div().whitespace_nowrap().child(t(label)))
                 .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
@@ -93,7 +108,7 @@ impl SionApp {
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1()
-                            .child("Paramètres"),
+                            .child(t("settings.title")),
                     )
                     .child(
                         self.icon_control("close-settings", IconName::X, UiAction::Close, cx)
@@ -123,35 +138,45 @@ impl SionApp {
         match page {
             Page::Profile => {
                 body = body
-                    .child(self.heading("Mon compte"))
+                    .child(self.heading(t("gpui.ui.my_account")))
                     .child(self.caption(self.user_id().to_owned()))
                     .child(self.button(
                         "change-name",
-                        "Changer mon nom affiché",
+                        t("gpui.ui.change_my_display_name"),
                         UiAction::Form(FormKind::ProfileName, String::new()),
                         cx,
                     ))
-                    .child(self.button("change-avatar", "Changer ma photo", UiAction::Avatar, cx))
+                    .child(self.button(
+                        "change-avatar",
+                        t("gpui.ui.change_my_picture"),
+                        UiAction::Avatar,
+                        cx,
+                    ))
                     .child(self.button(
                         "phone-login-qr",
-                        "Connecter mon téléphone par QR",
+                        t("gpui.ui.connect_my_phone_with_a_qr_code"),
                         UiAction::Form(FormKind::LoginQr, String::new()),
                         cx,
                     ))
                     .child(self.button(
                         "change-password",
-                        "Changer mon mot de passe",
+                        t("gpui.ui.change_my_password"),
                         UiAction::Form(FormKind::Password, String::new()),
                         cx,
                     ))
                     .child(self.button(
                         "open-administration",
-                        "Administration du serveur",
+                        t("gpui.ui.server_administration"),
                         UiAction::Page(Page::Admin),
                         cx,
                     ))
                     .child(div().h_px().bg(self.palette.border))
-                    .child(self.button("logout", "Déconnecter ce client", UiAction::Logout, cx));
+                    .child(self.button(
+                        "logout",
+                        t("gpui.ui.sign_out_of_this_client"),
+                        UiAction::Logout,
+                        cx,
+                    ));
             }
             Page::Appearance => {
                 body = self.appearance_controls(cx);
@@ -170,18 +195,22 @@ impl SionApp {
                 let mut devices = card();
                 #[cfg(feature = "native-voice")]
                 for (key, label, selected) in [
-                    ("input", "Microphone", self.preferences.input_device.clone()),
+                    (
+                        "input",
+                        t("settings.audioInput"),
+                        self.preferences.input_device.clone(),
+                    ),
                     (
                         "output",
-                        "Haut-parleur",
+                        t("voiceAudio.speaker"),
                         self.preferences.output_device.clone(),
                     ),
                 ] {
                     let mut options = vec![(
-                        "Par défaut".into(),
+                        t("settings.defaultDevice").into(),
                         UiAction::Device(key.into(), String::new()),
                     )];
-                    let mut name = "Par défaut".to_string();
+                    let mut name = t("settings.defaultDevice").to_string();
                     if let Some(entries) = self.audio_devices[key].as_array() {
                         for entry in entries {
                             let id = entry["id"].as_str().unwrap_or_default();
@@ -197,21 +226,21 @@ impl SionApp {
                         .child(self.labeled_menu(format!("audio-device-{key}"), name, options, cx));
                 }
                 body = div().flex().flex_col().gap(px(16.)).child(devices)
-                    .child(card().child(self.heading("TRAITEMENT AUDIO"))
-                        .child(self.setting_toggle("noise","Suppression de bruit (RNNoise)",self.preferences.noise_suppression,cx))
-                        .child(self.caption("Réduit les bruits de fond et préserve la voix."))
-                        .child(self.setting_toggle("echo","Annulation d’écho",self.preferences.echo_cancellation,cx))
-                        .child(self.setting_toggle("gain","Gain automatique",self.preferences.auto_gain_control,cx)))
-                    .child(card().child(self.heading("SONS DU SALON VOCAL"))
-                        .child(self.setting_toggle("voice-cues","Connexions et départs",self.preferences.voice_channel_sounds,cx))
-                        .child(self.setting_toggle("quiet-cues","Silencieux en sourdine",self.preferences.mute_sounds_when_deafened,cx))
-                        .child(self.caption("Les sons Sion de micro et de sourdine confirment toujours ton action.")))
-                    .child(card().child(self.heading("PARTAGE"))
-                        .child(self.setting_toggle("share-audio","Partager le son système",self.preferences.share_system_audio,cx)))
-                    .child(card().child(self.heading("TRANSCRIPTION LOCALE"))
-                        .child(self.caption(self.preferences.transcription_model.clone().unwrap_or_else(||"Aucun modèle sélectionné".into())))
-                        .child(self.button("select-asr-model","Choisir un modèle",UiAction::PickTranscriptionModel,cx))
-                        .child(self.button("manage-models","Gérer les modèles",UiAction::Page(Page::Models),cx)));
+                    .child(card().child(self.heading(t("gpui.ui.audio_processing")))
+                        .child(self.setting_toggle("noise",t("gpui.ui.noise_suppression_rnnoise"),self.preferences.noise_suppression,cx))
+                        .child(self.caption(t("gpui.ui.reduces_background_noise_and_preserves_voices")))
+                        .child(self.setting_toggle("echo",t("gpui.ui.echo_cancellation"),self.preferences.echo_cancellation,cx))
+                        .child(self.setting_toggle("gain",t("gpui.ui.automatic_gain"),self.preferences.auto_gain_control,cx)))
+                    .child(card().child(self.heading(t("gpui.ui.voice_channel_sounds")))
+                        .child(self.setting_toggle("voice-cues",t("gpui.ui.joins_and_departures"),self.preferences.voice_channel_sounds,cx))
+                        .child(self.setting_toggle("quiet-cues",t("gpui.ui.silence_sounds_when_deafened"),self.preferences.mute_sounds_when_deafened,cx))
+                        .child(self.caption(t("gpui.ui.sions_microphone_and_deafen_sounds_always_confirm_your_action"))))
+                    .child(card().child(self.heading(t("gpui.ui.sharing")))
+                        .child(self.setting_toggle("share-audio",t("gpui.ui.share_system_audio"),self.preferences.share_system_audio,cx)))
+                    .child(card().child(self.heading(t("gpui.ui.local_transcription")))
+                        .child(self.caption(self.preferences.transcription_model.clone().unwrap_or_else(||t("gpui.ui.no_model_selected").into())))
+                        .child(self.button("select-asr-model",t("gpui.ui.choose_a_model"),UiAction::PickTranscriptionModel,cx))
+                        .child(self.button("manage-models",t("gpui.ui.manage_models"),UiAction::Page(Page::Models),cx)));
             }
             Page::Models => {
                 let data = self
@@ -220,10 +249,10 @@ impl SionApp {
                     .map(|overlay| overlay.data.clone())
                     .unwrap_or_default();
                 body = body
-                    .child(self.heading("Transcription locale"))
-                    .child(self.caption(
-                        "Les modèles sont téléchargés à la demande dans le dossier de ce client.",
-                    ));
+                    .child(self.heading(t("gpui.ui.local_transcription_62865a")))
+                    .child(self.caption(t(
+                        "gpui.ui.models_are_downloaded_on_demand_to_this_clients_folder",
+                    )));
                 if let Some(models) = data["asr"].as_array() {
                     for model in models {
                         let id = model["id"].as_str().unwrap_or_default();
@@ -240,9 +269,9 @@ impl SionApp {
                                 .child(self.button(
                                     SharedString::from(format!("asr-install-{id}")),
                                     if installed {
-                                        "Utiliser"
+                                        t("cropper.confirm")
                                     } else {
-                                        "Télécharger"
+                                        t("update.download")
                                     },
                                     UiAction::Native(
                                         if installed { "asr-select" } else { "asr-model" },
@@ -254,7 +283,7 @@ impl SionApp {
                                     row.child(
                                         self.button(
                                             SharedString::from(format!("asr-delete-{id}")),
-                                            "Supprimer",
+                                            t("soundboard.deleteHint"),
                                             UiAction::Native("asr-delete", json!({ "model": id })),
                                             cx,
                                         )
@@ -264,16 +293,16 @@ impl SionApp {
                         );
                     }
                 }
-                body = body.child(self.heading("Comptes-rendus"))
-                    .child(self.caption("Le modèle de résumé occupe environ 2,5 Go. La génération reste sur cet ordinateur."))
-                    .child(self.button("install-summary-engine", if data["summary"]["llama"].is_string() { "Moteur llama.cpp installé · actualiser" } else { "Installer llama.cpp" }, UiAction::Native("summary-engine", Value::Null), cx))
-                    .child(self.button("install-summary-model", if data["summary"]["model"].is_string() { "Modèle installé" } else { "Télécharger le modèle de résumé" }, UiAction::Native("summary-model", Value::Null), cx).disabled(data["summary"]["model"].is_string()))
-                    .child(self.button("delete-summary", "Supprimer le moteur et le modèle", UiAction::Native("summary-delete", Value::Null), cx).ghost())
-                    .child(self.heading("Voix générées"))
-                    .child(self.caption(self.preferences.tts_engine.clone().unwrap_or_else(|| "Aucun moteur audio.cpp sélectionné".into())))
+                body = body.child(self.heading(t("gpui.ui.summaries")))
+                    .child(self.caption(t("gpui.ui.the_summary_model_uses_about_2_5_gb_generation_runs_on_this_computer")))
+                    .child(self.button("install-summary-engine", if data["summary"]["llama"].is_string() { t("gpui.ui.llama_cpp_engine_installed_update") } else { t("gpui.ui.install_llama_cpp") }, UiAction::Native("summary-engine", Value::Null), cx))
+                    .child(self.button("install-summary-model", if data["summary"]["model"].is_string() { t("gpui.ui.model_installed") } else { t("gpui.ui.download_the_summary_model") }, UiAction::Native("summary-model", Value::Null), cx).disabled(data["summary"]["model"].is_string()))
+                    .child(self.button("delete-summary", t("gpui.ui.delete_the_engine_and_model"), UiAction::Native("summary-delete", Value::Null), cx).ghost())
+                    .child(self.heading(t("tts.settings.title")))
+                    .child(self.caption(self.preferences.tts_engine.clone().unwrap_or_else(|| t("gpui.ui.no_audio_cpp_engine_selected").into())))
                     .child(div().flex().flex_wrap().gap_3()
-                        .child(self.button("install-tts-engine", "Installer audio.cpp", UiAction::Native("tts-engine", Value::Null), cx))
-                        .child(self.button("pick-tts-engine", "Choisir le moteur", UiAction::Native("tts-pick-engine", Value::Null), cx)));
+                        .child(self.button("install-tts-engine", t("gpui.ui.install_audio_cpp"), UiAction::Native("tts-engine", Value::Null), cx))
+                        .child(self.button("pick-tts-engine", t("gpui.ui.choose_the_engine"), UiAction::Native("tts-pick-engine", Value::Null), cx)));
                 if let Some(models) = data["tts"].as_array() {
                     for model in models {
                         let id = model["id"].as_str().unwrap_or_default();
@@ -286,16 +315,27 @@ impl SionApp {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .child(div().flex_1().child(format!(
-                                    "{id} · {} Mo",
-                                    model["size_mb"].as_u64().unwrap_or_default()
-                                )))
+                                .child(
+                                    div().flex_1().child(t_args(
+                                        "gpui.modelSize",
+                                        &[
+                                            ("name", id.into()),
+                                            (
+                                                "size",
+                                                model["size_mb"]
+                                                    .as_u64()
+                                                    .unwrap_or_default()
+                                                    .to_string(),
+                                            ),
+                                        ],
+                                    )),
+                                )
                                 .child(self.button(
                                     SharedString::from(format!("tts-model-{id}")),
                                     if installed {
-                                        "Supprimer"
+                                        t("soundboard.deleteHint")
                                     } else {
-                                        "Télécharger"
+                                        t("update.download")
                                     },
                                     UiAction::Native(
                                         if installed { "tts-delete" } else { "tts-model" },
@@ -309,14 +349,14 @@ impl SionApp {
             }
             Page::Camera => {
                 body = body
-                    .child(self.heading("Caméra"))
-                    .child(
-                        self.caption("Le choix de caméra prend effet à sa prochaine activation."),
-                    )
+                    .child(self.heading(t("camera.device")))
+                    .child(self.caption(t(
+                        "gpui.ui.your_camera_choice_takes_effect_the_next_time_it_is_enabled",
+                    )))
                     .child(
                         self.button(
                             "camera-default",
-                            "Caméra par défaut",
+                            t("gpui.ui.default_camera"),
                             UiAction::CameraOption("device", json!("")),
                             cx,
                         )
@@ -328,7 +368,10 @@ impl SionApp {
                         body = body.child(
                             self.button(
                                 SharedString::from(format!("camera-device-{index}")),
-                                device["label"].as_str().unwrap_or("Caméra").to_owned(),
+                                device["label"]
+                                    .as_str()
+                                    .unwrap_or(t("camera.device"))
+                                    .to_owned(),
                                 UiAction::CameraOption("device", device["id"].clone()),
                                 cx,
                             )
@@ -339,12 +382,12 @@ impl SionApp {
                     }
                 }
                 let settings = &self.preferences.camera_settings;
-                body = body.child(self.heading("Arrière-plan"));
+                body = body.child(self.heading(t("camera.effects.background")));
                 let mut backgrounds = div().flex().flex_wrap().gap_2();
                 for (id, label) in [
-                    ("none", "Naturel"),
-                    ("blur", "Flou"),
-                    ("aurora", "Aurore"),
+                    ("none", t("camera.effects.filters.none")),
+                    ("blur", t("layout.bgModeBlur")),
+                    ("aurora", t("camera.effects.backgrounds.aurora")),
                     ("sion", "Sion"),
                 ] {
                     backgrounds = backgrounds.child(
@@ -361,16 +404,16 @@ impl SionApp {
                     .child(backgrounds)
                     .child(self.button(
                         "camera-import-bg",
-                        "Choisir une image ou un GIF",
+                        t("gpui.ui.choose_an_image_or_gif"),
                         UiAction::PickCameraBackground,
                         cx,
                     ))
-                    .child(self.heading("Filtres"));
+                    .child(self.heading(t("camera.effects.filter")));
                 let mut filters = div().flex().flex_wrap().gap_2();
                 for (id, label) in [
-                    ("none", "Aucun"),
-                    ("mono", "Noir et blanc"),
-                    ("cinema", "Cinéma"),
+                    ("none", t("camera.effects.backgrounds.none")),
+                    ("mono", t("camera.effects.filters.mono")),
+                    ("cinema", t("camera.effects.filters.cinema")),
                     ("vhs", "VHS"),
                     ("pixel", "Pixel"),
                 ] {
@@ -386,9 +429,9 @@ impl SionApp {
                 }
                 body = body.child(filters);
                 for (key, label) in [
-                    ("light", "Corriger la lumière"),
-                    ("autoFrame", "Cadrage automatique"),
-                    ("outline", "Contour du sujet"),
+                    ("light", t("camera.effects.light")),
+                    ("autoFrame", t("gpui.ui.auto_framing")),
+                    ("outline", t("gpui.ui.subject_outline")),
                 ] {
                     let enabled = settings[key].as_bool().unwrap_or(false);
                     body = body.child(
@@ -404,10 +447,10 @@ impl SionApp {
                 }
                 let mut accessories = div().flex().flex_wrap().gap_2();
                 for (id, label) in [
-                    ("none", "Sans accessoire"),
-                    ("glasses", "Lunettes"),
-                    ("moustache", "Moustache"),
-                    ("laugh", "Rire"),
+                    ("none", t("gpui.ui.no_accessory")),
+                    ("glasses", t("camera.effects.accessories.glasses")),
+                    ("moustache", t("camera.effects.accessories.moustache")),
+                    ("laugh", t("gpui.ui.laughter")),
                 ] {
                     accessories = accessories.child(
                         self.button(
@@ -428,16 +471,16 @@ impl SionApp {
                     .map(|overlay| overlay.data.clone())
                     .unwrap_or_default();
                 body = body
-                    .child(self.heading("Chiffrement de bout en bout"))
+                    .child(self.heading(t("gpui.ui.end_to_end_encryption")))
                     .child(self.caption(if data["verified"].as_bool() == Some(true) {
-                        "Cet appareil est vérifié."
+                        t("gpui.ui.this_device_is_verified")
                     } else {
-                        "Vérifie ce client avec un autre appareil ou restaure tes clés."
+                        t("gpui.ui.verify_this_client_with_another_device_or_restore_your_keys")
                     }))
                     .child(
                         self.button(
                             "start-verification",
-                            "Vérifier avec un autre appareil",
+                            t("auth.crossDeviceButton"),
                             UiAction::Mutate(Mutation::Verify, String::new(), Value::Null),
                             cx,
                         )
@@ -445,14 +488,14 @@ impl SionApp {
                     )
                     .child(self.button(
                         "recover-keys",
-                        "Restaurer avec ma clé de récupération",
+                        t("gpui.ui.restore_with_my_recovery_key"),
                         UiAction::Form(FormKind::Recover, String::new()),
                         cx,
                     ));
                 if data["verified"].as_bool() == Some(true) {
                     body = body.child(self.button(
                         "new-recovery-key",
-                        "Renouveler ma clé de récupération",
+                        t("gpui.ui.renew_my_recovery_key"),
                         UiAction::Form(FormKind::RecoveryKey, String::new()),
                         cx,
                     ));
@@ -460,13 +503,16 @@ impl SionApp {
                 if data["needs_setup"].as_bool() == Some(true) {
                     body = body.child(self.button(
                         "setup-encryption",
-                        "Configurer la sauvegarde chiffrée",
+                        t("gpui.ui.set_up_encrypted_backup"),
                         UiAction::Form(FormKind::InitializeEncryption, String::new()),
                         cx,
                     ));
                 }
                 if let Some(trust) = &self.trust {
-                    body = body.child(self.caption(format!("Vérification : {}", trust.etape)));
+                    body = body.child(self.caption(t_args(
+                        "gpui.checkingStage",
+                        &[("stage", trust.etape.to_owned())],
+                    )));
                     if let Some(error) = &trust.erreur {
                         body = body.child(self.caption(error.clone()));
                     }
@@ -479,12 +525,12 @@ impl SionApp {
                                         .h(px(260.))
                                         .object_fit(ObjectFit::Contain),
                                 )
-                                .child(self.caption(
-                                    "Scanne ce code depuis ton autre appareil pour le vérifier.",
-                                ))
+                                .child(self.caption(t(
+                                    "gpui.ui.scan_this_code_with_your_other_device_to_verify_it",
+                                )))
                                 .child(self.button(
                                     "prefer-verification-emojis",
-                                    "Comparer des emojis à la place",
+                                    t("qr.verifyEmojis"),
                                     UiAction::Mutate(
                                         Mutation::PreferEmojis,
                                         String::new(),
@@ -498,7 +544,7 @@ impl SionApp {
                         body = body.child(
                             self.button(
                                 "confirm-qr-scan",
-                                "C'est bien mon appareil qui a scanné",
+                                t("gpui.ui.my_device_scanned_this_code"),
                                 UiAction::Mutate(Mutation::ConfirmQr, String::new(), Value::Null),
                                 cx,
                             )
@@ -525,7 +571,7 @@ impl SionApp {
                                 .child(
                                     self.button(
                                         "confirm-emojis",
-                                        "Les emojis correspondent",
+                                        t("gpui.ui.the_emojis_match"),
                                         UiAction::Mutate(
                                             Mutation::ConfirmSas,
                                             String::new(),
@@ -537,7 +583,7 @@ impl SionApp {
                                 )
                                 .child(self.button(
                                     "reject-emojis",
-                                    "Ils sont différents",
+                                    t("gpui.ui.they_are_different"),
                                     UiAction::Mutate(
                                         Mutation::RejectSas,
                                         String::new(),
@@ -553,7 +599,7 @@ impl SionApp {
                     ) {
                         body = body.child(self.button(
                             "cancel-verification",
-                            "Annuler la vérification",
+                            t("gpui.ui.cancel_verification"),
                             UiAction::Mutate(Mutation::CancelVerify, String::new(), Value::Null),
                             cx,
                         ));
@@ -561,7 +607,7 @@ impl SionApp {
                 }
             }
             Page::Devices => {
-                body = body.child(self.heading("Appareils connectés"));
+                body = body.child(self.heading(t("gpui.ui.connected_devices")));
                 let current = match &self.connection {
                     EtatConnexion::Connecte { appareil, .. } => appareil.as_str(),
                     _ => "",
@@ -581,7 +627,7 @@ impl SionApp {
                             })
                             .map(|date| {
                                 date.with_timezone(&chrono::Local)
-                                    .format("%d/%m/%Y %H:%M")
+                                    .format(t("gpui.fullDateTimeFormat"))
                                     .to_string()
                             })
                             .unwrap_or_default();
@@ -602,7 +648,7 @@ impl SionApp {
                                         .child(format!(
                                             "{name}{}",
                                             if id == current {
-                                                " · Cet appareil"
+                                                t("gpui.currentDevice")
                                             } else {
                                                 ""
                                             }
@@ -612,7 +658,7 @@ impl SionApp {
                                 .when(id != current, |row| {
                                     row.child(self.button(
                                         SharedString::from(format!("remove-device-{index}")),
-                                        "Déconnecter",
+                                        t("voice.disconnect"),
                                         UiAction::Form(FormKind::RemoveDevice, id.into()),
                                         cx,
                                     ))
@@ -622,14 +668,14 @@ impl SionApp {
                 }
             }
             Page::Ignored => {
-                body = body.child(self.heading("Personnes bloquées"));
+                body = body.child(self.heading(t("gpui.ui.blocked_people")));
                 if let Some(people) = self
                     .overlay
                     .as_ref()
                     .and_then(|overlay| overlay.data.as_array())
                 {
                     if people.is_empty() {
-                        body = body.child(self.caption("Aucune personne bloquée."));
+                        body = body.child(self.caption(t("gpui.ui.no_blocked_people")));
                     }
                     for (index, person) in people.iter().enumerate() {
                         if let Some(id) = person.as_str() {
@@ -644,7 +690,7 @@ impl SionApp {
                                     .child(div().flex_1().child(id.to_owned()))
                                     .child(self.button(
                                         SharedString::from(format!("unignore-{index}")),
-                                        "Débloquer",
+                                        t("gpui.ui.unblock"),
                                         UiAction::Mutate(
                                             Mutation::Unignore,
                                             id.into(),
@@ -658,18 +704,24 @@ impl SionApp {
                 }
                 body = body.child(self.button(
                     "refresh-ignored",
-                    "Actualiser",
+                    t("admin.pending.refresh"),
                     UiAction::Query(Query::Ignored, String::new()),
                     cx,
                 ));
             }
             Page::Notifications => {
-                body = body.child(self.heading("Notifications système"));
+                body = body.child(self.heading(t("gpui.ui.system_notifications")));
                 for (mode, label) in [
-                    ("all", "Messages privés, mentions, réponses et salon vocal"),
-                    ("mentions", "Messages privés, mentions et réponses"),
-                    ("minimal", "Messages privés uniquement"),
-                    ("off", "Aucune notification"),
+                    (
+                        "all",
+                        t("gpui.ui.direct_messages_mentions_replies_and_voice_channel"),
+                    ),
+                    (
+                        "mentions",
+                        t("gpui.ui.direct_messages_mentions_and_replies"),
+                    ),
+                    ("minimal", t("settings.notifyMinimal")),
+                    ("off", t("gpui.ui.no_notifications")),
                 ] {
                     body = body.child(
                         self.button(
@@ -681,24 +733,28 @@ impl SionApp {
                         .selected(self.preferences.notification_mode == mode),
                     );
                 }
-                body = body.child(self.setting_toggle("notification-preview", "Afficher le contenu des messages", self.preferences.notification_preview, cx))
-                    .child(self.caption("Les notifications sont silencieuses lorsque tu utilises la fenêtre Sion. Le bureau permet d'ouvrir le salon et, s'il le prend en charge, de répondre directement."));
+                body = body.child(self.setting_toggle("notification-preview", t("gpui.ui.show_message_content"), self.preferences.notification_preview, cx))
+                    .child(self.caption(t("gpui.ui.notifications_are_silent_while_you_use_the_sion_window_your_desktop_ca")));
             }
             Page::Shortcuts => {
-                body = body.child(self.heading("Raccourcis clavier"))
-                    .child(self.setting_toggle("global-shortcuts", "Activer les raccourcis en arrière-plan", self.preferences.global_shortcuts, cx))
-                    .child(self.caption(if self.shortcuts_active { "Les raccourcis globaux sont actifs." } else { "Le bureau te demandera de confirmer les touches. Les raccourcis de la fenêtre restent disponibles." }))
-                    .child(self.setting_toggle("push-to-talk", "Maintenir F10 pour parler", self.preferences.push_to_talk, cx));
+                body = body.child(self.heading(t("gpui.ui.keyboard_shortcuts")))
+                    .child(self.setting_toggle("global-shortcuts", t("gpui.ui.enable_shortcuts_in_the_background"), self.preferences.global_shortcuts, cx))
+                    .child(self.caption(if self.shortcuts_active { t("gpui.ui.global_shortcuts_are_active") } else { t("gpui.ui.your_desktop_will_ask_you_to_confirm_the_keys_window_shortcuts_remain") }))
+                    .child(self.setting_toggle("push-to-talk", t("gpui.ui.hold_f10_to_talk"), self.preferences.push_to_talk, cx));
                 for (kind, label, value) in [
-                    ("mute", "Microphone", self.preferences.mute_shortcut.clone()),
+                    (
+                        "mute",
+                        t("settings.audioInput"),
+                        self.preferences.mute_shortcut.clone(),
+                    ),
                     (
                         "deafen",
-                        "Sourdine",
+                        t("controls.deafen"),
                         self.preferences.deafen_shortcut.clone(),
                     ),
                     (
                         "push",
-                        "Maintenir pour parler",
+                        t("gpui.ui.push_to_talk"),
                         self.preferences.push_shortcut.clone(),
                     ),
                 ] {
@@ -714,7 +770,7 @@ impl SionApp {
                                     .child(self.button(
                                         SharedString::from(format!("record-shortcut-{kind}")),
                                         if self.recording_shortcut == Some(kind) {
-                                            "Appuie sur les touches…".into()
+                                            t("gpui.ui.press_the_keys").into()
                                         } else {
                                             value.to_uppercase()
                                         },
@@ -726,14 +782,14 @@ impl SionApp {
                     );
                 }
                 for (keys, purpose) in [
-                    ("Entrée", "Envoyer le message"),
-                    ("Maj + Entrée", "Nouvelle ligne"),
-                    ("Ctrl + K", "Rechercher un salon"),
-                    ("Ctrl + B", "Afficher ou masquer les salons"),
-                    ("Ctrl + ,", "Ouvrir les réglages"),
-                    ("F8", "Couper ou réactiver le micro"),
-                    ("F9", "Activer ou désactiver la sourdine"),
-                    ("Échap", "Fermer la fenêtre de dialogue"),
+                    (t("gpui.ui.enter"), t("gpui.ui.send_the_message")),
+                    (t("gpui.ui.shift_enter"), t("gpui.ui.new_line")),
+                    ("Ctrl + K", t("spaces.searchRooms")),
+                    ("Ctrl + B", t("gpui.ui.show_or_hide_channels")),
+                    ("Ctrl + ,", t("gpui.ui.open_settings")),
+                    ("F8", t("gpui.ui.mute_or_unmute_the_microphone")),
+                    ("F9", t("gpui.ui.toggle_deafen")),
+                    (t("gpui.ui.escape"), t("gpui.ui.close_the_dialog")),
                 ] {
                     body = body.child(
                         div()
@@ -749,26 +805,29 @@ impl SionApp {
                 }
             }
             Page::About => {
-                body = body.child(self.heading("Avancé"));
+                body = body.child(self.heading(t("settings.tabAdvanced")));
                 for (id, label, target) in [
-                    ("profile", "Mon compte", Page::Profile),
-                    ("devices", "Appareils", Page::Devices),
-                    ("security", "Chiffrement", Page::Security),
-                    ("models", "Modèles locaux", Page::Models),
-                    ("camera", "Caméra", Page::Camera),
+                    ("profile", t("gpui.ui.my_account"), Page::Profile),
+                    ("devices", t("gpui.ui.devices"), Page::Devices),
+                    ("security", t("gpui.ui.encryption"), Page::Security),
+                    ("models", t("gpui.ui.local_models"), Page::Models),
+                    ("camera", t("camera.device"), Page::Camera),
                     ("notifications", "Notifications", Page::Notifications),
-                    ("ignored", "Personnes bloquées", Page::Ignored),
+                    ("ignored", t("gpui.ui.blocked_people"), Page::Ignored),
                 ] {
                     body = body.child(self.button(id, label, UiAction::Page(target), cx).w_full());
                 }
                 body = body
                     .child(self.heading("Sion"))
-                    .child(self.caption(format!("Client GPUI {}", env!("CARGO_PKG_VERSION"))))
-                    .child("Voix et messages sur Matrix et LiveKit.")
-                    .child(self.caption("Logiciel libre · MIT / Apache-2.0"))
-                    .child(self.caption(format!(
-                        "Données locales : {}",
-                        self.backend.directory.display()
+                    .child(self.caption(t_args(
+                        "gpui.gpuiVersion",
+                        &[("version", env!("CARGO_PKG_VERSION").into())],
+                    )))
+                    .child(t("gpui.ui.voice_and_messages_over_matrix_and_livekit"))
+                    .child(self.caption(t("gpui.ui.open_source_mit_apache_2_0")))
+                    .child(self.caption(t_args(
+                        "gpui.localData",
+                        &[("path", self.backend.directory.display().to_string())],
                     )));
             }
             _ => {}
@@ -904,7 +963,7 @@ impl SionApp {
                 }
                 .await;
                 let event = match result {
-                    Ok(()) => Event::Notice("Profil exporté".into()),
+                    Ok(()) => Event::Notice(t("gpui.ui.profile_exported").into()),
                     Err(error) => Event::Failed {
                         id: None,
                         message: error.to_string(),
@@ -919,7 +978,7 @@ impl SionApp {
         let tx = self.backend.events.clone();
         self.backend.runtime.spawn(async move {
             if let Some(file) = rfd::AsyncFileDialog::new()
-                .add_filter("Profil Sion GPUI", &["sionprofil", "json"])
+                .add_filter(t("gpui.ui.sion_gpui_profile"), &["sionprofil", "json"])
                 .pick_file()
                 .await
             {
@@ -930,7 +989,7 @@ impl SionApp {
                     }
                     Err(error) => Event::Failed {
                         id: None,
-                        message: format!("Profil illisible : {error}"),
+                        message: t_args("gpui.profileUnreadable", &[("error", error.to_string())]),
                     },
                 };
                 let _ = tx.send(event).await;

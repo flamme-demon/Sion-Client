@@ -171,7 +171,10 @@ impl SionApp {
                 })
                 .collect();
         }
-        if scenario == "parity-voice-roster" || scenario.starts_with("parity-members-band") {
+        if scenario == "parity-voice-roster"
+            || scenario.starts_with("parity-members-band")
+            || scenario == "parity-member-menu-admin"
+        {
             self.rooms
                 .iter_mut()
                 .find(|room| room.id == "!preview-3:sion.test")
@@ -545,6 +548,9 @@ impl SionApp {
                     )]),
                 },
             );
+        }
+        if scenario == "parity-member-menu-admin" {
+            Arc::make_mut(self.details.get_mut(&room).unwrap()).moi = 100;
         }
         if scenario.starts_with("parity-members-band") {
             self.notice = None;

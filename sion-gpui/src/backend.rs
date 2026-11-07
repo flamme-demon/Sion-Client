@@ -1,5 +1,6 @@
 //! Async application services. GPUI owns the UI thread; Tokio owns Matrix
 //! and media I/O. No access token or encryption key is sent to a view.
+use crate::i18n::t;
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context, Result};
@@ -27,6 +28,7 @@ pub enum Query {
     SpaceHierarchy,
     Ignored,
     Versions,
+    Participant,
     Models,
     Conservation,
 }
@@ -43,6 +45,8 @@ pub enum Mutation {
     RoomAccess,
     Invite,
     Kick,
+    VoiceKick,
+    Poke,
     Ban,
     Unban,
     Power,
@@ -537,10 +541,14 @@ impl Backend {
             Action::LoginQr { id, password } => {
                 let _guard = self.authentication.lock().await;
                 let (token, lifetime) = self.core.jeton_connexion(&password).await?;
-                let client = self.core.client().await.context("Aucune session active")?;
+                let client = self
+                    .core
+                    .client()
+                    .await
+                    .context(t("gpui.ui.no_active_session"))?;
                 let user = client
                     .user_id()
-                    .context("Identifiant indisponible")?
+                    .context(t("gpui.ui.id_unavailable"))?
                     .to_string();
                 let mut url = reqwest::Url::parse("sion://connexion")?;
                 url.query_pairs_mut().extend_pairs([
@@ -572,9 +580,9 @@ impl Backend {
                     .core
                     .client()
                     .await
-                    .context("Aucune session active")?
+                    .context(t("gpui.ui.no_active_session"))?
                     .user_id()
-                    .context("Identifiant indisponible")?
+                    .context(t("gpui.ui.id_unavailable"))?
                     .to_string();
                 self.events
                     .send(Event::Qr {
@@ -603,7 +611,7 @@ impl Backend {
                 #[cfg(not(feature = "local-inference"))]
                 {
                     let _ = (id, command, fields);
-                    anyhow::bail!("Les outils locaux ne sont pas inclus dans cette compilation");
+                    anyhow::bail!(t("gpui.ui.local_tools_are_not_included_in_this_build"));
                 }
             }
             Action::Restore => {
@@ -749,7 +757,7 @@ impl Backend {
             }
             Action::Upload { room } => {
                 if let Some(files) = rfd::AsyncFileDialog::new()
-                    .set_title("Joindre des fichiers")
+                    .set_title(t("gpui.ui.attach_files"))
                     .pick_files()
                     .await
                 {
@@ -761,7 +769,7 @@ impl Backend {
                         let metadata = tokio::fs::metadata(file.path()).await?;
                         anyhow::ensure!(
                             metadata.len() <= 100 * 1024 * 1024,
-                            "Fichier trop volumineux (100 Mio maximum)"
+                            t("gpui.ui.file_too_large_maximum_100_mib")
                         );
                         self.core
                             .envoyer_fichier(
@@ -773,7 +781,7 @@ impl Backend {
                             )
                             .await?;
                     }
-                    self.notice("Fichiers envoyés").await;
+                    self.notice(t("gpui.ui.files_sent")).await;
                 }
             }
             Action::ProfileAvatar => {
@@ -787,13 +795,13 @@ impl Backend {
                         .to_string();
                     self.core.changer_avatar(file.read().await, &mime).await?;
                     self.publish_profile().await?;
-                    self.notice("Photo de profil actualisée").await;
+                    self.notice(t("gpui.ui.profile_picture_updated")).await;
                 }
             }
             Action::PickTranscriptionModel => {
                 if let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_title("Choisir un modèle ASR GGUF")
-                    .add_filter("Modèle de transcription", &["gguf"])
+                    .set_title(t("gpui.ui.choose_a_gguf_asr_model"))
+                    .add_filter(t("gpui.ui.transcription_model"), &["gguf"])
                     .pick_file()
                     .await
                 {
@@ -807,14 +815,17 @@ impl Backend {
             Action::PickCameraBackground => {
                 #[cfg(feature = "native-voice")]
                 if let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_title("Choisir le fond de caméra")
-                    .add_filter("Image ou GIF", &["png", "jpg", "jpeg", "webp", "gif"])
+                    .set_title(t("gpui.ui.choose_a_camera_background"))
+                    .add_filter(
+                        t("gpui.ui.image_or_gif"),
+                        &["png", "jpg", "jpeg", "webp", "gif"],
+                    )
                     .pick_file()
                     .await
                 {
                     anyhow::ensure!(
                         tokio::fs::metadata(file.path()).await?.len() <= 40 * 1024 * 1024,
-                        "Le fond doit peser moins de 40 Mio"
+                        t("gpui.ui.the_background_must_be_smaller_than_40_mib")
                     );
                     let bytes = file.read().await;
                     let extension = file
@@ -849,14 +860,14 @@ impl Backend {
                         let path = PathBuf::from(local).canonicalize()?;
                         anyhow::ensure!(
                             path.starts_with(self.directory.canonicalize()?),
-                            "Ce fichier n'appartient pas à ce profil"
+                            t("gpui.ui.this_file_does_not_belong_to_this_profile")
                         );
                         tokio::fs::read(path).await?
                     } else {
                         self.media(&url).await?
                     };
                     file.write(&bytes).await?;
-                    self.notice("Fichier enregistré").await;
+                    self.notice(t("gpui.ui.file_saved")).await;
                 }
             }
             Action::OpenMedia { url, name } => {
@@ -870,9 +881,9 @@ impl Backend {
                 category,
             } => {
                 let dialog = rfd::AsyncFileDialog::new().set_title(if meme {
-                    "Ajouter un mème"
+                    t("gpui.ui.add_a_meme")
                 } else {
-                    "Ajouter un son"
+                    t("soundboard.upload")
                 });
                 if let Some(file) = dialog.pick_file().await {
                     let mime = mime_guess::from_path(file.path())
@@ -921,10 +932,14 @@ impl Backend {
     }
 
     async fn publish_profile(&self) -> Result<()> {
-        let client = self.core.client().await.context("Aucune session active")?;
+        let client = self
+            .core
+            .client()
+            .await
+            .context(t("gpui.ui.no_active_session"))?;
         let user = client
             .user_id()
-            .context("Identifiant indisponible")?
+            .context(t("gpui.ui.id_unavailable"))?
             .to_string();
         let name = self
             .core
@@ -957,7 +972,11 @@ impl Backend {
                 serde_json::to_value(self.core.rechercher_utilisateurs(term).await?)?
             }
             Query::Discover => {
-                let client = self.core.client().await.context("Aucune session active")?;
+                let client = self
+                    .core
+                    .client()
+                    .await
+                    .context(t("gpui.ui.no_active_session"))?;
                 let response = client.public_rooms_filtered(Default::default()).await?;
                 serde_json::to_value(response.chunk)?
             }
@@ -979,6 +998,33 @@ impl Backend {
             }
             Query::Ignored => serde_json::to_value(self.core.ignores().await?)?,
             Query::Versions => serde_json::to_value(self.core.versions_salon(room).await?)?,
+            Query::Participant => {
+                let (details, versions, common, ignored, admins) = tokio::join!(
+                    self.core.details_salon(room),
+                    self.core.versions_salon(room),
+                    self.core.salons_en_commun(term),
+                    self.core.ignores(),
+                    self.core.admins_serveur(),
+                );
+                let details = details?;
+                let me = self
+                    .core
+                    .client()
+                    .await
+                    .and_then(|c| c.user_id().map(ToString::to_string));
+                let version = versions
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|v| v.user_id == term);
+                let profile = self.core.banniere(term).await.ok().flatten();
+                json!({
+                    "power":details.membres.iter().find(|m| m.user_id == term).map(|m| m.power_level),
+                    "my_power":details.moi,"version":version,"banner":profile,
+                    "common":common.unwrap_or_default(),
+                    "ignored":ignored.ok().map(|users| users.iter().any(|id| id == term)),
+                    "server_admin":me.as_ref().is_some_and(|me| admins.unwrap_or_default().contains(me)),
+                })
+            }
             Query::Models => {
                 #[cfg(feature = "local-inference")]
                 {
@@ -1035,6 +1081,36 @@ impl Backend {
                     .expulser(room, target, Some(text("reason")))
                     .await?
             }
+            Mutation::VoiceKick => {
+                let details = self.core.details_salon(room).await?;
+                let target_power = details
+                    .membres
+                    .iter()
+                    .find(|m| m.user_id == target)
+                    .map(|m| m.power_level)
+                    .unwrap_or(100);
+                anyhow::ensure!(
+                    details.moi >= 50 && details.moi > target_power,
+                    t("gpui.ui.insufficient_permissions_to_remove_this_participant")
+                );
+                let me = self
+                    .core
+                    .client()
+                    .await
+                    .and_then(|c| c.user_id().map(ToString::to_string))
+                    .context(t("gpui.ui.no_active_session"))?;
+                self.core
+                    .envoyer_evenement(
+                        room,
+                        "com.sion.voice_kick",
+                        json!({"kicked_user":target,"kicked_by":me,"reason":text("reason")}),
+                    )
+                    .await?;
+            }
+            Mutation::Poke => {
+                let room = self.core.mp_avec(target).await?;
+                self.core.poker(&room).await?;
+            }
             Mutation::Ban => self.core.bannir(room, target, Some(text("reason"))).await?,
             Mutation::Unban => self.core.debannir(room, target).await?,
             Mutation::Power => {
@@ -1082,7 +1158,7 @@ impl Backend {
                     .collect::<Vec<_>>();
                 anyhow::ensure!(
                     (2..=20).contains(&options.len()),
-                    "Le sondage doit avoir entre 2 et 20 réponses"
+                    t("gpui.ui.the_poll_must_have_between_2_and_20_answers")
                 );
                 self.core
                     .creer_sondage(room, text("question"), &options, flag("secret"), 1, None)
@@ -1145,9 +1221,9 @@ impl Backend {
                     .core
                     .client()
                     .await
-                    .context("Aucune session active")?
+                    .context(t("gpui.ui.no_active_session"))?
                     .user_id()
-                    .context("Utilisateur indisponible")?
+                    .context(t("gpui.ui.user_unavailable"))?
                     .server_name()
                     .to_string();
                 let content = if matches!(kind, Mutation::SpaceAttach) {
@@ -1166,7 +1242,7 @@ impl Backend {
             Mutation::ConservationSave => {
                 anyhow::ensure!(
                     !text("revision").is_empty(),
-                    "Un aperçu de conservation est nécessaire avant l'enregistrement"
+                    t("gpui.ui.a_retention_preview_is_required_before_saving")
                 );
                 self.conservation(json!({ "action": "save", "scopeId": room, "changes": fields["changes"], "revision": text("revision") })).await?;
             }
@@ -1189,7 +1265,7 @@ impl Backend {
             "Conservation : {} (HTTP {})",
             response.corps["error"]
                 .as_str()
-                .unwrap_or("service indisponible ou accès refusé"),
+                .unwrap_or(t("gpui.ui.service_unavailable_or_access_denied")),
             response.status
         );
         Ok(response.corps)
@@ -1225,7 +1301,7 @@ impl Backend {
         if url.starts_with("sion-media:") || url.contains("sion-media.localhost/") {
             let key = url
                 .split_once("localhost/")
-                .context("URL de média Sion invalide")?
+                .context(t("gpui.ui.invalid_sion_media_url"))?
                 .1;
             let format = if url.contains("avatar=1") {
                 sion_matrix::FormatMedia::Avatar
@@ -1243,16 +1319,16 @@ impl Backend {
             let url = self
                 .core
                 .url_media(url)
-                .context("Média Matrix indisponible")?;
+                .context(t("gpui.ui.matrix_media_unavailable"))?;
             let key = url
                 .split_once("localhost/")
-                .context("URL de média Sion invalide")?
+                .context(t("gpui.ui.invalid_sion_media_url"))?
                 .1;
             return Ok(self.core.media(key, false).await?);
         }
         anyhow::ensure!(
             url.starts_with("https://") || url.starts_with("http://"),
-            "Adresse média non prise en charge"
+            t("gpui.ui.unsupported_media_address")
         );
         let mut response = reqwest::Client::new()
             .get(url)
@@ -1261,13 +1337,13 @@ impl Backend {
             .error_for_status()?;
         anyhow::ensure!(
             response.content_length().unwrap_or(0) <= 100 * 1024 * 1024,
-            "Média trop volumineux"
+            t("gpui.ui.media_too_large")
         );
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             anyhow::ensure!(
                 bytes.len() + chunk.len() <= 100 * 1024 * 1024,
-                "Média trop volumineux"
+                t("gpui.ui.media_too_large")
             );
             bytes.extend_from_slice(&chunk);
         }
@@ -1375,7 +1451,10 @@ impl Backend {
         {
             let _ = self.events.try_send(Event::Failed {
                 id: None,
-                message: format!("Réglages non enregistrés : {error}"),
+                message: crate::i18n::args(
+                    "gpui.savePreferencesFailed",
+                    &[("error", error.to_string())],
+                ),
             });
         }
     }
@@ -1394,8 +1473,8 @@ async fn probe(path: &std::path::Path) -> Result<(i64, i64, i64)> {
         .arg(path)
         .output()
         .await
-        .context("ffprobe est nécessaire pour lire les informations du média")?;
-    anyhow::ensure!(output.status.success(), "Impossible de lire ce média");
+        .context(t("gpui.ui.ffprobe_is_required_to_read_media_information"))?;
+    anyhow::ensure!(output.status.success(), t("gpui.ui.cannot_read_this_media"));
     let metadata: Value = serde_json::from_slice(&output.stdout)?;
     let video = metadata["streams"]
         .as_array()

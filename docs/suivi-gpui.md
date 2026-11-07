@@ -953,3 +953,99 @@ recherche du dernier). Recherche dans l’en-tête, cartes de 34 px visibles,
 Paramètres présent dans le rail déjà connecté et ouverture du panneau
 vérifiés. Capture inspectée ; aucun compte Matrix réel utilisé. Le menu
 participant et les langues restent à implémenter dans cette reprise.
+
+### Menu des participants et début de l’internationalisation
+
+- Menu de participant dédié ajouté au survol vocal et à la liste des
+  membres. La capture du clic droit empêche le menu du message caché de
+  s’ouvrir. Les essais vérifient l’identité et le salon de l’action.
+- Volume local 0–200 % et coupure séparée persistants, appliqués aux pistes
+  microphone reçues de tous les appareils du compte. Remise à 100 % par
+  double-clic sur le curseur ; aucune modification du volume de la personne
+  chez les autres participants. Essai sonore réel encore nécessaire.
+- MP, poke en privé, salons communs, ignorer, rôle et modération raccordés.
+  Exclusion vocale distincte de l’exclusion Matrix ; profil/version/droits
+  chargés à l’ouverture. La commande de compte conserve le contexte de
+  l’espace prévu par son formulaire. La vue de latence et certains détails
+  du menu Tauri restent à terminer ; ne pas déclarer 184133 entièrement porté.
+- Deux scénarios de menu passent, avec et sans droits : bonne cible,
+  absence de menu caché, coupure/remise à zéro, fermeture et F8/F9.
+  **45 tests natifs réussis, deux ignorés** avant ajout des langues.
+- Base de langue ajoutée : catalogues Tauri FR/EN intégrés au binaire et
+  petits compléments natifs, choix Système/Français/English, priorité du
+  choix explicite et repli français. Le sélecteur enregistre ses trois
+  choix dans le profil fictif. 32 clés référencées contrôlées dans les
+  deux catalogues. Les libellés de l’ancienne UI ne sont pas tous encore
+  raccordés ; l’interface entière n’est donc pas déclarée traduite.
+- Des essais graphiques ont été relancés après des échecs intermittents de
+  survol/choix de langue ; les passages ciblés suivants réussissent. Garder
+  une seule fenêtre de contrôle active et vérifier le focus dans le harnais
+  pour distinguer une perte de focus d’un défaut de l’application.
+
+À terminer avant livraison : traduction des vues, contrôles finaux et
+regressions pertinentes, enregistrement du lot, release optimisée et
+paquetage. Les autres captures de l’audit restent ouvertes.
+
+### Choix de langue — raccordement des vues natives
+
+Le choix confirmé reste **Système / Français / English**. Les catalogues
+de Tauri sont embarqués tels quels ; les textes propres au client natif
+ont un complément FR/EN dans `sion-gpui/assets/locales/`. Aucun appel réseau
+n’est nécessaire pour traduire. Les conversations, noms de salons, noms de
+membres et catégories existantes restent des données utilisateur.
+
+- Réglages, navigation, connexion, formulaires de gestion et de modération,
+  boards, épinglés, transcription et menus participant raccordés.
+- Textes variables passés avec des arguments nommés, sans réinterpréter
+  les accolades contenues dans les données utilisateur. Compteurs et
+  formats de date/unités adaptés à la langue. Les erreurs locales et les
+  dialogues de fichier sont raccordés ; les diagnostics provenant de
+  Matrix, WebRTC ou des outils externes restent ceux de ces moteurs.
+- Langue explicite persistée, priorité au choix utilisateur, sinon langue
+  système via `sys-locale` (déjà présente dans les dépendances transitives).
+  Valeur non prise en charge : repli français. Les composants GPUI reçoivent
+  aussi la langue. Changement immédiat des textes et des espaces réservés.
+- **597 clés référencées** contrôlées dans les deux langues à ce stade.
+  Premier contrôle graphique réussi des choix anglais/français/système ;
+  capture anglaise inspectée : réglages et navigation traduits, messages
+  et noms fictifs conservés.
+- En cours : compilation après extension aux services, tests unitaires de
+  persistance/pluriels et dernières régressions membres/menus. Les essais
+  graphiques utilisent uniquement des profils fictifs isolés.
+
+Ce lot reste en source sur `feat/gpui-interface`, sans nouvelle release
+optimisée à ce stade. Les autres écarts des 16 captures restent ouverts.
+
+### Vérifications du lot langues/participants
+
+1. Compilation de développement réussie après raccordement des vues et
+   des erreurs locales. 600 clés référencées présentes en français et en
+   anglais, sans différence de variables entre les traductions.
+2. **49 tests natifs réussis, 0 échec, 2 ignorés.** Ajouts : priorité du
+   choix de langue/repli système, interpolation sans altération des noms,
+   pluriels français/anglais et enregistrement/rechargement des trois
+   choix dans un profil temporaire. Le test du volume individuel couvre
+   aussi la coupure séparée et les identités de plusieurs appareils.
+3. Scénarios graphiques passés successivement : langue anglais/français/
+   système ; éditeurs son/mème ; survol vocal et menu avec/sans droits ;
+   capture de raccourcis et relâchement ; bandeaux Membres haut/bas/1 500.
+   Les derniers essais incluent bien le double-clic de remise à 100 %.
+4. Trois vues supplémentaires ouvertes avec langue système anglaise :
+   audio, éditeur de son, bandeau Membres. Réglages audio anglais inspectés
+   visuellement : texte lisible dans le panneau de 280 px. Les noms et
+   messages fictifs français sont conservés, comme les données réelles.
+5. Compilation finale du binaire réussie ; contrôle `cargo check --locked
+   --offline --jobs 1 --no-default-features` réussi également. Les deux
+   compilations ont gardé la limite d’un cœur et la priorité réduite.
+
+Aucune session Matrix réelle, aucun message envoyé ni appareil de la
+session utilisateur manipulé par ces contrôles. Le nouveau code ne
+remplace pas automatiquement l’instance déjà ouverte. Pour le reprendre
+en release, le lanceur existant recompile puis ouvre le client :
+`bash build-scripts/run-gpui.sh --release`. Le paquet distribué précédent
+reste celui de `0bbc909` ; pas de nouvelle archive annoncée ici.
+
+Prochaine reprise de la parité : sélecteurs emoji couleur compacts ancrés,
+labels/choix de catégorie/Test des éditeurs, puis médias/mosaïques/aperçus,
+menus de messages et les autres points de l’audit. Le menu participant
+n’est pas encore déclaré identique à Tauri (latence/détails visuels).

@@ -1,4 +1,5 @@
 use crate::backend::{Backend, Event};
+use crate::i18n::t;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use sion_inference::MediaJob;
@@ -50,7 +51,7 @@ fn probe(job: &MediaJob, source: &Path) -> Result<Value> {
         .unwrap_or_default();
     anyhow::ensure!(
         seconds.is_finite() && seconds > 0.,
-        "La durée de ce média n'est pas disponible"
+        t("gpui.ui.the_duration_of_this_media_is_unavailable")
     );
     let video = info["streams"].as_array().and_then(|streams| {
         streams
@@ -78,11 +79,14 @@ pub fn range(start: &str, end: &str, max_seconds: f64) -> Result<(f64, f64)> {
         }
         Some(total)
     }
-    let start = seconds(start).context("Début invalide : saisis des secondes ou mm:ss")?;
-    let end = seconds(end).context("Fin invalide : saisis des secondes ou mm:ss")?;
+    let start = seconds(start).context(t("gpui.ui.invalid_start_enter_seconds_or_mm_ss"))?;
+    let end = seconds(end).context(t("gpui.ui.invalid_end_enter_seconds_or_mm_ss"))?;
     anyhow::ensure!(
         end > start && end - start <= max_seconds,
-        "L'extrait doit durer entre 0 et {max_seconds} secondes"
+        crate::i18n::args(
+            "gpui.clipDurationLimit",
+            &[("seconds", max_seconds.to_string())]
+        )
     );
     Ok((start, end))
 }
@@ -100,7 +104,7 @@ impl Backend {
         let folder = self.directory.join("cache/imports");
         if stage == "choose" {
             let Some(file) = rfd::AsyncFileDialog::new()
-                .set_title("Choisir le média à découper")
+                .set_title(t("gpui.ui.choose_media_to_trim"))
                 .pick_file()
                 .await
             else {
@@ -127,10 +131,10 @@ impl Backend {
             let url = reqwest::Url::parse(&text("url"))?;
             anyhow::ensure!(
                 matches!(url.scheme(), "https" | "http"),
-                "Choisis une adresse HTTP ou HTTPS"
+                t("gpui.ui.choose_an_http_or_https_address")
             );
             let metadata = tokio::task::spawn_blocking(move || -> Result<Value> {
-                let bytes = checked_output(&job, crate::hidden_command("yt-dlp").args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", "--socket-timeout", "15", "--"]).arg(url.as_str()), 60, 2 * 1024 * 1024).context("yt-dlp doit être installé pour les imports par URL")?;
+                let bytes = checked_output(&job, crate::hidden_command("yt-dlp").args(["--no-playlist", "--skip-download", "--dump-single-json", "--no-warnings", "--socket-timeout", "15", "--"]).arg(url.as_str()), 60, 2 * 1024 * 1024).context(t("gpui.ui.yt_dlp_must_be_installed_to_import_from_a_url"))?;
                 let data: Value = serde_json::from_slice(&bytes)?;
                 Ok(json!({ "url": url.as_str(), "duration": data["duration"], "name": data["title"] }))
             }).await??;
@@ -161,10 +165,10 @@ impl Backend {
         let fields_worker = fields.clone();
         let prepared = tokio::task::spawn_blocking(move || -> Result<Value> {
             let mut start = start;
-            let download = tempfile::tempdir_in(target.parent().context("Dossier d'import absent")?)?;
+            let download = tempfile::tempdir_in(target.parent().context(t("gpui.ui.import_folder_missing"))?)?;
             let source = if let Some(url) = fields_worker["url"].as_str().filter(|url| !url.trim().is_empty()) {
                 let url = reqwest::Url::parse(url)?;
-                anyhow::ensure!(matches!(url.scheme(), "https" | "http"), "Adresse HTTP ou HTTPS attendue");
+                anyhow::ensure!(matches!(url.scheme(), "https" | "http"), t("gpui.ui.an_http_or_https_address_is_required"));
                 let path = download.path().join("source.mkv");
                 crate::config::private_write(&path, &[])?;
                 checked_output(&job, crate::hidden_command("yt-dlp")
@@ -174,7 +178,7 @@ impl Backend {
                     .args(["--force-keyframes-at-cuts", "--merge-output-format", "mkv", "-o"]).arg(&path)
                     .args(["--", url.as_str()]), 180, 1024 * 1024)?;
                 start = 0.; path
-            } else { PathBuf::from(fields_worker["source"].as_str().context("Choisis d'abord un fichier ou une URL")?) };
+            } else { PathBuf::from(fields_worker["source"].as_str().context(t("gpui.ui.first_choose_a_file_or_url"))?) };
             let convert = (|| -> Result<Value> {
                 let mut command = crate::hidden_command("ffmpeg");
                 command.args(["-v", "error", "-nostdin", "-y", "-threads", "1", "-ss"]).arg(start.to_string()).arg("-i").arg(&source)
@@ -185,7 +189,7 @@ impl Backend {
                 command.arg(&target);
                 checked_output(&job, &mut command, 120, 1024 * 1024)?;
                 let size = std::fs::metadata(&target)?.len();
-                anyhow::ensure!(size <= if meme { 32 * 1024 * 1024 } else { 1024 * 1024 }, "L'extrait est trop volumineux");
+                anyhow::ensure!(size <= if meme { 32 * 1024 * 1024 } else { 1024 * 1024 }, t("gpui.ui.the_clip_is_too_large"));
                 let mut info = probe(&job, &target)?;
                 info["file"] = json!(target);
                 Ok(info)
@@ -204,11 +208,15 @@ impl Backend {
     }
 
     pub async fn publish_import(&self, fields: Value) -> Result<()> {
-        let path = PathBuf::from(fields["file"].as_str().context("Aucun extrait préparé")?)
-            .canonicalize()?;
+        let path = PathBuf::from(
+            fields["file"]
+                .as_str()
+                .context(t("gpui.ui.no_clip_prepared"))?,
+        )
+        .canonicalize()?;
         anyhow::ensure!(
             path.starts_with(self.directory.join("cache/imports").canonicalize()?),
-            "L'extrait ne vient pas de ce profil"
+            t("gpui.ui.the_clip_does_not_belong_to_this_profile")
         );
         let meme = fields["meme"].as_bool().unwrap_or(false);
         let name = fields["name"].as_str().unwrap_or("Extrait");
@@ -216,12 +224,12 @@ impl Backend {
         let board = fields["board"].as_str().filter(|value| !value.is_empty());
         anyhow::ensure!(
             !name.trim().is_empty() && name.chars().count() <= 128,
-            "Choisis un nom de 1 à 128 caractères"
+            t("gpui.ui.choose_a_name_between_1_and_128_characters")
         );
         anyhow::ensure!(
             tokio::fs::metadata(&path).await?.len()
                 <= if meme { 32 * 1024 * 1024 } else { 1024 * 1024 },
-            "L'extrait est trop volumineux"
+            t("gpui.ui.the_clip_is_too_large")
         );
         let bytes = tokio::fs::read(&path).await?;
         let job =
@@ -231,7 +239,7 @@ impl Backend {
         let duration = (info["duration"].as_f64().unwrap_or_default() * 1000.) as i64;
         anyhow::ensure!(
             duration > 0 && duration <= if meme { 15_100 } else { 20_100 },
-            "La durée de l'extrait dépasse la limite"
+            t("gpui.ui.the_clip_duration_exceeds_the_limit")
         );
         if meme {
             self.core

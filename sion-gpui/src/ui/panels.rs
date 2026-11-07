@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_component::h_virtual_list;
 use std::hash::{Hash, Hasher};
 
@@ -176,13 +175,14 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (key, title) = match panel {
-            "members" => ("members", "Membres"),
-            "pins" => ("pins", "Épinglés"),
-            "soundboard" => ("soundboard", "Soundboard"),
-            "memeboard" => ("memeboard", "Memeboard"),
-            _ => ("transcription", "Transcription"),
+        let (key, title_key) = match panel {
+            "members" => ("members", "members.title"),
+            "pins" => ("pins", "chat.pinnedList"),
+            "soundboard" => ("soundboard", "soundboard.title"),
+            "memeboard" => ("memeboard", "memeboard.title"),
+            _ => ("transcription", "transcript.title"),
         };
+        let title = t(title_key);
         let count = match key {
             "soundboard" => self.sounds.iter().filter(|s| s.kind != "voice").count(),
             "memeboard" => self.memes.len(),
@@ -260,7 +260,7 @@ impl SionApp {
                     .on_drag(
                         DraggedPanel {
                             key: key.into(),
-                            title: title.into(),
+                            title: title.to_owned(),
                         },
                         |panel, _, _, cx| cx.new(|_| panel.clone()),
                     )
@@ -285,15 +285,13 @@ impl SionApp {
                         .text_color(self.palette.muted)
                         .child(match key {
                             "soundboard" => {
-                                format!("{count} son{}", if count == 1 { "" } else { "s" })
+                                t_args("soundboard.soundCount", &[("count", count.to_string())])
                             }
                             "memeboard" => {
-                                format!("{count} mème{}", if count == 1 { "" } else { "s" })
+                                t_args("memeboard.count", &[("count", count.to_string())])
                             }
-                            "members" => {
-                                format!("{count} membre{}", if count == 1 { "" } else { "s" })
-                            }
-                            _ => count.to_string(),
+                            "members" => t_args("members.count", &[("count", count.to_string())]),
+                            _ => t_args("chat.pinnedMessageCount", &[("count", count.to_string())]),
                         }),
                 )
             })
@@ -340,7 +338,10 @@ impl SionApp {
                         .pb_2()
                         .text_size(px(10.))
                         .text_color(self.palette.muted)
-                        .child(format!("Vocal · {}", space.name)),
+                        .child(t_args(
+                            "boards.voiceContext",
+                            &[("space", space.name.clone())],
+                        )),
                 );
             }
         }
@@ -368,7 +369,7 @@ impl SionApp {
             }
             return div()
                 .p_3()
-                .child(self.caption("Chargement des membres…"))
+                .child(self.caption(t("gpui.ui.loading_members")))
                 .into_any_element();
         };
         let query = self.member_search.read(cx).value().trim().to_lowercase();
@@ -556,7 +557,13 @@ impl SionApp {
                                 .text_color(p.outline)
                                 .child(format!(
                                     "{} — {count}",
-                                    ["EN VOCAL", "EN LIGNE", "AFK", "HORS LIGNE"][group]
+                                    t([
+                                        "members.groups.voice",
+                                        "members.groups.online",
+                                        "members.groups.afk",
+                                        "members.groups.offline"
+                                    ][group])
+                                    .to_uppercase()
                                 )),
                         )
                         .child(list),
@@ -577,7 +584,13 @@ impl SionApp {
                         .text_color(p.outline)
                         .child(format!(
                             "{} — {count}",
-                            ["EN VOCAL", "EN LIGNE", "AFK", "HORS LIGNE"][group]
+                            t([
+                                "members.groups.voice",
+                                "members.groups.online",
+                                "members.groups.afk",
+                                "members.groups.offline"
+                            ][group])
+                            .to_uppercase()
                         ))
                         .into_any_element(),
                     MemberRow::Person(index, group, rooms) => this.render_member(
@@ -720,7 +733,7 @@ impl SionApp {
                     .text_size(px(if compact { 9. } else { 10. }))
                     .line_height(relative(1.25))
                     .text_color(p.muted)
-                    .child("Présence inconnue"),
+                    .child(t("members.presenceUnknown")),
             );
         }
         let mut row = div()
@@ -761,47 +774,29 @@ impl SionApp {
             }
             row = row.child(wave);
         }
-        let mut items = vec![];
-        if member.user_id != self.user_id() {
-            items.push((
-                "Message privé".to_owned(),
-                UiAction::Mutate(Mutation::DirectMessage, member.user_id.clone(), Value::Null),
-            ));
-            items.push((
-                "Bloquer".to_owned(),
-                UiAction::Mutate(Mutation::Ignore, member.user_id.clone(), Value::Null),
-            ));
-            if moi >= 50 && member.power_level < moi {
-                items.push((
-                    "Expulser".into(),
-                    UiAction::Form(FormKind::Kick, member.user_id.clone()),
-                ));
-                items.push((
-                    "Bannir".into(),
-                    UiAction::Form(FormKind::Ban, member.user_id.clone()),
-                ));
-                items.push((
-                    "Modifier les droits".into(),
-                    UiAction::Form(FormKind::Power, member.user_id.clone()),
-                ));
-            }
-        }
-        if items.is_empty() {
-            return row.into_any_element();
-        }
-        let view = cx.entity().downgrade();
-        row.context_menu(move |mut menu, _, _| {
-            for (label, action) in &items {
-                let view = view.clone();
-                let action = action.clone();
-                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                    move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                    },
-                ));
-            }
-            menu
-        })
+        let _ = moi;
+        let (user, name, avatar) = (
+            member.user_id.clone(),
+            member.display_name.clone(),
+            member.avatar_url.clone(),
+        );
+        let room = self.preferences.active_room.clone().unwrap_or_default();
+        row.capture_any_mouse_down(
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    this.open_member_menu(
+                        user.clone(),
+                        name.clone(),
+                        avatar.clone(),
+                        room.clone(),
+                        event.position,
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }
+            }),
+        )
         .into_any_element()
     }
 
@@ -850,25 +845,25 @@ impl SionApp {
             .when(!horizontal, |d| d.flex_col().overflow_y_scroll())
             .when(horizontal, |d| d.overflow_x_scroll().items_start());
         if messages.is_empty() {
-            body = body.child(self.caption("Aucun message épinglé."));
+            body = body.child(self.caption(t("gpui.ui.no_pinned_messages")));
         }
         for message in messages {
             let mut items = vec![];
             if message.loaded {
                 items.push((
-                    "Voir le message".into(),
+                    t("gpui.ui.view_message").into(),
                     UiAction::Jump(message.event_id.clone()),
                 ));
             }
             if let Some(url) = message.source_url {
                 items.push((
-                    "Ouvrir le média".into(),
-                    UiAction::Preview(url, "Média épinglé".into()),
+                    t("gpui.ui.open_media").into(),
+                    UiAction::Preview(url, t("gpui.ui.pinned_media").into()),
                 ));
             }
             if self.can_manage() {
                 items.push((
-                    "Désépingler".into(),
+                    t("chat.unpinMessage").into(),
                     UiAction::Pin(message.event_id.clone()),
                 ));
             }
@@ -958,13 +953,13 @@ impl SionApp {
             .gap_3();
         #[cfg(feature = "native-voice")]
         {
-            tools = tools.child(self.button("transcription-arm", if self.voice.transcription_armed { "Arrêter ma participation" } else { "Participer à la transcription" }, UiAction::Transcribe, cx).primary().disabled(self.voice.room.is_none()))
-                .child(self.caption(if self.voice.transcribing { "Transcription de ton micro en cours." } else if self.voice.transcription_armed { "En attente d'un deuxième participant." } else { "La transcription démarre quand au moins deux personnes participent. Chaque personne transcrit son propre micro." }));
+            tools = tools.child(self.button("transcription-arm", if self.voice.transcription_armed { t("gpui.ui.stop_participating") } else { t("transcript.join") }, UiAction::Transcribe, cx).primary().disabled(self.voice.room.is_none()))
+                .child(self.caption(if self.voice.transcribing { t("gpui.ui.transcribing_your_microphone") } else if self.voice.transcription_armed { t("gpui.ui.waiting_for_a_second_participant") } else { t("gpui.ui.transcription_starts_when_at_least_two_people_participate_each_person") }));
         }
         if self.preferences.transcription_model.is_none() {
             tools = tools.child(self.button(
                 "transcription-model",
-                "Choisir le modèle local",
+                t("gpui.ui.choose_the_local_model"),
                 UiAction::PickTranscriptionModel,
                 cx,
             ));
@@ -972,15 +967,15 @@ impl SionApp {
         let mut meetings = div().flex().flex_wrap().gap_2();
         for (session, ts) in self.transcript_meetings() {
             let label = if session.is_empty() {
-                "Anciennes transcriptions".into()
+                t("gpui.ui.previous_transcripts").into()
             } else {
                 chrono::DateTime::from_timestamp_millis(ts)
                     .map(|date| {
                         date.with_timezone(&chrono::Local)
-                            .format("%d/%m à %H:%M")
+                            .format(t("gpui.dateTimeFormat"))
                             .to_string()
                     })
-                    .unwrap_or_else(|| "Réunion".into())
+                    .unwrap_or_else(|| t("gpui.ui.meeting").into())
             };
             let selected = messages
                 .first()
@@ -1019,12 +1014,12 @@ impl SionApp {
             );
         }
         if messages.is_empty() {
-            body = body.child(self.caption("Aucune transcription publiée dans ce salon."));
+            body = body.child(self.caption(t("gpui.ui.no_transcripts_published_in_this_channel")));
         }
         tools = tools.child(
             self.button(
                 "summarize-transcript",
-                "Générer un compte-rendu local",
+                t("gpui.ui.generate_a_local_summary"),
                 UiAction::Summarize,
                 cx,
             )
@@ -1033,7 +1028,7 @@ impl SionApp {
         tools = tools.child(
             self.button(
                 "copy-transcription",
-                "Copier la transcription",
+                t("gpui.ui.copy_transcript"),
                 UiAction::Copy(
                     messages
                         .iter()

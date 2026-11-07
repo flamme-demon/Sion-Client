@@ -27,6 +27,9 @@ impl SionApp {
             let _ = view.update(cx, |this, cx| {
                 if this.hover_epoch == epoch {
                     this.hover_closing = false;
+                    if target.is_none() && this.member_menu.is_some() {
+                        return;
+                    }
                     if target.is_none()
                         && this
                             .module_bounds
@@ -120,6 +123,8 @@ impl SionApp {
         for person in &people {
             let avatar = self.avatar_tile(person.avatar.as_deref(), &person.name, 36., true);
             let mut row = div()
+                .id(SharedString::from(format!("hover-person-{}", person.id)))
+                .relative()
                 .h(px(46.))
                 .flex_shrink_0()
                 .flex()
@@ -128,6 +133,7 @@ impl SionApp {
                 .px(px(6.))
                 .rounded(px(10.))
                 .hover(|d| d.bg(p.highest))
+                .child(self.record_bounds(&format!("hover-person-{}", person.id)))
                 .child(
                     div()
                         .size(px(36.))
@@ -178,6 +184,40 @@ impl SionApp {
             .flex()
             .flex_col()
             .occlude()
+            .capture_any_mouse_down(cx.listener({
+                let room_id = room.id.clone();
+                move |this, event: &MouseDownEvent, window, cx| {
+                    if event.button != MouseButton::Right {
+                        return;
+                    }
+                    let person = this
+                        .rooms
+                        .iter()
+                        .find(|r| r.id == room_id)
+                        .and_then(|room| {
+                            this.voice_people(room).into_iter().find(|p| {
+                                this.module_bounds
+                                    .borrow()
+                                    .get(&format!("hover-person-{}", p.id))
+                                    .is_some_and(|bounds| bounds.contains(&event.position))
+                            })
+                        });
+                    if let Some(person) = person {
+                        this.open_member_menu(
+                            person.id,
+                            person.name,
+                            person.avatar,
+                            room_id.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }
+                    // ContextMenuExt checks raw bounds instead of occlusion.
+                    // Stop capture before the hidden message's menu sees it.
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 // The card occludes the workspace, so its moves do not reach
                 // the root hitbox. Keep the delayed-close position current here.

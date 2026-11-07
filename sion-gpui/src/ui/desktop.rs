@@ -16,19 +16,19 @@ impl SionApp {
         items: Vec<(String, UiAction)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let audio_device=id.starts_with("audio-device-");
+        let audio_device = id.starts_with("audio-device-") || id == "ui-language";
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(id))
             .label(label)
             .ghost()
             .xsmall()
-            .h(px(if audio_device{36.}else{28.}))
-            .w(px(if audio_device{212.}else{126.}))
-            .rounded(px(if audio_device{12.}else{8.}))
+            .h(px(if audio_device { 36. } else { 28. }))
+            .w(px(if audio_device { 212. } else { 126. }))
+            .rounded(px(if audio_device { 12. } else { 8. }))
             .border_1()
             .border_color(self.palette.border)
             .bg(self.palette.high)
-            .text_size(px(if audio_device{12.}else{11.}))
+            .text_size(px(if audio_device { 12. } else { 11. }))
             .dropdown_menu(move |mut menu, _, _| {
                 for (label, action) in &items {
                     let view = view.clone();
@@ -89,10 +89,10 @@ impl SionApp {
                 .unwrap_or("right")
         };
         let label = match zone {
-            "left" => "À gauche",
-            "top" => "En haut",
-            "bottom" => "En bas",
-            _ => "À droite",
+            "left" => t("layout.panelLeft"),
+            "top" => t("gpui.ui.at_the_top"),
+            "bottom" => t("layout.panelBottom"),
+            _ => t("layout.panelRight"),
         };
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(format!("position-{key}")))
@@ -109,12 +109,12 @@ impl SionApp {
             .font_weight(FontWeight::NORMAL)
             .dropdown_menu(move |mut menu, _, _| {
                 for (zone, label) in [
-                    ("left", "À gauche"),
-                    ("right", "À droite"),
-                    ("top", "En haut"),
-                    ("bottom", "En bas"),
-                    ("before", "Avant"),
-                    ("after", "Après"),
+                    ("left", t("layout.panelLeft")),
+                    ("right", t("layout.panelRight")),
+                    ("top", t("gpui.ui.at_the_top")),
+                    ("bottom", t("layout.panelBottom")),
+                    ("before", t("layout.panelEarlier")),
+                    ("after", t("layout.panelLater")),
                 ] {
                     if key == "espaces" && matches!(zone, "before" | "after") {
                         continue;
@@ -588,7 +588,7 @@ impl SionApp {
             .on_drag(
                 panels::DraggedPanel {
                     key: "espaces".into(),
-                    title: "Espaces".into(),
+                    title: t("admin.actions.sectionSpaces").into(),
                 },
                 |panel, _, _, cx| cx.new(|_| panel.clone()),
             );

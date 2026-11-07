@@ -37,6 +37,8 @@ def exercise(window, process, log, destination):
         xdo("key", "--window", window, "--clearmodifiers", keys)
     def point(rect):
         xdo("mousemove", "--window", window, round(rect[0]+rect[2]/2), round(rect[1]+rect[3]/2))
+        time.sleep(0.12)
+        assert subprocess.check_output(["xdotool","getwindowfocus"],text=True).strip()==window, "La fenêtre de contrôle a perdu le focus"
     def click(key):
         point(bounds(key)); xdo("click",1); time.sleep(0.12)
     def capture(name):
@@ -63,7 +65,7 @@ def exercise(window, process, log, destination):
             assert abs(float(submission["gain"])-0.35)<0.001, "Éditer le nom réinitialise le volume"
         print(f"OK {scenario}: dimensions Sion, édition, validation, volume préservé",flush=True)
         return
-    if scenario=="parity-voice-roster":
+    if scenario in ("parity-voice-roster", "parity-member-menu-admin"):
         key("ctrl+b")
         wait(lambda:load("preferences.json")["layout"]["sidebar_mode"]=="rail","Le rail ne se réduit pas")
         point(bounds("compact-room-!preview-3:sion.test"))
@@ -71,13 +73,31 @@ def exercise(window, process, log, destination):
         capture("rail-hover")
         point(bounds("voice-hover-card"));time.sleep(0.4)
         assert status()["hover"], "La carte se ferme pendant le passage de la souris"
+        point(bounds("hover-person-@lou:sion.test"));time.sleep(0.12);xdo("click",3)
+        wait(lambda:status()["member_menu"]=={"user":"@lou:sion.test","room":"!preview-3:sion.test"},"Le menu ne cible pas le participant vocal")
+        time.sleep(0.25)
+        assert not (profile/"preview-chat-menu-opened").exists(), "Le clic traverse encore vers le menu du message"
+        if scenario.endswith("admin"):
+            assert "member-kick" in load("preview-layout.json"), "La modération autorisée n’est pas proposée"
+        else:
+            assert "member-kick" not in load("preview-layout.json"), "La modération est proposée sans droits"
+        capture("member-menu-admin" if scenario.endswith("admin") else "member-menu")
+        click("member-local-mute")
+        wait(lambda:load("preferences.json")["participant_volumes"]["@lou:sion.test"]["muted"],"La coupure locale n’est pas persistée")
+        point(bounds("member-volume-slider"));time.sleep(0.12)
+        xdo("click","--repeat",2,"--delay",80,1)
+        wait(lambda:not load("preferences.json")["participant_volumes"]["@lou:sion.test"]["muted"],"Le volume ne se réinitialise pas")
+        click("member-direct-message")
+        wait(lambda:(profile/"preview-member-action.json").exists(),"L’action du participant n’est pas reçue")
+        assert load("preview-member-action.json")=={"user":"@lou:sion.test","room":"!preview-3:sion.test"},"L’action cible une autre personne ou un autre salon"
+        assert not (profile/"preview-chat-menu-opened").exists()
         xdo("mousemove","--window",window,700,300)
         wait(lambda:status()["hover"] is None,"La carte reste ouverte après départ de la souris")
         before=status()["muted"];key("F8")
         wait(lambda:status()["muted"]!=before,"F8 ne coupe pas le micro de l’aperçu")
         before=status()["deafened"];key("F9")
         wait(lambda:status()["deafened"]!=before,"F9 ne bascule pas la sourdine")
-        print("OK rail: ouverture, passage dans la carte, fermeture ; F8/F9",flush=True)
+        print("OK rail: survol, menu du bon participant sans traversée, volume local, droits ; F8/F9",flush=True)
         return
     assert scenario=="parity-shortcuts"
     assert abs(bounds("settings-panel")[2]-280)<2
@@ -101,7 +121,7 @@ def exercise(window, process, log, destination):
 
 
 if __name__=="__main__":
-    scenarios=["parity-edit-sound","parity-edit-meme","parity-voice-roster","parity-shortcuts"]
+    scenarios=["parity-edit-sound","parity-edit-meme","parity-voice-roster","parity-member-menu-admin","parity-shortcuts"]
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenarios",nargs="*",choices=scenarios,default=scenarios)
     args=parser.parse_args()

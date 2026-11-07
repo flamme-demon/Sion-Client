@@ -83,19 +83,19 @@ impl SionApp {
                     .gap(px(12.))
                     .child(self.button(
                         "image-zoom",
-                        if zoomed { "Adapter" } else { "Zoom" },
+                        if zoomed { t("gpui.ui.fit") } else { "Zoom" },
                         UiAction::ImageZoom,
                         cx,
                     ))
                     .child(self.caption(if zoomed {
-                        "Vue agrandie · défile pour parcourir l’image"
+                        t("gpui.ui.enlarged_view_scroll_to_explore_the_image")
                     } else {
-                        "Image ajustée à la fenêtre"
+                        t("gpui.ui.image_fitted_to_the_window")
                     }))
                     .child(div().flex_1())
                     .child(self.button(
                         "save-preview",
-                        "Enregistrer",
+                        t("channels.save"),
                         UiAction::Save(target.to_owned(), name.to_owned()),
                         cx,
                     )),

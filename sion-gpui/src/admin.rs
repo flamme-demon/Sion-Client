@@ -1,6 +1,7 @@
 //! Native administration. The existing Matrix core keeps authentication and
 //! serializes commands to the homeserver's administration bot.
 use crate::backend::Backend;
+use crate::i18n::t;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
@@ -52,7 +53,11 @@ fn suspend_path(user: &str) -> String {
 
 impl Backend {
     async fn require_server_admin(&self) -> Result<String> {
-        let client = self.core.client().await.context("Aucune session active")?;
+        let client = self
+            .core
+            .client()
+            .await
+            .context(t("gpui.ui.no_active_session"))?;
         let own = client.user_id().context("Compte indisponible")?.to_string();
         anyhow::ensure!(
             self.core.admins_serveur().await?.contains(&own),
@@ -71,7 +76,7 @@ impl Backend {
             let details = self.core.details_salon_complet(space).await?;
             anyhow::ensure!(
                 details.moi >= details.niveau_etat,
-                "Tu dois être responsable de cet espace"
+                t("gpui.ui.you_must_manage_this_space")
             );
             let mut targets = vec![scope.id.clone()];
             for id in scope
@@ -203,10 +208,16 @@ impl Backend {
                 anyhow::ensure!(
                     (200..300).contains(&response.status)
                         || (action == "approve" && response.corps["errcode"] == "M_UNRECOGNIZED"),
-                    "Le serveur a refusé la modification : {}",
-                    response.corps["error"]
-                        .as_str()
-                        .unwrap_or("suspension indisponible")
+                    crate::i18n::args(
+                        "gpui.serverRejected",
+                        &[(
+                            "error",
+                            response.corps["error"]
+                                .as_str()
+                                .unwrap_or(t("gpui.ui.suspension_unavailable"))
+                                .to_owned()
+                        )]
+                    )
                 );
                 for room in rooms {
                     if let Err(error) = self
@@ -217,7 +228,7 @@ impl Backend {
                         failures.push(format!("{room} : {error}"));
                     }
                 }
-                "Compte mis à jour".to_owned()
+                t("gpui.ui.account_updated").to_owned()
             }
             "deactivate" => {
                 self.core
@@ -234,11 +245,11 @@ impl Backend {
                     .core
                     .salon_admin()
                     .await?
-                    .context("Salon d'administration introuvable")?;
+                    .context(t("gpui.ui.administration_room_not_found"))?;
                 self.core.changer_niveau(&room, user, 0).await?;
-                "Droits d'administration retirés dans le salon du serveur".into()
+                t("gpui.ui.administration_permissions_removed_in_the_server_room").into()
             }
-            _ => anyhow::bail!("Action d'administration inconnue"),
+            _ => anyhow::bail!(t("gpui.ui.unknown_administration_action")),
         };
         Ok(json!({ "reply": reply, "partial_failures": failures }))
     }

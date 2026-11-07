@@ -76,7 +76,17 @@ impl SionApp {
                     cx,
                 )
                 .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(name).build(window, cx)
+                    gpui_component::tooltip::Tooltip::new(t(match name {
+                        "Bleu" => "settings.accentName.theme",
+                        "Vert" => "settings.accentName.green",
+                        "Sarcelle" => "settings.accentName.teal",
+                        "Violet" => "settings.accentName.purple",
+                        "Rose" => "settings.accentName.pink",
+                        "Orange" => "settings.accentName.orange",
+                        "Rouge" => "settings.accentName.red",
+                        _ => "settings.accentName.yellow",
+                    }))
+                    .build(window, cx)
                 })
                 .size(px(28.))
                 .rounded_full()
@@ -104,9 +114,9 @@ impl SionApp {
         accents = accents.child(ColorPicker::new(&self.accent_picker));
         let mut body = div().flex().flex_col().gap_4().child(
             card()
-                .child(div().text_size(px(14.)).child("Apparence"))
+                .child(div().text_size(px(14.)).child(t("settings.appearance")))
                 .child(themes)
-                .child(self.caption("Couleur d’accent"))
+                .child(self.caption(t("settings.accent")))
                 .child(accents)
                 .child(
                     div()
@@ -114,24 +124,52 @@ impl SionApp {
                         .gap_2()
                         .child(self.button(
                             "theme-import",
-                            "Importer un thème",
+                            t("settings.themeImport"),
                             UiAction::ThemeFile(false),
                             cx,
                         ))
                         .child(self.button(
                             "theme-export",
-                            "Exporter le thème",
+                            t("gpui.exportTheme"),
                             UiAction::ThemeFile(true),
                             cx,
                         )),
                 ),
         );
-        let mut disposition = card().child(self.heading("Disposition"));
+        body = body.child(
+            card()
+                .child(div().text_size(px(14.)).child(t("settings.language")))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(36.))
+                        .child(self.record_bounds("language-selector"))
+                        .child(
+                            self.labeled_menu(
+                                "ui-language".into(),
+                                t(match self.preferences.language.as_str() {
+                                    "fr" => "settings.languageFr",
+                                    "en" => "settings.languageEn",
+                                    _ => "settings.languageSystem",
+                                })
+                                .into(),
+                                vec![
+                                    (t("settings.languageSystem").into(), UiAction::Language("")),
+                                    (t("settings.languageFr").into(), UiAction::Language("fr")),
+                                    (t("settings.languageEn").into(), UiAction::Language("en")),
+                                ],
+                                cx,
+                            ),
+                        ),
+                ),
+        );
+        let mut disposition = card().child(self.heading(t("profile.section.disposition")));
         let mut modes = div().flex().flex_wrap().gap_2();
         for (value, label, mode) in [
-            ("full", "Déployé", SidebarMode::Full),
-            ("rail", "Rail d'icônes", SidebarMode::Rail),
-            ("hidden", "Masqué", SidebarMode::Hidden),
+            ("full", t("gpui.sidebarFull"), SidebarMode::Full),
+            ("rail", t("gpui.sidebarRail"), SidebarMode::Rail),
+            ("hidden", t("gpui.sidebarHidden"), SidebarMode::Hidden),
         ] {
             modes = modes.child(
                 self.button(
@@ -144,7 +182,7 @@ impl SionApp {
             );
         }
         disposition = disposition
-            .child(self.caption("Menu des salons · Ctrl+B pour changer d'état"))
+            .child(self.caption(t("gpui.sidebarModeHint")))
             .child(modes)
             .child(
                 div()
@@ -153,7 +191,7 @@ impl SionApp {
                     .child(
                         self.button(
                             "menu-left",
-                            "Menu à gauche",
+                            t("gpui.sidebarLeft"),
                             UiAction::LayoutOption("sidebar-side", "left".into()),
                             cx,
                         )
@@ -162,7 +200,7 @@ impl SionApp {
                     .child(
                         self.button(
                             "menu-right",
-                            "Menu à droite",
+                            t("gpui.sidebarRight"),
                             UiAction::LayoutOption("sidebar-side", "right".into()),
                             cx,
                         )
@@ -171,10 +209,10 @@ impl SionApp {
             );
         let mut nav = div().flex().flex_wrap().gap_2();
         for (zone, label) in [
-            ("left", "À gauche"),
-            ("right", "À droite"),
-            ("top", "En haut"),
-            ("bottom", "En bas"),
+            ("left", t("layout.panelLeft")),
+            ("right", t("layout.panelRight")),
+            ("top", t("layout.zoneTop")),
+            ("bottom", t("layout.panelBottom")),
         ] {
             nav = nav.child(
                 self.button(
@@ -186,7 +224,10 @@ impl SionApp {
                 .selected(self.preferences.layout.navigation_position == zone),
             );
         }
-        disposition=disposition.child(self.caption("Navigation des espaces")).child(nav).child(self.caption("Les modules se déplacent par leur poignée ⠿. Tire leur bord pour les redimensionner ; double-clique sur le bord pour rétablir la taille."));
+        disposition = disposition
+            .child(self.caption(t("gpui.spacesNavigation")))
+            .child(nav)
+            .child(self.caption(t("gpui.dragHint")));
         for zone in crate::layout::ZONES {
             let size = self.preferences.layout.size(zone);
             disposition = disposition.child(
@@ -195,9 +236,22 @@ impl SionApp {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .child(format!("Zone {zone} · {} px", size as u32)),
+                        div().flex_1().child(t_args(
+                            "gpui.zoneSize",
+                            &[
+                                (
+                                    "edge",
+                                    t(match zone {
+                                        "left" => "gpui.edgeLeft",
+                                        "right" => "gpui.edgeRight",
+                                        "top" => "gpui.edgeTop",
+                                        _ => "gpui.edgeBottom",
+                                    })
+                                    .into(),
+                                ),
+                                ("size", (size as u32).to_string()),
+                            ],
+                        )),
                     )
                     .child(self.button(
                         SharedString::from(format!("size-{zone}-minus")),
@@ -232,22 +286,22 @@ impl SionApp {
         disposition = disposition.child(
             self.button(
                 "layout-reset",
-                "Réinitialiser la disposition",
+                t("gpui.layoutReset"),
                 UiAction::LayoutOption("reset-layout", String::new()),
                 cx,
             )
             .ghost(),
         );
         body = body.child(disposition);
-        let mut backgrounds = card().child(self.heading("Fonds des modules"));
+        let mut backgrounds = card().child(self.heading(t("layout.backgrounds")));
         for (scope, label) in [
-            ("chat", "Conversation"),
-            ("channels", "Salons"),
-            ("soundboard", "Soundboard"),
-            ("memeboard", "Memeboard"),
-            ("members", "Membres"),
-            ("pins", "Épinglés"),
-            ("transcription", "Transcription"),
+            ("chat", t("layout.chat")),
+            ("channels", t("layout.channels")),
+            ("soundboard", t("soundboard.title")),
+            ("memeboard", t("memeboard.title")),
+            ("members", t("members.title")),
+            ("pins", t("chat.pinnedList")),
+            ("transcription", t("transcript.title")),
         ] {
             let mut controls = div().flex().flex_col().gap_2().child(
                 div()
@@ -257,14 +311,14 @@ impl SionApp {
                     .child(div().flex_1().child(label))
                     .child(self.button(
                         SharedString::from(format!("bg-pick-{scope}")),
-                        "Choisir…",
+                        t("gpui.chooseBackground"),
                         UiAction::BackgroundPick(scope.into()),
                         cx,
                     ))
                     .child(
                         self.button(
                             SharedString::from(format!("bg-clear-{scope}")),
-                            "Retirer",
+                            t("layout.bgRemove"),
                             UiAction::BackgroundOption(scope.into(), "clear", String::new()),
                             cx,
                         )
@@ -281,9 +335,9 @@ impl SionApp {
                             self.button(
                                 SharedString::from(format!("bg-mode-{scope}")),
                                 if config.mode == "blur" {
-                                    "Flou"
+                                    t("layout.bgModeBlur")
                                 } else {
-                                    "Voile"
+                                    t("layout.bgModeVeil")
                                 },
                                 UiAction::BackgroundOption(
                                     scope.into(),
@@ -298,9 +352,10 @@ impl SionApp {
                                 cx,
                             ),
                         )
-                        .child(
-                            self.caption(format!("Opacité : {} %", (config.opacity * 100.) as u32)),
-                        )
+                        .child(self.caption(t_args(
+                            "gpui.opacity",
+                            &[("opacity", ((config.opacity * 100.) as u32).to_string())],
+                        )))
                         .child(self.button(
                             SharedString::from(format!("bg-minus-{scope}")),
                             "−",
@@ -352,7 +407,7 @@ impl SionApp {
         body.child(backgrounds)
             .child(
                 card()
-                    .child(self.heading("Partage d'écran"))
+                    .child(self.heading(t("screenShare.title")))
                     .child(
                         div()
                             .flex()
@@ -360,7 +415,7 @@ impl SionApp {
                             .child(
                                 self.button(
                                     "share-inline",
-                                    "Dans la conversation",
+                                    t("gpui.shareInline"),
                                     UiAction::LayoutOption("share-dock", "inline".into()),
                                     cx,
                                 )
@@ -369,16 +424,19 @@ impl SionApp {
                             .child(
                                 self.button(
                                     "share-floating",
-                                    "Carte flottante",
+                                    t("gpui.shareFloat"),
                                     UiAction::LayoutOption("share-dock", "floating".into()),
                                     cx,
                                 )
                                 .selected(self.preferences.layout.share_floating),
                             ),
                     )
-                    .child(self.caption(format!(
-                        "Hauteur maximale : {} % de la fenêtre",
-                        self.preferences.layout.share_height_vh as u32
+                    .child(self.caption(t_args(
+                        "gpui.shareMaxHeight",
+                        &[(
+                            "height",
+                            (self.preferences.layout.share_height_vh as u32).to_string(),
+                        )],
                     )))
                     .child(
                         div()
@@ -406,15 +464,15 @@ impl SionApp {
             )
             .child(
                 card()
-                    .child(self.heading("Texte et profil"))
+                    .child(self.heading(t("gpui.textProfile")))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(self.caption(format!(
-                                "Taille du texte : {} px",
-                                self.preferences.font_size as u32
+                            .child(self.caption(t_args(
+                                "gpui.fontSize",
+                                &[("size", (self.preferences.font_size as u32).to_string())],
                             )))
                             .child(self.button("font-minus", "−", UiAction::Font(-1.), cx))
                             .child(self.button("font-plus", "+", UiAction::Font(1.), cx)),
@@ -425,13 +483,13 @@ impl SionApp {
                             .gap_2()
                             .child(self.button(
                                 "export-preferences",
-                                "Exporter le profil",
+                                t("profile.exportButton"),
                                 UiAction::ExportPreferences,
                                 cx,
                             ))
                             .child(self.button(
                                 "import-preferences",
-                                "Importer le profil",
+                                t("profile.importButton"),
                                 UiAction::ImportPreferences,
                                 cx,
                             )),

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     backend::{Backend, Event},
     config,
@@ -17,27 +18,27 @@ impl Backend {
         if let Some(data) = data {
             if let Some(file) = rfd::AsyncFileDialog::new()
                 .set_file_name("sion-theme.json")
-                .add_filter("Thème Sion", &["json"])
+                .add_filter(t("gpui.ui.sion_theme"), &["json"])
                 .save_file()
                 .await
             {
                 tokio::fs::write(file.path(), serde_json::to_vec_pretty(&data)?).await?;
             }
         } else if let Some(file) = rfd::AsyncFileDialog::new()
-            .add_filter("Thème Sion", &["json"])
+            .add_filter(t("gpui.ui.sion_theme"), &["json"])
             .pick_file()
             .await
         {
             anyhow::ensure!(
                 tokio::fs::metadata(file.path()).await?.len() <= 1024 * 1024,
-                "Le thème est trop volumineux"
+                t("gpui.ui.the_theme_is_too_large")
             );
             let value: Value = serde_json::from_slice(&tokio::fs::read(file.path()).await?)?;
             anyhow::ensure!(
                 value["format"] == 1
                     && matches!(value["mode"].as_str(), Some("dark" | "light"))
                     && value["tokens"].is_object(),
-                "Format de thème Sion non reconnu"
+                t("gpui.ui.unrecognized_sion_theme_format")
             );
             self.events.send(Event::ThemeImported(value)).await?;
         }
@@ -45,9 +46,9 @@ impl Backend {
     }
     pub async fn pick_panel_background(&self, scope: String) -> Result<()> {
         if let Some(file) = rfd::AsyncFileDialog::new()
-            .set_title("Fond du module")
+            .set_title(t("gpui.ui.module_background"))
             .add_filter(
-                "Images, GIF et vidéos",
+                t("gpui.ui.images_gifs_and_videos"),
                 &[
                     "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mkv", "mov",
                 ],
@@ -57,7 +58,7 @@ impl Backend {
         {
             anyhow::ensure!(
                 tokio::fs::metadata(file.path()).await?.len() <= 100 * 1024 * 1024,
-                "Le fond doit peser moins de 100 Mio"
+                t("gpui.ui.the_background_must_be_smaller_than_100_mib")
             );
             let ext = file
                 .path()
@@ -90,7 +91,7 @@ impl Backend {
             let result = tokio::task::spawn_blocking(move || -> Result<_> {
                 anyhow::ensure!(
                     std::fs::metadata(&path)?.len() <= 100 * 1024 * 1024,
-                    "Fond trop volumineux"
+                    t("gpui.ui.background_too_large")
                 );
                 let animated = match path
                     .extension()

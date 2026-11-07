@@ -10,6 +10,8 @@ mod emoji;
 mod hover;
 mod icons;
 mod image_viewer;
+mod language;
+mod member_menu;
 mod navigation;
 mod panels;
 mod popout;
@@ -44,6 +46,7 @@ use sion_matrix::{
     Son,
 };
 
+use crate::i18n::{args as t_args, t};
 use crate::{
     backend::{Action, Backend, Event, Mutation, Query},
     config::Preferences,
@@ -133,6 +136,7 @@ enum FormKind {
     LeaveRoom,
     DeleteBoardEntry,
     Kick,
+    VoiceKick,
     Ban,
     Power,
     GenerateVoice,
@@ -237,6 +241,8 @@ enum UiAction {
     BoardVolume(bool, f32),
     BoardEnabled(bool),
     RecordShortcut(&'static str),
+    Language(&'static str),
+    MemberMenu(member_menu::MemberAction),
     BoardTab(bool),
     Preview(String, String),
     Save(String, String),
@@ -289,6 +295,8 @@ pub struct SionApp {
     resizing: Option<desktop::ResizeSession>,
     share_gesture: Option<shares::ShareGesture>,
     hovered_voice: Option<(String, Bounds<Pixels>)>,
+    member_menu: Option<member_menu::MemberMenu>,
+    member_volume: Entity<SliderState>,
     hover_epoch: u64,
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
@@ -393,29 +401,31 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::i18n::apply(&preferences.language);
         let server = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://sionchat.fr")
                 .default_value(preferences.server.clone())
         });
-        let username =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Identifiant ou @vous:serveur"));
+        let username = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.username_or_you_server")));
         let password = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Mot de passe")
+                .placeholder(t("account.deletePassword"))
                 .masked(true)
         });
         let registration_token =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Jeton d'inscription"));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un salon…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.registration_token")));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_channels")));
         let member_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un membre…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("members.search")));
         let board_search = [
-            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un son…")),
-            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un mème…")),
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("tts.source.searchSound"))),
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.searchMeme"))),
         ];
         let emoji_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Rechercher un emoji (ex. smile, cat, heart)…")
+            InputState::new(window, cx).placeholder(t("gpui.ui.search_emojis_e_g_smile_cat_heart"))
         });
         let accent_picker = cx.new(|cx| {
             gpui_component::color_picker::ColorPickerState::new(window, cx)
@@ -423,7 +433,7 @@ impl SionApp {
         });
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Écrire un message…")
+                .placeholder(t("gpui.ui.write_a_message"))
                 .default_value(
                     preferences
                         .active_room
@@ -451,7 +461,26 @@ impl SionApp {
                 .step(0.05)
                 .default_value(1.)
         });
+        let member_volume = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(2.)
+                .step(0.05)
+                .default_value(1.)
+        });
         let subscriptions = vec![
+            cx.subscribe(&member_volume, |this, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(value) = event;
+                if let Some(menu) = &this.member_menu {
+                    this.preferences
+                        .participant_volumes
+                        .entry(menu.user.clone())
+                        .or_default()
+                        .volume = value.end();
+                    this.apply_member_volumes();
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&edit_gain, window, |this, _, event, window, cx| {
                 let SliderEvent::Change(value) = event;
                 if let Some(field) = this
@@ -555,7 +584,7 @@ impl SionApp {
         component_theme(&preferences, cx);
         let board_category = preferences.board_categories.clone();
         let board_top = preferences.board_top;
-        let app = Self {
+        let mut app = Self {
             #[cfg(debug_assertions)]
             preview_render_count: 0,
             accent_picker,
@@ -566,6 +595,8 @@ impl SionApp {
             resizing: None,
             share_gesture: None,
             hovered_voice: None,
+            member_menu: None,
+            member_volume,
             hover_epoch: 0,
             hover_closing: false,
             hover_pointer: point(px(0.), px(0.)),
@@ -663,6 +694,7 @@ impl SionApp {
         };
         app.focus.focus(window);
         backend.dispatch(Action::Restore);
+        app.refresh_language(window, cx);
         app
     }
 
@@ -1067,6 +1099,13 @@ impl SionApp {
             }
             Event::Boards { .. } => {}
             Event::Completed { id, data } => {
+                if let Some(menu) = &mut self.member_menu {
+                    if menu.request == id {
+                        menu.data = data;
+                        cx.notify();
+                        return;
+                    }
+                }
                 let created_room = data.get("room").and_then(Value::as_str).map(str::to_owned);
                 if let Some(space) = data.get("space").and_then(Value::as_str) {
                     self.preferences.active_space = Some(space.into());
@@ -1121,12 +1160,12 @@ impl SionApp {
                         {
                             let room = data.get("room").and_then(Value::as_str).map(str::to_owned);
                             self.overlay = None;
-                            self.notice = Some(("Modification enregistrée".into(), Instant::now()));
+                            self.notice = Some((t("gpui.ui.changes_saved").into(), Instant::now()));
                             if let Some(room) = room {
                                 self.select_room(room, window, cx);
                             }
                         } else if data.is_null() {
-                            overlay.success = Some("Modification enregistrée".into());
+                            overlay.success = Some(t("gpui.ui.changes_saved").into());
                         } else if matches!(overlay.kind, OverlayKind::Page(Page::Admin))
                             && overlay.data.is_object()
                             && data.is_object()
@@ -1204,8 +1243,9 @@ impl SionApp {
                     cx,
                 );
                 self.persist();
-                self.notice = Some(("Profil importé".into(), Instant::now()));
+                self.notice = Some((t("gpui.ui.profile_imported").into(), Instant::now()));
                 component_theme(&self.preferences, cx);
+                self.refresh_language(window, cx);
             }
             Event::TranscriptionModel(path) => {
                 self.preferences.transcription_model = Some(path);
@@ -1423,7 +1463,7 @@ impl SionApp {
         let body = if self.preferences.notification_preview {
             message.text.chars().take(240).collect::<String>()
         } else {
-            "Nouveau message".into()
+            t("gpui.ui.new_message").into()
         };
         let title = format!("{} · {}", message.user, room.name);
         let target = crate::notifications::Target {
@@ -1524,7 +1564,7 @@ impl SionApp {
             .rooms
             .iter()
             .find(|r| r.id == room)
-            .map(|r| format!("Message #{}", r.name))
+            .map(|r| t_args("chat.placeholder", &[("channel", r.name.clone())]))
             .unwrap_or_else(|| "Message".into());
         self.composer.update(cx, |input, cx| {
             input.set_value(draft, window, cx);
@@ -1613,6 +1653,12 @@ impl SionApp {
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::Noop => {}
+            UiAction::Language(language) => {
+                self.preferences.language = language.into();
+                self.persist();
+                self.refresh_language(window, cx);
+            }
+            UiAction::MemberMenu(action) => self.member_menu_action(action, window, cx),
             UiAction::RecordShortcut(kind) => {
                 self.recording_shortcut = Some(kind);
                 self.focus.focus(window);
@@ -1698,7 +1744,7 @@ impl SionApp {
                 match cx.open_window(
                     WindowOptions {
                         titlebar: Some(TitlebarOptions {
-                            title: Some("Sion — vidéo détachée".into()),
+                            title: Some(t("gpui.ui.sion_detached_video").into()),
                             ..Default::default()
                         }),
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1882,6 +1928,11 @@ impl SionApp {
             UiAction::Page(page) => self.open_page(page, window, cx),
             UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
             UiAction::Close => {
+                if self.member_menu.take().is_some() {
+                    self.queue_voice_hover(None, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(path) = self
                     .overlay
                     .as_ref()
@@ -1940,8 +1991,7 @@ impl SionApp {
                 let username = self.username.read(cx).value().trim().to_owned();
                 let password = self.password.read(cx).value().to_string();
                 if server.is_empty() || username.is_empty() || password.is_empty() {
-                    self.error =
-                        Some("Renseigne le serveur, ton identifiant et ton mot de passe.".into());
+                    self.error = Some(t("gpui.ui.enter_your_server_username_and_password").into());
                 } else {
                     self.preferences.server = server.clone();
                     self.persist();
@@ -2076,7 +2126,7 @@ impl SionApp {
             UiAction::Delete(event) => self.open_form(FormKind::DeleteMessage, event, window, cx),
             UiAction::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.notice = Some(("Copié".into(), Instant::now()));
+                self.notice = Some((t("gpui.ui.copied").into(), Instant::now()));
             }
             UiAction::Upload => {
                 if self.can_write() {
@@ -2458,7 +2508,7 @@ impl SionApp {
         self.player_gain = gain.clamp(0., 3.);
         let request = self.next_request();
         self.opening_media = Some(request);
-        self.notice = Some(("Chargement du média…".into(), Instant::now()));
+        self.notice = Some((t("gpui.ui.loading_media").into(), Instant::now()));
         let tx = self.backend.events.clone();
         self.backend.runtime.spawn_blocking(move || {
             let event = match crate::media::Player::open(path, offset, tx.clone()) {
@@ -2556,7 +2606,7 @@ impl SionApp {
         #[cfg(not(feature = "native-voice"))]
         {
             let _ = action;
-            self.error = Some("Cette compilation ne comporte pas le moteur vocal.".into());
+            self.error = Some(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
         }
     }
 
@@ -2667,6 +2717,7 @@ impl Render for SionApp {
             let (muted, deafened) = (false, false);
             let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),json!({
                 "hover":self.hovered_voice.as_ref().map(|(id,_)|id),"recording":self.recording_shortcut,"fields":fields,
+                "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
                 "muted":muted,"deafened":deafened,
             }).to_string());
         }
@@ -2772,7 +2823,8 @@ impl Render for SionApp {
                         || matches!(value.as_str(), "ctrl-q" | "ctrl-b" | "ctrl-k" | "ctrl-,")
                     {
                         this.error = Some(
-                            "Cette combinaison est déjà utilisée. Choisis une autre touche.".into(),
+                            t("gpui.ui.this_combination_is_already_in_use_choose_another_key")
+                                .into(),
                         );
                         cx.stop_propagation();
                         cx.notify();
@@ -2837,6 +2889,7 @@ impl Render for SionApp {
             root = root.child(self.render_overlay(window, cx));
         }
         root = root.child(self.render_voice_hover(window, cx));
+        root = root.child(self.render_member_menu(window, cx));
         if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
@@ -2848,7 +2901,7 @@ impl Render for SionApp {
                     .bg(rgb(0x674829))
                     .text_color(rgb(0xffffff))
                     .text_xs()
-                    .child("APERÇU · données fictives"),
+                    .child(t("gpui.ui.preview_sample_data")),
             );
         }
         if let Some(error) = &self.error {
@@ -2866,7 +2919,7 @@ impl Render for SionApp {
                     .justify_between()
                     .gap_3()
                     .child(div().flex_1().child(error.clone()))
-                    .child(self.button("dismiss-error", "Fermer", UiAction::Close, cx)),
+                    .child(self.button("dismiss-error", t("update.close"), UiAction::Close, cx)),
             );
         } else if let Some((message, since)) = &self.notice {
             if since.elapsed() < Duration::from_secs(5) {

@@ -1,4 +1,5 @@
 use crate::backend::Event;
+use crate::i18n::t;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -40,7 +41,10 @@ pub fn configure(
                 let _ = events
                     .send(Event::Failed {
                         id: None,
-                        message: format!("Raccourcis globaux : {error}"),
+                        message: crate::i18n::args(
+                            "gpui.globalShortcutsError",
+                            &[("error", error.to_string())],
+                        ),
                     })
                     .await;
             }
@@ -49,7 +53,13 @@ pub fn configure(
     #[cfg(not(target_os = "linux"))]
     {
         let _ = runtime;
-        let _ = events.try_send(Event::Failed { id: None, message: "Les raccourcis globaux de cette version utilisent le portail Linux. Les raccourcis de la fenêtre restent disponibles.".into() });
+        let _ = events.try_send(Event::Failed {
+            id: None,
+            message: t(
+                "gpui.ui.global_shortcuts_in_this_version_use_the_linux_portal_window_shortcuts",
+            )
+            .into(),
+        });
     }
 }
 
@@ -63,7 +73,7 @@ async fn portal(
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
     let applications = directories::BaseDirs::new()
-        .ok_or_else(|| anyhow::anyhow!("Dossier utilisateur indisponible"))?
+        .ok_or_else(|| anyhow::anyhow!(t("gpui.ui.user_folder_unavailable")))?
         .data_dir()
         .join("applications");
     std::fs::create_dir_all(&applications)?;
@@ -85,11 +95,14 @@ async fn portal(
     let mut deactivated = std::pin::pin!(portal.receive_deactivated().await?);
     let triggers = bindings.map(|binding| portal_trigger(&binding));
     let shortcuts = [
-        NewShortcut::new("sion-gpui-mute-f8", "Couper ou réactiver le micro")
-            .preferred_trigger(triggers[0].as_str()),
-        NewShortcut::new("sion-gpui-deafen-f9", "Activer ou désactiver la sourdine")
+        NewShortcut::new(
+            "sion-gpui-mute-f8",
+            t("gpui.ui.mute_or_unmute_the_microphone"),
+        )
+        .preferred_trigger(triggers[0].as_str()),
+        NewShortcut::new("sion-gpui-deafen-f9", t("gpui.ui.toggle_deafen"))
             .preferred_trigger(triggers[1].as_str()),
-        NewShortcut::new("sion-gpui-push-f10", "Maintenir pour parler")
+        NewShortcut::new("sion-gpui-push-f10", t("gpui.ui.push_to_talk"))
             .preferred_trigger(triggers[2].as_str()),
     ];
     let request = tokio::select! {

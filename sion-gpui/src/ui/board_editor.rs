@@ -61,7 +61,7 @@ impl SionApp {
                     .child(field("name", None))
                     .child(field("emoji", Some(72.))),
             )
-            .child(self.caption("Catégorie"))
+            .child(self.caption(t("soundboard.category")))
             .child(field("category", None));
         if sound {
             let gain = value("gain").parse::<f32>().unwrap_or(1.);
@@ -104,7 +104,7 @@ impl SionApp {
                 .gap(px(8.))
                 .child(button(
                     "cancel-board-edit",
-                    "Annuler",
+                    t("camera.cancel"),
                     UiAction::Close,
                     false,
                 ))
@@ -114,7 +114,7 @@ impl SionApp {
                         if busy {
                             "Enregistrement…"
                         } else {
-                            "Enregistrer"
+                            t("channels.save")
                         },
                         if valid {
                             UiAction::Submit
