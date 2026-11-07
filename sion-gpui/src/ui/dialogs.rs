@@ -733,27 +733,14 @@ impl SionApp {
         let content = match &overlay.kind {
             OverlayKind::Form(_) => self.render_form(cx),
             OverlayKind::Page(page) => self.render_page(page.clone(), window, cx),
-            OverlayKind::Image { image, name } => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    img(image.clone())
-                        .w_full()
-                        .h(px(
-                            (f32::from(window.viewport_size().height) - 220.).max(200.)
-                        ))
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(self.button(
-                    "save-preview",
-                    "Enregistrer",
-                    UiAction::Save(overlay.target.clone(), name.clone()),
-                    cx,
-                ))
-                .into_any_element(),
+            OverlayKind::Image { image, name } => self.render_image_viewer(
+                image.clone(),
+                name,
+                &overlay.target,
+                overlay.data["zoomed"].as_bool().unwrap_or(false),
+                window,
+                cx,
+            ),
             OverlayKind::Player(player) => {
                 let time = |ms: u64| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
                 div()
@@ -866,6 +853,7 @@ impl SionApp {
         );
         let mut dialog = div()
             .id("dialog")
+            .relative()
             .w(px(920.))
             .max_w(relative(0.94))
             .h(px(650.))
@@ -886,10 +874,16 @@ impl SionApp {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .child(self.heading(title))
+                    .h(px(32.))
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .child(self.heading(title).min_w_0().flex_1().text_ellipsis())
                     .child(self.icon_button("close-dialog", IconName::X, UiAction::Close, cx)),
             )
             .child(body);
+        if self.preview_mode {
+            dialog = dialog.child(self.record_bounds("dialog"));
+        }
         if let Some(overlay) = &self.overlay {
             if let Some(error) = &overlay.error {
                 dialog = dialog.child(

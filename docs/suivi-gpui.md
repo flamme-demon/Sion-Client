@@ -513,3 +513,104 @@ trois fichiers du cœur Matrix modifiés font partie de ce correctif ; les
 changements Tauri/Android 2.0.3 préexistants de l’utilisateur restent exclus.
 **Binaire à jour :** `src-tauri/target/debug/sion-gpui`.
 **Release et archive :** toujours antérieures à ces corrections.
+
+## Nouveaux retours et travaux — 7 novembre, après 10 h 20
+
+Retours : changements de salon/espace et 1 512 membres toujours lents,
+remontée d’historique lente ; capture de cartes de fichiers/code comprimées
+en colonnes ; réaction emoji peu lisible ; visionneuse décentrée/coupée.
+Les trois captures `101340`, `101759`, `101810` ont été inspectées.
+
+L’overlay demandé a été clarifié : **mèmes par-dessus les autres fenêtres**,
+pas curseurs du partage ni mini-fenêtre vidéo. Il manque toujours dans GPUI.
+Le rendu natif Tauri existe dans `src-tauri/src/meme_pop.rs` et ses hôtes
+Wayland/X11/Win32. Sa boucle `lire` et ses cadres sont indépendants de
+l’interface, mais les points d’entrée utilisent AppHandle/voice_native,
+les helpers ffmpeg/video_timing et la police de cursor_overlay. À extraire
+ou adapter pour GPUI ; ne pas annoncer cet overlay rétabli.
+
+### Changements compilés ou en cours de contrôle
+
+- Une autre lecture exhaustive des profils existait dans `synchro::lire`,
+  à chaque publication de la liste des salons. Pour un grand salon, le
+  classement MP ne nécessite pas les adhésions complètes ; pour un petit
+  salon, les identifiants/adhésions suffisent. Seuls les profils des personnes
+  présentes en appel sont maintenant lus. Les règles de MP/départ restent
+  couvertes par les tests du classificateur, avec un cas ajouté à 1 512 membres.
+- Les fils et accusés d’un salon masqué ne notifient plus l’écran principal.
+  Le fil actif remplace seulement la plage changée et sa frontière de
+  regroupement, en conservant l’ancre visible et les mesures des autres
+  messages. Le test local F6 prouve la réception de 20 messages antérieurs,
+  F7 injecte 100 mises à jour d’un autre salon : **un seul rendu principal**
+  au passage vérifié. Les premiers essais utilisaient des noms de touches
+  xdotool minuscules qui n’étaient pas envoyés ; corrigé et preuve d’exécution
+  ajoutée au contrôle, sans compter ce premier essai comme validé.
+- `update_board` rechargeait une bibliothèque vide à chaque navigation.
+  Le contexte demandé est désormais mémorisé séparément du contenu vide,
+  avec possibilité de nouvelle tentative après erreur.
+- La capture « Markdown » montre aussi des métadonnées `application/zip`
+  réparties caractère par caractère. Les cartes **sans image** ont maintenant
+  une largeur déterminée et une hauteur de 66 px ; nom et MIME restent sur
+  leur ligne. Les cas mixtes avec vrais blocs de code et pièces jointes,
+  alignés à gauche/droite, sont dans `check-gpui-chat-media.py`.
+- Les réactions reprennent la pastille Tauri (emoji séparé du compteur).
+  Forcer Noto Color Emoji dans le texte produisait encore un glyphe manquant
+  sur cet hôte. Le rendu utilise donc le bitmap couleur de la police Noto
+  intégrée (11 Mio, OFL copiée), après composition Unicode par rustybuzz déjà
+  dans le verrou natif. Cache d’images borné à 8 Mio. Contrôle visuel/couleur
+  réussi ; test ajouté pour tons de peau, ZWJ, drapeaux et VS16.
+- Visionneuse : dimensions concrètes calculées pour tenir dans la fenêtre,
+  proportions conservées et petites images non agrandies automatiquement ;
+  zoom/retour ajusté et défilement. Le clic charge l’original via le cache
+  média au lieu de réutiliser la vignette ; le nom d’origine est conservé.
+  Les contrôles portrait/paysage/petite image sont en cours ; le premier
+  essai a révélé un défilement en zoom à corriger. Ne pas le présenter fini.
+
+### Prochaine étape immédiate
+
+1. Terminer les contrôles de visionneuse et d’historique, les tests natifs
+   et du cœur Matrix, puis les régressions de chat et de disposition.
+2. Construire et proposer **le binaire optimisé** : les essais utilisateur
+   récents utilisent toujours le profil de développement sans optimisation.
+   Le profil réel `switching.data` montre surtout Taffy, gestion des éléments
+   et traitement audio non optimisé. Les workers Matrix au repos de ce
+   prélèvement ne justifient pas de leur attribuer toute la lenteur.
+3. Mettre à jour les artefacts/notes et sauvegarder le lot ; retester ensuite
+   sur le véritable espace Matrix Manjaro. La release précédente reste
+   ancienne tant que sa compilation n’est pas terminée.
+4. Rétablir l’overlay natif des mèmes, puis reprendre les autres lots de
+   parité selon `parite-gpui.md`. Les changements Tauri/Android préexistants
+   restent séparés de nos correctifs.
+
+## Contrôles du lot fichiers/images/navigation — 7 novembre
+
+- **32 tests GPUI réussis**, deux intégrations ignorées ; **169 tests du
+  cœur Matrix réussis**. Le cas de classement de grand salon et les variantes
+  d’emojis (teinte de peau, ZWJ, drapeau, VS16) sont inclus.
+- `check-gpui-chat-media.py` passe les cartes ZIP et les vrais blocs de code,
+  aux deux alignements, après défilement et dans deux tailles de fenêtre.
+  Une vérification des pixels confirme la réaction en couleur.
+- Remontée locale de 20 messages : ancre visible conservée. Cent mises à
+  jour d’un autre salon : zéro rendu principal au dernier passage (un au
+  premier). La mesure de 416 ms dans l’ancien JSON incluait l’attente de
+  stabilisation du test : ce n’est pas une mesure réseau/pagination. Le champ
+  est renommé `prepend_observation_delay_ms` pour éviter cette confusion.
+- Les trois formats de visionneuse passent : portrait, paysage, petite
+  image ; proportions, centrage dans le cadre, agrandissement, défilement
+  et retour ajusté, y compris en fenêtre étroite. Un `ScrollHandle` conservé
+  dans la vue a corrigé la perte du défilement à la reconstruction. Les
+  captures de code et de visionneuse ont été inspectées.
+- Les régressions Markdown long/groupé, occupants et les sept dispositions
+  repassent ; le comparateur de rectangles reste dans ses tolérances.
+- Les licences Noto Mono et Noto Color Emoji sont ajoutées au script de
+  paquetage. Le fichier Noto Color Emoji est intégré au binaire ; aucun
+  téléchargement d’emoji à l’affichage. Le cache des réactions est borné.
+
+**Compilation optimisée en cours** : source stable, `run-gpui.sh --release
+--build-only`, un cœur/un job. Les dépendances sont réutilisées ; le cœur
+Matrix puis le client sont recompilés. Ne pas donner l’ancienne archive comme
+version corrigée avant la fin du paquetage et de sa vérification déplacée.
+Le code testé de ce lot est sauvegardé sur la branche GPUI avant la fin de
+cette compilation. La prochaine action est d’attendre sa fin, fabriquer et
+vérifier l’archive, puis noter l’empreinte et le résultat du lancement déplacé. Puis proposer de fermer GPUI et relancer
+**avec `--release`** pour l’essai réel. L’overlay des mèmes reste à rétablir.

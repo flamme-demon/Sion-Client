@@ -118,6 +118,7 @@ def main():
     allowed.add("parity-voice-roster")
     allowed.add("parity-image-load")
     allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})
+    allowed.update({"parity-chat-documents", "parity-history-scroll", "parity-viewer-portrait", "parity-viewer-landscape", "parity-viewer-small"})
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)

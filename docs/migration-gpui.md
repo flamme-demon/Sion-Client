@@ -1,6 +1,6 @@
 # Client GPUI — branche expérimentale
 
-Branche : `feat/gpui-interface`. État au 6 novembre 2026.
+Branche : `feat/gpui-interface`. État au 7 novembre 2026.
 
 Le nouveau client ordinateur se trouve dans `sion-gpui`, workspace Cargo
 indépendant, sans Tauri, WRY, WebKit ou moteur JavaScript. Il ne remplace
@@ -8,6 +8,16 @@ pas le client installé en production. La parité complète et les essais
 vocaux à plusieurs restent à valider.
 
 ## Lancement
+
+Pour essayer la fluidité, utiliser explicitement la compilation optimisée :
+
+```sh
+bash build-scripts/run-gpui.sh --release
+```
+
+La commande sans `--release` lance le profil de développement non optimisé,
+destiné aux modifications et aux scénarios d’interface. Fermer l’instance
+GPUI précédente avant de changer de binaire ; le profil Matrix est conservé.
 
 Binaire optimisé compilé sur cette machine, prêt pour les essais :
 
@@ -96,6 +106,11 @@ Matrix.
 - Notifications natives Linux, modes et aperçu du message, ouverture du
   salon et réponse depuis KDE lorsque le bureau le propose.
 - Choix d'une réunion pour consulter, copier ou résumer sa transcription.
+
+L’affichage des mèmes **au-dessus des autres applications** n’est pas encore
+raccordé : ils passent actuellement par le lecteur intégré. L’overlay natif
+Tauri existe et figure dans le prochain lot à porter. Les fenêtres vidéo
+détachées et cet overlay de mèmes sont des fonctions distinctes.
 
 Les commandes vocales passent par une file unique. Le relâchement de F10,
 la sourdine et le départ d'un appel ferment immédiatement la capture

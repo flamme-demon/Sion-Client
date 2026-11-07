@@ -11,6 +11,7 @@ mod camera_capture;
 #[cfg(feature = "native-voice")]
 mod camera_effects;
 mod config;
+mod emoji_image;
 mod image_cache;
 mod imports;
 #[cfg(feature = "local-inference")]

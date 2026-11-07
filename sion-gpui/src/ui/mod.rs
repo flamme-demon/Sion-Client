@@ -7,6 +7,7 @@ mod desktop;
 mod dialogs;
 mod emoji;
 mod icons;
+mod image_viewer;
 mod navigation;
 mod panels;
 mod popout;
@@ -61,6 +62,9 @@ actions!(
 
 mod theme;
 use theme::{Palette, component_theme};
+
+#[cfg(debug_assertions)]
+actions!(sion, [PreviewHistory, PreviewBackgroundTraffic]);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
@@ -216,6 +220,7 @@ enum UiAction {
     Preview(String, String),
     Save(String, String),
     OpenImage(String, String),
+    ImageZoom,
     Device(String, String),
     RefreshBoards,
     ExportPreferences,
@@ -253,6 +258,8 @@ struct PendingMessage {
 }
 
 pub struct SionApp {
+    #[cfg(debug_assertions)]
+    preview_render_count: u64,
     accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
     background_players: HashMap<String, Arc<crate::media::Player>>,
     background_frames: HashMap<String, Arc<RenderImage>>,
@@ -301,6 +308,9 @@ pub struct SionApp {
     sounds: Vec<Son>,
     memes: Vec<Meme>,
     board: Option<String>,
+    board_scope: Option<Option<String>>,
+    emoji_images: HashMap<String, Option<Arc<RenderImage>>>,
+    emoji_budget: crate::image_cache::ImageBudget,
     board_category: [String; 2],
     board_top: [bool; 2],
     board_favorites: [bool; 2],
@@ -316,6 +326,7 @@ pub struct SionApp {
     player_gain: f32,
     player_image: Option<Arc<RenderImage>>,
     previous_overlay: Option<Overlay>,
+    image_viewer_scroll: ScrollHandle,
     preview_mode: bool,
     preview_label: bool,
     board_sliders: [Entity<SliderState>; 2],
@@ -484,6 +495,8 @@ impl SionApp {
         let board_category = preferences.board_categories.clone();
         let board_top = preferences.board_top;
         let app = Self {
+            #[cfg(debug_assertions)]
+            preview_render_count: 0,
             accent_picker,
             background_players: HashMap::new(),
             background_frames: HashMap::new(),
@@ -532,6 +545,9 @@ impl SionApp {
             sounds: vec![],
             memes: vec![],
             board: None,
+            board_scope: None,
+            emoji_images: HashMap::new(),
+            emoji_budget: crate::image_cache::ImageBudget::new(8 * 1024 * 1024),
             board_category,
             board_top,
             board_favorites: [false; 2],
@@ -547,6 +563,7 @@ impl SionApp {
             player_gain: 0.7,
             player_image: None,
             previous_overlay: None,
+            image_viewer_scroll: ScrollHandle::new(),
             preview_mode: false,
             preview_label: true,
             board_sliders,
@@ -583,6 +600,7 @@ impl SionApp {
             && !matches!(
                 &event,
                 Event::BackgroundLoaded { .. }
+                    | Event::Timeline(_)
                     | Event::Image { .. }
                     | Event::PanelBackgroundPicked { .. }
                     | Event::ThemeImported(_)
@@ -745,6 +763,7 @@ impl SionApp {
                     self.pending.clear();
                     self.details.clear();
                     self.selecting_rooms.clear();
+                    self.board_scope = None;
                     self.receipts.clear();
                     self.typing.clear();
                     self.sounds.clear();
@@ -794,6 +813,15 @@ impl SionApp {
             Event::Timeline(timeline) => {
                 self.notify_new_message(&timeline, window);
                 let active = self.preferences.active_room.as_ref() == Some(&timeline.salon);
+                let old = self
+                    .timelines
+                    .get(&timeline.salon)
+                    .map(|t| t.messages.as_slice())
+                    .unwrap_or(&[]);
+                let changed = active
+                    .then(|| chat::changed_rows(old, &timeline.messages))
+                    .flatten();
+                let had_pending_rows = self.list.item_count() != old.len();
                 let scroll = self.list.logical_scroll_top();
                 let anchor = active
                     .then(|| {
@@ -813,7 +841,16 @@ impl SionApp {
                 });
                 self.timelines.insert(timeline.salon.clone(), timeline);
                 if active {
-                    self.refresh_list();
+                    if had_pending_rows
+                        || self
+                            .pending
+                            .iter()
+                            .any(|p| self.preferences.active_room.as_ref() == Some(&p.room))
+                    {
+                        self.refresh_list();
+                    } else if let Some((range, count)) = changed {
+                        self.list.splice(range, count);
+                    }
                     if let Some(index) = anchor.and_then(|anchor| {
                         self.active_messages()
                             .iter()
@@ -824,6 +861,8 @@ impl SionApp {
                             offset_in_item: scroll.offset_in_item,
                         });
                     }
+                } else {
+                    return;
                 }
             }
             Event::Details { room, details } => {
@@ -841,6 +880,7 @@ impl SionApp {
                 }
             }
             Event::Typing(typing) => {
+                let active = self.preferences.active_room.as_ref() == Some(&typing.salon);
                 self.typing.insert(
                     typing.salon,
                     typing
@@ -850,9 +890,16 @@ impl SionApp {
                         .map(|p| p.nom)
                         .collect(),
                 );
+                if !active {
+                    return;
+                }
             }
             Event::Receipts(receipts) => {
+                let active = self.preferences.active_room.as_ref() == Some(&receipts.salon);
                 self.receipts.insert(receipts.salon.clone(), receipts);
+                if !active {
+                    return;
+                }
             }
             Event::Pins { room, pins } => {
                 self.pins.insert(room, pins);
@@ -996,6 +1043,9 @@ impl SionApp {
                 }
             }
             Event::Failed { id, message } => {
+                if id == Some(0) {
+                    self.board_scope = None;
+                }
                 self.restoring = false;
                 self.login_busy = false;
                 if let Some(overlay) = &mut self.overlay {
@@ -1102,10 +1152,9 @@ impl SionApp {
                     }
                 }
             }
-            Event::OpenFile(path) => {
-                // The native player opens the decrypted file; document formats
-                // are handed to the user's system application.
-                self.open_file(path, window, cx);
+            Event::OpenFile(path, name) => {
+                // Preserve the original filename rather than showing a cache key.
+                self.open_file(path, Some(name), window, cx);
             }
             Event::PlayerOpened { request, player } => {
                 if self.opening_media != Some(request) {
@@ -1406,7 +1455,8 @@ impl SionApp {
         let board = space
             .and_then(|s| s.board_room_id.clone())
             .or_else(|| room.and_then(|r| r.board_room_id.clone()));
-        if board != self.board || self.sounds.is_empty() {
+        if self.board_scope.as_ref() != Some(&board) {
+            self.board_scope = Some(board.clone());
             self.board = board;
             self.sounds.clear();
             self.memes.clear();
@@ -2084,7 +2134,7 @@ impl SionApp {
             UiAction::Preview(url, name) => self.backend.dispatch(Action::OpenMedia { url, name }),
             UiAction::Save(url, name) => self.backend.dispatch(Action::SaveMedia { url, name }),
             UiAction::OpenImage(url, name) => {
-                if let Some(image) = self.images.get(&url).cloned() {
+                if let Some(image) = self.images.get(&url).filter(|_| self.preview_mode).cloned() {
                     self.overlay = Some(Overlay {
                         kind: OverlayKind::Image {
                             image,
@@ -2102,6 +2152,13 @@ impl SionApp {
                     });
                 } else {
                     self.backend.dispatch(Action::OpenMedia { url, name });
+                }
+            }
+            UiAction::ImageZoom => {
+                self.image_viewer_scroll.set_offset(point(px(0.), px(0.)));
+                if let Some(overlay) = &mut self.overlay {
+                    let zoomed = overlay.data["zoomed"].as_bool().unwrap_or(false);
+                    overlay.data["zoomed"] = json!(!zoomed);
                 }
             }
             UiAction::RefreshBoards => {
@@ -2136,7 +2193,7 @@ impl SionApp {
             }
             UiAction::LocalPreview(path) => {
                 self.previous_overlay = self.overlay.take();
-                self.open_file(path, window, cx);
+                self.open_file(path, None, window, cx);
             }
             UiAction::Summarize => {
                 let transcript = self
@@ -2222,7 +2279,13 @@ impl SionApp {
         tile.into_any_element()
     }
 
-    fn open_file(&mut self, path: PathBuf, window: &mut Window, _cx: &mut Context<Self>) {
+    fn open_file(
+        &mut self,
+        path: PathBuf,
+        name: Option<String>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
         self.stop_player(window);
         let mut mime = mime_guess::from_path(&path)
             .first_or_octet_stream()
@@ -2246,11 +2309,12 @@ impl SionApp {
                     Ok(Event::PreviewImage {
                         request,
                         image,
-                        name: path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into(),
+                        name: name.unwrap_or_else(|| {
+                            path.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into()
+                        }),
                         path,
                     })
                 })();
@@ -2453,6 +2517,14 @@ impl SionApp {
 
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            self.preview_render_count += 1;
+            let _ = std::fs::write(
+                self.backend.directory.join("preview-frame-count"),
+                self.preview_render_count.to_string(),
+            );
+        }
         self.background_seen.clear();
         if !cx.has_active_drag() {
             self.drop_target = None;
@@ -2532,6 +2604,18 @@ impl Render for SionApp {
                 }
             }))
             .child(content);
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            root = root
+                .on_action(cx.listener(|this, _: &PreviewHistory, window, cx| {
+                    this.preview_history(window, cx)
+                }))
+                .on_action(
+                    cx.listener(|this, _: &PreviewBackgroundTraffic, window, cx| {
+                        this.preview_background_traffic(window, cx)
+                    }),
+                );
+        }
         if self.overlay.is_some() {
             root = root.child(self.render_overlay(window, cx));
         }

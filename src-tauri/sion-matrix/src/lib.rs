@@ -45,7 +45,7 @@ pub use fil::{FilSalon, Frappe, LecturesSalon, Personne};
 pub use fonctions_sion::{EtatSalon, EvenementSion, ResultatSoundboard, SonAjoute};
 pub use gestion::{Appareil, DetailsSalon, EtapesInscription, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
 pub use medias::{plage_http, type_mime, FormatMedia, PREFIXE_PAR_DEFAUT};
-pub use messages::{Message, PieceJointe};
+pub use messages::{Message, PieceJointe, Reaction};
 pub use rtc::CleMedia;
 pub use salons::Salon;
 pub use sion::{ChampVoix, Meme, Son, VersionMembre, Voix};

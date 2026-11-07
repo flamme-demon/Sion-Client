@@ -11,6 +11,39 @@ static EMOJIS: std::sync::LazyLock<Vec<Emoji>> = std::sync::LazyLock::new(|| {
 });
 
 impl SionApp {
+    pub(super) fn reaction_emoji(&mut self, value: &str, window: &mut Window) -> AnyElement {
+        self.emoji_budget.touch(value);
+        if !self.emoji_images.contains_key(value) {
+            let image = crate::emoji_image::render(value);
+            let bytes = image
+                .as_ref()
+                .map(|image| {
+                    let size = image.size(0);
+                    u32::from(size.width) as usize * u32::from(size.height) as usize * 4
+                })
+                .unwrap_or(0);
+            for key in self.emoji_budget.insert(value.to_owned(), bytes) {
+                if let Some(Some(old)) = self.emoji_images.remove(&key) {
+                    let _ = window.drop_image(old);
+                }
+            }
+            self.emoji_images.insert(value.to_owned(), image);
+        }
+        if let Some(Some(image)) = self.emoji_images.get(value) {
+            img(image.clone())
+                .w(px(18.))
+                .h(px(20.))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        } else {
+            div()
+                .text_size(px(16.))
+                .line_height(px(20.))
+                .child(value.to_owned())
+                .into_any_element()
+        }
+    }
+
     pub(super) fn render_emoji(&self, cx: &mut Context<Self>) -> AnyElement {
         let search = self.emoji_search.read(cx).value().to_lowercase();
         let group = self

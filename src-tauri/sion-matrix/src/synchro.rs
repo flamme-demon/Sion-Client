@@ -15,7 +15,6 @@ use matrix_sdk::config::SyncSettings;
 use matrix_sdk::deserialized_responses::{ProcessedToDeviceEvent, RawAnySyncOrStrippedState, SyncOrStrippedState};
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::membership::joined_rooms;
-use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{uint, OwnedRoomId};
 use matrix_sdk::{Client, Room, RoomDisplayName, RoomMemberships};
@@ -195,20 +194,38 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         horloge.noter_horodatage(ev.ts);
     }
 
-    let membres = salon.members_no_sync(RoomMemberships::all()).await?;
+    // Membership is only needed for the two-person/orphan-DM heuristic.
+    // Large public rooms must not hydrate/decrypt every member on each sync.
+    let (membres_joints, membres_historiques) = if salon.joined_members_count() <= 2 {
+        let client = salon.client();
+        let store = client.state_store();
+        let joints = store.get_user_ids(salon.room_id(), RoomMemberships::JOIN).await?;
+        let actifs: HashSet<_> = store.get_user_ids(salon.room_id(), RoomMemberships::JOIN | RoomMemberships::INVITE).await?.into_iter().collect();
+        let tous = store.get_user_ids(salon.room_id(), RoomMemberships::all()).await?;
+        (joints.into_iter().map(|id| id.to_string()).collect(),
+         tous.into_iter().map(|id| { let actif = actifs.contains(&id); (id.to_string(), actif) }).collect())
+    } else { (Vec::new(), Vec::new()) };
+    // Resolve profiles only for people in the call, not thousands of viewers.
+    let mut profils = HashMap::new();
+    for personne in crate::appels::participants(&membres_appel, horloge.maintenant_serveur(), |_| (None, None)) {
+        let Ok(id) = matrix_sdk::ruma::UserId::parse(&personne.id) else { continue };
+        if let Some(membre) = salon.get_member_no_sync(&id).await? {
+            let avatar = membre.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
+            profils.insert(personne.id, (Some(membre.name().to_owned()), avatar));
+        }
+    }
+    let enfants = salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default();
     Ok(EntreesSalon {
         id: salon.room_id().to_string(),
         nom,
         sujet: salon.topic(),
         icone: salon.avatar_url().and_then(|m| medias.url_avatar(m.as_str())),
         type_creation: chaine(creation.as_ref().and_then(|v| v.pointer("/content/type"))),
-        enfants_espace: salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default()
-            .iter().filter_map(json_etat)
+        enfants_espace: enfants.iter().filter_map(json_etat)
             .filter(|v| v.pointer("/content/via").and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
             .filter_map(|v| v.get("state_key").and_then(Value::as_str).map(str::to_owned)).collect(),
         adhesion: if salon.state() == matrix_sdk::RoomState::Invited { "invite" } else { "join" }.to_owned(),
-        salons_communs: salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default()
-            .iter().filter_map(json_etat)
+        salons_communs: enfants.iter().filter_map(json_etat)
             .filter(|v| v.pointer("/content/suggested").and_then(Value::as_bool) == Some(true)
                 && v.pointer("/content/via").and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
             .filter_map(|v| v.get("state_key").and_then(Value::as_str).map(str::to_owned)).collect(),
@@ -222,22 +239,9 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         derniere_activite: activite,
         cibles_directes: salon.direct_targets().iter().map(|c| c.to_string()).collect(),
         moi: moi.to_owned(),
-        membres_joints: membres
-            .iter()
-            .filter(|m| *m.membership() == MembershipState::Join)
-            .map(|m| m.user_id().to_string())
-            .collect(),
-        membres_historiques: membres
-            .iter()
-            .map(|m| (m.user_id().to_string(), matches!(m.membership(), MembershipState::Join | MembershipState::Invite)))
-            .collect(),
-        profils: membres
-            .iter()
-            .map(|m| {
-                let avatar = m.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
-                (m.user_id().to_string(), (Some(m.name().to_owned()), avatar))
-            })
-            .collect(),
+        membres_joints,
+        membres_historiques,
+        profils,
     })
 }
 

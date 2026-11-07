@@ -263,7 +263,7 @@ pub enum Event {
         operation: String,
         percent: u64,
     },
-    OpenFile(PathBuf),
+    OpenFile(PathBuf, String),
     PlayerOpened {
         request: u64,
         player: Arc<crate::media::Player>,
@@ -844,7 +844,7 @@ impl Backend {
             }
             Action::OpenMedia { url, name } => {
                 let path = self.cached_media(&url, &name).await?;
-                self.events.send(Event::OpenFile(path)).await?;
+                self.events.send(Event::OpenFile(path, name)).await?;
             }
             Action::BoardUpload {
                 board,

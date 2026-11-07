@@ -11,3 +11,10 @@ pour préparer les fichiers ; l'application n'en dépend pas.
 GPUI 0.2.2 ne propose pas de propriété d'espacement des lettres. Ces
 dérivés ajoutent l'avance de 0,01 em du CSS aux glyphes et utilisent des
 noms distincts. Les originaux, les crédits et les licences sont conservés.
+
+`noto-color-emoji.ttf` est la police Noto Color Emoji de Google, sous OFL
+(`NOTO-EMOJI-LICENSE.txt`). Ses glyphes PNG sont extraits en mémoire après
+composition Unicode par rustybuzz, puis affichés comme textures. Cela garde
+les réactions en couleur sur les moteurs de texte qui substituent des
+glyphes monochromes ou ne prennent pas en charge la police bitmap. Aucun
+téléchargement d’emoji n’est nécessaire à l’exécution.

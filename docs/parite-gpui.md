@@ -30,7 +30,7 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; affichage commun « Partage et caméras », limité à quatre flux dans le rendu. Carte flottante et fenêtres détachées présentes. | Reproduire les vues et commandes de l'appel, la bande caméra distincte et la présentation du partage ; essais réels émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Données et commandes partiellement raccordées, présentation simplifiée et nombreux formulaires génériques. | Reprendre les sections, cartes, aperçus, contrôles, états et modales correspondants dans Tauri, notamment les réglages audio et la présentation des réunions/transcriptions. |
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
-| 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 29 tests GPUI réussis, deux ignorés, et 168 tests du cœur Matrix réussis. Régressions sur 1 500 membres/lecteurs, historique vide, images retardées et 1 600 mèmes à titres longs contrôlées. | Confirmer la fluidité et les messages dans le vrai espace Matrix Manjaro, puis terminer les parcours, le vocal avec Picsou et une nouvelle release ; celle livrée auparavant reste inchangée. |
+| 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 32 tests GPUI réussis, deux ignorés, et 169 tests du cœur Matrix réussis. Régressions sur grandes listes, historique, fichiers/code, réactions couleur et visionneuse contrôlées. | Essayer le binaire optimisé dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
 
 ## Ce qui peut être conservé
 
@@ -90,3 +90,11 @@ réutilise les profils jusqu’à modification des membres et réduit les lectur
 du magasin pour les accusés. Les cartes à titres longs et les cadres des
 pièces jointes ont des tailles bornées. Le parcours réel Manjaro reste à
 confirmer après relance ; les mesures isolées ne remplacent pas cet essai.
+
+Suite des retours : l’overlay manquant a été identifié comme celui des
+**mèmes par-dessus les autres fenêtres**. Il est encore à raccorder au moteur
+natif existant `src-tauri/src/meme_pop.rs`. Les réactions du chat utilisent
+des glyphes couleur intégrés ; les pièces jointes sont bornées, la visionneuse
+s’ajuste à la fenêtre et propose un zoom défilant. La publication de la liste
+des salons ne matérialise plus les profils de tous les membres des grands
+salons ; les mises à jour d’un fil masqué ne redessinent plus l’écran principal.

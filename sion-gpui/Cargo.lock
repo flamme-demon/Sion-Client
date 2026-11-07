@@ -8629,6 +8629,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rfd",
  "rustls",
+ "rustybuzz 0.20.1",
  "serde",
  "serde_json",
  "sion-asr",

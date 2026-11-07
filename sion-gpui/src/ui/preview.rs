@@ -557,7 +557,76 @@ impl SionApp {
                 })
                 .collect();
         }
-        if matches!(scenario, "parity-chat-attachments" | "parity-empty-history") {
+        if matches!(scenario, "parity-chat-documents" | "parity-history-scroll") {
+            self.notice = None;
+            self.preferences.panels.clear();
+            let template = self.timelines[&room].messages[0].clone();
+            self.timelines.get_mut(&room).unwrap().messages = (0..if scenario == "parity-history-scroll" {80} else {12}).map(|i| {
+                let mut message = template.clone();
+                message.id = format!("documents-{i}");
+                message.event_id = format!("$documents-{i}");
+                message.ts += i * 360_000;
+                if i % 2 == 0 { message.sender_id = "@apercu:sion.test".into(); message.user = "Aperçu".into(); }
+                message.text = match i % 4 {
+                    0 => String::new(),
+                    1 => "```rust\nfn main() {\n    println!(\"Un bloc lisible\");\n}\n```\n\nUn paragraphe après le code.".into(),
+                    2 => "```\nun_bloc_de_code_sans_langage_avec_une_ligne_très_longue_et_des_caractères_qui_ne_doivent_pas_se_superposer\nDeuxième ligne\n```".into(),
+                    _ => "Un message court après un fichier ou un bloc de code.".into(),
+                };
+                if i % 4 == 0 {
+                    message.attachments = Some(vec![sion_matrix::PieceJointe {
+                        id: format!("file-{i}"), name: "application-avec-un-nom-long-pour-la-disposition.zip".into(), size: 3_670_000,
+                        mime_type: "application/zip".into(), url: "mxc://sion.test/document".into(), thumbnail_url: None, width: None, height: None,
+                    }]);
+                    message.reactions = Some(vec![sion_matrix::Reaction {
+                        emoji: "🤣".into(), count: 1, user_ids: vec!["@camille:sion.test".into()], event_ids: BTreeMap::new(),
+                    }]);
+                }
+                message
+            }).collect();
+            cx.bind_keys([
+                KeyBinding::new("f6", PreviewHistory, Some("Sion")),
+                KeyBinding::new("f7", PreviewBackgroundTraffic, Some("Sion")),
+            ]);
+        }
+        if let Some(kind) = scenario.strip_prefix("parity-viewer-") {
+            let (width, height) = match kind {
+                "portrait" => (500, 2000),
+                "landscape" => (2000, 500),
+                "small" => (180, 90),
+                _ => panic!("viewer fixture"),
+            };
+            let bitmap = image::RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([(x % 200) as u8, (y % 200) as u8, 90, 255])
+            });
+            self.notice = None;
+            self.overlay = Some(Overlay {
+                title: "Image de test.png".into(),
+                kind: OverlayKind::Image {
+                    image: Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
+                    name: "Image de test.png".into(),
+                },
+                room: String::new(),
+                target: "mxc://sion.test/viewer".into(),
+                fields: vec![],
+                flags: BTreeMap::new(),
+                data: Value::Null,
+                request: None,
+                error: None,
+                success: None,
+            });
+            let _ = std::fs::write(
+                self.backend.directory.join("preview-viewer.json"),
+                json!({"width":width,"height":height}).to_string(),
+            );
+        }
+        if matches!(
+            scenario,
+            "parity-chat-attachments"
+                | "parity-empty-history"
+                | "parity-chat-documents"
+                | "parity-history-scroll"
+        ) {
             self.list = ListState::new(
                 self.active_messages().len(),
                 ListAlignment::Bottom,
@@ -566,5 +635,59 @@ impl SionApp {
         }
         self.persist();
         cx.notify();
+    }
+
+    pub(super) fn preview_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let room = self.preferences.active_room.clone().unwrap();
+        let mut timeline = self.timelines[&room].clone();
+        let template = timeline.messages[0].clone();
+        let mut older: Vec<_> = (0..20)
+            .map(|i| {
+                let mut message = template.clone();
+                message.id = format!("older-{i}");
+                message.event_id = format!("$older-{i}");
+                message.text = format!("Message antérieur {i}");
+                message.attachments = None;
+                message.reactions = None;
+                message.ts -= 30_000_000 - i * 360_000;
+                message
+            })
+            .collect();
+        older.append(&mut timeline.messages);
+        timeline.messages = older;
+        let _ = std::fs::write(
+            self.backend.directory.join("preview-history-count"),
+            timeline.messages.len().to_string(),
+        );
+        self.receive(Event::Timeline(timeline), window, cx);
+    }
+
+    pub(super) fn preview_background_traffic(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut timeline = self.timelines[self.preferences.active_room.as_ref().unwrap()].clone();
+        timeline.salon = "!background:sion.test".into();
+        let report = self.backend.directory.join("preview-background-done");
+        cx.spawn_in(window, async move |view, cx| {
+            for i in 0..100 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(15))
+                    .await;
+                timeline.messages[0].ts += i;
+                let event = timeline.clone();
+                if view
+                    .update_in(cx, |this, window, cx| {
+                        this.receive(Event::Timeline(event), window, cx)
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = std::fs::write(report, "100");
+        })
+        .detach();
     }
 }

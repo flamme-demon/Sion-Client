@@ -1,6 +1,58 @@
 use super::*;
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
+/// Include the first unchanged following message: its author/date grouping
+/// depends on the preceding message. Keep every other cached row measurement.
+pub(super) fn changed_rows<T: PartialEq>(
+    old: &[T],
+    new: &[T],
+) -> Option<(std::ops::Range<usize>, usize)> {
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    if prefix == old.len() && prefix == new.len() {
+        return None;
+    }
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let boundary = usize::from(suffix > 0);
+    Some((
+        prefix..old.len() - suffix + boundary,
+        new.len() - suffix - prefix + boundary,
+    ))
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::changed_rows;
+    #[test]
+    fn insertions_edits_removals_and_empty_history_reconstruct_exactly_the_new_rows() {
+        let old: Vec<_> = (0..80).collect();
+        let mut edited = old.clone();
+        edited[40] = 500;
+        let mut removed = old.clone();
+        removed.drain(20..25);
+        for (old, new) in [
+            (old.clone(), [vec![-3, -2, -1], old.clone()].concat()),
+            (old.clone(), [old.clone(), vec![80, 81]].concat()),
+            (old.clone(), edited),
+            (old.clone(), removed),
+            (Vec::new(), vec![1, 2, 3]),
+            (old, Vec::new()),
+        ] {
+            let (range, count) = changed_rows(&old, &new).unwrap();
+            let start = range.start;
+            let mut applied = old;
+            applied.splice(range, new[start..start + count].iter().copied());
+            assert_eq!(applied, new);
+        }
+        assert!(changed_rows(&[1, 2, 3], &[1, 2, 3]).is_none());
+        assert_eq!(changed_rows(&[1, 2, 3, 4], &[1, 9, 3, 4]), Some((1..3, 2)));
+    }
+}
+
 impl SionApp {
     pub(super) fn render_chat(
         &mut self,
@@ -411,22 +463,26 @@ impl SionApp {
                     .flex_col()
                     .gap_2();
                 let is_image = attachment.mime_type.starts_with("image/");
+                let available = self
+                    .module_bounds
+                    .borrow()
+                    .get("chat")
+                    .map(|bounds| f32::from(bounds.size.width))
+                    .unwrap_or(f32::from(window.viewport_size().width) - 300.);
+                let width = ((available - 54.) * 0.7 - 58.).clamp(160., 480.);
+                file = file
+                    .w(px(width + 26.))
+                    .h(px(if is_image { 314. } else { 66. }));
                 if is_image {
                     let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
-                    let available = self
-                        .module_bounds
-                        .borrow()
-                        .get("chat")
-                        .map(|bounds| f32::from(bounds.size.width))
-                        .unwrap_or(f32::from(window.viewport_size().width) - 300.);
-                    let width = ((available - 54.) * 0.7 - 58.).clamp(64., 480.);
                     // The preview and two-line footer have a known height.
                     // Do not let an intrinsic flex measurement stretch this
                     // card after the virtual list has positioned its siblings.
                     file = file.w(px(width + 26.)).h(px(314.));
                     // Reserve the preview before decoding, so an arriving
                     // image never changes a virtual message's cached height.
-                    let action = UiAction::OpenImage(source.clone(), attachment.name.clone());
+                    let action =
+                        UiAction::OpenImage(attachment.url.clone(), attachment.name.clone());
                     let mut preview = div()
                         .id(SharedString::from(format!("image-{}", attachment.id)))
                         .relative()
@@ -458,6 +514,7 @@ impl SionApp {
                 }
                 file = file.child(
                     div()
+                        .w_full()
                         .flex()
                         .items_center()
                         .gap_3()
@@ -468,11 +525,14 @@ impl SionApp {
                                 .flex()
                                 .flex_col()
                                 .child(div().text_ellipsis().child(attachment.name.clone()))
-                                .child(self.caption(format!(
-                                    "{} · {}",
-                                    attachment.mime_type,
-                                    format_bytes(attachment.size.max(0) as u64)
-                                ))),
+                                .child(
+                                    self.caption(format!(
+                                        "{} · {}",
+                                        attachment.mime_type,
+                                        format_bytes(attachment.size.max(0) as u64)
+                                    ))
+                                    .text_ellipsis(),
+                                ),
                         )
                         .child(self.button(
                             SharedString::from(format!("open-{}", attachment.id)),
@@ -495,6 +555,9 @@ impl SionApp {
                             cx,
                         )),
                 );
+                if self.preview_mode {
+                    file = file.child(self.record_bounds(&format!("file-{}", message.id)));
+                }
                 bubble = bubble.child(file);
             }
         }
@@ -567,14 +630,37 @@ impl SionApp {
         if let Some(reactions) = &message.reactions {
             let mut row = div().flex().flex_wrap().gap_2();
             for reaction in reactions {
+                let selected = reaction.user_ids.iter().any(|id| id == self.user_id());
+                let emoji = self.reaction_emoji(&reaction.emoji, window);
                 row = row.child(
-                    self.button(
+                    self.control(
                         SharedString::from(format!("reaction-{}-{}", message.id, reaction.emoji)),
-                        format!("{} {}", reaction.emoji, reaction.count),
                         UiAction::React(message.event_id.clone(), reaction.emoji.clone()),
                         cx,
                     )
-                    .selected(reaction.user_ids.iter().any(|id| id == self.user_id())),
+                    .relative()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(12.))
+                    .border(px(1.5))
+                    .border_color(if selected { p.accent } else { p.border })
+                    .bg(if selected { p.accent_container } else { p.high })
+                    .child(emoji)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if selected { p.accent } else { p.muted })
+                            .child(reaction.count.to_string()),
+                    )
+                    .when(self.preview_mode, |d| {
+                        d.child(self.record_bounds(&format!("reaction-{}", message.id)))
+                    }),
                 );
             }
             body = body.child(row);

@@ -156,6 +156,20 @@ mod tests {
     }
 
     #[test]
+    fn les_grands_salons_publics_se_classent_sans_materialiser_tous_les_profils() {
+        let mut complet = base();
+        complet.membres_joints = (0..1512).map(|i| format!("@membre{i}:local")).collect();
+        complet.membres_historiques = complet.membres_joints.iter().map(|id| (id.clone(), true)).collect();
+        let mut leger = complet.clone();
+        leger.membres_joints.clear();
+        leger.membres_historiques.clear();
+        assert_eq!(classer(&complet, 1000), classer(&leger, 1000));
+        complet.cibles_directes = vec!["@direct:local".into()];
+        leger.cibles_directes = complet.cibles_directes.clone();
+        assert_eq!(classer(&complet, 1000), classer(&leger, 1000));
+    }
+
+    #[test]
     fn espace_et_bibliotheque_ne_sont_pas_des_conversations() {
         let e = EntreesSalon { id: "!e:hs".into(), type_creation: "m.space".into(),
             sujet: Some("voice".into()), enfants_espace: vec!["!commun:hs".into()],
