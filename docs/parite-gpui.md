@@ -32,6 +32,26 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
 | 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 44 tests GPUI réussis, deux ignorés. Les 169 tests Matrix passaient au lot précédent. Gestes d’édition, survol et raccourcis vérifiés sur fixtures ; six essais locaux d’overlay Wayland/X11 réussis. | Confirmer la fluidité de la release dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
 
+### Détail du prochain lot de menus
+
+Le panneau latéral et les modales compactes sont repris, mais leur contenu
+ne reproduit pas encore tous les réglages de 2.0.2. L’audit des composants
+de référence donne cet ordre de reprise :
+
+| Parcours | Écart concret restant | Référence / contrôle attendu |
+| --- | --- | --- |
+| Canal | GPUI affiche encore la gestion du salon via `Page::Room`. Dans Tauri, l’onglet regroupe notifications, aperçus de liens/GIF, transcription et sons. Séparer ces réglages personnels de l’administration du salon. | `SettingsPanel.tsx`, section `channel` ; mêmes cartes/options, gestion du salon toujours accessible depuis son menu. |
+| Audio | Seuil/niveau du micro, test du haut-parleur, dosage RNNoise et qualité voix/HD/stéréo absents ; descriptions et espacements encore simplifiés. | `NativeAudioSettings.tsx` ; persistance et effet moteur, choix du périphérique et repli après débranchement. |
+| Sons | Les dix sons standards jouent via le moteur natif ; pas encore de choix de fichier, volume individuel, découpe et remise à zéro. Les deux interrupteurs sont actuellement dans Audio plutôt que Canal. | `SettingsPanel.tsx`, `renderCueRow` ; aperçu local, import/export du profil et règles de sourdine. |
+| Édition son/mème | Nom, emoji saisi au clavier, catégorie libre et gain du son présents ; manque la grille emoji, les catégories existantes et les aperçus/contrôles correspondants. | `SoundboardUploadModal.tsx` et éditeur de `MemeboardPanel.tsx` ; mêmes dimensions, états et gestes, aucun gain réinitialisé. |
+| Raccourcis | Micro/sourdine/maintien configurables ; présentation encore différente, commandes statiques longues à borner dans les petites largeurs. Aucun raccourci par média. | `SettingsPanel.tsx` et modales de raccourcis des boards ; conflits, répétition, perte de focus et maintien en arrière-plan. |
+| Avancé et compte | Liens vers les pages natives présents, contenu générique. Diagnostic, mises à jour, chemin FFmpeg et plusieurs formulaires demandent leurs vues propres. | `SettingsPanel.tsx`, `DiagnosticSettings.tsx`, `UpdateSettings.tsx`, `AccountPopover.tsx`. |
+
+Comparer ces parcours sur profils fictifs équivalents avant de qualifier
+un onglet de terminé. Les captures de Général/Audio/Raccourcis dans
+`artifacts/settings-final` montrent l’état natif du lot `0bbc909`, pas une
+preuve de parité complète.
+
 ## Ce qui peut être conservé
 
 - Les moteurs Rust Matrix, audio/LiveKit, inférence et médias déjà réutilisés.

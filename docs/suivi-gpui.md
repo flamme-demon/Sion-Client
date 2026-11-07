@@ -852,3 +852,10 @@ La nouvelle archive reste à produire et à vérifier. Ne pas confondre ce
 point de code avec une release déjà livrée ; le paquet précédent est
 toujours celui du lot `c22985b` tant que la livraison ci-dessous n’est pas
 consignée.
+
+Pendant la compilation optimisée, les sept dispositions ont été recapturées
+sur la source finale et comparées aux références : **tous les rectangles
+contrôlés passent** (11 à 13 par vue, tolérances existantes 2/4 px).
+La liste précise des menus encore partiels est ajoutée à `parite-gpui.md`.
+En particulier, l’onglet Canal doit encore être séparé de la gestion du
+salon : le conteneur est repris, son contenu n’est pas déclaré porté.
