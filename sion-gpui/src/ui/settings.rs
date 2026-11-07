@@ -1,35 +1,118 @@
 use super::*;
 
 impl SionApp {
-    pub(super) fn render_settings_navigation(
-        &self,
-        selected: Page,
+    pub(super) fn render_settings_panel(
+        &mut self,
+        page: Page,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut sidebar = div().w(px(170.)).flex_shrink_0().flex().flex_col().gap_2();
-        for (id, label, page) in [
-            ("profile", "Mon compte", Page::Profile),
-            ("appearance", "Apparence", Page::Appearance),
-            ("audio", "Audio et voix", Page::Audio),
-            ("security", "Chiffrement", Page::Security),
-            ("models", "Modèles locaux", Page::Models),
-            ("camera", "Caméra", Page::Camera),
-            ("devices", "Appareils", Page::Devices),
-            ("shortcuts", "Raccourcis", Page::Shortcuts),
-            ("notifications", "Notifications", Page::Notifications),
-            ("ignored", "Personnes bloquées", Page::Ignored),
-            ("about", "À propos", Page::About),
+        let p = self.palette;
+        let mut tabs = div()
+            .flex()
+            .gap(px(2.))
+            .px(px(12.))
+            .pb(px(8.))
+            .flex_shrink_0();
+        for (id, label, icon, target) in [
+            ("general", "Général", IconName::Settings, Page::Appearance),
+            ("audio", "Audio", IconName::Headphone, Page::Audio),
+            ("channel", "Canal", IconName::Hash, Page::Room),
+            (
+                "shortcuts",
+                "Raccourcis",
+                IconName::Keyboard,
+                Page::Shortcuts,
+            ),
+            ("advanced", "Avancé", IconName::Wrench, Page::About),
         ] {
-            sidebar = sidebar.child(
-                self.button(id, label, UiAction::Page(page.clone()), cx)
-                    .ghost()
-                    .selected(page == selected)
-                    .w_full(),
+            let selected = page == target
+                || (target == Page::About
+                    && !matches!(
+                        page,
+                        Page::Appearance | Page::Audio | Page::Room | Page::Shortcuts
+                    ));
+            tabs = tabs.child(
+                self.control(
+                    SharedString::from(format!("settings-tab-{id}")),
+                    UiAction::Page(target),
+                    cx,
+                )
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(px(58.))
+                .flex_col()
+                .gap(px(2.))
+                .rounded(px(12.))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
+                .child(Icon::new(icon).size(px(16.)))
+                .child(label)
+                .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
-        sidebar.into_any_element()
+        let styled = matches!(page, Page::Appearance | Page::Audio);
+        let content = if page == Page::Room {
+            self.render_room_management(false, cx)
+        } else {
+            self.render_settings(page, window, cx)
+        };
+        let content = if styled {
+            content
+        } else {
+            div()
+                .p(px(16.))
+                .rounded(px(16.))
+                .bg(p.card)
+                .child(content)
+                .into_any_element()
+        };
+        div()
+            .relative()
+            .w(px(280.))
+            .min_w(px(280.))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(p.surface)
+            .child(self.record_bounds("settings-panel"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pt(px(20.))
+                    .px(px(20.))
+                    .pb(px(12.))
+                    .child(Icon::new(IconName::Settings).size(px(16.)))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex_1()
+                            .child("Paramètres"),
+                    )
+                    .child(
+                        self.icon_control("close-settings", IconName::X, UiAction::Close, cx)
+                            .size(px(20.)),
+                    ),
+            )
+            .child(tabs)
+            .child(
+                div()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(16.))
+                    .pb(px(16.))
+                    .child(content),
+            )
+            .into_any_element()
     }
-
     pub(super) fn render_settings(
         &mut self,
         page: Page,
@@ -74,113 +157,61 @@ impl SionApp {
                 body = self.appearance_controls(cx);
             }
             Page::Audio => {
-                body = body
-                    .child(self.heading("Audio et voix"))
-                    .child(self.setting_toggle(
-                        "echo",
-                        "Annulation d'écho",
-                        self.preferences.echo_cancellation,
-                        cx,
-                    ))
-                    .child(self.setting_toggle(
-                        "gain",
-                        "Gain automatique",
-                        self.preferences.auto_gain_control,
-                        cx,
-                    ))
-                    .child(self.setting_toggle(
-                        "noise",
-                        "Réduction du bruit RNNoise",
-                        self.preferences.noise_suppression,
-                        cx,
-                    ))
-                    .child(self.setting_toggle(
-                        "share-audio",
-                        "Partager le son système avec l'écran",
-                        self.preferences.share_system_audio,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(self.caption(format!(
-                                "Volume des sons : {} %",
-                                (self.preferences.sound_volume * 100.).round()
-                            )))
-                            .child(self.button(
-                                "settings-volume-minus",
-                                "−",
-                                UiAction::Volume(-0.1),
-                                cx,
-                            ))
-                            .child(self.button(
-                                "settings-volume-plus",
-                                "+",
-                                UiAction::Volume(0.1),
-                                cx,
-                            )),
-                    );
+                let p = self.palette;
+                let card = || {
+                    div()
+                        .p(px(16.))
+                        .rounded(px(16.))
+                        .bg(p.card)
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                };
+                let mut devices = card();
                 #[cfg(feature = "native-voice")]
-                {
-                    for (key, label, selected) in [
-                        ("input", "Microphone", self.preferences.input_device.clone()),
-                        (
-                            "output",
-                            "Sortie audio",
-                            self.preferences.output_device.clone(),
-                        ),
-                    ] {
-                        body = body.child(self.caption(label));
-                        body = body.child(
-                            self.button(
-                                SharedString::from(format!("device-{key}-default")),
-                                "Périphérique par défaut",
-                                UiAction::Device(key.into(), String::new()),
-                                cx,
-                            )
-                            .selected(selected.is_empty()),
-                        );
-                        if let Some(devices) = self.audio_devices[key].as_array() {
-                            for (index, device) in devices.iter().enumerate() {
-                                let id = device["id"].as_str().unwrap_or_default();
-                                let name = device["name"].as_str().unwrap_or(id);
-                                body = body.child(
-                                    self.button(
-                                        SharedString::from(format!("device-{key}-{index}")),
-                                        name.to_owned(),
-                                        UiAction::Device(key.into(), id.into()),
-                                        cx,
-                                    )
-                                    .selected(selected == id),
-                                );
+                for (key, label, selected) in [
+                    ("input", "Microphone", self.preferences.input_device.clone()),
+                    (
+                        "output",
+                        "Haut-parleur",
+                        self.preferences.output_device.clone(),
+                    ),
+                ] {
+                    let mut options = vec![(
+                        "Par défaut".into(),
+                        UiAction::Device(key.into(), String::new()),
+                    )];
+                    let mut name = "Par défaut".to_string();
+                    if let Some(entries) = self.audio_devices[key].as_array() {
+                        for entry in entries {
+                            let id = entry["id"].as_str().unwrap_or_default();
+                            let label = entry["name"].as_str().unwrap_or(id).to_owned();
+                            if selected == id {
+                                name = label.clone();
                             }
+                            options.push((label, UiAction::Device(key.into(), id.into())));
                         }
                     }
+                    devices = devices
+                        .child(div().text_size(px(14.)).child(label))
+                        .child(self.labeled_menu(format!("audio-device-{key}"), name, options, cx));
                 }
-                body = body
-                    .child(self.heading("Transcription locale"))
-                    .child(
-                        self.caption(
-                            self.preferences
-                                .transcription_model
-                                .clone()
-                                .unwrap_or_else(|| "Aucun modèle sélectionné".into()),
-                        ),
-                    )
-                    .child(self.button(
-                        "select-asr-model",
-                        "Choisir un modèle GGUF",
-                        UiAction::PickTranscriptionModel,
-                        cx,
-                    ))
-                    .child(self.button(
-                        "manage-models",
-                        "Installer et gérer les modèles",
-                        UiAction::Page(Page::Models),
-                        cx,
-                    ));
+                body = div().flex().flex_col().gap(px(16.)).child(devices)
+                    .child(card().child(self.heading("TRAITEMENT AUDIO"))
+                        .child(self.setting_toggle("noise","Suppression de bruit (RNNoise)",self.preferences.noise_suppression,cx))
+                        .child(self.caption("Réduit les bruits de fond et préserve la voix."))
+                        .child(self.setting_toggle("echo","Annulation d’écho",self.preferences.echo_cancellation,cx))
+                        .child(self.setting_toggle("gain","Gain automatique",self.preferences.auto_gain_control,cx)))
+                    .child(card().child(self.heading("SONS DU SALON VOCAL"))
+                        .child(self.setting_toggle("voice-cues","Connexions et départs",self.preferences.voice_channel_sounds,cx))
+                        .child(self.setting_toggle("quiet-cues","Silencieux en sourdine",self.preferences.mute_sounds_when_deafened,cx))
+                        .child(self.caption("Les sons Sion de micro et de sourdine confirment toujours ton action.")))
+                    .child(card().child(self.heading("PARTAGE"))
+                        .child(self.setting_toggle("share-audio","Partager le son système",self.preferences.share_system_audio,cx)))
+                    .child(card().child(self.heading("TRANSCRIPTION LOCALE"))
+                        .child(self.caption(self.preferences.transcription_model.clone().unwrap_or_else(||"Aucun modèle sélectionné".into())))
+                        .child(self.button("select-asr-model","Choisir un modèle",UiAction::PickTranscriptionModel,cx))
+                        .child(self.button("manage-models","Gérer les modèles",UiAction::Page(Page::Models),cx)));
             }
             Page::Models => {
                 let data = self
@@ -658,6 +689,42 @@ impl SionApp {
                     .child(self.setting_toggle("global-shortcuts", "Activer les raccourcis en arrière-plan", self.preferences.global_shortcuts, cx))
                     .child(self.caption(if self.shortcuts_active { "Les raccourcis globaux sont actifs." } else { "Le bureau te demandera de confirmer les touches. Les raccourcis de la fenêtre restent disponibles." }))
                     .child(self.setting_toggle("push-to-talk", "Maintenir F10 pour parler", self.preferences.push_to_talk, cx));
+                for (kind, label, value) in [
+                    ("mute", "Microphone", self.preferences.mute_shortcut.clone()),
+                    (
+                        "deafen",
+                        "Sourdine",
+                        self.preferences.deafen_shortcut.clone(),
+                    ),
+                    (
+                        "push",
+                        "Maintenir pour parler",
+                        self.preferences.push_shortcut.clone(),
+                    ),
+                ] {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(self.caption(label))
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(self.button(
+                                        SharedString::from(format!("record-shortcut-{kind}")),
+                                        if self.recording_shortcut == Some(kind) {
+                                            "Appuie sur les touches…".into()
+                                        } else {
+                                            value.to_uppercase()
+                                        },
+                                        UiAction::RecordShortcut(kind),
+                                        cx,
+                                    ))
+                                    .child(self.record_bounds(&format!("record-shortcut-{kind}"))),
+                            ),
+                    );
+                }
                 for (keys, purpose) in [
                     ("Entrée", "Envoyer le message"),
                     ("Maj + Entrée", "Nouvelle ligne"),
@@ -682,6 +749,18 @@ impl SionApp {
                 }
             }
             Page::About => {
+                body = body.child(self.heading("Avancé"));
+                for (id, label, target) in [
+                    ("profile", "Mon compte", Page::Profile),
+                    ("devices", "Appareils", Page::Devices),
+                    ("security", "Chiffrement", Page::Security),
+                    ("models", "Modèles locaux", Page::Models),
+                    ("camera", "Caméra", Page::Camera),
+                    ("notifications", "Notifications", Page::Notifications),
+                    ("ignored", "Personnes bloquées", Page::Ignored),
+                ] {
+                    body = body.child(self.button(id, label, UiAction::Page(target), cx).w_full());
+                }
                 body = body
                     .child(self.heading("Sion"))
                     .child(self.caption(format!("Client GPUI {}", env!("CARGO_PKG_VERSION"))))
@@ -703,15 +782,40 @@ impl SionApp {
         label: &str,
         value: bool,
         cx: &mut Context<Self>,
-    ) -> Button {
-        self.button(
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        self.control(
             SharedString::from(format!("setting-{key}")),
-            format!("{} {label}", if value { "☑" } else { "☐" }),
             UiAction::ToggleSetting(key),
             cx,
         )
-        .ghost()
-        .selected(value)
+        .relative()
+        .child(self.record_bounds(&format!("setting-{key}")))
+        .w_full()
+        .justify_between()
+        .gap(px(10.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .text_size(px(12.))
+        .text_color(p.text)
+        .child(div().flex_1().min_w_0().child(label.to_owned()))
+        .child(
+            div()
+                .relative()
+                .w(px(44.))
+                .h(px(24.))
+                .rounded_full()
+                .bg(if value { p.accent } else { p.high })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .left(px(if value { 23. } else { 3. }))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(if value { p.on_accent } else { p.muted }),
+                ),
+        )
     }
 
     pub(super) fn apply_camera_settings(&self) {
@@ -755,9 +859,16 @@ impl SionApp {
             "global-shortcuts" => {
                 self.preferences.global_shortcuts = !self.preferences.global_shortcuts;
                 self.backend
-                    .dispatch(Action::Shortcuts(self.preferences.global_shortcuts));
+                    .dispatch(Action::Shortcuts(self.preferences.clone()));
             }
             "push-to-talk" => self.preferences.push_to_talk = !self.preferences.push_to_talk,
+            "voice-cues" => {
+                self.preferences.voice_channel_sounds = !self.preferences.voice_channel_sounds
+            }
+            "quiet-cues" => {
+                self.preferences.mute_sounds_when_deafened =
+                    !self.preferences.mute_sounds_when_deafened
+            }
             "notification-preview" => {
                 self.preferences.notification_preview = !self.preferences.notification_preview
             }

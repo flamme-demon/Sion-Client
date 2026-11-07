@@ -1,16 +1,16 @@
 use super::*;
 
-struct VoicePerson {
-    id: String,
-    name: String,
-    avatar: Option<String>,
-    speaking: bool,
-    muted: bool,
-    deafened: bool,
+pub(super) struct VoicePerson {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) avatar: Option<String>,
+    pub(super) speaking: bool,
+    pub(super) muted: bool,
+    pub(super) deafened: bool,
 }
 
 impl SionApp {
-    fn voice_people(&self, room: &Salon) -> Vec<VoicePerson> {
+    pub(super) fn voice_people(&self, room: &Salon) -> Vec<VoicePerson> {
         // Matrix call.member describes every room, including calls we have
         // not joined. A shared SFU's remote participant list cannot do that.
         let mut people: Vec<_> = room
@@ -32,6 +32,8 @@ impl SionApp {
                     identity == &person.id || identity.starts_with(&format!("{}:", person.id))
                 });
                 if person.id == self.user_id() {
+                    person.speaking =
+                        self.voice.local_speaking && !self.voice.muted && !self.voice.deafened;
                     person.muted = self.voice.muted;
                     person.deafened = self.voice.deafened;
                 }
@@ -44,7 +46,9 @@ impl SionApp {
                         .clone()
                         .unwrap_or_else(|| self.user_id().into()),
                     avatar: self.profile_avatar.clone(),
-                    speaking: false,
+                    speaking: self.voice.local_speaking
+                        && !self.voice.muted
+                        && !self.voice.deafened,
                     muted: self.voice.muted,
                     deafened: self.voice.deafened,
                 });
@@ -77,8 +81,19 @@ impl SionApp {
                 .relative()
                 .flex_shrink_0()
                 .rounded_full()
-                .when(person.speaking, |d| d.border_2().border_color(p.green))
-                .child(self.avatar_tile(person.avatar.as_deref(), &person.name, 24., true));
+                .child(self.avatar_tile(person.avatar.as_deref(), &person.name, 24., true))
+                .when(person.speaking, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(-2.))
+                            .top(px(-2.))
+                            .size(px(28.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(p.green),
+                    )
+                });
             if person.deafened {
                 tile = tile.opacity(0.55);
             }
@@ -537,7 +552,7 @@ impl SionApp {
             .unwrap_or_else(|| self.user_id().to_owned());
         let avatar = self.profile_avatar.clone();
         let avatar = self.avatar_tile(avatar.as_deref(), &name, 36., true);
-        let subtitle = {
+        let subtitle: String = {
             #[cfg(feature = "native-voice")]
             {
                 self.voice

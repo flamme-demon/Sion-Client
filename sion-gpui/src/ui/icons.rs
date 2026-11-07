@@ -40,6 +40,8 @@ pub(super) enum IconName {
     Pencil,
     CameraOn,
     CameraOff,
+    Keyboard,
+    Wrench,
 }
 
 impl IconName {
@@ -66,6 +68,8 @@ impl IconName {
 impl From<IconName> for Icon {
     fn from(name: IconName) -> Self {
         let path = match name {
+            IconName::Keyboard => "sion-real/Keyboard.svg",
+            IconName::Wrench => "sion-real/Wrench.svg",
             IconName::CameraOn => "sion-real/CameraOn.svg",
             IconName::CameraOff => "sion-real/CameraOff.svg",
             IconName::Pencil => "sion-real/Pencil.svg",

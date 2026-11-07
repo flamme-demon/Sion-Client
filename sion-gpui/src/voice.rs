@@ -36,6 +36,7 @@ pub struct VoiceSnapshot {
     pub camera: bool,
     pub participants: Vec<String>,
     pub speakers: Vec<String>,
+    pub local_speaking: bool,
     pub transcription_armed: bool,
     pub transcribing: bool,
     pub armed_peers: Vec<String>,
@@ -67,6 +68,7 @@ pub enum VoiceCommand {
     Transcribe(Preferences),
     Push(bool),
     TranscriptSession(sion_matrix::EvenementSion),
+    ModerationEvent(sion_matrix::EvenementSion),
 }
 
 /// At most one unpresented frame per stream. A slow UI can never accumulate
@@ -205,6 +207,8 @@ pub struct VoiceService {
     own_key: Mutex<Option<sion_matrix::CleMedia>>,
     pub frames: Arc<FrameMailbox>,
     meme_times: Mutex<HashMap<String, std::time::Instant>>,
+    cues: Arc<crate::cues::Player>,
+    recent_kicks: Mutex<HashMap<String, std::time::Instant>>,
     #[cfg(feature = "local-inference")]
     transcription: tokio::sync::Mutex<Option<crate::transcription::Session>>,
 }
@@ -261,6 +265,8 @@ impl VoiceService {
             }),
             own_key: Mutex::new(None),
             meme_times: Mutex::new(HashMap::new()),
+            cues: Arc::new(crate::cues::Player::default()),
+            recent_kicks: Mutex::new(HashMap::new()),
             #[cfg(feature = "local-inference")]
             transcription: tokio::sync::Mutex::new(None),
         });
@@ -291,6 +297,7 @@ impl VoiceService {
                 | VoiceCommand::Devices(_)
                 | VoiceCommand::Transcribe(_)
         );
+        let mut feedback = None;
         {
             let mut controls = self
                 .controls
@@ -311,6 +318,19 @@ impl VoiceService {
                 }
                 _ => {}
             }
+            feedback = match &command {
+                VoiceCommand::Mute(value) if previous.muted != *value => Some(if *value {
+                    crate::cues::Cue::Mute
+                } else {
+                    crate::cues::Cue::Unmute
+                }),
+                VoiceCommand::Deafen(value) if previous.deafened != *value => Some(if *value {
+                    crate::cues::Cue::Deafen
+                } else {
+                    crate::cues::Cue::Undeafen
+                }),
+                _ => feedback,
+            };
             if matches!(
                 &command,
                 VoiceCommand::Mute(_) | VoiceCommand::Deafen(_) | VoiceCommand::Push(_)
@@ -318,6 +338,22 @@ impl VoiceService {
             {
                 return;
             }
+        }
+        if matches!(&command, VoiceCommand::Join(_) | VoiceCommand::Leave) {
+            self.cues.cancel_automatic();
+        }
+        if let Some(cue) = feedback {
+            self.play_cue(cue);
+        }
+        if matches!(&command, VoiceCommand::Leave)
+            && self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .room
+                .is_some()
+        {
+            self.play_cue(crate::cues::Cue::Leave);
         }
         if matches!(
             &command,
@@ -365,9 +401,22 @@ impl VoiceService {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state.muted = controls.capture_muted();
         state.deafened = controls.deafened;
+        if !allowed {
+            state.local_speaking = false;
+        }
         let _ = self
             .events
             .try_send(Event::Voice(VoiceEvent::State(state.clone())));
+    }
+
+    pub fn play_cue(&self, cue: crate::cues::Cue) {
+        let deafened = self
+            .controls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .deafened;
+        let preferences = self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+        self.cues.play(cue, &preferences, deafened);
     }
 
     async fn emit(&self, event: VoiceEvent) {
@@ -390,6 +439,9 @@ impl VoiceService {
 
     async fn execute(self: &Arc<Self>, command: VoiceCommand, generation: u64) -> Result<()> {
         match command {
+            VoiceCommand::ModerationEvent(event) => {
+                self.moderation_event(event, generation).await?
+            }
             VoiceCommand::Join(room) => self.join(room, generation).await?,
             VoiceCommand::Leave | VoiceCommand::ConnectionLost => {
                 let _transition = self.transition.lock().await;
@@ -724,10 +776,14 @@ impl VoiceService {
         });
         let service = self.clone();
         let event_room = room.clone();
+        let local_identity = identity.clone();
         let event_task = self.runtime.spawn(async move {
             let mut videos = VideoTasks::default();
             let mut participants = HashSet::new();
             while let Some(event) = events.recv().await {
+                if generation != service.generation.load(Ordering::Acquire) {
+                    break;
+                }
                 match event {
                     RoomEvent::Connected {
                         participants_with_tracks,
@@ -752,7 +808,16 @@ impl VoiceService {
                             .await;
                     }
                     RoomEvent::ParticipantConnected(participant) => {
-                        participants.insert(participant.identity().to_string());
+                        if participants.insert(participant.identity().to_string())
+                            && service
+                                .state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .room
+                                .is_some()
+                        {
+                            service.play_cue(crate::cues::Cue::Join);
+                        }
                         service
                             .change(|state| {
                                 state.participants = participants.iter().cloned().collect()
@@ -761,7 +826,21 @@ impl VoiceService {
                     }
                     RoomEvent::ParticipantDisconnected(participant) => {
                         let id = participant.identity().to_string();
-                        participants.remove(&id);
+                        if participants.remove(&id) {
+                            if !service.recently_kicked(&id) {
+                                service.play_cue(match participant.disconnect_reason() {
+                                    livekit::prelude::DisconnectReason::ParticipantRemoved => {
+                                        crate::cues::Cue::MemberKicked
+                                    }
+                                    livekit::prelude::DisconnectReason::ConnectionTimeout
+                                    | livekit::prelude::DisconnectReason::SignalClose
+                                    | livekit::prelude::DisconnectReason::MediaFailure => {
+                                        crate::cues::Cue::Timeout
+                                    }
+                                    _ => crate::cues::Cue::Leave,
+                                });
+                            }
+                        }
                         for key in [id.clone(), format!("camera:{id}")] {
                             videos.remove(&key);
                             service.emit(VoiceEvent::RemoveVideo(key)).await;
@@ -794,6 +873,7 @@ impl VoiceService {
                                 state.speakers = speakers
                                     .iter()
                                     .map(|speaker| speaker.identity().to_string())
+                                    .filter(|speaker| speaker != &local_identity)
                                     .collect()
                             })
                             .await
@@ -843,6 +923,14 @@ impl VoiceService {
                         if generation != service.generation.load(Ordering::Acquire) {
                             break;
                         }
+                        service.cues.cancel_automatic();
+                        service.play_cue(
+                            if reason == livekit::DisconnectReason::ParticipantRemoved {
+                                crate::cues::Cue::Kick
+                            } else {
+                                crate::cues::Cue::Timeout
+                            },
+                        );
                         service.capture_generation.store(0, Ordering::Release);
                         service.refresh_capture_gate();
                         service
@@ -958,6 +1046,34 @@ impl VoiceService {
             // Keep the room alive for all callbacks above, not for a detached UI.
             drop(event_room);
         });
+        let weak = Arc::downgrade(self);
+        let meter_task = self.runtime.spawn(async move {
+            let mut detector = crate::speaking::RmsSpeakingDetector::new();
+            let mut sequence = sion_native_audio::capture_level().0;
+            let mut clock = tokio::time::interval(Duration::from_millis(50));
+            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                clock.tick().await;
+                let Some(service) = weak.upgrade() else {
+                    break;
+                };
+                if generation != service.generation.load(Ordering::Acquire) {
+                    break;
+                }
+                let (next, rms) = sion_native_audio::capture_level();
+                let level = if next != sequence && sion_native_audio::device_capture_allowed() {
+                    rms
+                } else {
+                    0.
+                };
+                sequence = next;
+                if let Some(speaking) = detector.push_rms(level) {
+                    service
+                        .change(|state| state.local_speaking = speaking)
+                        .await;
+                }
+            }
+        });
         *self.session.lock().await = Some(Session {
             room,
             audio,
@@ -966,7 +1082,7 @@ impl VoiceService {
                 preferences.output_device.clone(),
             ],
             microphone,
-            tasks: vec![key_task, event_task],
+            tasks: vec![key_task, event_task, meter_task],
             capture: None,
             camera: None,
         });
@@ -981,7 +1097,108 @@ impl VoiceService {
         .await;
         self.capture_generation.store(generation, Ordering::Release);
         self.refresh_capture_gate();
+        self.play_cue(crate::cues::Cue::Join);
         log::info!("[Sion GPUI] appel connecté : {identity}");
+        Ok(())
+    }
+
+    fn recently_kicked(&self, id: &str) -> bool {
+        self.recent_kicks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(user, time)| {
+                time.elapsed() < Duration::from_secs(8)
+                    && (user == id || id.starts_with(&format!("{user}:")))
+            })
+    }
+    async fn moderation_event(
+        &self,
+        event: sion_matrix::EvenementSion,
+        generation: u64,
+    ) -> Result<()> {
+        if event.type_ != "com.sion.voice_kick"
+            || chrono::Utc::now()
+                .timestamp_millis()
+                .saturating_sub(event.ts)
+                > 60_000
+        {
+            return Ok(());
+        }
+        let Some(target) = event.content["kicked_user"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(());
+        };
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .room
+            .as_ref()
+            != Some(&event.salon)
+        {
+            return Ok(());
+        }
+        let details = self.core.details_salon(&event.salon).await?;
+        if generation != self.generation.load(Ordering::Acquire)
+            || self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .room
+                .as_ref()
+                != Some(&event.salon)
+        {
+            return Ok(());
+        }
+
+        if !details
+            .membres
+            .iter()
+            .any(|m| m.user_id == event.sender && m.power_level >= 50)
+            || self.recently_kicked(target)
+        {
+            return Ok(());
+        }
+        {
+            let mut recent = self.recent_kicks.lock().unwrap_or_else(|e| e.into_inner());
+            recent.retain(|_, time| time.elapsed() < Duration::from_secs(8));
+            recent.insert(target.to_owned(), std::time::Instant::now());
+        }
+        let local = self
+            .core
+            .client()
+            .await
+            .and_then(|c| c.user_id().map(ToString::to_string));
+        if local.as_deref() == Some(target) {
+            // Resolving Matrix data can overlap a user-initiated room change.
+            // Only the session which received this event may be disconnected.
+            if self
+                .generation
+                .compare_exchange(
+                    generation,
+                    generation + 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_err()
+            {
+                return Ok(());
+            }
+            self.capture_generation.store(0, Ordering::Release);
+            self.refresh_capture_gate();
+            self.cues.cancel_automatic();
+            self.play_cue(crate::cues::Cue::Kick);
+            crate::meme_overlay::arreter();
+            let _transition = self.transition.lock().await;
+            if self.generation.load(Ordering::Acquire) == generation + 1 {
+                self.leave_inner().await;
+            }
+        } else {
+            self.play_cue(crate::cues::Cue::MemberKicked);
+        }
         Ok(())
     }
 
@@ -1006,6 +1223,7 @@ impl VoiceService {
     }
 
     pub async fn leave(&self) {
+        self.cues.cancel_automatic();
         crate::meme_overlay::arreter();
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.cancel_join.notify_waiters();

@@ -142,7 +142,7 @@ fn output_audio_clip(stream: Arc<Stream>, feeder: ClipFeeder) -> Result<()> {
 /// The overlay calls this with the first displayed frame. Reuse the native
 /// output routing so the call's echo canceller sees exactly this audio too.
 #[cfg(feature = "native-voice")]
-pub fn play_meme_audio(
+pub fn play_short_audio(
     samples: Vec<i16>,
     gain: f32,
     alive: impl Fn() -> bool + Send + 'static,
@@ -151,12 +151,12 @@ pub fn play_meme_audio(
         return Ok(());
     }
     std::thread::Builder::new()
-        .name("sion-meme-audio".into())
+        .name("sion-clip-audio".into())
         .spawn(move || {
             let stream = Stream::new(gain.clamp(0., 3.));
             let feeder = ClipFeeder::new(samples, 1);
             if let Err(error) = output(stream.clone(), || alive() && feeder.feed(&stream).is_ok()) {
-                log::warn!("Son du mème : {error:#}");
+                log::warn!("Audio Sion : {error:#}");
             }
             // A render callback may still hold the weak registry entry briefly.
             stream.stopped.store(true, Ordering::Release);

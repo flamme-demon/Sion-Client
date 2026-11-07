@@ -750,3 +750,86 @@ du lot overlay ne doivent pas être annoncées livrées avant leur paquetage
 et le contrôle d’extraction/démarrage. L’utilisateur garde son instance
 release précédente ouverte pendant ce travail. Prochain lot : imports de
 mèmes et poursuite de la fidélité visuelle selon ses retours prioritaires.
+
+## Priorités précisées par l’utilisateur — 7 novembre après 14 h 49
+
+L’utilisateur signale que les menus sont très éloignés du style Sion
+(réglages et édition des boards), que le cercle de parole est en retard,
+que le survol des occupants a disparu du rail, que les membres n’ont pas
+la même présentation, et que sons et raccourcis manquent. Il précise que
+« HS » décrit ici l’esthétique, pas un menu qui ne s’ouvre pas.
+
+- Compilation release overlay **arrêtée volontairement** avec SIGINT dans
+  notre seul scope `sion-gpui-build-180336.scope`, pour grouper ces corrections.
+  Aucun processus de l’application utilisateur n’a été arrêté. L’archive
+  optimisée reste celle du commit `c22985b` jusqu’au nouveau paquetage.
+- Quatre références des réglages Tauri sont capturées avec des données
+  fictives et les requêtes externes bloquées : Général, Audio, Canal,
+  Raccourcis. Les composants correspondent au tag 2.0.2. Le panneau de 280 px
+  à cinq onglets remplace la grande modale GPUI pour ces réglages.
+- En cours : cartes/interrupteurs et sélection audio au style Sion,
+  édition compacte mème 420 px / son 560 px, restitution du volume au lieu
+  de le remettre à 100 % lors d’une édition ; groupes/recherche/avatars des
+  membres avec liste toujours virtualisée ; survol du rail (140 / 240 ms).
+- Parole : GPUI utilisait le signal SFU aussi pour soi. Le détecteur RMS
+  commun à Tauri est extrait ; lecture du niveau du microphone existant
+  toutes les 50 ms, notifications seulement aux transitions, coupure lors
+  du mute. Le signal serveur reste utilisé pour les autres personnes.
+- Sons : les dix ressources Sion sont préparées en PCM mono 48 kHz pour
+  éviter un décodeur au clic. Raccordement en cours des confirmations et
+  connexions/départs, avec réglages de silence indépendants de la board.
+- Raccourcis : enregistrement des combinaisons et persistance, touches de
+  la fenêtre et demandes correspondantes au portail global. Les essais
+  doivent couvrir le maintien pour parler et son relâchement.
+
+Cette seconde série est **en cours de compilation et non validée**.
+Terminer les erreurs éventuelles, les contrôles de rendu/gestes, les tests
+audio/commandes, puis reconstruire une seule release optimisée du lot.
+
+### Contrôles du lot réglages, membres et commandes vocales
+
+- Source de développement compilée ; **44 tests natifs réussis, deux
+  ignorés** sur le dernier passage. Le contrôle Tauri `cargo check --lib`
+  passe avec le détecteur RMS extrait. La variante GPUI sans voix ni
+  inférence compile aussi (annotation explicite du sous-titre du profil).
+- Éditeurs son/mème contrôlés par gestes sur profils fictifs : 560/420 px,
+  pas d’envoi si inchangé, édition puis enregistrement. Un son à 35 %
+  garde son gain après changement de nom. Aucun média Matrix réel modifié.
+- Survol du rail : ouverture, passage de la souris dans la carte et
+  fermeture vérifiés. Une fermeture prématurée venait des mouvements
+  interceptés par la carte : elle maintient maintenant sa propre position
+  de pointeur. L’anneau de parole se superpose sans déplacer l’avatar.
+- Raccourcis : F8/F9 et combinaisons personnalisées exercés dans la fenêtre.
+  Micro `Ctrl+Alt+M` et maintien `Ctrl+Alt+Espace` enregistrés/persistés ;
+  relâcher Ctrl avant Espace coupe bien le micro de l’aperçu. Les conflits
+  entre ces trois commandes et les commandes principales sont refusés.
+  L’autorisation et les déclenchements du portail global restent à essayer.
+- Liste fictive de 1 500 membres : **12 lignes construites initialement**,
+  défilement, recherche du membre 1499 et redimensionnement réussis
+  (248 ms observées dans ce contrôle de développement). Groupes et
+  recherche conservent la virtualisation. Ce résultat ne mesure pas le
+  chargement réseau du véritable espace Matrix Manjaro.
+- Régressions chat : pièces jointes différées avant/après décodage,
+  défilement et entrée vocale simulée sans superposition ; fichiers,
+  blocs de code et emoji couleur ; ancre conservée lors de pagination et
+  **zéro rendu principal pour 100 mises à jour d’un salon masqué**.
+  Visionneuse portrait/paysage/petite image : centrage, zoom défilant,
+  retour adapté et fenêtre étroite réussis. La marge des modales médias
+  reste celle d’avant ; le test laisse GPUI traiter le déplacement de
+  souris avant de cliquer pour éviter une cible de survol périmée.
+- Dix sons Sion standards raccordés : micro/sourdine, connexion/départ,
+  timeout, poke, expulsion de soi/d’un membre. Ressources PCM intégrées,
+  règles de silence testées sans jouer de son pendant les contrôles.
+  Les événements de modération reçus vérifient le salon, l’âge et les
+  droits ; une réponse tardive ne doit pas quitter une nouvelle session.
+
+Écoute réelle, délai perçu du cercle local/distant, portail global et
+réception des mèmes entre participants restent à vérifier. Les sons
+personnalisés, raccourcis par son/mème, sélecteurs emoji/catégorie des
+éditeurs, contrôles audio avancés, imports de mèmes et autres formulaires
+ne sont **pas** annoncés équivalents à Tauri. Voir `parite-gpui.md`.
+
+Prochaine étape : terminer les gestes de disposition, figer ce lot sur
+`feat/gpui-interface`, puis compilation optimisée, paquetage et contrôle
+d’extraction/démarrage. L’instance utilisateur reste ouverte ; ne pas
+annoncer le nouveau binaire release disponible avant ces étapes.

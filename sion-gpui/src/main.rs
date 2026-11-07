@@ -11,6 +11,8 @@ mod camera_capture;
 #[cfg(feature = "native-voice")]
 mod camera_effects;
 mod config;
+#[cfg(feature = "native-voice")]
+mod cues;
 mod emoji_image;
 mod image_cache;
 mod imports;
@@ -31,6 +33,9 @@ mod qr;
 mod room_requests;
 mod runtime;
 mod shortcuts;
+#[cfg(feature = "native-voice")]
+#[path = "../../src-tauri/src/speaking.rs"]
+mod speaking;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/system_audio.rs"]
 mod system_audio;

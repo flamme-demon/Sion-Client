@@ -34,6 +34,7 @@ mod video_import_formats;
 mod win_shortcuts;
 // Native voice state, RMS speaking detector and data-channel protocol.
 mod voice_native;
+mod speaking;
 // Native LiveKit engine, enabled by the native-voice feature.
 mod cue_playback;
 mod audio_playback;

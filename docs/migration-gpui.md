@@ -102,7 +102,8 @@ Matrix.
   et fichiers avec aperçu avant confirmation.
 - Thèmes, accent, taille de texte, export/import de préférences sans
   jetons ni brouillons, modules déplaçables et raccourcis clavier.
-  Portail de raccourcis globaux Linux et maintien de F10 pour parler.
+  Raccourcis micro/sourdine/maintien configurables (F8/F9/F10 par défaut),
+  disponibles dans la fenêtre et via le portail global Linux sur activation.
 - Notifications natives Linux, modes et aperçu du message, ouverture du
   salon et réponse depuis KDE lorsque le bureau le propose.
 - Choix d'une réunion pour consulter, copier ou résumer sa transcription.
@@ -134,6 +135,15 @@ Le suivi détaillé du chantier est dans `docs/suivi-gpui.md` dans le dépôt.
 Les couleurs Sion Dark, Light et AMOLED et les fontes Roboto/Outfit
 proviennent du client Tauri. Les accents Material sont calculés en Rust.
 Les réglages proposent aussi l'import/export de thèmes JSON Sion.
+Ils s’ouvrent dans un panneau latéral de 280 px à cinq onglets, avec les
+cartes, interrupteurs et choix de couleurs repris de Sion. Les éditeurs de
+mèmes et de sons ont leur propre modale compacte ; modifier le nom d’un son
+conserve son gain. Les sélecteurs d’emoji/catégorie restent à compléter.
+
+La liste des membres utilise des groupes (vocal, en ligne, AFK, hors ligne),
+une recherche et des avatars de 36 px. Les listes verticales et les colonnes
+horizontales construisent seulement les lignes visibles. Le rail affiche
+les occupants au survol ; la souris peut entrer dans cette carte.
 
 La navigation des espaces se place sur les quatre bords. Le menu des salons
 se place à gauche ou à droite et passe entre déployé, rail et masqué avec
@@ -158,11 +168,17 @@ flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
   paquet sans `LD_LIBRARY_PATH`, fenêtre de connexion avec profil temporaire
   vide ouverte puis fermée normalement. Empreinte SHA-256 vérifiée.
 - `cargo check --lib` du client existant réussi après l'extraction des moteurs.
-- 41 tests natifs réussis, deux intégrations ignorées, dont migration des
+- 44 tests natifs réussis, deux intégrations ignorées, dont migration des
   préférences, tailles indépendantes, accents comparés au code Tauri,
   boucle/pause/libération d'un fond animé et annulation des mèmes avant
   la fin d’un téléchargement. Les essais matériels partagent
   l'état audio global et sont exécutés successivement.
+- Contrôles isolés des éditeurs : dimensions, validation, nom et maintien
+  du gain ; survol du rail, passage dans la carte et fermeture ;
+  enregistrement/persistance des raccourcis et relâchement du maintien
+  après un modificateur. Détecteur RMS local partagé avec Tauri vérifié.
+  Les dix sons standards sont intégrés en PCM ; les tests vérifient leurs
+  limites et règles de silence sans jouer de son sur la machine.
 - La base précédente avait aussi validé une conversion audio FFmpeg réelle,
   le relâchement du maintien pour parler pendant une connexion et l'arrêt
   des tâches vidéo avec l'appel. 21 tests TTS/résumé réussis après les
@@ -208,6 +224,12 @@ fermé 25 vues sans panique. Les gestes peuvent être revérifiés avec :
 python3 build-scripts/check-gpui-layout.py
 ```
 
+Les réglages, éditeurs, raccourcis et survol ont aussi leur contrôle isolé :
+
+```sh
+python3 build-scripts/check-gpui-controls.py
+```
+
 Captures et journaux restent
 dans `sion-gpui/artifacts`, ignoré par Git.
 
@@ -228,6 +250,11 @@ en réunion. Vérifier émission/réception, sourdine, périphériques, reconnex
 partage écran/son, caméra, fenêtres détachées et sons entre GPUI et la 2.0.2.
 Vérifier ensuite ASR et sessions mixtes, génération locale, récupération
 depuis un autre appareil et pièces jointes chiffrées sur le serveur réel.
+Écouter les confirmations micro/sourdine, connexions/départs, timeout,
+expulsion et poke ; vérifier le cercle de parole local et les autres
+participants. Les sons personnalisés et les raccourcis propres à chaque
+son/mème ne sont pas encore portés. Les paramètres avancés de qualité audio
+et plusieurs formulaires restent en deçà de la référence 2.0.2.
 
 Les nouveaux parcours QR, notifications système, administration et imports
 par URL doivent encore être essayés avec d'autres appareils et le serveur

@@ -6,6 +6,8 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let original: Option<&'static [u8]> = match path {
+            "sion-real/Keyboard.svg" => Some(include_bytes!("../assets/icons/Keyboard.svg")),
+            "sion-real/Wrench.svg" => Some(include_bytes!("../assets/icons/Wrench.svg")),
             "sion-real/CameraOn.svg" => Some(include_bytes!("../assets/icons/CameraOn.svg")),
             "sion-real/CameraOff.svg" => Some(include_bytes!("../assets/icons/CameraOff.svg")),
             "sion-real/DirectMessages.svg" => {

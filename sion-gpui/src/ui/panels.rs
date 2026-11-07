@@ -1,4 +1,12 @@
 use super::*;
+use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+use std::hash::{Hash, Hasher};
+
+#[derive(Clone)]
+pub(super) enum MemberRow {
+    Header(usize, usize),
+    Person(usize, usize, String),
+}
 
 #[derive(Clone)]
 pub(super) struct DraggedPanel {
@@ -170,13 +178,28 @@ impl SionApp {
         let count = match key {
             "soundboard" => self.sounds.iter().filter(|s| s.kind != "voice").count(),
             "memeboard" => self.memes.len(),
-            "members" => self
-                .preferences
-                .active_room
-                .as_ref()
-                .and_then(|room| self.details.get(room))
-                .map(|details| details.membres.len())
-                .unwrap_or_default(),
+            "members" => {
+                let scope = self
+                    .preferences
+                    .active_space
+                    .as_ref()
+                    .filter(|id| id.as_str() != "@dm")
+                    .or(self.preferences.active_room.as_ref());
+                scope
+                    .and_then(|id| self.details.get(id))
+                    .or_else(|| {
+                        if self.preview_mode {
+                            self.preferences
+                                .active_room
+                                .as_ref()
+                                .and_then(|id| self.details.get(id))
+                        } else {
+                            None
+                        }
+                    })
+                    .map(|d| d.membres.len())
+                    .unwrap_or_default()
+            }
             "pins" => self
                 .preferences
                 .active_room
@@ -293,6 +316,97 @@ impl SionApp {
     }
 
     fn render_members(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.preferences.active_room.clone().unwrap_or_default();
+        let scope = self
+            .preferences
+            .active_space
+            .as_ref()
+            .filter(|id| id.as_str() != "@dm")
+            .cloned()
+            .unwrap_or_else(|| active.clone());
+        let scope = if self.preview_mode && !self.details.contains_key(&scope) {
+            active
+        } else {
+            scope
+        };
+        let Some(details) = self.details.get(&scope).cloned() else {
+            if !self.preview_mode && self.member_request.as_ref() != Some(&scope) {
+                self.member_request = Some(scope.clone());
+                self.backend.dispatch(Action::MemberDetails(scope));
+            }
+            return div()
+                .p_3()
+                .child(self.caption("Chargement des membres…"))
+                .into_any_element();
+        };
+        let query = self.member_search.read(cx).value().trim().to_lowercase();
+        let space = self
+            .preferences
+            .active_space
+            .as_ref()
+            .and_then(|id| self.rooms.iter().find(|r| &r.id == id));
+        let mut vocal: HashMap<String, (usize, Vec<String>)> = HashMap::new();
+        for room in self
+            .rooms
+            .iter()
+            .filter(|r| r.has_voice && space.is_none_or(|s| s.space_children.contains(&r.id)))
+        {
+            for person in self.voice_people(room) {
+                let group = if person.deafened { 2 } else { 0 };
+                let entry = vocal.entry(person.id).or_insert((group, Vec::new()));
+                if group == 0 {
+                    entry.0 = 0;
+                }
+                entry.1.push(room.name.clone());
+            }
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (Arc::as_ptr(&details) as usize).hash(&mut hasher);
+        scope.hash(&mut hasher);
+        query.hash(&mut hasher);
+        let mut voices: Vec<_> = vocal.iter().collect();
+        voices.sort_by_key(|(id, _)| *id);
+        for (id, value) in voices {
+            id.hash(&mut hasher);
+            value.hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        if self.members_fingerprint != fingerprint {
+            // The geometry trace must not keep rows from a previous filter.
+            self.module_bounds
+                .borrow_mut()
+                .retain(|key, _| !key.starts_with("member-"));
+            let mut groups: [Vec<MemberRow>; 4] = std::array::from_fn(|_| Vec::new());
+            for (index, member) in details.membres.iter().enumerate() {
+                if !query.is_empty()
+                    && !member.display_name.to_lowercase().contains(&query)
+                    && !member.user_id.to_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                let group = vocal.get(&member.user_id).map(|v| v.0).unwrap_or_else(|| {
+                    if matches!(member.presence.as_deref(), Some("online" | "unavailable")) {
+                        1
+                    } else {
+                        3
+                    }
+                });
+                let rooms = vocal
+                    .get(&member.user_id)
+                    .map(|v| v.1.join(", "))
+                    .unwrap_or_default();
+                groups[group].push(MemberRow::Person(index, group, rooms));
+            }
+            self.members_rows.clear();
+            for (group, entries) in groups.into_iter().enumerate() {
+                self.members_rows
+                    .push(MemberRow::Header(group, entries.len()));
+                self.members_rows.extend(entries);
+            }
+            self.members_fingerprint = fingerprint;
+            self.members_list.reset(self.members_rows.len());
+        }
+        let p = self.palette;
         let horizontal = crate::layout::horizontal(
             self.preferences
                 .panel_positions
@@ -300,41 +414,44 @@ impl SionApp {
                 .map(String::as_str)
                 .unwrap_or("right"),
         );
-        let room = self.preferences.active_room.clone().unwrap_or_default();
-        let Some(details) = self.details.get(&room).cloned() else {
-            return div()
-                .px_2()
-                .pb_2()
-                .child(self.caption("Chargement des membres…"))
-                .into_any_element();
-        };
-        let mut body = div()
-            .id("members-body")
-            .px_2()
-            .pb_2()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .overflow_hidden();
-        if horizontal {
-            body = body.overflow_x_scroll().items_start().gap_1().children(
-                details
-                    .membres
+        let list = if horizontal {
+            let mut columns = div()
+                .id("members-columns")
+                .flex()
+                .gap(px(10.))
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_x_scroll();
+            for group in 0..4 {
+                let rows: Vec<_> = self
+                    .members_rows
                     .iter()
-                    .map(|member| self.render_member(member, details.moi, true, cx)),
-            );
-        } else {
-            let entity = cx.entity();
-            body = body.child(
-                uniform_list(
-                    SharedString::from(format!("members-{room}")),
-                    details.membres.len(),
+                    .filter_map(|row| match row {
+                        MemberRow::Person(index, g, rooms) if *g == group => {
+                            Some((*index, rooms.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let count = rows.len();
+                let data = details.clone();
+                let entity = cx.entity();
+                let list = uniform_list(
+                    SharedString::from(format!("member-column-{scope}-{group}-{fingerprint}")),
+                    count,
                     move |range, _, cx| {
                         entity.update(cx, |this, cx| {
                             range
-                                .map(|i| {
-                                    this.render_member(&details.membres[i], details.moi, false, cx)
+                                .map(|row| {
+                                    let (index, rooms) = &rows[row];
+                                    this.render_member(
+                                        &data.membres[*index],
+                                        data.moi,
+                                        group,
+                                        rooms.clone(),
+                                        cx,
+                                    )
                                 })
                                 .collect::<Vec<_>>()
                         })
@@ -342,131 +459,263 @@ impl SionApp {
                 )
                 .flex_1()
                 .min_h_0()
-                .w_full(),
-            );
-        }
-        body.into_any_element()
-    }
-
-    fn render_member(
-        &self,
-        member: &sion_matrix::MembreSalon,
-        moi: i64,
-        horizontal: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette;
-        let avatar = if let Some(url) = &member.avatar_url {
-            self.image(url, 32.)
-        } else {
-            div()
-                .size(px(32.))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(p.high)
-                .text_color(p.muted)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    member
-                        .display_name
-                        .chars()
-                        .next()
-                        .unwrap_or('?')
-                        .to_uppercase()
-                        .to_string(),
-                )
-                .into_any_element()
-        };
-        let mut items = vec![];
-        if member.user_id != self.user_id() {
-            items.push((
-                "Message privé".into(),
-                UiAction::Mutate(Mutation::DirectMessage, member.user_id.clone(), Value::Null),
-            ));
-            items.push((
-                "Bloquer".into(),
-                UiAction::Mutate(Mutation::Ignore, member.user_id.clone(), Value::Null),
-            ));
-            if moi >= 50 && member.power_level < moi {
-                items.extend([
-                    (
-                        "Expulser".into(),
-                        UiAction::Form(FormKind::Kick, member.user_id.clone()),
-                    ),
-                    (
-                        "Bannir".into(),
-                        UiAction::Form(FormKind::Ban, member.user_id.clone()),
-                    ),
-                    (
-                        "Modifier les droits".into(),
-                        UiAction::Form(FormKind::Power, member.user_id.clone()),
-                    ),
-                ]);
+                .w_full();
+                columns = columns.child(
+                    div()
+                        .min_w(px(190.))
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .py(px(6.))
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.outline)
+                                .child(format!(
+                                    "{} — {count}",
+                                    ["EN VOCAL", "EN LIGNE", "AFK", "HORS LIGNE"][group]
+                                )),
+                        )
+                        .child(list),
+                );
             }
-        }
-        let presence = match member.presence.as_deref() {
-            Some("online") => "En ligne",
-            Some("unavailable") => "Absent",
-            _ => "Hors ligne",
-        };
-        let mut card = div()
-            .relative()
-            .h(px(56.))
-            .flex_shrink_0()
-            .when(self.preview_mode, |d| {
-                d.child(self.record_bounds(&format!("member-{}", member.user_id)))
+            columns.into_any_element()
+        } else {
+            let entity = cx.entity();
+            let list = list(self.members_list.clone(), move |index, _, cx| {
+                entity.update(cx, |this, cx| match this.members_rows[index].clone() {
+                    MemberRow::Header(group, count) => div()
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .pt(px(8.))
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.outline)
+                        .child(format!(
+                            "{} — {count}",
+                            ["EN VOCAL", "EN LIGNE", "AFK", "HORS LIGNE"][group]
+                        ))
+                        .into_any_element(),
+                    MemberRow::Person(index, group, rooms) => {
+                        this.render_member(&details.membres[index], details.moi, group, rooms, cx)
+                    }
+                })
             })
-            .px_2()
-            .py_2()
-            .rounded(px(10.))
+            .flex_1()
+            .min_h_0()
+            .w_full();
+            list.into_any_element()
+        };
+        div()
+            .id("members-body")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .flex()
-            .items_center()
-            .gap_2()
-            .hover(|s| s.bg(p.high))
-            .when(horizontal, |d| d.w(px(230.)).flex_shrink_0())
-            .child(avatar)
+            .flex_col()
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_ellipsis()
-                            .child(member.display_name.clone()),
-                    )
-                    .child(self.caption(if member.power_level >= 100 {
-                        "Administrateur"
-                    } else if member.power_level >= 50 {
-                        "Modérateur"
-                    } else {
-                        presence
-                    })),
+                div().px(px(12.)).py(px(6.)).child(
+                    div()
+                        .relative()
+                        .min_h(px(36.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .rounded(px(12.))
+                        .bg(p.high)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(Icon::new(IconName::Search).size(px(15.)))
+                        .child(
+                            Input::new(&self.member_search)
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(12.)),
+                        )
+                        .child(self.record_bounds("members-search")),
+                ),
             )
             .child(
                 div()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(if presence == "En ligne" {
-                        p.green
-                    } else {
-                        p.outline
-                    }),
-            );
-        if !items.is_empty() {
-            card = card.child(self.action_menu(
-                &format!("member-actions-{}", member.user_id),
-                items,
-                cx,
+                    .px(px(6.))
+                    .pb(px(12.))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    fn render_member(
+        &mut self,
+        member: &sion_matrix::MembreSalon,
+        moi: i64,
+        group: usize,
+        rooms: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let mut avatar = div()
+            .size(px(36.))
+            .relative()
+            .flex_shrink_0()
+            .child(self.avatar_tile(
+                member.avatar_url.as_deref(),
+                &member.display_name,
+                36.,
+                true,
             ));
+        if group != 3 || member.presence.as_deref() == Some("offline") {
+            avatar = avatar.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .size(px(10.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(p.card)
+                    .bg(if group != 3 { p.green } else { p.outline }),
+            );
         }
-        card.into_any_element()
+        let mut identity = div().flex_1().min_w_0().flex().flex_col().child(
+            div()
+                .text_size(px(14.))
+                .text_ellipsis()
+                .font_weight(if member.power_level >= 50 {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if member.power_level >= 100 {
+                    p.accent
+                } else if member.power_level >= 50 {
+                    p.on_accent_container
+                } else {
+                    p.text
+                })
+                .child(member.display_name.clone()),
+        );
+        if !rooms.is_empty() {
+            identity = identity.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .text_ellipsis()
+                    .child(rooms),
+            );
+        } else if group == 3 && member.presence.is_none() {
+            identity = identity.child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(p.muted)
+                    .child("Présence inconnue"),
+            );
+        }
+        let mut row = div()
+            .id(SharedString::from(format!("member-{}", member.user_id)))
+            .relative()
+            .h(px(54.))
+            .flex_shrink_0()
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .hover(|d| d.bg(p.card))
+            .child(self.record_bounds(&format!("member-{}", member.user_id)))
+            .child(avatar)
+            .child(identity);
+        if group == 2 {
+            row = row.child(Icon::new(IconName::HeadphoneOff).size(px(15.)));
+        }
+        if group == 0 {
+            let speaking = self.voice_speaking(&member.user_id);
+            let mut wave = div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .w(px(16.))
+                .h(px(16.))
+                .text_color(p.green);
+            for height in [6., 12., 15., 9.] {
+                wave = wave.child(
+                    div()
+                        .w(px(2.))
+                        .h(px(if speaking { height } else { height * 0.4 }))
+                        .rounded_full()
+                        .bg(p.green),
+                );
+            }
+            row = row.child(wave);
+        }
+        let mut items = vec![];
+        if member.user_id != self.user_id() {
+            items.push((
+                "Message privé".to_owned(),
+                UiAction::Mutate(Mutation::DirectMessage, member.user_id.clone(), Value::Null),
+            ));
+            items.push((
+                "Bloquer".to_owned(),
+                UiAction::Mutate(Mutation::Ignore, member.user_id.clone(), Value::Null),
+            ));
+            if moi >= 50 && member.power_level < moi {
+                items.push((
+                    "Expulser".into(),
+                    UiAction::Form(FormKind::Kick, member.user_id.clone()),
+                ));
+                items.push((
+                    "Bannir".into(),
+                    UiAction::Form(FormKind::Ban, member.user_id.clone()),
+                ));
+                items.push((
+                    "Modifier les droits".into(),
+                    UiAction::Form(FormKind::Power, member.user_id.clone()),
+                ));
+            }
+        }
+        if items.is_empty() {
+            return row.into_any_element();
+        }
+        let view = cx.entity().downgrade();
+        row.context_menu(move |mut menu, _, _| {
+            for (label, action) in &items {
+                let view = view.clone();
+                let action = action.clone();
+                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                    move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+                    },
+                ));
+            }
+            menu
+        })
+        .into_any_element()
+    }
+
+    fn voice_speaking(&self, identity: &str) -> bool {
+        #[cfg(feature = "native-voice")]
+        {
+            if identity == self.user_id() {
+                self.voice.local_speaking && !self.voice.muted && !self.voice.deafened
+            } else {
+                self.voice
+                    .speakers
+                    .iter()
+                    .any(|id| id == identity || id.starts_with(&format!("{identity}:")))
+            }
+        }
+        #[cfg(not(feature = "native-voice"))]
+        {
+            let _ = identity;
+            false
+        }
     }
 
     fn render_pins(&mut self, cx: &mut Context<Self>) -> AnyElement {

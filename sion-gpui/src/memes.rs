@@ -43,7 +43,7 @@ pub fn play(
                 font(),
                 || interrupted(),
                 move |samples| {
-                    if let Err(error) = crate::media::play_meme_audio(samples, gain, move || {
+                    if let Err(error) = crate::media::play_short_audio(samples, gain, move || {
                         !token.annule() && !audio_interrupted()
                     }) {
                         log::warn!("Son du mème : {error:#}");

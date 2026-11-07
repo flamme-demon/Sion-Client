@@ -106,6 +106,7 @@ pub enum Action {
     },
     Logout,
     Select(String),
+    MemberDetails(String),
     More(String),
     Pins(String),
     Transcripts(String),
@@ -152,7 +153,7 @@ pub enum Action {
     ProfileAvatar,
     PickTranscriptionModel,
     PickCameraBackground,
-    Shortcuts(bool),
+    Shortcuts(Preferences),
     SaveMedia {
         url: String,
         name: String,
@@ -347,7 +348,12 @@ impl Backend {
         });
         backend.watch();
         if preferences.global_shortcuts {
-            crate::shortcuts::configure(&backend.runtime, backend.events.clone(), true);
+            crate::shortcuts::configure(
+                &backend.runtime,
+                backend.events.clone(),
+                true,
+                crate::shortcuts::bindings(preferences),
+            );
         }
         Ok((backend, receiver))
     }
@@ -579,9 +585,12 @@ impl Backend {
                     })
                     .await?;
             }
-            Action::Shortcuts(enabled) => {
-                crate::shortcuts::configure(&self.runtime, self.events.clone(), enabled)
-            }
+            Action::Shortcuts(preferences) => crate::shortcuts::configure(
+                &self.runtime,
+                self.events.clone(),
+                preferences.global_shortcuts,
+                crate::shortcuts::bindings(&preferences),
+            ),
             Action::Native {
                 id,
                 command,
@@ -622,6 +631,14 @@ impl Backend {
                 #[cfg(feature = "native-voice")]
                 self.voice.leave().await;
                 self.core.deconnecter().await?;
+            }
+            Action::MemberDetails(room) => {
+                let details = self
+                    .core
+                    .details_salon(&room)
+                    .await
+                    .map_err(|e| e.to_string());
+                self.events.send(Event::Details { room, details }).await?;
             }
             Action::Select(room) => {
                 let details = self
@@ -1093,7 +1110,12 @@ impl Backend {
                         text("name"),
                         text("category"),
                         Some(text("emoji")),
-                        1.,
+                        text("gain")
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|g| g.is_finite())
+                            .unwrap_or(1.)
+                            .clamp(0., 3.),
                         None,
                         None,
                     )
@@ -1299,7 +1321,12 @@ impl Backend {
         self.events.close();
         let backend = self.clone();
         self.runtime.spawn(async move {
-            crate::shortcuts::configure(&backend.runtime, backend.events.clone(), false);
+            crate::shortcuts::configure(
+                &backend.runtime,
+                backend.events.clone(),
+                false,
+                crate::shortcuts::bindings(&Preferences::default()),
+            );
             backend.flush_preferences().await;
             let _ = tokio::task::spawn_blocking(sion_inference::shutdown).await;
             #[cfg(feature = "native-voice")]

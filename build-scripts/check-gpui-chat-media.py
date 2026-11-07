@@ -27,6 +27,9 @@ def exercise(window, process, log, destination):
 
     def xdo(*args):
         subprocess.run(["xdotool", *map(str, args)], check=True, capture_output=True, timeout=5)
+        if args[0] == "mousemove":
+            # Let GPUI update its hover hitboxes before synthesizing a click.
+            time.sleep(0.12)
 
     def capture(name):
         path = destination / f"media-{name}.png"
@@ -54,7 +57,7 @@ def exercise(window, process, log, destination):
         xdo("click", 1)
         time.sleep(0.5)
         expanded = geometry()["viewer-picture"]
-        assert abs(expanded[2]-natural["width"]) < 1 and abs(expanded[3]-natural["height"]) < 1
+        assert abs(expanded[2]-natural["width"]) < 1 and abs(expanded[3]-natural["height"]) < 1, f"Zoom non appliqué : {expanded}, attendu {natural}"
         if natural["height"] > frame[3]:
             xdo("click", "--repeat", 3, "--delay", 40, 5)
             time.sleep(0.3)

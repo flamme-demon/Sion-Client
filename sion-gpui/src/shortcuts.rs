@@ -13,6 +13,7 @@ pub fn configure(
     runtime: &Arc<crate::runtime::Runtime>,
     events: async_channel::Sender<Event>,
     enabled: bool,
+    bindings: [String; 3],
 ) {
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     if let Some(cancel) = CANCEL
@@ -31,7 +32,7 @@ pub fn configure(
         let (cancel, receiver) = tokio::sync::oneshot::channel();
         *CANCEL.lock().unwrap_or_else(|error| error.into_inner()) = Some(cancel);
         runtime.spawn(async move {
-            if let Err(error) = portal(events.clone(), receiver, generation).await {
+            if let Err(error) = portal(events.clone(), receiver, generation, bindings).await {
                 if !is_current(generation) {
                     return;
                 }
@@ -57,6 +58,7 @@ async fn portal(
     events: async_channel::Sender<Event>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     generation: u64,
+    bindings: [String; 3],
 ) -> anyhow::Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
@@ -81,12 +83,14 @@ async fn portal(
     let session = tokio::select! { result = portal.create_session(Default::default()) => result?, _ = &mut cancel => return Ok(()) };
     let mut activated = std::pin::pin!(portal.receive_activated().await?);
     let mut deactivated = std::pin::pin!(portal.receive_deactivated().await?);
+    let triggers = bindings.map(|binding| portal_trigger(&binding));
     let shortcuts = [
         NewShortcut::new("sion-gpui-mute-f8", "Couper ou réactiver le micro")
-            .preferred_trigger("F8"),
+            .preferred_trigger(triggers[0].as_str()),
         NewShortcut::new("sion-gpui-deafen-f9", "Activer ou désactiver la sourdine")
-            .preferred_trigger("F9"),
-        NewShortcut::new("sion-gpui-push-f10", "Maintenir pour parler").preferred_trigger("F10"),
+            .preferred_trigger(triggers[1].as_str()),
+        NewShortcut::new("sion-gpui-push-f10", "Maintenir pour parler")
+            .preferred_trigger(triggers[2].as_str()),
     ];
     let request = tokio::select! {
         result = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => result?,
@@ -124,4 +128,55 @@ async fn portal(
     let _ = session.close().await;
     let _ = events.send(Event::ShortcutsActive(generation, false)).await;
     Ok(())
+}
+
+pub fn bindings(preferences: &crate::config::Preferences) -> [String; 3] {
+    [
+        preferences.mute_shortcut.clone(),
+        preferences.deafen_shortcut.clone(),
+        preferences.push_shortcut.clone(),
+    ]
+}
+fn portal_trigger(key: &str) -> String {
+    key.split('-')
+        .map(|part| match part {
+            "ctrl" => "CTRL".into(),
+            "alt" => "ALT".into(),
+            "shift" => "SHIFT".into(),
+            "super" | "cmd" => "LOGO".into(),
+            _ if part.starts_with('f') && part[1..].parse::<u8>().is_ok() => part.to_uppercase(),
+            "enter" => "Return".into(),
+            "backspace" => "BackSpace".into(),
+            "escape" => "Escape".into(),
+            _ => part.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+pub fn matches(key: &gpui::Keystroke, configured: &str) -> bool {
+    gpui::Keystroke::parse(configured).is_ok_and(|other| {
+        other.modifiers == key.modifiers && other.key.eq_ignore_ascii_case(&key.key)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn portal_and_window_use_the_same_recorded_combination() {
+        assert_eq!(portal_trigger("ctrl-alt-m"), "CTRL+ALT+m");
+        assert_eq!(portal_trigger("f8"), "F8");
+        assert!(matches(
+            &gpui::Keystroke::parse("ctrl-alt-m").unwrap(),
+            "ctrl-alt-m"
+        ));
+        assert!(!matches(
+            &gpui::Keystroke::parse("alt-m").unwrap(),
+            "ctrl-alt-m"
+        ));
+        assert!(!matches(
+            &gpui::Keystroke::parse("f8").unwrap(),
+            "ctrl-alt-m"
+        ));
+    }
 }

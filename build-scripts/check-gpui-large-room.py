@@ -79,8 +79,23 @@ def exercise(window, process, log, destination):
         assert any(key.startswith("member-@member-") and int(key.split("@member-")[1].split(":")[0]) > 12 for key in geometry()), "Les membres suivants ne s’affichent pas"
         response = resize(1100, 740)
         capture("members")
-        (destination / "members-checks.json").write_text(json.dumps({"members":1500,"initial_rendered_rows":len(rows),"resize_response_ms":response}, indent=2) + "\n")
-        print(f"OK 1500 membres : {len(rows)} lignes initiales, défilement, redimensionnement {response} ms", flush=True)
+        search = geometry()["members-search"]
+        xdo("mousemove", "--window", window, round(search[0]+search[2]/2), round(search[1]+search[3]/2))
+        time.sleep(0.12)
+        xdo("click", 1)
+        xdo("type", "--window", window, "--clearmodifiers", "@member-1499:")
+        deadline = time.monotonic()+3
+        while time.monotonic() < deadline:
+            visible = {key for key in geometry() if key.startswith("member-@member-")}
+            if visible == {"member-@member-1499:sion.test"}:
+                break
+            time.sleep(0.05)
+        else:
+            capture("members-search-failed")
+            raise AssertionError(f"Recherche incorrecte : {visible}")
+        capture("members-search")
+        (destination / "members-checks.json").write_text(json.dumps({"members":1500,"initial_rendered_rows":len(rows),"resize_response_ms":response,"search_last_member":True}, indent=2) + "\n")
+        print(f"OK 1500 membres : {len(rows)} lignes initiales, défilement, recherche, redimensionnement {response} ms", flush=True)
         return
 
     checks = []

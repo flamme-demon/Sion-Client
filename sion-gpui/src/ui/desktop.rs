@@ -16,18 +16,19 @@ impl SionApp {
         items: Vec<(String, UiAction)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let audio_device=id.starts_with("audio-device-");
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(id))
             .label(label)
             .ghost()
             .xsmall()
-            .h(px(28.))
-            .w(px(126.))
-            .rounded(px(8.))
+            .h(px(if audio_device{36.}else{28.}))
+            .w(px(if audio_device{212.}else{126.}))
+            .rounded(px(if audio_device{12.}else{8.}))
             .border_1()
             .border_color(self.palette.border)
             .bg(self.palette.high)
-            .text_size(px(11.))
+            .text_size(px(if audio_device{12.}else{11.}))
             .dropdown_menu(move |mut menu, _, _| {
                 for (label, action) in &items {
                     let view = view.clone();
@@ -316,6 +317,16 @@ impl SionApp {
         if navigation == "right" {
             row = row.child(self.render_navigation("right", cx));
         }
+        if let Some(page) = self
+            .overlay
+            .as_ref()
+            .and_then(|overlay| match &overlay.kind {
+                OverlayKind::Page(page) if page.settings_panel() => Some(page.clone()),
+                _ => None,
+            })
+        {
+            row = row.child(self.render_settings_panel(page, window, cx));
+        }
         #[cfg(feature = "native-voice")]
         if !self.videos.is_empty() && self.preferences.layout.share_floating {
             row = row.child(self.floating_share(window, cx));
@@ -507,6 +518,25 @@ impl SionApp {
                     cx,
                 )
                 .w_full()
+                .relative()
+                .child(self.record_bounds(&format!("compact-room-{}", room.id)))
+                .on_hover(cx.listener({
+                    let id = room.id.clone();
+                    move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            let bounds = this
+                                .module_bounds
+                                .borrow()
+                                .get(&format!("compact-room-{id}"))
+                                .copied();
+                            if let Some(bounds) = bounds {
+                                this.queue_voice_hover(Some((id.clone(), bounds)), cx);
+                            }
+                        } else {
+                            this.queue_voice_hover(None, cx);
+                        }
+                    }
+                }))
                 .py(px(9.))
                 .rounded(px(12.))
                 .when(room.has_voice, |d| {

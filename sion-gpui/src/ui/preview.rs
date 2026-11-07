@@ -317,6 +317,41 @@ impl SionApp {
             _ => {}
         }
         match scenario {
+            "parity-settings" => {
+                self.preferences.panels.clear();
+                self.open_page(Page::Appearance, window, cx);
+            }
+            "parity-audio" => {
+                self.preferences.panels.clear();
+                self.open_page(Page::Audio, window, cx);
+            }
+            "parity-shortcuts" => {
+                self.preferences.panels.clear();
+                self.open_page(Page::Shortcuts, window, cx);
+            }
+            "parity-edit-sound" => {
+                self.sounds[0].gain = 0.35;
+                let target = self.sounds[0].event_id.clone();
+                self.open_form(FormKind::EditSound, target, window, cx);
+            }
+            "parity-edit-meme" => {
+                self.memes.push(Meme {
+                    event_id: "$meme-edit".into(),
+                    mxc_url: "mxc://sion.test/meme-edit".into(),
+                    apercu_mxc: None,
+                    label: "Ça alors !".into(),
+                    category: "Réactions".into(),
+                    emoji: Some("🤣".into()),
+                    gain: 1.,
+                    duration_ms: Some(3000),
+                    largeur: Some(256),
+                    hauteur: Some(256),
+                    sender_id: "@apercu:sion.test".into(),
+                    timestamp,
+                });
+                let target = self.memes[0].event_id.clone();
+                self.open_form(FormKind::EditMeme, target, window, cx);
+            }
             "settings" => self.open_page(Page::Appearance, window, cx),
             "audio" => self.open_page(Page::Audio, window, cx),
             "camera" => self.open_page(Page::Camera, window, cx),

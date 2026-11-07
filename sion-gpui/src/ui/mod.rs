@@ -1,11 +1,13 @@
 mod appearance;
 mod backgrounds;
+mod board_editor;
 mod boards;
 mod chat;
 mod components;
 mod desktop;
 mod dialogs;
 mod emoji;
+mod hover;
 mod icons;
 mod image_viewer;
 mod navigation;
@@ -86,6 +88,24 @@ enum Page {
     Admin,
     Summary,
     Emoji,
+}
+impl Page {
+    fn settings_panel(&self) -> bool {
+        matches!(
+            self,
+            Self::Appearance
+                | Self::Audio
+                | Self::Shortcuts
+                | Self::Room
+                | Self::About
+                | Self::Camera
+                | Self::Models
+                | Self::Security
+                | Self::Devices
+                | Self::Ignored
+                | Self::Notifications
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +236,7 @@ enum UiAction {
     BoardFavorite(bool, String),
     BoardVolume(bool, f32),
     BoardEnabled(bool),
+    RecordShortcut(&'static str),
     BoardTab(bool),
     Preview(String, String),
     Save(String, String),
@@ -267,6 +288,11 @@ pub struct SionApp {
     background_seen: HashSet<String>,
     resizing: Option<desktop::ResizeSession>,
     share_gesture: Option<shares::ShareGesture>,
+    hovered_voice: Option<(String, Bounds<Pixels>)>,
+    hover_epoch: u64,
+    hover_closing: bool,
+    hover_pointer: Point<Pixels>,
+    recording_shortcut: Option<&'static str>,
     module_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drop_target: Option<desktop::DropTarget>,
     backend: Arc<Backend>,
@@ -286,6 +312,11 @@ pub struct SionApp {
     trust: Option<EtatVerification>,
     composer: Entity<InputState>,
     search: Entity<InputState>,
+    member_search: Entity<InputState>,
+    member_request: Option<String>,
+    members_fingerprint: u64,
+    members_rows: Vec<panels::MemberRow>,
+    members_list: ListState,
     board_search: [Entity<InputState>; 2],
     board_lists: [ListState; 2],
     board_layout_keys: [u64; 2],
@@ -299,6 +330,7 @@ pub struct SionApp {
     login_busy: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    form_subscriptions: Vec<Subscription>,
     list: ListState,
     overlay: Option<Overlay>,
     requests: u64,
@@ -330,6 +362,7 @@ pub struct SionApp {
     preview_mode: bool,
     preview_label: bool,
     board_sliders: [Entity<SliderState>; 2],
+    edit_gain: Entity<SliderState>,
     board_voice_tab: bool,
     board_can_upload: bool,
     shortcuts_active: bool,
@@ -375,6 +408,8 @@ impl SionApp {
         let registration_token =
             cx.new(|cx| InputState::new(window, cx).placeholder("Jeton d'inscription"));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un salon…"));
+        let member_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un membre…"));
         let board_search = [
             cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un son…")),
             cx.new(|cx| InputState::new(window, cx).placeholder("Rechercher un mème…")),
@@ -409,7 +444,27 @@ impl SionApp {
                     .default_value(volume)
             })
         });
+        let edit_gain = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(3.)
+                .step(0.05)
+                .default_value(1.)
+        });
         let subscriptions = vec![
+            cx.subscribe_in(&edit_gain, window, |this, _, event, window, cx| {
+                let SliderEvent::Change(value) = event;
+                if let Some(field) = this
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == "gain"))
+                {
+                    field.input.update(cx, |input, cx| {
+                        input.set_value(value.end().to_string(), window, cx)
+                    });
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&board_sliders[0], window, |this, _, event, window, cx| {
                 let SliderEvent::Change(value) = event;
                 this.act(UiAction::BoardVolume(false, value.end()), window, cx);
@@ -452,6 +507,7 @@ impl SionApp {
                     _ => {}
                 },
             ),
+            cx.subscribe(&member_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&board_search[0], |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&board_search[1], |_, _, _: &InputEvent, cx| cx.notify()),
@@ -464,6 +520,11 @@ impl SionApp {
             cx.observe_window_activation(window, |this, window, cx| {
                 for player in this.background_players.values() {
                     player.set_paused(!window.is_window_active());
+                }
+                if !window.is_window_active() {
+                    this.hover_epoch += 1;
+                    this.hovered_voice = None;
+                    this.hover_closing = false;
                 }
                 if !window.is_window_active() && !this.shortcuts_active {
                     this.act(UiAction::Push(false), window, cx);
@@ -504,6 +565,11 @@ impl SionApp {
             background_seen: HashSet::new(),
             resizing: None,
             share_gesture: None,
+            hovered_voice: None,
+            hover_epoch: 0,
+            hover_closing: false,
+            hover_pointer: point(px(0.), px(0.)),
+            recording_shortcut: None,
             module_bounds: Rc::default(),
             drop_target: None,
             backend: backend.clone(),
@@ -523,6 +589,11 @@ impl SionApp {
             trust: None,
             composer,
             search,
+            member_search,
+            member_request: None,
+            members_fingerprint: 0,
+            members_rows: Vec::new(),
+            members_list: ListState::new(0, ListAlignment::Top, px(400.)),
             board_search,
             board_lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, px(100.))),
             board_layout_keys: [0; 2],
@@ -536,6 +607,7 @@ impl SionApp {
             login_busy: false,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
+            form_subscriptions: Vec::new(),
             list: ListState::new(0, ListAlignment::Bottom, px(600.)),
             overlay: None,
             requests: 0,
@@ -567,6 +639,7 @@ impl SionApp {
             preview_mode: false,
             preview_label: true,
             board_sliders,
+            edit_gain,
             board_voice_tab: false,
             board_can_upload: false,
             shortcuts_active: false,
@@ -762,6 +835,10 @@ impl SionApp {
                     self.expanded_voice_rooms.clear();
                     self.pending.clear();
                     self.details.clear();
+                    self.member_request = None;
+                    self.members_fingerprint = 0;
+                    self.members_rows.clear();
+                    self.members_list.reset(0);
                     self.selecting_rooms.clear();
                     self.board_scope = None;
                     self.receipts.clear();
@@ -812,6 +889,22 @@ impl SionApp {
             }
             Event::Timeline(timeline) => {
                 self.notify_new_message(&timeline, window);
+                #[cfg(feature = "native-voice")]
+                if !self.preview_mode
+                    && (self.preferences.active_room.as_ref() == Some(&timeline.salon)
+                        || self.voice.room.as_ref() == Some(&timeline.salon)
+                        || self.rooms.iter().any(|r| r.id == timeline.salon && r.is_dm))
+                    && timeline.messages.iter().any(|m| {
+                        m.msgtype.as_deref() == Some("m.poke")
+                            && m.sender_id != self.user_id()
+                            && m.ts >= self.connected_at
+                            && !self.timelines.get(&timeline.salon).is_some_and(|old| {
+                                old.messages.iter().any(|p| p.event_id == m.event_id)
+                            })
+                    })
+                {
+                    self.backend.voice.play_cue(crate::cues::Cue::Poke);
+                }
                 let active = self.preferences.active_room.as_ref() == Some(&timeline.salon);
                 let old = self
                     .timelines
@@ -905,6 +998,14 @@ impl SionApp {
                 self.pins.insert(room, pins);
             }
             Event::Sion(event) => {
+                #[cfg(feature = "native-voice")]
+                if event.type_ == "com.sion.voice_kick"
+                    && self.voice.room.as_ref() == Some(&event.salon)
+                {
+                    self.backend
+                        .voice
+                        .dispatch(crate::voice::VoiceCommand::ModerationEvent(event.clone()));
+                }
                 if event.type_ == "com.sion.transcript"
                     || event.type_ == "com.sion.transcript.session"
                 {
@@ -1512,6 +1613,10 @@ impl SionApp {
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             UiAction::Noop => {}
+            UiAction::RecordShortcut(kind) => {
+                self.recording_shortcut = Some(kind);
+                self.focus.focus(window);
+            }
             UiAction::ThemeFile(export) => {
                 self.backend.dispatch(Action::ThemeFile(if export {Some(json!({"format":1,"name":"Sion","id":self.preferences.theme_id,"mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)}))}else{None}));
             }
@@ -1620,6 +1725,9 @@ impl SionApp {
                     self.last_space = self.preferences.active_space.clone();
                 }
                 self.preferences.active_space = space;
+                self.member_request = None;
+                self.member_search
+                    .update(cx, |input, cx| input.set_value("", window, cx));
                 if self.preferences.layout.sidebar_mode == crate::layout::SidebarMode::Hidden {
                     self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
                 }
@@ -1627,6 +1735,9 @@ impl SionApp {
                 self.persist();
             }
             UiAction::Sidebar => {
+                self.hover_epoch += 1;
+                self.hovered_voice = None;
+                self.hover_closing = false;
                 self.preferences.layout.cycle_sidebar();
                 self.persist();
             }
@@ -1791,7 +1902,32 @@ impl SionApp {
                 self.composer
                     .update(cx, |input, cx| input.focus(window, cx));
             }
-            UiAction::Submit => self.submit_form(window, cx),
+            UiAction::Submit => {
+                #[cfg(debug_assertions)]
+                if self.preview_mode
+                    && self.overlay.as_ref().is_some_and(|o| {
+                        matches!(
+                            o.kind,
+                            OverlayKind::Form(FormKind::EditSound | FormKind::EditMeme)
+                        )
+                    })
+                {
+                    let fields: serde_json::Map<String, Value> = self
+                        .overlay
+                        .as_ref()
+                        .unwrap()
+                        .fields
+                        .iter()
+                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
+                        .collect();
+                    let _ = std::fs::write(
+                        self.backend.directory.join("preview-submission.json"),
+                        json!(fields).to_string(),
+                    );
+                    return;
+                }
+                self.submit_form(window, cx);
+            }
             UiAction::Register => {
                 self.register = !self.register;
                 self.error = None;
@@ -2259,26 +2395,6 @@ impl SionApp {
         cx.notify();
     }
 
-    fn image(&self, url: &str, size: f32) -> AnyElement {
-        let mut tile = div()
-            .relative()
-            .size(px(size))
-            .rounded_full()
-            .bg(self.palette.card);
-        if !url.is_empty() {
-            tile = tile.child(self.watch_image(url, 128));
-        }
-        if let Some(image) = self.images.get(url) {
-            tile = tile.child(
-                img(image.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .rounded_full(),
-            );
-        }
-        tile.into_any_element()
-    }
-
     fn open_file(
         &mut self,
         path: PathBuf,
@@ -2386,6 +2502,9 @@ impl SionApp {
                 UiAction::LeaveVoice => self.voice.room = None,
                 UiAction::Mute => self.voice.muted = !self.voice.muted,
                 UiAction::Deafen => self.voice.deafened = !self.voice.deafened,
+                UiAction::Push(pressed) if self.preferences.push_to_talk => {
+                    self.voice.muted = !pressed
+                }
                 _ => {}
             }
             return;
@@ -2530,11 +2649,33 @@ impl Render for SionApp {
         } else {
             self.render_login(window, cx)
         };
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let fields: serde_json::Map<String, Value> = self
+                .overlay
+                .as_ref()
+                .map(|o| {
+                    o.fields
+                        .iter()
+                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            #[cfg(feature = "native-voice")]
+            let (muted, deafened) = (self.voice.muted, self.voice.deafened);
+            #[cfg(not(feature = "native-voice"))]
+            let (muted, deafened) = (false, false);
+            let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),json!({
+                "hover":self.hovered_voice.as_ref().map(|(id,_)|id),"recording":self.recording_shortcut,"fields":fields,
+                "muted":muted,"deafened":deafened,
+            }).to_string());
+        }
         let mut root = div()
             .id("sion")
             .key_context("Sion")
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.update_hover_pointer(event.position, cx);
                 this.resize_move(event, window, cx);
                 this.move_share(event, window, cx)
             }))
@@ -2573,7 +2714,7 @@ impl Render for SionApp {
                 this.act(UiAction::Sidebar, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
-                this.act(UiAction::Page(Page::Profile), window, cx)
+                this.act(UiAction::Page(Page::Appearance), window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.search.update(cx, |input, cx| input.focus(window, cx))
@@ -2588,13 +2729,92 @@ impl Render for SionApp {
                     this.act(UiAction::Deafen, window, cx);
                 }
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "f10" && !this.shortcuts_active {
-                    this.act(UiAction::Push(true), window, cx);
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if let Some(kind) = this.recording_shortcut {
+                    if matches!(
+                        key.key.as_str(),
+                        "control"
+                            | "ctrl"
+                            | "alt"
+                            | "shift"
+                            | "super"
+                            | "cmd"
+                            | "meta"
+                            | "fn"
+                            | "altgr"
+                            | ""
+                    ) {
+                        return;
+                    }
+                    if key.key == "escape" {
+                        this.recording_shortcut = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    let valid = key.modifiers.control
+                        || key.modifiers.alt
+                        || key.modifiers.platform
+                        || key.key.starts_with('f') && key.key[1..].parse::<u8>().is_ok();
+                    if !valid {
+                        return;
+                    }
+                    let value = key.unparse();
+                    let conflict = [
+                        ("mute", &this.preferences.mute_shortcut),
+                        ("deafen", &this.preferences.deafen_shortcut),
+                        ("push", &this.preferences.push_shortcut),
+                    ]
+                    .iter()
+                    .any(|(other, combo)| *other != kind && crate::shortcuts::matches(key, combo));
+                    if conflict
+                        || matches!(value.as_str(), "ctrl-q" | "ctrl-b" | "ctrl-k" | "ctrl-,")
+                    {
+                        this.error = Some(
+                            "Cette combinaison est déjà utilisée. Choisis une autre touche.".into(),
+                        );
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    this.error = None;
+                    match kind {
+                        "mute" => this.preferences.mute_shortcut = value,
+                        "deafen" => this.preferences.deafen_shortcut = value,
+                        _ => this.preferences.push_shortcut = value,
+                    }
+                    this.recording_shortcut = None;
+                    this.persist();
+                    if !this.preview_mode {
+                        this.backend
+                            .dispatch(Action::Shortcuts(this.preferences.clone()));
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if event.is_held {
+                    return;
+                }
+                if !this.shortcuts_active {
+                    if crate::shortcuts::matches(key, &this.preferences.mute_shortcut) {
+                        this.act(UiAction::Mute, window, cx);
+                        cx.stop_propagation();
+                    } else if crate::shortcuts::matches(key, &this.preferences.deafen_shortcut) {
+                        this.act(UiAction::Deafen, window, cx);
+                        cx.stop_propagation();
+                    } else if crate::shortcuts::matches(key, &this.preferences.push_shortcut) {
+                        this.act(UiAction::Push(true), window, cx);
+                        cx.stop_propagation();
+                    }
                 }
             }))
-            .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
-                if event.keystroke.key == "f10" && !this.shortcuts_active {
+            .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                if !this.shortcuts_active
+                    && Keystroke::parse(&this.preferences.push_shortcut)
+                        .is_ok_and(|key| key.key.eq_ignore_ascii_case(&event.keystroke.key))
+                {
                     this.act(UiAction::Push(false), window, cx);
                 }
             }))
@@ -2611,9 +2831,12 @@ impl Render for SionApp {
                     }),
                 );
         }
-        if self.overlay.is_some() {
+        if self.overlay.as_ref().is_some_and(
+            |overlay| !matches!(&overlay.kind, OverlayKind::Page(page) if page.settings_panel()),
+        ) {
             root = root.child(self.render_overlay(window, cx));
         }
+        root = root.child(self.render_voice_hover(window, cx));
         if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
@@ -2679,8 +2902,6 @@ pub fn initialize(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleSidebar, Some("Sion")),
         KeyBinding::new("ctrl-,", ShowSettings, Some("Sion")),
         KeyBinding::new("ctrl-k", FocusSearch, Some("Sion")),
-        KeyBinding::new("f8", ToggleMute, Some("Sion")),
-        KeyBinding::new("f9", ToggleDeafen, Some("Sion")),
     ]);
 }
 

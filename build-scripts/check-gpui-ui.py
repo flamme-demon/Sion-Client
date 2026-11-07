@@ -114,6 +114,7 @@ def main():
     if args.release_login:
         args.scenarios = ["login"]
     allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating", "parity-memeboard", "parity-memeboard-bottom", "parity-soundboard", "parity-soundboard-bottom", "parity-shell", "parity-rail", "parity-hidden", "parity-sidebar-right", "parity-nav-left", "parity-nav-top", "parity-nav-right"}
+    allowed.update({"parity-settings","parity-audio","parity-shortcuts","parity-edit-sound","parity-edit-meme"})
     allowed.add("parity-chat-overflow")
     allowed.add("parity-voice-roster")
     allowed.add("parity-image-load")

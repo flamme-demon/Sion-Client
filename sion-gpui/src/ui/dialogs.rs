@@ -355,6 +355,16 @@ impl SionApp {
                     false,
                     false,
                 );
+                if matches!(kind, FormKind::EditSound) {
+                    add(
+                        "gain",
+                        "Volume",
+                        sound.map(|s| s.gain).unwrap_or(1.).to_string(),
+                        false,
+                        false,
+                        false,
+                    );
+                }
                 if matches!(kind, FormKind::EditSound | FormKind::EditMeme) {
                     add(
                         "emoji",
@@ -425,6 +435,11 @@ impl SionApp {
             }
             _ => {}
         }
+        self.form_subscriptions.clear();
+        for field in &fields {
+            self.form_subscriptions
+                .push(cx.subscribe(&field.input, |_, _, _: &InputEvent, cx| cx.notify()));
+        }
         let mut flags = BTreeMap::new();
         if matches!(kind, FormKind::CreateRoom) {
             flags.insert("voice", false);
@@ -444,6 +459,25 @@ impl SionApp {
         if let Some(field) = fields.first() {
             field.input.update(cx, |input, cx| input.focus(window, cx));
         }
+        let board_edit = matches!(kind, FormKind::EditSound | FormKind::EditMeme);
+        if matches!(kind, FormKind::EditSound) {
+            let gain = fields
+                .iter()
+                .find(|f| f.key == "gain")
+                .and_then(|f| f.input.read(cx).value().parse::<f32>().ok())
+                .unwrap_or(1.);
+            self.edit_gain
+                .update(cx, |slider, cx| slider.set_value(gain, window, cx));
+        }
+        let original: serde_json::Map<String, Value> = fields
+            .iter()
+            .map(|f| {
+                (
+                    f.key.to_owned(),
+                    json!(f.input.read(cx).value().to_string()),
+                )
+            })
+            .collect();
         let retention = matches!(kind, FormKind::Conservation);
         self.overlay = Some(Overlay {
             kind: OverlayKind::Form(kind),
@@ -457,6 +491,9 @@ impl SionApp {
             error: None,
             success: None,
         });
+        if board_edit {
+            self.overlay.as_mut().unwrap().data = json!({"original_fields":original});
+        }
         if retention {
             self.overlay_query(Query::Conservation, String::new());
         }
@@ -721,14 +758,29 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.overlay.as_ref().is_some_and(|o| {
+            matches!(
+                o.kind,
+                OverlayKind::Form(FormKind::EditSound | FormKind::EditMeme)
+            )
+        }) {
+            return self.render_board_editor(cx);
+        }
         let p = self.palette;
         let Some(overlay) = &self.overlay else {
             return div().into_any_element();
         };
         let title = overlay.title.clone();
-        let page = match &overlay.kind {
-            OverlayKind::Page(page) => Some(page.clone()),
-            _ => None,
+        let compact = matches!(
+            overlay.kind,
+            OverlayKind::Form(_)
+                | OverlayKind::Page(Page::Profile | Page::People | Page::Discover | Page::Space)
+        );
+        let compact_height = if matches!(overlay.kind, OverlayKind::Form(_)) {
+            (overlay.fields.len() as f32 * 70. + overlay.flags.len() as f32 * 42. + 170.)
+                .clamp(230., 700.)
+        } else {
+            600.
         };
         let content = match &overlay.kind {
             OverlayKind::Form(_) => self.render_form(cx),
@@ -823,24 +875,6 @@ impl SionApp {
             }
         };
         let mut body = div().flex_1().min_h_0().flex().gap_6();
-        if let Some(page) = page.filter(|page| {
-            matches!(
-                page,
-                Page::Profile
-                    | Page::Appearance
-                    | Page::Audio
-                    | Page::Camera
-                    | Page::Models
-                    | Page::Security
-                    | Page::Devices
-                    | Page::Ignored
-                    | Page::Shortcuts
-                    | Page::Notifications
-                    | Page::About
-            )
-        }) {
-            body = body.child(self.render_settings_navigation(page, cx));
-        }
         body = body.child(
             div()
                 .id("overlay-content")
@@ -854,13 +888,14 @@ impl SionApp {
         let mut dialog = div()
             .id("dialog")
             .relative()
-            .w(px(920.))
+            .w(px(if compact { 500. } else { 920. }))
             .max_w(relative(0.94))
-            .h(px(650.))
+            .h(px(if compact { compact_height } else { 650. }))
             .max_h(relative(0.90))
-            .p_6()
-            .rounded(px(22.))
-            .bg(p.surface)
+            .when(compact, |d| d.p(px(20.)))
+            .when(!compact, |d| d.p_6())
+            .rounded(px(if compact { 16. } else { 22. }))
+            .bg(if compact { p.high } else { p.surface })
             .border_1()
             .border_color(p.border)
             .shadow_lg()
@@ -1337,7 +1372,11 @@ impl SionApp {
         body.into_any_element()
     }
 
-    fn render_room_management(&mut self, space: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_room_management(
+        &mut self,
+        space: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut body = div().flex().flex_col().gap_4();
         if space {
             let current = self

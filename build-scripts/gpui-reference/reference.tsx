@@ -57,9 +57,22 @@ async function main() {
   if (scenario.startsWith("soundboard") || scenario.startsWith("memeboard")) useAppStore.setState({connectedVoiceChannel:channels[3].id});
   const root = createRoot(document.getElementById("root")!);
   const side = <Sidebar />;
+  const Settings = scenario.startsWith("settings-")
+    ? (await import("../../src/components/layout/SettingsPanel")).SettingsPanel : null;
   root.render(<div className="app-root app-root--desktop">
     {scenario !== "sidebar-right" && side}<MainArea />{scenario === "sidebar-right" && side}
+    {Settings && <Settings />}
   </div>);
+  await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  if (Settings) {
+    const panel = document.querySelector(".app-root")!.lastElementChild!;
+    panel.setAttribute("data-reference-settings", "");
+    const tab = scenario.slice("settings-".length);
+    const title = i18n.t(`settings.tab${tab.charAt(0).toUpperCase() + tab.slice(1)}`);
+    const button = [...panel.querySelectorAll("button")].find((entry) => entry.textContent?.includes(title));
+    if (!button) throw new Error(`Onglet de réglages absent : ${tab}`);
+    button.click();
+  }
   await document.fonts.ready;
   Object.assign(window, { __SION_REFERENCE_READY__: true });
 }
