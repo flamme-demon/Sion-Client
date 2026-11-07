@@ -263,11 +263,15 @@ automatiques attendent un canal de publication propre au client GPUI ; les
 paquets Tauri de production ne doivent pas remplacer ce binaire. Windows
 et macOS n'ont pas été vérifiés. Ne pas remplacer la production avant ces essais.
 
-Les imports de mèmes demandent encore un alignement : le formulaire et la
-conversion GPUI acceptent 15 s / 32 Mio, alors que la préparation Tauri
-produit 10 s / 3 Mio et que la lecture reçue accepte au plus 6 Mio. Les
-mèmes existants préparés par Tauri sont compatibles ; les imports GPUI
-plus volumineux seront refusés à la lecture. Ce parcours reste à reprendre.
+Les imports de mèmes restent à raccorder : le bouton Ajouter utilise
+actuellement `BoardUpload`, qui sonde le fichier puis l’envoie sans passer
+par la découpe/conversion. Le parcours préparé dans `imports.rs` accepte
+15 s / 32 Mio, mais ses formulaires sont seulement ouverts par les aperçus
+de développement. Ces valeurs ne bornent donc pas le bouton Ajouter réel.
+Il faut unifier ces parcours sur la préparation Tauri (10 s / 3 Mio), avec
+aperçu et vérification avant envoi. La lecture reçue accepte au plus 6 Mio ;
+les mèmes existants préparés par Tauri sont compatibles, les fichiers plus
+volumineux seront refusés à la lecture.
 
 Les modifications Android et de version 2.0.3 présentes avant le chantier
 restent séparées des changements GPUI.

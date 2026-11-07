@@ -7,6 +7,11 @@ Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
 Le bilan précédent présentait trop largement l'avancement des vues.
 
+Les 16 comparaisons réelles fournies le soir du 7 novembre sont détaillées
+dans [audit-captures-gpui-2026-11-07.md](audit-captures-gpui-2026-11-07.md).
+Elles deviennent les cas de référence du prochain lot ; les succès des
+anciennes fixtures ne doivent pas être présentés comme leur validation.
+
 ## Référence et méthode
 
 La référence est le client Tauri **2.0.2**, tag `v2.0.2`, avec ses composants
@@ -44,6 +49,7 @@ de référence donne cet ordre de reprise :
 | Audio | Seuil/niveau du micro, test du haut-parleur, dosage RNNoise et qualité voix/HD/stéréo absents ; descriptions et espacements encore simplifiés. | `NativeAudioSettings.tsx` ; persistance et effet moteur, choix du périphérique et repli après débranchement. |
 | Sons | Les dix sons standards jouent via le moteur natif ; pas encore de choix de fichier, volume individuel, découpe et remise à zéro. Les deux interrupteurs sont actuellement dans Audio plutôt que Canal. | `SettingsPanel.tsx`, `renderCueRow` ; aperçu local, import/export du profil et règles de sourdine. |
 | Édition son/mème | Nom, emoji saisi au clavier, catégorie libre et gain du son présents ; manque la grille emoji, les catégories existantes et les aperçus/contrôles correspondants. | `SoundboardUploadModal.tsx` et éditeur de `MemeboardPanel.tsx` ; mêmes dimensions, états et gestes, aucun gain réinitialisé. |
+| Ajout d’un média | Le bouton utilise `BoardUpload` (fichier brut après sondage). Le parcours de découpe de `imports.rs` n’est ouvert que dans les aperçus de développement ; ses limites 15 s / 32 Mio ne protègent pas le parcours réel. | Raccorder aperçu/découpe et validation avant envoi ; pour les mèmes, reprendre la préparation Tauri 10 s / 3 Mio et ses vignettes. |
 | Raccourcis | Micro/sourdine/maintien configurables ; présentation encore différente, commandes statiques longues à borner dans les petites largeurs. Aucun raccourci par média. | `SettingsPanel.tsx` et modales de raccourcis des boards ; conflits, répétition, perte de focus et maintien en arrière-plan. |
 | Avancé et compte | Liens vers les pages natives présents, contenu générique. Diagnostic, mises à jour, chemin FFmpeg et plusieurs formulaires demandent leurs vues propres. | `SettingsPanel.tsx`, `DiagnosticSettings.tsx`, `UpdateSettings.tsx`, `AccountPopover.tsx`. |
 

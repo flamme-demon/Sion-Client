@@ -859,3 +859,65 @@ contrôlés passent** (11 à 13 par vue, tolérances existantes 2/4 px).
 La liste précise des menus encore partiels est ajoutée à `parite-gpui.md`.
 En particulier, l’onglet Canal doit encore être séparé de la gestion du
 salon : le conteneur est repris, son contenu n’est pas déclaré porté.
+
+### Essai ciblé de ce lot après relance
+
+1. Ouvrir les paramètres : panneau à droite, cinq onglets, cartes et
+   interrupteurs Sion. Comparer surtout Général/Audio. Canal et Avancé
+   restent partiels, comme détaillé dans `parite-gpui.md`.
+2. Ouvrir l’édition d’un son puis d’un mème : petite modale centrée,
+   valeurs existantes présentes. L’édition du nom d’un son doit conserver
+   son volume ; annuler ne change pas le média.
+3. Passer en rail avec Ctrl+B et survoler un salon occupé : les noms
+   doivent apparaître, rester visibles en entrant dans la carte puis se
+   fermer en quittant celle-ci. Ouvrir les membres et essayer la recherche.
+4. En appel, parler puis couper le micro : son propre anneau doit réagir
+   au niveau local ; les anneaux distants restent alimentés par LiveKit.
+   Comparer le délai perçu avec le client Tauri, sans déduire la latence
+   distante du seul test RMS local.
+5. Essayer F8/F9 et les combinaisons enregistrées, puis le maintien pour
+   parler. Vérifier les confirmations sonores et les deux réglages de
+   silence. Le portail global demande l’autorisation du bureau lors de
+   son activation ; contrôler ensuite une action hors de la fenêtre.
+6. Déclencher/réceptionner un mème existant préparé par Tauri : il doit
+   apparaître au-dessus d’une autre fenêtre, laisser passer les clics et
+   disparaître en sourdine ou au départ du vocal. Les essais automatisés
+   ne jouent pas la piste audio ; son/synchronisation restent à écouter.
+
+Reprendre ensuite l’espace Matrix Manjaro : changement d’espace/salon,
+liste des 1 512 membres et remontée d’historique. Les mesures des fixtures
+ne suffisent pas à déclarer corrigé le délai réseau de ce compte réel.
+
+Précision relevée pendant la préparation du paquetage : le vrai bouton Ajouter des boards
+utilise `Action::BoardUpload` (sondage puis fichier brut). Les formulaires
+`ImportSound/ImportMeme` qui appellent la découpe de `imports.rs` ne sont
+construits que dans les aperçus de développement, d’où leur avertissement
+en release. Les mentions antérieures 15 s / 32 Mio décrivent donc le
+parcours préparé, pas une limite du bouton réel. Le prochain lot imports
+doit d’abord raccorder ce parcours et ses validations ; `migration-gpui.md`
+et `parite-gpui.md` ont été précisés pour ne pas déclarer ce travail terminé.
+
+## Livraison du lot réglages/commandes et nouvelles captures utilisateur
+
+- Construction optimisée de la source `0bbc909` terminée en **34 min 27 s**.
+  Documentation d’audit enregistrée ensuite en `9997112`. Aucun code de ce
+  binaire n’a changé pendant la construction finale.
+- Paquet `dist/gpui/sion-gpui-linux-x86_64.tar.gz` recréé et contrôlé après
+  extraction : bibliothèques ASR résolues localement, aucune dépendance
+  WebKit/WRY/Tauri, connexion avec profil vide ouverte puis fermée.
+- SHA-256 : `5afa471684fb51895540944aa2081f792bc1fbec524a9590e07ff7196d397b4a`.
+  Archive 84 872 006 octets, binaire dépouillé 172 892 752 octets,
+  installation 205 528 732 octets. Cette archive remplace celle de `c22985b`.
+- L’utilisateur a testé puis fourni **16 captures comparatives annotées**
+  dans `/home/flamme/Téléchargements/diffsiontaurivssiongpui/`.
+  Chaque image a été inspectée ; l’audit complet est enregistré dans
+  `docs/audit-captures-gpui-2026-11-07.md`. Aucune correction issue de ce
+  nouvel audit n’est encore déclarée réalisée.
+- Écarts à traiter en premier : membres invisibles dans les bandes basses,
+  menu de message affiché à la place du menu d’un participant dans le
+  survol vocal ; puis petits sélecteurs emoji couleur, menus/éditeurs.
+  Les médias, mosaïques, aperçus de liens, accusés, épinglés, salons,
+  sondages, transcription, Markdown et légende des mèmes sont détaillés
+  capture par capture. Vérifier aussi thème/fonds/favoris/volumes à états
+  équivalents, sans confondre des préférences distinctes avec un défaut
+  démontré du moteur de rendu.
