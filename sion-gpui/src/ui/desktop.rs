@@ -472,7 +472,34 @@ impl SionApp {
             );
         }
         for room in rooms {
-            let icon = self.channel_icon(&room, true);
+            let icon = if room.has_voice && !room.voice_users.is_empty() {
+                let mut people = div().flex().items_center();
+                for (index, person) in room.voice_users.iter().take(3).enumerate() {
+                    let avatar =
+                        self.avatar_tile(person.avatar_url.as_deref(), &person.name, 20., true);
+                    people = people.child(
+                        div()
+                            .size(px(20.))
+                            .when(index > 0, |d| d.ml(px(-7.)))
+                            .child(avatar),
+                    );
+                }
+                if room.voice_users.len() > 3 {
+                    people = people.child(
+                        div()
+                            .ml(px(-6.))
+                            .min_w(px(16.))
+                            .px(px(2.))
+                            .rounded_full()
+                            .bg(p.highest)
+                            .text_size(px(9.))
+                            .child(format!("+{}", room.voice_users.len() - 3)),
+                    );
+                }
+                people.into_any_element()
+            } else {
+                self.channel_icon(&room, true)
+            };
             list = list.child(
                 self.control(
                     SharedString::from(format!("compact-{}", room.id)),
@@ -482,6 +509,17 @@ impl SionApp {
                 .w_full()
                 .py(px(9.))
                 .rounded(px(12.))
+                .when(room.has_voice, |d| {
+                    let id = room.id.clone();
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            if event.click_count == 2 {
+                                this.act(UiAction::JoinVoice(id.clone()), window, cx);
+                            }
+                        }),
+                    )
+                })
                 .when(
                     self.preferences.active_room.as_ref() == Some(&room.id),
                     |d| d.bg(p.high),

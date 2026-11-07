@@ -1,6 +1,123 @@
 use super::*;
 
+struct VoicePerson {
+    id: String,
+    name: String,
+    avatar: Option<String>,
+    speaking: bool,
+    muted: bool,
+    deafened: bool,
+}
+
 impl SionApp {
+    fn voice_people(&self, room: &Salon) -> Vec<VoicePerson> {
+        // Matrix call.member describes every room, including calls we have
+        // not joined. A shared SFU's remote participant list cannot do that.
+        let mut people: Vec<_> = room
+            .voice_users
+            .iter()
+            .map(|person| VoicePerson {
+                id: person.id.clone(),
+                name: person.name.clone(),
+                avatar: person.avatar_url.clone(),
+                speaking: person.speaking,
+                muted: person.muted,
+                deafened: person.deafened,
+            })
+            .collect();
+        #[cfg(feature = "native-voice")]
+        if self.voice.room.as_ref() == Some(&room.id) {
+            for person in &mut people {
+                person.speaking = self.voice.speakers.iter().any(|identity| {
+                    identity == &person.id || identity.starts_with(&format!("{}:", person.id))
+                });
+                if person.id == self.user_id() {
+                    person.muted = self.voice.muted;
+                    person.deafened = self.voice.deafened;
+                }
+            }
+            if !people.iter().any(|p| p.id == self.user_id()) {
+                people.push(VoicePerson {
+                    id: self.user_id().into(),
+                    name: self
+                        .profile_name
+                        .clone()
+                        .unwrap_or_else(|| self.user_id().into()),
+                    avatar: self.profile_avatar.clone(),
+                    speaking: false,
+                    muted: self.voice.muted,
+                    deafened: self.voice.deafened,
+                });
+            }
+        }
+        people
+    }
+
+    fn voice_roster(
+        &mut self,
+        room: &Salon,
+        people: &[VoicePerson],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let mut roster = div()
+            .relative()
+            .ml(px(36.))
+            .pl(px(12.))
+            .mt(px(2.))
+            .mb(px(4.))
+            .border_l_2()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .child(self.record_bounds(&format!("voice-roster-{}", room.id)));
+        for person in people {
+            let mut tile = div()
+                .size(px(24.))
+                .relative()
+                .flex_shrink_0()
+                .rounded_full()
+                .when(person.speaking, |d| d.border_2().border_color(p.green))
+                .child(self.avatar_tile(person.avatar.as_deref(), &person.name, 24., true));
+            if person.deafened {
+                tile = tile.opacity(0.55);
+            }
+            let mut row = self
+                .control(
+                    SharedString::from(format!("voice-person-{}-{}", room.id, person.id)),
+                    if person.id == self.user_id() {
+                        UiAction::Page(Page::Profile)
+                    } else {
+                        UiAction::Mutate(Mutation::DirectMessage, person.id.clone(), Value::Null)
+                    },
+                    cx,
+                )
+                .justify_start()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(8.))
+                .text_size(px(11.))
+                .child(tile)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .opacity(if person.deafened { 0.55 } else { 0.8 })
+                        .child(person.name.clone()),
+                );
+            if person.muted {
+                row = row.child(Icon::new(IconName::MicOff).size(px(12.)));
+            }
+            if person.deafened {
+                row = row.child(Icon::new(IconName::HeadphoneOff).size(px(12.)));
+            }
+            roster = roster.child(row);
+        }
+        roster.into_any_element()
+    }
+
     pub(super) fn render_login(
         &mut self,
         _window: &mut Window,
@@ -287,12 +404,24 @@ impl SionApp {
             _ => rooms.sort_by_key(|r| r.created_at),
         }
         for room in rooms {
+            let people = self.voice_people(&room);
+            let connected = {
+                #[cfg(feature = "native-voice")]
+                {
+                    self.voice.room.as_ref() == Some(&room.id)
+                }
+                #[cfg(not(feature = "native-voice"))]
+                {
+                    false
+                }
+            };
+            let expanded = connected || self.expanded_voice_rooms.contains(&room.id);
             let icon = self.channel_icon(&room, false);
             let selected = self.preferences.active_room.as_ref() == Some(&room.id);
             let mut row = self
                 .control(
                     SharedString::from(format!("channel-{}", room.id)),
-                    UiAction::Room(room.id.clone()),
+                    UiAction::ChannelRoom(room.id.clone()),
                     cx,
                 )
                 .w_full()
@@ -317,6 +446,17 @@ impl SionApp {
                         .text_ellipsis()
                         .child(room.name.clone()),
                 );
+            if room.has_voice {
+                let id = room.id.clone();
+                row = row.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count == 2 {
+                            this.act(UiAction::JoinVoice(id.clone()), window, cx);
+                        }
+                    }),
+                );
+            }
             if room.membership == "invite" {
                 row = row.child(
                     self.control(
@@ -329,6 +469,25 @@ impl SionApp {
                     .child("Rejoindre"),
                 );
             } else if room.has_voice {
+                if !people.is_empty() {
+                    let mut avatars = div().flex().items_center();
+                    for (index, person) in people.iter().take(3).enumerate() {
+                        let avatar =
+                            self.avatar_tile(person.avatar.as_deref(), &person.name, 20., true);
+                        avatars = avatars.child(
+                            div()
+                                .size(px(20.))
+                                .when(index > 0, |d| d.ml(px(-7.)))
+                                .child(avatar),
+                        );
+                    }
+                    row = row.child(avatars).child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(p.outline)
+                            .child(people.len().to_string()),
+                    );
+                }
                 row = row.child(
                     self.control(
                         SharedString::from(format!("call-{}", room.id)),
@@ -340,6 +499,9 @@ impl SionApp {
                 );
             }
             list = list.child(row);
+            if room.has_voice && expanded && !people.is_empty() {
+                list = list.child(self.voice_roster(&room, &people, cx));
+            }
         }
         div()
             .size_full()

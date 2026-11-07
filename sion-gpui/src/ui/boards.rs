@@ -1,7 +1,9 @@
 //! Native counterparts of SoundboardPanel, MemeboardPanel and BoardPanel.css.
 use super::*;
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+use std::hash::{Hash, Hasher};
 
+#[derive(Hash)]
 struct BoardCard {
     id: String,
     label: String,
@@ -49,11 +51,6 @@ impl SionApp {
             .map(String::as_str)
             .unwrap_or("right");
         let horizontal = crate::layout::horizontal(zone);
-        let enabled = if meme {
-            self.preferences.memeboard_enabled
-        } else {
-            self.preferences.soundboard_enabled
-        };
         let query = self.board_search[index]
             .read(cx)
             .value()
@@ -325,27 +322,11 @@ impl SionApp {
         } else {
             (available - 10. * (columns - 1.)) / columns
         };
-        let mut grid = div()
-            .id(SharedString::from(format!("{panel}-grid")))
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .content_start()
-            .gap(px(if horizontal { 8. } else { 10. }))
-            .when(horizontal, |d| {
-                d.overflow_x_scroll().items_start().pt(px(4.))
-            })
-            .when(!horizontal, |d| {
-                d.overflow_y_scroll()
-                    .flex_wrap()
-                    .px(px(16.))
-                    .pt(px(4.))
-                    .pb(px(if meme { 16. } else { 12. }))
-            });
-        if entries.is_empty() {
-            grid = grid.child(
+        let grid =
+            if entries.is_empty() {
                 div()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
                     .p(px(24.))
                     .text_center()
@@ -355,192 +336,61 @@ impl SionApp {
                         "Ton TOP se remplira avec les prochains lancements."
                     } else {
                         "Aucun média dans cette sélection."
-                    }),
-            );
-        }
-        for entry in entries {
-            let id = entry.id.clone();
-            let play = if enabled {
-                if meme {
-                    UiAction::Meme(id.clone())
-                } else {
-                    UiAction::Sound(id.clone())
-                }
+                    })
+                    .into_any_element()
+            } else if horizontal {
+                div()
+                    .id(SharedString::from(format!("{panel}-grid")))
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(8.))
+                    .overflow_x_scroll()
+                    .items_start()
+                    .pt(px(4.))
+                    .children(
+                        entries
+                            .iter()
+                            .map(|entry| self.render_board_card(entry, meme, true, card_width, cx)),
+                    )
+                    .into_any_element()
             } else {
-                UiAction::Noop
+                // Keep variable-height labels and CSS-grid row alignment, while
+                // building only rows near the viewport, even for large libraries.
+                let columns = columns as usize;
+                let rows = entries.len().div_ceil(columns);
+                let mut signature = std::collections::hash_map::DefaultHasher::new();
+                entries.hash(&mut signature);
+                card_width.to_bits().hash(&mut signature);
+                self.preferences.font_size.to_bits().hash(&mut signature);
+                let signature = signature.finish();
+                if self.board_layout_keys[index] != signature {
+                    self.board_lists[index].reset(rows);
+                    self.board_layout_keys[index] = signature;
+                }
+                let entity = cx.entity();
+                list(self.board_lists[index].clone(), move |row, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        div()
+                            .w_full()
+                            .px(px(16.))
+                            .flex()
+                            .gap(px(10.))
+                            .pb(px(if row + 1 < rows { 10. } else { 0. }))
+                            .children(entries.iter().skip(row * columns).take(columns).map(
+                                |entry| this.render_board_card(entry, meme, false, card_width, cx),
+                            ))
+                            .into_any_element()
+                    })
+                })
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .pt(px(4.))
+                .pb(px(if meme { 16. } else { 12. }))
+                .into_any_element()
             };
-            let mut visual = div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(!meme, |d| d.size(px(38.)).text_size(px(20.)))
-                .when(meme, |d| {
-                    d.when(horizontal, |d| d.size(px(64.)))
-                        .when(!horizontal, |d| {
-                            d.w_full().h(px((card_width - 12.).max(40.)))
-                        })
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .text_size(px(28.))
-                });
-            if let Some(url) = entry.preview.as_ref() {
-                if let Some(image) = self.images.get(url) {
-                    visual =
-                        visual.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover));
-                } else {
-                    if self.image_requests.insert(url.clone()) {
-                        self.backend.request_image(url.clone());
-                    }
-                    visual = visual.child(entry.emoji);
-                }
-            } else {
-                visual = visual.child(entry.emoji);
-            }
-            let description = div()
-                .min_w_0()
-                .when(horizontal, |d| d.flex_1())
-                .child(
-                    div()
-                        .font_family("Sion Heading")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(12.))
-                        .line_height(relative(1.3))
-                        .child(if meme {
-                            format!("🎬 {}", entry.label)
-                        } else {
-                            entry.label.clone()
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .line_height(relative(1.3))
-                        .text_color(p.outline)
-                        .text_ellipsis()
-                        .child(entry.category.replace('/', " · ").to_uppercase()),
-                );
-            let mut bg = p.card.to_rgb();
-            let foreground = p.text.to_rgb();
-            bg.r = bg.r * 0.98 + foreground.r * 0.02;
-            bg.g = bg.g * 0.98 + foreground.g * 0.02;
-            bg.b = bg.b * 0.98 + foreground.b * 0.02;
-            let mut card = div()
-                .id(SharedString::from(format!("board-{panel}-{id}")))
-                .group("board-card")
-                .relative()
-                .w(px(card_width))
-                .flex_shrink_0()
-                .min_w_0()
-                .p(px(if horizontal {
-                    8.
-                } else if meme {
-                    6.
-                } else {
-                    12.
-                }))
-                .rounded(px(if meme { 12. } else { 14. }))
-                .bg(bg)
-                .when(!enabled, |d| d.opacity(0.4))
-                .cursor_pointer()
-                .hover(|d| d.bg(p.high))
-                .flex()
-                .gap(px(if meme { 6. } else { 8. }))
-                .when(horizontal, |d| d.h(px(82.)).items_center())
-                .when(!horizontal, |d| d.flex_col())
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.act(play.clone(), window, cx)),
-                )
-                .child(visual)
-                .child(description);
-            if entry.editable {
-                card = card.child(
-                    div()
-                        .id(SharedString::from(format!("board-actions-{id}")))
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .flex()
-                        .gap(px(4.))
-                        .invisible()
-                        .group_hover("board-card", |d| d.visible())
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            self.icon_control(
-                                SharedString::from(format!("edit-{id}")),
-                                IconName::Pencil,
-                                UiAction::Form(
-                                    if meme {
-                                        FormKind::EditMeme
-                                    } else {
-                                        FormKind::EditSound
-                                    },
-                                    id.clone(),
-                                ),
-                                cx,
-                            )
-                            .p_0()
-                            .size(px(24.))
-                            .rounded_full()
-                            .bg(p.secondary_container)
-                            .child(Empty),
-                        )
-                        .child(
-                            self.icon_control(
-                                SharedString::from(format!("delete-{id}")),
-                                IconName::Trash,
-                                UiAction::Form(FormKind::DeleteBoardEntry, id.clone()),
-                                cx,
-                            )
-                            .p_0()
-                            .size(px(24.))
-                            .rounded_full()
-                            .bg(p.error.opacity(0.25))
-                            .text_color(p.error),
-                        ),
-                );
-            }
-            let mut items = vec![(
-                if favorites.contains(&id) {
-                    "Retirer des favoris"
-                } else {
-                    "Ajouter aux favoris"
-                }
-                .to_owned(),
-                UiAction::BoardFavorite(meme, id.clone()),
-            )];
-            if entry.editable {
-                items.push((
-                    "Modifier".into(),
-                    UiAction::Form(
-                        if meme {
-                            FormKind::EditMeme
-                        } else {
-                            FormKind::EditSound
-                        },
-                        id.clone(),
-                    ),
-                ));
-            }
-            let view = cx.entity().downgrade();
-            grid = grid.child(
-                card.child(self.record_bounds(&format!("board-card-{id}")))
-                    .context_menu(move |mut menu, _, _| {
-                        for (label, action) in &items {
-                            let view = view.clone();
-                            let action = action.clone();
-                            menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                                move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.act(action.clone(), window, cx)
-                                    });
-                                },
-                            ));
-                        }
-                        menu
-                    }),
-            );
-        }
         let mut body = div().flex_1().min_h_0().min_w_0().flex().flex_col();
         if !meme && !horizontal && self.board_can_upload {
             body = body.child(self.board_tabs(false, cx));
@@ -578,6 +428,203 @@ impl SionApp {
             );
         }
         body.into_any_element()
+    }
+
+    fn render_board_card(
+        &self,
+        entry: &BoardCard,
+        meme: bool,
+        horizontal: bool,
+        card_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let panel = if meme { "memeboard" } else { "soundboard" };
+        let enabled = if meme {
+            self.preferences.memeboard_enabled
+        } else {
+            self.preferences.soundboard_enabled
+        };
+        let favorites = if meme {
+            &self.preferences.meme_favorites
+        } else {
+            &self.preferences.sound_favorites
+        };
+        let id = entry.id.clone();
+        let play = if enabled {
+            if meme {
+                UiAction::Meme(id.clone())
+            } else {
+                UiAction::Sound(id.clone())
+            }
+        } else {
+            UiAction::Noop
+        };
+        let mut visual = div()
+            .relative()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!meme, |d| d.size(px(38.)).text_size(px(20.)))
+            .when(meme, |d| {
+                d.when(horizontal, |d| d.size(px(64.)))
+                    .when(!horizontal, |d| {
+                        d.w_full().h(px((card_width - 12.).max(40.)))
+                    })
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .text_size(px(28.))
+            });
+        if let Some(url) = entry.preview.as_ref() {
+            visual = visual.child(self.watch_image(url, 256));
+            if let Some(image) = self.images.get(url) {
+                visual = visual.child(img(image.clone()).size_full().object_fit(ObjectFit::Cover));
+            } else {
+                visual = visual.child(entry.emoji.clone());
+            }
+        } else {
+            visual = visual.child(entry.emoji.clone());
+        }
+        let description = div()
+            .min_w_0()
+            .when(horizontal, |d| d.flex_1())
+            .child(
+                div()
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(12.))
+                    .line_height(relative(1.3))
+                    .child(if meme {
+                        format!("🎬 {}", entry.label)
+                    } else {
+                        entry.label.clone()
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .line_height(relative(1.3))
+                    .text_color(p.outline)
+                    .text_ellipsis()
+                    .child(entry.category.replace('/', " · ").to_uppercase()),
+            );
+        let mut bg = p.card.to_rgb();
+        let foreground = p.text.to_rgb();
+        bg.r = bg.r * 0.98 + foreground.r * 0.02;
+        bg.g = bg.g * 0.98 + foreground.g * 0.02;
+        bg.b = bg.b * 0.98 + foreground.b * 0.02;
+        let mut card = div()
+            .id(SharedString::from(format!("board-{panel}-{id}")))
+            .group("board-card")
+            .relative()
+            .w(px(card_width))
+            .flex_shrink_0()
+            .min_w_0()
+            .p(px(if horizontal {
+                8.
+            } else if meme {
+                6.
+            } else {
+                12.
+            }))
+            .rounded(px(if meme { 12. } else { 14. }))
+            .bg(bg)
+            .when(!enabled, |d| d.opacity(0.4))
+            .cursor_pointer()
+            .hover(|d| d.bg(p.high))
+            .flex()
+            .gap(px(if meme { 6. } else { 8. }))
+            .when(horizontal, |d| d.h(px(82.)).items_center())
+            .when(!horizontal, |d| d.flex_col())
+            .on_click(cx.listener(move |this, _, window, cx| this.act(play.clone(), window, cx)))
+            .child(visual)
+            .child(description);
+        if entry.editable {
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("board-actions-{id}")))
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .flex()
+                    .gap(px(4.))
+                    .invisible()
+                    .group_hover("board-card", |d| d.visible())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        self.icon_control(
+                            SharedString::from(format!("edit-{id}")),
+                            IconName::Pencil,
+                            UiAction::Form(
+                                if meme {
+                                    FormKind::EditMeme
+                                } else {
+                                    FormKind::EditSound
+                                },
+                                id.clone(),
+                            ),
+                            cx,
+                        )
+                        .p_0()
+                        .size(px(24.))
+                        .rounded_full()
+                        .bg(p.secondary_container)
+                        .child(Empty),
+                    )
+                    .child(
+                        self.icon_control(
+                            SharedString::from(format!("delete-{id}")),
+                            IconName::Trash,
+                            UiAction::Form(FormKind::DeleteBoardEntry, id.clone()),
+                            cx,
+                        )
+                        .p_0()
+                        .size(px(24.))
+                        .rounded_full()
+                        .bg(p.error.opacity(0.25))
+                        .text_color(p.error),
+                    ),
+            );
+        }
+        let mut items = vec![(
+            if favorites.contains(&id) {
+                "Retirer des favoris"
+            } else {
+                "Ajouter aux favoris"
+            }
+            .to_owned(),
+            UiAction::BoardFavorite(meme, id.clone()),
+        )];
+        if entry.editable {
+            items.push((
+                "Modifier".into(),
+                UiAction::Form(
+                    if meme {
+                        FormKind::EditMeme
+                    } else {
+                        FormKind::EditSound
+                    },
+                    id.clone(),
+                ),
+            ));
+        }
+        let view = cx.entity().downgrade();
+        card.child(self.record_bounds(&format!("board-card-{id}")))
+            .context_menu(move |mut menu, _, _| {
+                for (label, action) in &items {
+                    let view = view.clone();
+                    let action = action.clone();
+                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                        move |_, window, cx| {
+                            let _ =
+                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+                        },
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
     }
 
     fn render_board_volume(

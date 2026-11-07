@@ -11,6 +11,7 @@ mod camera_capture;
 #[cfg(feature = "native-voice")]
 mod camera_effects;
 mod config;
+mod image_cache;
 mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
@@ -56,6 +57,18 @@ fn main() {
     }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    if std::env::args().any(|argument| argument == "--check-audio-devices") {
+        let preferences = config::Preferences::load(&config::directory().expect("dossier GPUI"));
+        match voice::diagnose_audio(&preferences) {
+            Ok(result) => println!("{result}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let preview = std::env::args()
         .find_map(|argument| argument.strip_prefix("--preview=").map(str::to_owned));
     #[cfg(not(debug_assertions))]

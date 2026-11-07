@@ -274,3 +274,131 @@ code, les aperçus animés et les panneaux très bas restent à affiner.
 Le binaire à jour est `src-tauri/target/debug/sion-gpui` ; lancement avec
 `bash build-scripts/run-gpui.sh`. **La release et son archive n’ont pas été
 reconstruites** : les relancer n’affichera pas ces changements.
+
+## Correctifs après retour utilisateur — 7 novembre
+
+Retour : erreur de périphérique à l’entrée en vocal, occupants absents dans
+les salons vocaux, messages superposés. Priorité donnée à ces trois régressions
+avant de continuer les vues caméras/partage.
+
+- **Audio** : ADM et périphériques initialisés avant la connexion LiveKit ;
+  le premier démarrage peut être repris pendant l’énumération. Les entrées
+  provisoires vides sont écartées, un périphérique mémorisé absent revient
+  au défaut disponible. Un changement de volume ne réinitialise plus les
+  périphériques. Les erreurs indiquent l’étape et le périphérique concernés.
+  Diagnostic local `--check-audio-devices` réussi : démarrage/arrêt du micro,
+  trois entrées et quatre sorties, capture sortante désactivée. Cela ne
+  valide pas encore une entrée réelle dans le Chihuahuatistant.
+- **Occupants** : `Salon.voice_users` n’était pas rendu dans le nouveau
+  menu. Les avatars, le nombre et la liste dépliable Matrix sont rétablis,
+  avant même de rejoindre l’appel ; états micro/casque et parole raccordés.
+  Le double-clic sur un salon vocal rejoint l’appel. Le rail montre aussi
+  les mini-avatars des occupants.
+- **Chat** : superposition reproduite sur une liste Markdown suivie de
+  paragraphes. Le renderer de listes imbriquées de gpui-component pouvait
+  réduire la hauteur sous le texte peint. Les blocs sont désormais disposés
+  par GPUI ; le composant sélectionnable sert aux feuilles. Le document
+  Markdown est mis en cache avec une limite et vidé à la déconnexion.
+  La dépendance `markdown` existait déjà dans le verrou Cargo natif.
+- **Contrôles ajoutés** : `check-gpui-chat.py`, fixtures longues/groupées et
+  occupants. Le premier passage avec listes, code, paragraphes, défilement
+  et trois tailles a réussi ; le passage final inclut les messages groupés.
+  Les 26 tests natifs ont réussi, deux intégrations restent ignorées.
+
+Le code nouveau est dans le binaire de développement. La fenêtre déjà ouverte
+utilise l’ancien code jusqu’à sa fermeture puis une relance avec
+`bash build-scripts/run-gpui.sh`. La release précédente reste inchangée.
+
+À la prochaine reprise : lire les résultats du contrôle final, puis faire
+retester l’entrée en vocal après relance. La question sur le texte exact de
+l’erreur a été posée, sans réponse à ce stade. Ne pas annoncer un essai vocal
+réel réussi sur la seule base du diagnostic matériel local.
+
+## Fluidité et scintillement — 7 novembre, matin
+
+- **Cause mesurée et corrigée** : les miniatures étaient décodées et
+  redimensionnées en boucle. Le cache supprimait arbitrairement des images
+  visibles, ensuite redemandées par le rendu. Le processus réel atteignait
+  environ 465 % CPU, dont plusieurs workers de chargement d’images.
+- **Nouveau comportement** : chargement seulement quand l’image croise la
+  zone visible, dimensions adaptées à l’usage (128/256/1024), cache LRU
+  borné à 32 Mio et 256 entrées, priorité aux images effectivement peintes.
+  Un simple passage de rendu ne demande plus les miniatures hors écran.
+- **Vérifié** : 27 tests natifs réussis, deux intégrations ignorées. Le
+  scénario `check-gpui-images.py` avec 160 entrées et un serveur HTTP local
+  charge 13 images distinctes, aucune deux fois, puis mesure 1 % CPU au
+  repos. Capture inspectée : images présentes. Le contrôle du chat groupé,
+  défilé et redimensionné a également réussi avant ce changement de cache.
+- **Retour réel après relance** : l’utilisateur confirme une amélioration,
+  mais l’interface reste saccadée. Les workers d’images sont maintenant au
+  repos ; le fil principal utilise encore presque un cœur. Un second
+  profil CPU montre du calcul de disposition Taffy. Il faut identifier
+  quels éléments et quelle fréquence de mise à jour le sollicitent avant
+  d’annoncer la fluidité rétablie.
+
+**En cours** : profiler le rendu restant, corriger, puis rejouer les contrôles
+du chat, des images et des dispositions. Les corrections depuis `5b0bde9`
+ne sont pas encore commitées. L’essai vocal réel reste à confirmer.
+
+Les avertissements CUDA indiquent l’absence des codecs vidéo NVIDIA dans
+la dépendance WebRTC ; ils ne désactivent pas le GPU de GPUI. Les autres
+messages signalent du code inutilisé de la migration et une dépendance à
+adapter à une future version de Rust. La compilation réussit. Le lanceur
+utilise actuellement le profil `dev`, sans optimisation ; la release et
+son archive restent antérieures à ces correctifs.
+
+## Point validé — 7 novembre, 9 h 30
+
+### Corrections supplémentaires compilées
+
+- Les boards verticaux construisent maintenant uniquement les rangées
+  proches de la zone visible avec `gpui::list`. Les hauteurs des libellés
+  restent variables, les cartes d’une rangée conservent la même hauteur,
+  et les filtres ou changements de largeur invalident les mesures mises
+  en cache. Les clics, menus contextuels, favoris et contrôles d’édition
+  utilisent les mêmes cartes qu’avant. Le rendu horizontal reste à
+  optimiser pour les très grandes bibliothèques.
+- Les notifications vocales identiques ne redessinent plus toute
+  l’interface : filtrage côté service et côté réception. Un test envoie
+  100 fois les mêmes locuteurs puis leur arrêt et vérifie deux changements.
+- Le wrapper `request_image` devenu inutile a été supprimé. Les six
+  avertissements de code inutilisé restants ne bloquent pas le lancement.
+
+### Résultats vérifiés
+
+- **28 tests natifs réussis, 0 échec, 2 ignorés** (Matrix jetable et
+  conversion réelle d’extrait). Compilation de développement terminée.
+- **Images, grande bibliothèque** : scénario local étendu à **1 600 mèmes**,
+  six cartes construites au départ, 13 chargements initiaux en comptant
+  les avatars/logos. 21 images distinctes après défilement aller-retour,
+  aucune rechargée. CPU au repos 2,0 % sur ce passage, réponse de la
+  géométrie au redimensionnement en 85 ms. Le test attend désormais la fin
+  des décodages avant la mesure CPU ; un passage intermédiaire mesurait
+  encore ces décodages. Ces chiffres concernent une fixture X11 isolée
+  en développement, pas le vocal réel sous Wayland.
+- **Chat et occupants** : contrôles des blocs longs/groupés, listes,
+  code, défilement et trois tailles réussis ; occupants Matrix visibles
+  sans rejoindre l’appel, fermeture/réouverture du groupe réussies.
+- **Design** : onze vues ouvertes et capturées, les sept dispositions
+  repassent le comparateur de rectangles (tolérances inchangées).
+- **Modularité** : trois scénarios de gestes réussis, incluant les
+  favoris des cartes après leur passage au rendu par rangées visibles.
+
+### Prochaine reprise
+
+1. Faire fermer puis relancer **GPUI seulement** avec
+   `bash build-scripts/run-gpui.sh`. Le processus utilisateur ouvert
+   pendant ces travaux utilise encore le binaire antérieur. Confirmer
+   les saccades/scintillements dans sa session réelle, puis mesurer ce
+   nouveau processus si nécessaire. Ne pas annoncer la résolution
+   complète sur la seule base de la fixture.
+2. Confirmer l’entrée en vocal et l’audio bidirectionnel avec Picsou.
+   Le diagnostic matériel local est réussi ; cet essai réel reste ouvert.
+3. Continuer la parité appel/caméras/partage, Voix, menus/non-lus, médias
+   du chat et réglages selon `parite-gpui.md`, puis produire une release.
+
+Le code et les scripts de ce lot sont sauvegardés sur
+`feat/gpui-interface`. Les modifications Tauri/Android 2.0.3 de l’utilisateur
+restent séparées. Le binaire à essayer est
+`src-tauri/target/debug/sion-gpui` ; **l’ancienne release et l’archive ne
+contiennent toujours pas ces changements**.

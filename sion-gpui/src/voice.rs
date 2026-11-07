@@ -25,7 +25,7 @@ use std::{
 
 use crate::{backend::Event, config::Preferences};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VoiceSnapshot {
     pub room: Option<String>,
     pub connecting: bool,
@@ -143,6 +143,7 @@ impl Drop for Camera {
 struct Session {
     room: Arc<Room>,
     audio: PlatformAudio,
+    audio_selection: [String; 2],
     microphone: LocalAudioTrack,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     capture: Option<Capture>,
@@ -272,7 +273,7 @@ impl VoiceService {
                     continue;
                 }
                 if let Err(error) = service.execute(command, generation).await {
-                    service.emit(VoiceEvent::Error(error.to_string())).await;
+                    service.emit(VoiceEvent::Error(format!("{error:#}"))).await;
                 }
             }
         });
@@ -366,7 +367,13 @@ impl VoiceService {
     async fn change(&self, apply: impl FnOnce(&mut VoiceSnapshot)) {
         let snapshot = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = state.clone();
             apply(&mut state);
+            // LiveKit can report audio levels repeatedly while the same people
+            // keep speaking. The UI displays identities, not those levels.
+            if *state == previous {
+                return;
+            }
             state.clone()
         };
         self.emit(VoiceEvent::State(snapshot)).await;
@@ -417,8 +424,21 @@ impl VoiceService {
                     .unwrap_or_else(|error| error.into_inner())
                     .clone();
                 configure_processing(&preferences);
-                if let Some(session) = self.session.lock().await.as_ref() {
-                    configure_devices(&session.audio, &preferences)?;
+                if let Some(session) = self.session.lock().await.as_mut() {
+                    let requested = [
+                        preferences.input_device.clone(),
+                        preferences.output_device.clone(),
+                    ];
+                    if requested != session.audio_selection {
+                        let audio = session.audio.clone();
+                        let old = session.audio_selection.clone();
+                        let next = preferences.clone();
+                        tokio::task::spawn_blocking(move || {
+                            configure_devices(&audio, &next, Some(&old))
+                        })
+                        .await??;
+                        session.audio_selection = requested;
+                    }
                 }
                 let settings =
                     serde_json::from_value(preferences.camera_settings).unwrap_or_default();
@@ -598,6 +618,18 @@ impl VoiceService {
     }
 
     async fn connect(self: &Arc<Self>, room_id: String, generation: u64) -> Result<()> {
+        // Enable platform ADM before LiveKit creates its peer connection.
+        // A provisional or missing device must be handled before joining,
+        // rather than aborting after membership and remote tracks are live.
+        let preferences = self
+            .preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        configure_processing(&preferences);
+        let audio_preferences = preferences.clone();
+        let audio =
+            tokio::task::spawn_blocking(move || initialize_audio(&audio_preferences)).await??;
         let mut key_events = self.core.cles_voix();
         let connection = self.core.rejoindre_voix(&room_id).await?;
         for key in self.core.cles_voix_connues().await {
@@ -617,22 +649,6 @@ impl VoiceService {
         )
         .await??;
         let room = Arc::new(room);
-        let preferences = self
-            .preferences
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        configure_processing(&preferences);
-        let audio_preferences = preferences.clone();
-        let audio = tokio::task::spawn_blocking(move || -> Result<PlatformAudio> {
-            let audio = PlatformAudio::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            audio
-                .start_recording()
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-            configure_devices(&audio, &audio_preferences)?;
-            Ok(audio)
-        })
-        .await??;
         let microphone = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
         let desired = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if desired.muted || desired.deafened {
@@ -881,6 +897,10 @@ impl VoiceService {
         *self.session.lock().await = Some(Session {
             room,
             audio,
+            audio_selection: [
+                preferences.input_device.clone(),
+                preferences.output_device.clone(),
+            ],
             microphone,
             tasks: vec![key_task, event_task],
             capture: None,
@@ -1545,26 +1565,100 @@ fn configure_processing(preferences: &Preferences) {
     webrtc_sys::sion_audio::ffi::configure_capture_processing();
 }
 
-fn configure_devices(audio: &PlatformAudio, preferences: &Preferences) -> Result<()> {
-    {
-        if let Some(device) = audio.recording_devices().take(64).find(|device| {
-            preferences.input_device.is_empty() || device.id.as_str() == preferences.input_device
-        }) {
-            audio
-                .switch_recording_device(&device.id)
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+/// Ignore placeholder ADM entries and retain the OS default when a saved
+/// headset has been unplugged. The native Tauri engine follows the same rule.
+fn choose_audio_device<T>(
+    devices: impl Iterator<Item = T>,
+    preferred: &str,
+    describe: impl Fn(&T) -> (&str, &str),
+) -> Option<T> {
+    let mut default = None;
+    for device in devices.take(64) {
+        let (id, name) = describe(&device);
+        if id.trim().is_empty() && name.trim().is_empty() {
+            continue;
+        }
+        if !preferred.is_empty() && id == preferred {
+            return Some(device);
+        }
+        if default.is_none() {
+            default = Some(device);
         }
     }
-    {
-        if let Some(device) = audio.playout_devices().take(64).find(|device| {
-            preferences.output_device.is_empty() || device.id.as_str() == preferences.output_device
-        }) {
-            audio
-                .switch_playout_device(&device.id)
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        }
+    default
+}
+
+fn configure_devices(
+    audio: &PlatformAudio,
+    preferences: &Preferences,
+    previous: Option<&[String; 2]>,
+) -> Result<()> {
+    if previous.is_none_or(|old| old[0] != preferences.input_device) {
+        let input =
+            choose_audio_device(audio.recording_devices(), &preferences.input_device, |d| {
+                (d.id.as_str(), &d.name)
+            })
+            .context("Aucun microphone disponible : énumération audio en attente")?;
+        audio
+            .switch_recording_device(&input.id)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .with_context(|| format!("Sélection du microphone « {} »", input.name))?;
+    }
+    if previous.is_none_or(|old| old[1] != preferences.output_device) {
+        let output =
+            choose_audio_device(audio.playout_devices(), &preferences.output_device, |d| {
+                (d.id.as_str(), &d.name)
+            })
+            .context("Aucune sortie audio disponible : énumération audio en attente")?;
+        audio
+            .switch_playout_device(&output.id)
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .with_context(|| format!("Sélection de la sortie audio « {} »", output.name))?;
     }
     Ok(())
+}
+
+fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
+    let audio = PlatformAudio::new()
+        .map_err(|e| anyhow::anyhow!(e.to_string()))
+        .context("Initialisation du moteur audio")?;
+    // Enumeration can be empty or expose provisional GUIDs until ADM wakes.
+    // A failed first start is recoverable; it must not abort joining the room.
+    let _ = audio.start_recording();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = configure_devices(&audio, preferences, None).and_then(|_| {
+            audio
+                .start_recording()
+                .map_err(|e| anyhow::anyhow!(e.to_string()))
+                .context("Démarrage du microphone")
+        });
+        match result {
+            Ok(()) => return Ok(audio),
+            Err(error) if std::time::Instant::now() >= deadline => {
+                return Err(error.context(
+                    "Connexion vocale : périphériques audio indisponibles après initialisation",
+                ));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
+/// Local diagnostic only: no Matrix session, audio file or outgoing track.
+#[cfg(debug_assertions)]
+pub fn diagnose_audio(preferences: &Preferences) -> Result<Value> {
+    sion_native_audio::set_device_capture_allowed(false);
+    configure_processing(preferences);
+    let audio = initialize_audio(preferences)?;
+    let input_count = audio.recording_devices().take(64).count();
+    let output_count = audio.playout_devices().take(64).count();
+    audio
+        .stop_recording()
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    Ok(
+        json!({"microphone_started_and_stopped":true,"inputs":input_count,"outputs":output_count,"capture_allowed":sion_native_audio::device_capture_allowed()}),
+    )
 }
 
 fn video_key(identity: &str, source: TrackSource) -> String {
@@ -1578,6 +1672,68 @@ fn video_key(identity: &str, source: TrackSource) -> String {
 #[cfg(test)]
 mod tests {
     use super::VideoTasks;
+    #[test]
+    fn audio_selection_skips_placeholders_and_recovers_from_an_unplugged_device() {
+        let devices = [
+            ("", ""),
+            ("default", "Microphone système"),
+            ("headset", "Casque"),
+        ];
+        assert_eq!(
+            super::choose_audio_device(devices.into_iter(), "headset", |d| (d.0, d.1)),
+            Some(devices[2])
+        );
+        assert_eq!(
+            super::choose_audio_device(devices.into_iter(), "unplugged", |d| (d.0, d.1)),
+            Some(devices[1])
+        );
+        assert_eq!(
+            super::choose_audio_device(devices.into_iter(), "", |d| (d.0, d.1)),
+            Some(devices[1])
+        );
+        assert_eq!(
+            super::choose_audio_device([("", "")].into_iter(), "", |d| (d.0, d.1)),
+            None
+        );
+    }
+    #[test]
+    fn repeated_speaker_updates_only_emit_changed_identities() {
+        use crate::{
+            backend::{Backend, Event},
+            config::Preferences,
+        };
+        use std::sync::Arc;
+        let directory = tempfile::tempdir().unwrap();
+        let (backend, receiver) = Backend::with_vault(
+            directory.path().into(),
+            &Preferences::default(),
+            Arc::new(sion_matrix::CoffreMemoire::refusant()),
+        )
+        .unwrap();
+        // VoiceService publishes its initial capture-gate state during new().
+        while receiver.try_recv().is_ok() {}
+        backend.runtime.block_on(async {
+            for _ in 0..100 {
+                backend
+                    .voice
+                    .change(|state| state.speakers = vec!["@speaking:sion.test".into()])
+                    .await;
+            }
+            backend.voice.change(|state| state.speakers.clear()).await;
+            let mut changes = vec![];
+            while let Ok(event) = receiver.try_recv() {
+                if let Event::Voice(super::VoiceEvent::State(state)) = event {
+                    changes.push(state.speakers);
+                }
+            }
+            assert_eq!(
+                changes,
+                vec![vec!["@speaking:sion.test".to_owned()], vec![]]
+            );
+            backend.events.close();
+            backend.voice.leave().await;
+        });
+    }
     #[test]
     fn reconnect_and_leave_close_capture_before_the_command_worker_runs() {
         use super::VoiceCommand;

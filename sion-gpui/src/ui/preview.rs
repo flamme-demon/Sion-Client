@@ -135,6 +135,68 @@ impl SionApp {
                 epingles: vec![],
             },
         );
+        if scenario == "parity-chat-overflow" {
+            let template = self.timelines[&room].messages[0].clone();
+            let samples = [
+                "Un message court pour repérer la séparation.",
+                "Un message assez long avec plusieurs phrases pour vérifier le retour à la ligne dans une bulle. ",
+                "Premier paragraphe sur plusieurs lignes.\n\nDeuxième paragraphe avec **du gras** et un lien [Sion](https://sion.test).\n\nTroisième paragraphe : fin du message.",
+                "Une liste :\n\n- Première entrée assez longue pour être affichée sur plusieurs lignes dans une petite fenêtre.\n- Deuxième entrée.\n- Troisième entrée.\n\nUn paragraphe après la liste.",
+                "```rust\nfn main() {\n    println!(\"Un extrait à plusieurs lignes\");\n}\n```\n\nUn paragraphe après le code.",
+            ];
+            self.timelines.get_mut(&room).unwrap().messages = (0..20)
+                .map(|i| {
+                    let mut message = template.clone();
+                    message.id = format!("overflow-{i}");
+                    message.event_id = format!("$overflow-{i}");
+                    message.sender_id = if (i / 2) % 2 == 0 {
+                        "@camille:sion.test"
+                    } else {
+                        "@apercu:sion.test"
+                    }
+                    .into();
+                    message.user = if (i / 2) % 2 == 0 {
+                        "Camille"
+                    } else {
+                        "Aperçu"
+                    }
+                    .into();
+                    message.ts += i * 120_000;
+                    message.text = if i % 5 == 1 {
+                        samples[1].repeat(14)
+                    } else {
+                        samples[i as usize % 5].into()
+                    };
+                    message
+                })
+                .collect();
+        }
+        if scenario == "parity-voice-roster" {
+            self.rooms
+                .iter_mut()
+                .find(|room| room.id == "!preview-3:sion.test")
+                .unwrap()
+                .voice_users = [
+                ("Camille", false, false),
+                ("Alex", true, false),
+                ("Lou", true, true),
+            ]
+            .into_iter()
+            .map(|(name, muted, deafened)| sion_matrix::UtilisateurVocal {
+                id: format!("@{}:sion.test", name.to_lowercase()),
+                name: name.into(),
+                role: "user",
+                avatar_url: None,
+                speaking: false,
+                muted,
+                deafened,
+                devices: vec![],
+                mobile_only: false,
+            })
+            .collect();
+            self.expanded_voice_rooms
+                .insert("!preview-3:sion.test".into());
+        }
         self.details.insert(
             room.clone(),
             DetailsSalon {
@@ -369,6 +431,42 @@ impl SionApp {
                 .any(|panel| matches!(panel.as_str(), "soundboard" | "memeboard"))
         {
             self.voice.room = Some("!preview-3:sion.test".into());
+        }
+        if scenario == "parity-image-load" {
+            let origin =
+                std::env::var("SION_GPUI_TEST_IMAGE_ORIGIN").expect("serveur local de test");
+            assert!(origin.starts_with("http://127.0.0.1:"));
+            self.notice = None;
+            self.preferences.panels = vec!["memeboard".into()];
+            #[cfg(feature = "native-voice")]
+            {
+                self.voice.room = Some("!preview-3:sion.test".into());
+            }
+            for (i, room) in self.rooms.iter_mut().enumerate() {
+                room.icon = Some(format!("{origin}/avatar-{i}.webp"));
+            }
+            self.profile_avatar = Some(format!("{origin}/profile.webp"));
+            let entry_count = std::env::var("SION_GPUI_TEST_BOARD_ENTRIES")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(160)
+                .clamp(1, 10_000);
+            self.memes = (0..entry_count)
+                .map(|i| Meme {
+                    event_id: format!("$load-{i}"),
+                    mxc_url: format!("{origin}/movie-{i}.webm"),
+                    apercu_mxc: Some(format!("{origin}/thumbnail-{i}.webp")),
+                    label: format!("Image {i}"),
+                    category: "Images".into(),
+                    emoji: Some("🎬".into()),
+                    gain: 1.,
+                    duration_ms: Some(3000),
+                    largeur: Some(1280),
+                    hauteur: Some(720),
+                    sender_id: "@apercu:sion.test".into(),
+                    timestamp: 1793952000000,
+                })
+                .collect();
         }
         self.persist();
         cx.notify();

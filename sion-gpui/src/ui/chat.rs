@@ -1,9 +1,5 @@
 use super::*;
-use gpui_component::{
-    ActiveTheme,
-    menu::{ContextMenuExt, PopupMenuItem},
-    text::TextViewStyle,
-};
+use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
 impl SionApp {
     pub(super) fn render_chat(
@@ -211,6 +207,11 @@ impl SionApp {
             }
         });
         let entity = cx.entity();
+        if self.preview_mode {
+            self.module_bounds
+                .borrow_mut()
+                .retain(|key, _| !key.starts_with("message-") && !key.starts_with("markdown-"));
+        }
         let message_list = list(self.list.clone(), move |index, window, cx| {
             entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
         })
@@ -336,6 +337,7 @@ impl SionApp {
             .when(!grouped, |d| d.child(author));
         let mut bubble = div()
             .relative()
+            .overflow_hidden()
             .line_height(relative(1.55))
             .min_w_0()
             .rounded(px(20.))
@@ -381,89 +383,17 @@ impl SionApp {
                 );
         }
         if !message.text.is_empty() {
-            // Simple prose paragraphs need the same collapsed 2px margins as
-            // MarkdownRenderer. Keep lists, tables and fenced blocks together.
-            let prose = message.text.contains("\n\n")
-                && !message.text.lines().any(|line| {
-                    let line = line.trim_start();
-                    line.starts_with(['#', '>', '|', '`', '~', '-', '*', '+'])
-                        || line.chars().next().is_some_and(|c| c.is_ascii_digit())
-                });
-            let paragraphs: Vec<_> = if prose {
-                message.text.split("\n\n").collect()
-            } else {
-                vec![message.text.as_str()]
-            };
-            let mut content = div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .when(prose, |d| d.py(px(2.)));
-            for (paragraph_index, paragraph) in paragraphs.into_iter().enumerate() {
-                content = content.child(
-                    TextView::markdown(
-                        SharedString::from(format!(
-                            "message-content-{}-{paragraph_index}",
-                            message.id
-                        )),
-                        paragraph.to_owned(),
-                        window,
-                        cx,
-                    )
-                    .style(
-                        TextViewStyle {
-                            is_dark: self.preferences.dark,
-                            highlight_theme: cx.theme().highlight_theme.clone(),
-                            ..Default::default()
-                        }
-                        .paragraph_gap(rems(0.5))
-                        .code_block(
-                            div()
-                                .bg(p.lowest)
-                                .rounded(px(16.))
-                                .border_1()
-                                .border_color(p.border)
-                                .p(px(16.))
-                                .my(px(8.))
-                                .font_family("Sion Mono")
-                                .text_size(px(12.))
-                                .line_height(relative(1.55))
-                                .style()
-                                .clone(),
-                        ),
-                    )
-                    .text_size(px(14.))
-                    .line_height(px(21.7))
-                    .py(px(if prose || paragraph.trim_start().starts_with("```") {
-                        0.
-                    } else {
-                        2.
-                    }))
-                    .code_block_actions(move |block, _, _| {
-                        let code = block.code();
-                        div()
-                            .id("copy-code")
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(8.))
-                            .bg(p.high)
-                            .text_color(p.muted)
-                            .text_size(px(11.))
-                            .cursor_pointer()
-                            .child("⎘")
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
-                            })
-                    })
-                    .selectable(true),
-                );
-            }
-            bubble = bubble.child(content);
+            bubble = bubble.child(self.message_markdown(
+                &format!("message-content-{}", message.id),
+                &message.text,
+                window,
+                cx,
+            ));
         }
         if let Some(attachments) = &message.attachments {
             for attachment in attachments {
                 let mut file = div()
+                    .relative()
                     .rounded(px(12.))
                     .p_3()
                     .bg(p.card)
@@ -475,6 +405,7 @@ impl SionApp {
                 let is_image = attachment.mime_type.starts_with("image/");
                 if is_image {
                     let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
+                    file = file.child(self.watch_image(source, 1024));
                     if let Some(image) = self.images.get(source).cloned() {
                         let action = UiAction::OpenImage(source.clone(), attachment.name.clone());
                         file = file.child(
@@ -493,8 +424,6 @@ impl SionApp {
                                         .rounded(px(8.)),
                                 ),
                         );
-                    } else if self.image_requests.insert(source.clone()) {
-                        self.backend.request_image(source.clone());
                     }
                 }
                 file = file.child(
@@ -695,6 +624,10 @@ impl SionApp {
         }
         div()
             .id(SharedString::from(format!("message-{}", message.id)))
+            .relative()
+            .when(self.preview_mode, |d| {
+                d.child(self.record_bounds(&format!("message-{}", message.id)))
+            })
             .group("chat-message")
             .pl(px(25.))
             .pr(px(29.))

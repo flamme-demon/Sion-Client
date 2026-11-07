@@ -8621,6 +8621,7 @@ dependencies = [
  "keyring",
  "livekit",
  "log",
+ "markdown",
  "material-colors",
  "mime_guess",
  "open",

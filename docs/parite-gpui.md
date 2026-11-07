@@ -24,13 +24,13 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | Lot | État constaté dans GPUI | Travail restant / critère de validation |
 | --- | --- | --- |
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
-| 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. | Non-lus, invitations détaillées, participants, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
-| 3. Conversation et médias | En-tête, saisie, bulles, actions SVG et menu contextuel repris ; historique automatique. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple, albums, galerie et lecteurs intégrés. |
+| 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. Occupants vocaux Matrix rétablis avec liste dépliable et double-clic pour rejoindre. | Non-lus, invitations détaillées, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
+| 3. Conversation et médias | En-tête, saisie, bulles, actions SVG et menu contextuel repris ; historique automatique. Blocs Markdown séparés pour éviter la superposition. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple, albums, galerie et lecteurs intégrés. |
 | 4. Soundboard, memeboard et voix générées | Cartes de sons, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Onglet Voix avec galerie initiale et référence enregistrée raccordée. | Finir le parcours Voix dans le panneau, les imports/modales, les aperçus animés et raccourcis ; vérifier les panneaux très bas et les bibliothèques réelles. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; affichage commun « Partage et caméras », limité à quatre flux dans le rendu. Carte flottante et fenêtres détachées présentes. | Reproduire les vues et commandes de l'appel, la bande caméra distincte et la présentation du partage ; essais réels émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Données et commandes partiellement raccordées, présentation simplifiée et nombreux formulaires génériques. | Reprendre les sections, cartes, aperçus, contrôles, états et modales correspondants dans Tauri, notamment les réglages audio et la présentation des réunions/transcriptions. |
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
-| 8. Validation finale | Onze captures natives comparables ; sept dispositions passent le contrôle de rectangles, 25 tests natifs réussis et deux ignorés. | Terminer les comparaisons et parcours réels, le vocal avec Picsou, puis fabriquer une nouvelle release ; celle livrée auparavant reste inchangée. |
+| 8. Validation finale | Onze captures natives comparables ; sept dispositions passent le contrôle de rectangles, 28 tests natifs réussis et deux ignorés. Régressions chat/occupants et test d’images sur 1 600 entrées réussis. | Confirmer la fluidité dans la session réelle et terminer les parcours, le vocal avec Picsou, puis fabriquer une nouvelle release ; celle livrée auparavant reste inchangée. |
 
 ## Ce qui peut être conservé
 
@@ -50,7 +50,7 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 - Chat : `src/components/chat/Message.tsx`, `MessageList.tsx`, `ChatInput.tsx`,
   `BarreSelectionMessages.tsx` ; GPUI : `ui/chat.rs` et `ui/dialogs.rs`.
 - Bibliothèques : `SoundboardPanel.tsx`, `MemeboardPanel.tsx`, `VoicePanel.tsx`
-  et leurs composants de cartes ; GPUI : `ui/panels.rs`.
+  et leurs composants de cartes ; GPUI : `ui/boards.rs`.
 - Appel : `VideoMeeting.tsx`, `CameraStrip.tsx`, `CameraFloating.tsx` ;
   GPUI : `ui/shares.rs`, `ui/popout.rs` et `voice.rs`.
 - Réglages : `SettingsPanel.tsx`, `NativeAudioSettings.tsx` ; GPUI :
@@ -75,3 +75,10 @@ Les contrôles de rectangles acceptent 2 px pour les cadres, 4 px pour les
 bulles (arrondis des métriques de texte). Ils ne valident pas les couleurs
 ni les interactions. Les trois scénarios de gestes ont réussi sur le nouveau rendu ; le détail est dans
 `suivi-gpui.md`.
+
+Relevé du 7 novembre au matin : chargement des images visibles et cache LRU
+borné corrigent la boucle de décodage/scintillement reproduite. Les boards
+verticaux rendent seulement les rangées visibles et les états vocaux
+identiques sont filtrés. Le scénario isolé à 1 600 mèmes revient à 2 % CPU
+au repos ; la fluidité réelle après relance reste à confirmer. Les boards
+horizontaux et les panneaux très bas demandent encore du travail.

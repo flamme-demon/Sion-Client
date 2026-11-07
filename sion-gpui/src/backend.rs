@@ -1247,13 +1247,12 @@ impl Backend {
         Ok(path)
     }
 
-    pub fn request_image(self: &Arc<Self>, url: String) {
+    pub fn request_sized_image(self: &Arc<Self>, url: String, max_side: u32) {
         let backend = self.clone();
         self.runtime.spawn(async move {
             let Ok(_permit) = backend.image_fetches.acquire().await else {
                 return;
             };
-            let max_side = if url.contains("avatar=1") { 128 } else { 1024 };
             let image = match backend.media(&url).await {
                 Ok(bytes) => {
                     tokio::task::spawn_blocking(move || crate::media::decode_image(bytes, max_side))

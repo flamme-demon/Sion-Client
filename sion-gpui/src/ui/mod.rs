@@ -12,6 +12,7 @@ mod panels;
 mod popout;
 #[cfg(debug_assertions)]
 mod preview;
+mod rich_text;
 mod settings;
 mod shares;
 mod transcripts;
@@ -160,6 +161,7 @@ struct Overlay {
 enum UiAction {
     Noop,
     Room(String),
+    ChannelRoom(String),
     Space(Option<String>),
     Sidebar,
     SidebarReveal,
@@ -272,10 +274,13 @@ pub struct SionApp {
     transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
     transcript_sessions: HashMap<String, String>,
     typing: HashMap<String, Vec<String>>,
+    message_documents: HashMap<String, (String, Arc<markdown::mdast::Node>)>,
     trust: Option<EtatVerification>,
     composer: Entity<InputState>,
     search: Entity<InputState>,
     board_search: [Entity<InputState>; 2],
+    board_lists: [ListState; 2],
+    board_layout_keys: [u64; 2],
     emoji_search: Entity<InputState>,
     server: Entity<InputState>,
     username: Entity<InputState>,
@@ -299,6 +304,9 @@ pub struct SionApp {
     board_top: [bool; 2],
     board_favorites: [bool; 2],
     images: HashMap<String, Arc<RenderImage>>,
+    image_owner: WeakEntity<Self>,
+    image_budget: crate::image_cache::ImageBudget,
+    image_load_count: u64,
     image_requests: HashSet<String>,
     notice: Option<(String, Instant)>,
     error: Option<String>,
@@ -317,6 +325,7 @@ pub struct SionApp {
     profile_name: Option<String>,
     profile_avatar: Option<String>,
     last_space: Option<String>,
+    expanded_voice_rooms: HashSet<String>,
     history_loading: Option<String>,
     qr_request: Option<u64>,
     verification_qr: Option<Arc<RenderImage>>,
@@ -495,10 +504,13 @@ impl SionApp {
             transcripts: HashMap::new(),
             transcript_sessions: HashMap::new(),
             typing: HashMap::new(),
+            message_documents: HashMap::new(),
             trust: None,
             composer,
             search,
             board_search,
+            board_lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, px(100.))),
+            board_layout_keys: [0; 2],
             emoji_search,
             server,
             username,
@@ -522,6 +534,9 @@ impl SionApp {
             board_top,
             board_favorites: [false; 2],
             images: HashMap::new(),
+            image_owner: cx.entity().downgrade(),
+            image_budget: Default::default(),
+            image_load_count: 0,
             image_requests: HashSet::new(),
             notice: None,
             error: None,
@@ -540,6 +555,7 @@ impl SionApp {
             profile_name: None,
             profile_avatar: None,
             last_space: None,
+            expanded_voice_rooms: HashSet::new(),
             history_loading: None,
             qr_request: None,
             verification_qr: None,
@@ -565,6 +581,7 @@ impl SionApp {
             && !matches!(
                 &event,
                 Event::BackgroundLoaded { .. }
+                    | Event::Image { .. }
                     | Event::PanelBackgroundPicked { .. }
                     | Event::ThemeImported(_)
                     | Event::PlayerTick(_)
@@ -721,6 +738,8 @@ impl SionApp {
                     self.history_loading = None;
                     self.rooms.clear();
                     self.timelines.clear();
+                    self.message_documents.clear();
+                    self.expanded_voice_rooms.clear();
                     self.pending.clear();
                     self.details.clear();
                     self.receipts.clear();
@@ -731,6 +750,7 @@ impl SionApp {
                         let _ = window.drop_image(image);
                     }
                     self.image_requests.clear();
+                    self.image_budget = Default::default();
                     self.overlay = None;
                 }
                 if let EtatConnexion::Erreur { message } = &state {
@@ -1151,27 +1171,28 @@ impl SionApp {
                     if let Some(old) = self.images.insert(url.clone(), image) {
                         let _ = window.drop_image(old);
                     }
-                    while self.images.len() > 96
-                        || self
-                            .images
-                            .values()
-                            .map(|image| {
-                                let size = image.size(0);
-                                u32::from(size.width) as usize * u32::from(size.height) as usize * 4
-                            })
-                            .sum::<usize>()
-                            > 32 * 1024 * 1024
-                    {
-                        if let Some(key) = self.images.keys().find(|key| **key != url).cloned() {
-                            if let Some(image) = self.images.remove(&key) {
-                                let _ = window.drop_image(image);
-                            }
-                            self.image_requests.remove(&key);
-                        } else {
-                            break;
+                    let image = self.images.get(&url).unwrap();
+                    let size = image.size(0);
+                    let bytes =
+                        u32::from(size.width) as usize * u32::from(size.height) as usize * 4;
+                    for key in self.image_budget.insert(url.clone(), bytes) {
+                        if let Some(image) = self.images.remove(&key) {
+                            let _ = window.drop_image(image);
                         }
+                        self.image_requests.remove(&key);
                     }
                 }
+                #[cfg(debug_assertions)]
+                if self.preview_mode {
+                    let _ = std::fs::write(
+                        self.backend.directory.join("preview-images.json"),
+                        json!({"requests":self.image_load_count,"loaded":self.images.len(),"bytes":self.image_budget.bytes()}).to_string(),
+                    );
+                }
+            }
+            #[cfg(feature = "native-voice")]
+            Event::Voice(crate::voice::VoiceEvent::State(ref state)) if self.voice == *state => {
+                return;
             }
             #[cfg(feature = "native-voice")]
             Event::Voice(event) => self.receive_voice(event, window, cx),
@@ -1515,6 +1536,12 @@ impl SionApp {
                 }
             }
             UiAction::Room(room) => self.select_room(room, window, cx),
+            UiAction::ChannelRoom(room) => {
+                if !self.expanded_voice_rooms.remove(&room) {
+                    self.expanded_voice_rooms.insert(room.clone());
+                }
+                self.select_room(room, window, cx);
+            }
             UiAction::Space(space) => {
                 if self.preferences.active_space.as_deref() != Some("@dm") {
                     self.last_space = self.preferences.active_space.clone();
@@ -2153,21 +2180,23 @@ impl SionApp {
     }
 
     fn image(&mut self, url: &str, size: f32) -> AnyElement {
-        if let Some(image) = self.images.get(url) {
-            return img(image.clone())
-                .size(px(size))
-                .rounded_full()
-                .object_fit(ObjectFit::Cover)
-                .into_any_element();
-        }
-        if !url.is_empty() && self.image_requests.insert(url.into()) {
-            self.backend.request_image(url.into());
-        }
-        div()
+        let mut tile = div()
+            .relative()
             .size(px(size))
             .rounded_full()
-            .bg(self.palette.card)
-            .into_any_element()
+            .bg(self.palette.card);
+        if !url.is_empty() {
+            tile = tile.child(self.watch_image(url, 128));
+        }
+        if let Some(image) = self.images.get(url) {
+            tile = tile.child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_full(),
+            );
+        }
+        tile.into_any_element()
     }
 
     fn open_file(&mut self, path: PathBuf, window: &mut Window, _cx: &mut Context<Self>) {

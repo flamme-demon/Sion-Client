@@ -3,6 +3,32 @@
 use super::*;
 
 impl SionApp {
+    /// Loading from paint avoids requesting hundreds of off-screen thumbnails
+    /// while constructing a scrolling board. Updating recency does not notify
+    /// the view: only a finished image load needs another frame.
+    pub(super) fn watch_image(&self, url: &str, max_side: u32) -> AnyElement {
+        let url = url.to_owned();
+        let view = self.image_owner.clone();
+        div().absolute().inset_0().child(canvas(
+            |bounds,window,_|bounds.intersects(&window.content_mask().bounds),
+            move|_,visible,_,cx|{
+                if !visible {return;}
+                cx.defer(move|cx|{
+                    let _=view.update(cx,|this,_|{
+                        this.image_budget.touch(&url);
+                        if !this.images.contains_key(&url) && this.image_requests.insert(url.clone()) {
+                            this.image_load_count+=1;
+                            #[cfg(debug_assertions)]
+                            if this.preview_mode {
+                                let _=std::fs::write(this.backend.directory.join("preview-images.json"),json!({"requests":this.image_load_count,"bytes":this.image_budget.bytes()}).to_string());
+                            }
+                            this.backend.request_sized_image(url,max_side);
+                        }
+                    });
+                });
+            },
+        ).size_full()).into_any_element()
+    }
     pub(super) fn control(
         &self,
         id: impl Into<ElementId>,
@@ -60,6 +86,7 @@ impl SionApp {
     ) -> AnyElement {
         let p = self.palette;
         let mut tile = div()
+            .relative()
             .size(px(dimension))
             .flex_shrink_0()
             .overflow_hidden()
@@ -77,6 +104,7 @@ impl SionApp {
             .when(round, |d| d.rounded_full())
             .when(!round, |d| d.rounded(px(6.)));
         if let Some(url) = url {
+            tile = tile.child(self.watch_image(url, 128));
             if let Some(image) = self.images.get(url) {
                 return tile
                     .child(
@@ -87,9 +115,6 @@ impl SionApp {
                             .when(!round, |d| d.rounded(px(6.))),
                     )
                     .into_any_element();
-            }
-            if self.image_requests.insert(url.to_owned()) {
-                self.backend.request_image(url.to_owned());
             }
         }
         tile = tile.child(
