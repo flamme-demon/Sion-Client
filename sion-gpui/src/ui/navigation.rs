@@ -614,6 +614,7 @@ impl SionApp {
             });
         let mut controls = div()
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(4.))
             .when(compact, |d| d.flex_col());
@@ -651,24 +652,16 @@ impl SionApp {
                     }),
                 );
         }
-        let connected = {
-            #[cfg(feature = "native-voice")]
-            {
-                self.voice.room.is_some()
-            }
-            #[cfg(not(feature = "native-voice"))]
-            {
-                false
-            }
-        };
-        if !connected {
-            controls = controls.child(self.icon_control(
+        controls = controls.child(
+            self.icon_control(
                 "profile-settings",
                 IconName::Settings,
                 UiAction::Page(Page::Appearance),
                 cx,
-            ));
-        }
+            )
+            .relative()
+            .child(self.record_bounds("profile-settings")),
+        );
         #[cfg(feature = "native-voice")]
         if self.voice.room.is_some() {
             controls = controls.child(div().flex_1()).child(

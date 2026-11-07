@@ -921,3 +921,35 @@ et `parite-gpui.md` ont été précisés pour ne pas déclarer ce travail termin
   capture par capture. Vérifier aussi thème/fonds/favoris/volumes à états
   équivalents, sans confondre des préférences distinctes avec un défaut
   démontré du moteur de rendu.
+
+## Reprise après « Go » — bandeaux, participants et langues
+
+L’utilisateur ajoute explicitement le bouton Paramètres sous Sourdine,
+ainsi que le choix de langue **comme Tauri** (réponse confirmée : Système,
+Français, English). Ces demandes s’ajoutent aux 16 captures ; elles ne
+remplacent pas le reste de l’audit.
+
+- Cause du bouton Paramètres trouvée : `render_account_card` le retirait
+  dès qu’un appel était connecté. La condition est supprimée ; la
+  commande est conservée après Sourdine et avant Raccrocher.
+- Bandeau Membres : recherche déplacée dans l’en-tête horizontal,
+  présentation compacte sous 160 px, cartes de 124×34 px et avatars 24 px,
+  groupes séparés. Les bandes basses utilisent une liste horizontale
+  virtualisée, les autres colonnes gardent une liste verticale virtualisée.
+- En cours : compilation puis reproduction à 100/160/280 px et avec
+  1 500 membres ; empêcher le menu de message derrière la carte vocale
+  et ouvrir un vrai menu de participant.
+- Langues à raccorder : catalogues FR/EN existants dans `public/locales`,
+  choix explicite prioritaire sur la langue du système, français en repli,
+  persistance et mise à jour des contrôles natifs. Les textes du chat et
+  les noms fournis par les utilisateurs doivent rester leurs données.
+
+Ces changements de source ne sont pas encore validés ni livrés dans une
+nouvelle release. Le paquet actuellement vérifié reste le lot `0bbc909`.
+
+Premier contrôle : compilation de développement réussie. Trois scénarios
+`check-gpui-members.py` passent (haut/bas à 100 px, puis 1 500 membres avec
+recherche du dernier). Recherche dans l’en-tête, cartes de 34 px visibles,
+Paramètres présent dans le rail déjà connecté et ouverture du panneau
+vérifiés. Capture inspectée ; aucun compte Matrix réel utilisé. Le menu
+participant et les langues restent à implémenter dans cette reprise.

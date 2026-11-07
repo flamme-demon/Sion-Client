@@ -1,11 +1,19 @@
 use super::*;
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_component::h_virtual_list;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone)]
 pub(super) enum MemberRow {
     Header(usize, usize),
     Person(usize, usize, String),
+}
+
+#[derive(Clone, Copy)]
+enum MemberPresentation {
+    Vertical,
+    Column,
+    Strip,
 }
 
 #[derive(Clone)]
@@ -216,6 +224,21 @@ impl SionApp {
                 .map(String::as_str)
                 .unwrap_or("right"),
         );
+        let zone = self
+            .preferences
+            .panel_positions
+            .get(key)
+            .map(String::as_str)
+            .unwrap_or("right");
+        let zone_height = self.preferences.layout.size(zone).min(
+            f32::from(window.viewport_size().height)
+                * if self.has_zone("top") && self.has_zone("bottom") {
+                    0.35
+                } else {
+                    0.45
+                },
+        );
+        let compact_members = key == "members" && horizontal && zone_height <= 160.;
         let header = div()
             .id(SharedString::from(format!("panel-header-{key}")))
             .px(px(12.))
@@ -274,6 +297,15 @@ impl SionApp {
                         }),
                 )
             })
+            .when(key == "members" && horizontal, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(100.))
+                        .max_w(px(240.))
+                        .child(self.render_member_search(true)),
+                )
+            })
             .child(div().flex_1())
             .child(self.layout_menu(key, cx))
             .child(
@@ -288,7 +320,7 @@ impl SionApp {
                 .text_color(self.palette.accent),
             );
         let body = match key {
-            "members" => self.render_members(cx),
+            "members" => self.render_members(compact_members, cx),
             "pins" => self.render_pins(cx),
             "soundboard" => self.render_board(false, window, cx),
             "memeboard" => self.render_board(true, window, cx),
@@ -315,7 +347,7 @@ impl SionApp {
         card.child(body).into_any_element()
     }
 
-    fn render_members(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_members(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let active = self.preferences.active_room.clone().unwrap_or_default();
         let scope = self
             .preferences
@@ -422,6 +454,7 @@ impl SionApp {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .h_full()
                 .overflow_x_scroll();
             for group in 0..4 {
                 let rows: Vec<_> = self
@@ -437,10 +470,37 @@ impl SionApp {
                 let count = rows.len();
                 let data = details.clone();
                 let entity = cx.entity();
-                let list = uniform_list(
-                    SharedString::from(format!("member-column-{scope}-{group}-{fingerprint}")),
-                    count,
-                    move |range, _, cx| {
+                let id = SharedString::from(format!(
+                    "member-column-{scope}-{group}-{fingerprint}-{compact}"
+                ));
+                let list = if compact {
+                    h_virtual_list(
+                        cx.entity(),
+                        id,
+                        Rc::new(vec![size(px(128.), px(34.)); count]),
+                        move |this, range, _, cx| {
+                            range
+                                .map(|row| {
+                                    let (index, rooms) = &rows[row];
+                                    div().w(px(128.)).h(px(34.)).pr(px(4.)).child(
+                                        this.render_member(
+                                            &data.membres[*index],
+                                            data.moi,
+                                            group,
+                                            rooms.clone(),
+                                            MemberPresentation::Strip,
+                                            cx,
+                                        ),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .w_full()
+                    .h(px(34.))
+                    .into_any_element()
+                } else {
+                    uniform_list(id, count, move |range, _, cx| {
                         entity.update(cx, |this, cx| {
                             range
                                 .map(|row| {
@@ -450,27 +510,48 @@ impl SionApp {
                                         data.moi,
                                         group,
                                         rooms.clone(),
+                                        MemberPresentation::Column,
                                         cx,
                                     )
                                 })
                                 .collect::<Vec<_>>()
                         })
-                    },
-                )
-                .flex_1()
-                .min_h_0()
-                .w_full();
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .into_any_element()
+                };
                 columns = columns.child(
                     div()
-                        .min_w(px(190.))
+                        .min_w(px(if compact {
+                            if count == 0 { 82. } else { 170. }
+                        } else {
+                            210.
+                        }))
                         .flex_1()
+                        .when(compact, |mut d| {
+                            d.style().flex_grow = Some(count.clamp(1, 4) as f32);
+                            d
+                        })
                         .h_full()
+                        .min_h_0()
                         .flex()
                         .flex_col()
+                        .when(group > 0, |d| {
+                            d.border_l_1().border_color(p.border).pl(px(if compact {
+                                8.
+                            } else {
+                                10.
+                            }))
+                        })
                         .child(
                             div()
-                                .py(px(6.))
-                                .text_size(px(10.))
+                                .flex_shrink_0()
+                                .py(px(if compact { 2. } else { 6. }))
+                                .px(px(4.))
+                                .text_size(px(if compact { 9. } else { 10. }))
+                                .whitespace_nowrap()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(p.outline)
                                 .child(format!(
@@ -499,9 +580,14 @@ impl SionApp {
                             ["EN VOCAL", "EN LIGNE", "AFK", "HORS LIGNE"][group]
                         ))
                         .into_any_element(),
-                    MemberRow::Person(index, group, rooms) => {
-                        this.render_member(&details.membres[index], details.moi, group, rooms, cx)
-                    }
+                    MemberRow::Person(index, group, rooms) => this.render_member(
+                        &details.membres[index],
+                        details.moi,
+                        group,
+                        rooms,
+                        MemberPresentation::Vertical,
+                        cx,
+                    ),
                 })
             })
             .flex_1()
@@ -516,38 +602,47 @@ impl SionApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
-                div().px(px(12.)).py(px(6.)).child(
+            .when(!horizontal, |d| {
+                d.child(
                     div()
-                        .relative()
-                        .min_h(px(36.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
                         .px(px(12.))
-                        .rounded(px(12.))
-                        .bg(p.high)
-                        .border_1()
-                        .border_color(p.border)
-                        .child(Icon::new(IconName::Search).size(px(15.)))
-                        .child(
-                            Input::new(&self.member_search)
-                                .appearance(false)
-                                .bordered(false)
-                                .text_size(px(12.)),
-                        )
-                        .child(self.record_bounds("members-search")),
-                ),
-            )
+                        .py(px(6.))
+                        .child(self.render_member_search(false)),
+                )
+            })
             .child(
                 div()
-                    .px(px(6.))
-                    .pb(px(12.))
+                    .px(px(if horizontal { 10. } else { 6. }))
+                    .pb(px(if compact { 4. } else { 12. }))
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .child(list),
             )
+            .into_any_element()
+    }
+
+    fn render_member_search(&self, compact: bool) -> AnyElement {
+        let p = self.palette;
+        div()
+            .relative()
+            .h(px(if compact { 24. } else { 36. }))
+            .flex()
+            .items_center()
+            .gap(px(if compact { 5. } else { 8. }))
+            .px(px(if compact { 8. } else { 12. }))
+            .rounded(px(12.))
+            .bg(p.high)
+            .border_1()
+            .border_color(p.border)
+            .child(Icon::new(IconName::Search).size(px(if compact { 12. } else { 15. })))
+            .child(
+                Input::new(&self.member_search)
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(px(if compact { 11. } else { 12. })),
+            )
+            .child(self.record_bounds("members-search"))
             .into_any_element()
     }
 
@@ -557,17 +652,25 @@ impl SionApp {
         moi: i64,
         group: usize,
         rooms: String,
+        presentation: MemberPresentation,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
+        let compact = matches!(presentation, MemberPresentation::Strip);
+        let avatar_size = if compact { 24. } else { 36. };
+        let row_height = match presentation {
+            MemberPresentation::Vertical => 54.,
+            MemberPresentation::Column => 48.,
+            MemberPresentation::Strip => 34.,
+        };
         let mut avatar = div()
-            .size(px(36.))
+            .size(px(avatar_size))
             .relative()
             .flex_shrink_0()
             .child(self.avatar_tile(
                 member.avatar_url.as_deref(),
                 &member.display_name,
-                36.,
+                avatar_size,
                 true,
             ));
         if group != 3 || member.presence.as_deref() == Some("offline") {
@@ -576,7 +679,7 @@ impl SionApp {
                     .absolute()
                     .right_0()
                     .bottom_0()
-                    .size(px(10.))
+                    .size(px(if compact { 8. } else { 10. }))
                     .rounded_full()
                     .border_2()
                     .border_color(p.card)
@@ -585,7 +688,8 @@ impl SionApp {
         }
         let mut identity = div().flex_1().min_w_0().flex().flex_col().child(
             div()
-                .text_size(px(14.))
+                .text_size(px(if compact { 12. } else { 14. }))
+                .line_height(relative(1.25))
                 .text_ellipsis()
                 .font_weight(if member.power_level >= 50 {
                     FontWeight::SEMIBOLD
@@ -604,7 +708,8 @@ impl SionApp {
         if !rooms.is_empty() {
             identity = identity.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(if compact { 9. } else { 11. }))
+                    .line_height(relative(1.25))
                     .text_color(p.muted)
                     .text_ellipsis()
                     .child(rooms),
@@ -612,7 +717,8 @@ impl SionApp {
         } else if group == 3 && member.presence.is_none() {
             identity = identity.child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(if compact { 9. } else { 10. }))
+                    .line_height(relative(1.25))
                     .text_color(p.muted)
                     .child("Présence inconnue"),
             );
@@ -620,14 +726,14 @@ impl SionApp {
         let mut row = div()
             .id(SharedString::from(format!("member-{}", member.user_id)))
             .relative()
-            .h(px(54.))
+            .h(px(row_height))
             .flex_shrink_0()
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(12.))
+            .px(px(if compact { 4. } else { 8. }))
+            .py(px(if compact { 2. } else { 5. }))
+            .rounded(px(if compact { 8. } else { 12. }))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(if compact { 6. } else { 10. }))
             .hover(|d| d.bg(p.card))
             .child(self.record_bounds(&format!("member-{}", member.user_id)))
             .child(avatar)

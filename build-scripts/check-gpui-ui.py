@@ -117,6 +117,7 @@ def main():
     allowed.update({"parity-settings","parity-audio","parity-shortcuts","parity-edit-sound","parity-edit-meme"})
     allowed.add("parity-chat-overflow")
     allowed.add("parity-voice-roster")
+    allowed.update({"parity-members-band-top", "parity-members-band-bottom", "parity-members-band-large"})
     allowed.add("parity-image-load")
     allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})
     allowed.update({"parity-chat-documents", "parity-history-scroll", "parity-viewer-portrait", "parity-viewer-landscape", "parity-viewer-small"})

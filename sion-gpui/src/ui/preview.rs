@@ -171,7 +171,7 @@ impl SionApp {
                 })
                 .collect();
         }
-        if scenario == "parity-voice-roster" {
+        if scenario == "parity-voice-roster" || scenario.starts_with("parity-members-band") {
             self.rooms
                 .iter_mut()
                 .find(|room| room.id == "!preview-3:sion.test")
@@ -507,7 +507,7 @@ impl SionApp {
                 })
                 .collect();
         }
-        if scenario == "parity-large-members" {
+        if scenario == "parity-large-members" || scenario == "parity-members-band-large" {
             self.notice = None;
             self.preferences.panels = vec!["members".into()];
             let details = Arc::make_mut(self.details.get_mut(&room).unwrap());
@@ -545,6 +545,24 @@ impl SionApp {
                     )]),
                 },
             );
+        }
+        if scenario.starts_with("parity-members-band") {
+            self.notice = None;
+            self.preferences.panels = vec!["members".into()];
+            let zone = if scenario.ends_with("bottom") {
+                "bottom"
+            } else {
+                "top"
+            };
+            self.preferences
+                .panel_positions
+                .insert("members".into(), zone.into());
+            self.preferences.layout.set_size(zone, 100.);
+            self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
+            #[cfg(feature = "native-voice")]
+            {
+                self.voice.room = Some("!preview-3:sion.test".into());
+            }
         }
         if scenario == "parity-empty-history" {
             self.notice = None;
