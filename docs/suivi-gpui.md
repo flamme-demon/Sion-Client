@@ -833,3 +833,22 @@ Prochaine étape : terminer les gestes de disposition, figer ce lot sur
 `feat/gpui-interface`, puis compilation optimisée, paquetage et contrôle
 d’extraction/démarrage. L’instance utilisateur reste ouverte ; ne pas
 annoncer le nouveau binaire release disponible avant ces étapes.
+
+### Source figée pour le paquetage
+
+- Lot enregistré en `28b68f5`. Les trois scénarios de gestes de disposition
+  passent : repli, quatre bords, annulation, taille/persistance, ordre et
+  fermeture isolée des modules, partage flottant et réintégration.
+- Dernier passage Wayland silencieux : vidéo 3 518 ms, annulation à
+  1 235 ms (signal à 1 200 ms), GIF transparent 1 205 ms, aucun repli X11.
+- Les captures finales Général/Audio/Raccourcis sont disponibles sous
+  `artifacts/settings-final`. La référence navigateur ne dispose pas de
+  l’API audio Tauri : ses périphériques désactivés servent de repère de
+  style, pas de validation fonctionnelle. L’onglet « Raccourcis » est
+  maintenu sur une ligne ; la compilation optimisée a été reprise après
+  ce dernier ajustement, dans notre seul scope de compilation.
+
+La nouvelle archive reste à produire et à vérifier. Ne pas confondre ce
+point de code avec une release déjà livrée ; le paquet précédent est
+toujours celui du lot `c22985b` tant que la livraison ci-dessous n’est pas
+consignée.

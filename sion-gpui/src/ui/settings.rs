@@ -49,7 +49,7 @@ impl SionApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
                 .child(Icon::new(icon).size(px(16.)))
-                .child(label)
+                .child(div().whitespace_nowrap().child(label))
                 .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
