@@ -1,7 +1,7 @@
 # Parité GPUI avec Sion Tauri 2.0.2 — reste à faire
 
-État au 6 novembre 2026, après le retour utilisateur sur la release GPUI
-du commit `4355ab9` : **la fidélité demandée n'est pas atteinte**.
+État au 7 novembre 2026, après les correctifs du commit `c22985b` :
+**la fidélité demandée n'est pas atteinte**.
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
@@ -98,3 +98,11 @@ des glyphes couleur intégrés ; les pièces jointes sont bornées, la visionneu
 s’ajuste à la fenêtre et propose un zoom défilant. La publication de la liste
 des salons ne matérialise plus les profils de tous les membres des grands
 salons ; les mises à jour d’un fil masqué ne redessinent plus l’écran principal.
+
+Point de livraison du 7 novembre, 12 h 54 : le lot `c22985b` est compilé en
+release optimisée et empaqueté. L’archive extraite a ouvert puis fermé une
+fenêtre de connexion avec un profil vide ; ses bibliothèques sont résolues
+depuis le paquet, sans dépendance WebView. Fermer l’ancienne instance GPUI et
+lancer `bash build-scripts/run-gpui.sh --release` pour mesurer la fluidité
+dans l’espace Matrix Manjaro. L’overlay des mèmes reste absent ; son plan de
+reprise figure dans `suivi-gpui.md`.

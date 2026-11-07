@@ -614,3 +614,57 @@ Le code testé de ce lot est sauvegardé sur la branche GPUI avant la fin de
 cette compilation. La prochaine action est d’attendre sa fin, fabriquer et
 vérifier l’archive, puis noter l’empreinte et le résultat du lancement déplacé. Puis proposer de fermer GPUI et relancer
 **avec `--release`** pour l’essai réel. L’overlay des mèmes reste à rétablir.
+
+### Reprise concrète pour l’overlay des mèmes
+
+1. Séparer l’adaptateur Tauri du lecteur natif `meme_pop::lire` et de ses
+   cadres. Conserver les hôtes Wayland layer-shell, X11 et Win32 existants :
+   une fenêtre flottante GPUI ordinaire ne garantit pas le passage au-dessus
+   des jeux en plein écran sous Wayland.
+2. Proposer une entrée sur fichier local déjà mis en cache, avec nom de
+   l’émetteur, gain et annulation. Raccorder `VoiceEvent::Meme { path, gain }`
+   au lieu d’ouvrir le lecteur intégré ; conserver limite de trois mèmes,
+   durée maximale, fermeture et son synchronisé à la première image.
+3. Raccorder coupure de la memeboard, sourdine et départ du vocal, en gardant
+   la voie audio native utilisée pour l’annulation d’écho. Tester une vidéo
+   synthétique locale avant les envois/réceptions réels dans le salon.
+
+Ce plan est préparé ; le moteur n’est pas encore extrait ni raccordé.
+
+## Livraison optimisée du lot — 7 novembre, 12 h 54
+
+- Source : `c22985b`, sur `feat/gpui-interface`. La compilation optimisée
+  est terminée en **29 min 07 s**, sous les limites habituelles d’un cœur.
+  La fin du travail LLVM était effectivement occupée sur une seule tâche.
+- Paquet reconstruit dans `dist/gpui/sion-gpui-linux-x86_64.tar.gz` :
+  **79,7 Mio** compressés, **194,1 Mio** extraits, dont **163,0 Mio** pour le
+  binaire dépouillé. Ces chiffres mesurent les fichiers, pas la RAM.
+- SHA-256 : `983339d2e45619ca7c3d28465a80104ae6ebadcda3c084f3dcf2552a83709e3f`.
+- `check-gpui-package.py` réussi : empreinte, extraction dans un autre
+  dossier, bibliothèques ASR résolues depuis le paquet, aucune dépendance
+  WebKit/JavaScriptCore/WRY/Tauri. Fenêtre de connexion ouverte et fermée
+  normalement sur un profil temporaire vide ; capture inspectée.
+  Rapport : `sion-gpui/artifacts/release/package.json` (ignoré par Git).
+- Les **32 tests GPUI**, **169 tests Matrix**, cinq scénarios fichiers/
+  historique/visionneuse et contrôles de chat/disposition décrits au-dessus
+  restent le point de validation de cette source. Pas de redémarrage ni
+  de modification du profil connecté de l’utilisateur pendant ces essais.
+
+### Reprise après relance utilisateur
+
+Fermer l’instance GPUI actuelle puis lancer :
+
+```sh
+bash build-scripts/run-gpui.sh --release
+```
+
+La commande sans option reste une compilation de développement non
+optimisée. Vérifier sur le **véritable espace Matrix Manjaro** : ouverture
+des 1 512 membres, changement d’espace/salon, remontée dans l’historique,
+code/pièces jointes, réactions et ajustement/zoom des images. Les mesures
+locales ne prouvent pas encore que toute la lenteur réelle a disparu.
+
+Prochain travail de portage : overlay des mèmes au-dessus des autres
+fenêtres, selon le plan précédent, puis les lots de parité et les essais
+vocaux réels. L’overlay n’est pas rétabli dans cette release. `main` et les
+modifications Tauri/Android préexistantes n’ont pas été intégrés à ce lot.
