@@ -18,7 +18,15 @@ mod imports;
 mod inference;
 mod layout;
 mod media;
+#[cfg(feature = "native-voice")]
+#[path = "../../src-tauri/src/meme_overlay.rs"]
+mod meme_overlay;
+#[cfg(feature = "native-voice")]
+mod memes;
 mod notifications;
+#[cfg(all(feature = "native-voice", target_os = "windows"))]
+#[path = "../../src-tauri/src/overlay_surface_win32.rs"]
+mod overlay_surface_win32;
 mod qr;
 mod room_requests;
 mod runtime;
@@ -29,6 +37,10 @@ mod system_audio;
 #[cfg(feature = "local-inference")]
 mod transcription;
 mod ui;
+#[cfg(feature = "native-voice")]
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/video_timing.rs"]
+mod video_timing;
 #[cfg(feature = "native-voice")]
 mod voice;
 #[cfg(feature = "native-voice")]
@@ -49,6 +61,16 @@ pub fn hidden_command(program: &str) -> std::process::Command {
     command
 }
 
+#[cfg(feature = "native-voice")]
+fn probe_video(_ffmpeg: &str, path: &std::path::Path) -> Option<(u32, u32, f64)> {
+    let info = media::info(path).ok()?;
+    (info.width > 0 && info.height > 0).then_some((
+        info.width,
+        info.height,
+        info.duration_ms as f64 / 1000.,
+    ))
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     // Frame generation layers target games, not a desktop chat renderer. This
@@ -59,6 +81,10 @@ fn main() {
     }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    #[cfg(all(debug_assertions, feature = "native-voice"))]
+    if memes::check_preview() {
+        return;
+    }
     #[cfg(all(debug_assertions, feature = "native-voice"))]
     if std::env::args().any(|argument| argument == "--check-audio-devices") {
         let preferences = config::Preferences::load(&config::directory().expect("dossier GPUI"));

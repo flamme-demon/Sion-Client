@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::w;
 
-use crate::cursor_overlay::win32_host::Surface;
+use crate::overlay_surface_win32::Surface;
 
 pub(super) struct FenetreWin32 {
     hwnd: HWND,

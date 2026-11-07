@@ -2497,11 +2497,6 @@ impl SionApp {
             VoiceEvent::Error(error) => {
                 self.error = Some(error);
             }
-            VoiceEvent::Meme { path, gain } => {
-                if self.preferences.memeboard_enabled {
-                    self.start_player_gain(path, 0, gain);
-                }
-            }
             VoiceEvent::Played { event, meme } => {
                 let counts = if meme {
                     &mut self.preferences.meme_counts

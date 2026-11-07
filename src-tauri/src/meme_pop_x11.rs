@@ -12,10 +12,12 @@
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    ClipOrdering, ColormapAlloc, ConnectionExt as _, CreateGCAux, CreateWindowAux, ImageFormat,
-    VisualClass, Window, WindowClass,
+    AtomEnum, ClipOrdering, ColormapAlloc, ConnectionExt as _, CreateGCAux, CreateWindowAux, ImageFormat,
+    PropMode, VisualClass, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+use x11rb::protocol::randr::{self, ConnectionExt as _};
 
 pub(super) struct FenetreX11 {
     conn: RustConnection,
@@ -49,7 +51,7 @@ impl FenetreX11 {
             .ok_or("aucun visuel ARGB 32 bits")?;
         // L'écran principal, comme l'overlay des curseurs ; l'écran entier
         // si RANDR ne répond pas.
-        let (mx, my, ml, mh) = crate::cursor_overlay::x11_host::primary_monitor(&conn, racine)
+        let (mx, my, ml, mh) = primary_monitor(&conn, racine)
             .unwrap_or((0, 0, ecran.width_in_pixels, ecran.height_in_pixels));
         let (x, y) = placer(ml as u32, mh as u32);
         let (largeur, hauteur) = (largeur.min(u16::MAX as u32) as u16, hauteur.min(u16::MAX as u32) as u16);
@@ -78,6 +80,12 @@ impl FenetreX11 {
         )
         .map_err(|e| erreur(&e))?;
         conn.create_gc(gc, fenetre, &CreateGCAux::new())
+            .map_err(|e| erreur(&e))?;
+        conn.change_property8(PropMode::REPLACE, fenetre, AtomEnum::WM_NAME, AtomEnum::STRING, b"Sion meme")
+            .map_err(|e| erreur(&e))?;
+        let pid_atom = conn.intern_atom(false, b"_NET_WM_PID")
+            .map_err(|e| erreur(&e))?.reply().map_err(|e| erreur(&e))?.atom;
+        conn.change_property32(PropMode::REPLACE, fenetre, pid_atom, AtomEnum::CARDINAL, &[std::process::id()])
             .map_err(|e| erreur(&e))?;
         if conn
             .extension_information(shape::X11_EXTENSION_NAME)
@@ -135,4 +143,38 @@ impl Drop for FenetreX11 {
         let _ = self.conn.free_colormap(self.palette);
         let _ = self.conn.flush();
     }
+}
+
+fn primary_monitor(conn: &RustConnection, root: Window) -> Option<(i16, i16, u16, u16)> {
+    let primary = conn
+        .randr_get_output_primary(root)
+        .ok()?
+        .reply()
+        .ok()?
+        .output;
+    if primary == x11rb::NONE {
+        return None;
+    }
+    let res = conn
+        .randr_get_screen_resources_current(root)
+        .ok()?
+        .reply()
+        .ok()?;
+    let info = conn
+        .randr_get_output_info(primary, res.config_timestamp)
+        .ok()?
+        .reply()
+        .ok()?;
+    if info.crtc == 0 || info.connection != randr::Connection::CONNECTED {
+        return None;
+    }
+    let crtc = conn
+        .randr_get_crtc_info(info.crtc, res.config_timestamp)
+        .ok()?
+        .reply()
+        .ok()?;
+    if crtc.width == 0 || crtc.height == 0 {
+        return None;
+    }
+    Some((crtc.x, crtc.y, crtc.width, crtc.height))
 }

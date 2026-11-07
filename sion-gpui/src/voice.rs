@@ -47,7 +47,6 @@ pub enum VoiceEvent {
     RemoveVideo(String),
     Devices(Value),
     Error(String),
-    Meme { path: PathBuf, gain: f32 },
     Played { event: String, meme: bool },
 }
 
@@ -320,6 +319,16 @@ impl VoiceService {
                 return;
             }
         }
+        if matches!(
+            &command,
+            VoiceCommand::Join(_)
+                | VoiceCommand::Leave
+                | VoiceCommand::ConnectionLost
+                | VoiceCommand::Deafen(true)
+        ) || matches!(&command, VoiceCommand::Devices(p) | VoiceCommand::Transcribe(p) if !p.memeboard_enabled)
+        {
+            crate::meme_overlay::arreter();
+        }
         let generation = if matches!(command, VoiceCommand::Join(_) | VoiceCommand::Leave) {
             let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
             self.cancel_join.notify_waiters();
@@ -481,8 +490,38 @@ impl VoiceService {
             }
             VoiceCommand::Meme(meme) => {
                 if self.allow_meme("local") {
-                    self.play_meme(&meme.mxc_url, meme.gain as f32).await?;
-                    self.publish("sion-memeboard", json!({ "mxc": meme.mxc_url, "emoji": "🎬", "duration": meme.duration_ms.unwrap_or(15000).min(15000), "gain": meme.gain })).await?;
+                    let request = self.reserve_meme(generation);
+                    let sender = self
+                        .session
+                        .lock()
+                        .await
+                        .as_ref()
+                        .map(|session| {
+                            let local = session.room.local_participant();
+                            let name = local.name();
+                            if name.trim().is_empty() {
+                                local.identity().to_string()
+                            } else {
+                                name
+                            }
+                        })
+                        .unwrap_or_else(|| "Moi".into());
+                    let service = self.clone();
+                    let source = meme.mxc_url.clone();
+                    let gain = meme.gain as f32;
+                    // Do not hold the command worker during a download. All
+                    // receivers can start fetching at the same time as us.
+                    if let Some(request) = request {
+                        self.runtime.spawn(async move {
+                            if let Err(error) = service
+                                .play_meme(request, &source, gain, sender, generation)
+                                .await
+                            {
+                                service.emit(VoiceEvent::Error(error.to_string())).await;
+                            }
+                        });
+                    }
+                    self.publish("sion-memeboard", json!({ "mxc": meme.mxc_url, "emoji": "🎬", "duration": meme.duration_ms.unwrap_or(10000).min(10000), "gain": meme.gain })).await?;
                     self.emit(VoiceEvent::Played {
                         event: meme.event_id,
                         meme: true,
@@ -857,9 +896,31 @@ impl VoiceService {
                             continue;
                         }
                         let service = service.clone();
+                        let sender_name = participant
+                            .as_ref()
+                            .map(|participant| {
+                                let name = participant.name();
+                                if name.trim().is_empty() {
+                                    participant.identity().to_string()
+                                } else {
+                                    name
+                                }
+                            })
+                            .unwrap_or_else(|| "Participant".into());
                         let sender = participant
                             .map(|participant| participant.identity().to_string())
                             .unwrap_or_default();
+                        let request = if topic.as_deref() == Some("sion-memeboard") {
+                            if !service.allow_meme(&sender) {
+                                continue;
+                            }
+                            let Some(request) = service.reserve_meme(generation) else {
+                                continue;
+                            };
+                            Some(request)
+                        } else {
+                            None
+                        };
                         service.runtime.clone().spawn(async move {
                             let result = match topic.as_deref() {
                                 Some("sion-soundboard") => {
@@ -871,12 +932,15 @@ impl VoiceService {
                                         )
                                         .await
                                 }
-                                Some("sion-memeboard") if service.allow_meme(&sender) => {
+                                Some("sion-memeboard") => {
                                     service
                                         .play_meme(
+                                            request.expect("réservation du mème"),
                                             &source,
                                             data["gain"].as_f64().unwrap_or(1.).clamp(0., 3.)
                                                 as f32,
+                                            sender_name,
+                                            generation,
                                         )
                                         .await
                                 }
@@ -942,6 +1006,7 @@ impl VoiceService {
     }
 
     pub async fn leave(&self) {
+        crate::meme_overlay::arreter();
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.cancel_join.notify_waiters();
         self.controls
@@ -953,6 +1018,7 @@ impl VoiceService {
         self.leave_inner().await;
     }
     async fn leave_inner(&self) {
+        crate::meme_overlay::arreter();
         self.capture_generation.store(0, Ordering::Release);
         self.refresh_capture_gate();
         {
@@ -1373,13 +1439,22 @@ impl VoiceService {
         Ok(())
     }
 
-    async fn media_path(&self, mxc: &str, extension: &str) -> Result<PathBuf> {
+    async fn media_path(
+        &self,
+        mxc: &str,
+        extension: &str,
+        max_bytes: Option<usize>,
+    ) -> Result<PathBuf> {
         let url = self.core.url_media(mxc).context("Média indisponible")?;
         let key = url
             .split_once("localhost/")
             .context("Adresse Matrix invalide")?
             .1;
         let bytes = self.core.media(key, false).await?;
+        anyhow::ensure!(
+            max_bytes.is_none_or(|max| bytes.len() <= max),
+            "Mème trop volumineux (6 Mio maximum)"
+        );
         let directory = self.directory.join("cache/voice");
         let path = directory.join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
         crate::config::private_write(&path, &bytes)?;
@@ -1403,22 +1478,65 @@ impl VoiceService {
         {
             return Ok(());
         }
-        let path = self.media_path(mxc, "audio").await?;
+        let path = self.media_path(mxc, "audio", None).await?;
         crate::media::play_clip(path, gain, self.events.clone()).await
     }
 
-    async fn play_meme(&self, mxc: &str, gain: f32) -> Result<()> {
-        let preferences = self
+    fn meme_allowed(&self, generation: u64) -> bool {
+        generation == self.generation.load(Ordering::Acquire)
+            && !self
+                .controls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .deafened
+            && self
+                .preferences
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .memeboard_enabled
+    }
+
+    fn reserve_meme(&self, generation: u64) -> Option<crate::meme_overlay::Requete> {
+        self.meme_allowed(generation)
+            .then(crate::meme_overlay::Requete::prendre)
+            .flatten()
+    }
+
+    async fn play_meme(
+        self: &Arc<Self>,
+        request: crate::meme_overlay::Requete,
+        mxc: &str,
+        gain: f32,
+        sender: String,
+        generation: u64,
+    ) -> Result<()> {
+        if request.jeton().annule() || !self.meme_allowed(generation) {
+            return Ok(());
+        }
+        let path = self.media_path(mxc, "meme", Some(6 * 1024 * 1024)).await?;
+        if request.jeton().annule() || !self.meme_allowed(generation) {
+            let _ = tokio::fs::remove_file(path).await;
+            return Ok(());
+        }
+        let gain = self
             .preferences
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let Some(gain) = preferences.board_gain(true, gain) else {
-            return Ok(());
-        };
-        let path = self.media_path(mxc, "webm").await?;
-        self.emit(VoiceEvent::Meme { path, gain }).await;
-        Ok(())
+            .board_gain(true, gain)
+            .unwrap_or(0.)
+            .clamp(0., 3.);
+        let weak = Arc::downgrade(self);
+        crate::memes::play(
+            request,
+            path,
+            Some(sender),
+            gain,
+            move || {
+                weak.upgrade()
+                    .is_none_or(|service| !service.meme_allowed(generation))
+            },
+            self.events.clone(),
+        )
     }
 
     fn allow_meme(&self, identity: &str) -> bool {
@@ -1427,7 +1545,7 @@ impl VoiceService {
         times.retain(|_, time| now.duration_since(*time) < Duration::from_secs(60));
         if times
             .get(identity)
-            .is_some_and(|time| time.elapsed() < Duration::from_secs(3))
+            .is_some_and(|time| time.elapsed() < Duration::from_secs(5))
         {
             return false;
         }
@@ -1769,6 +1887,68 @@ mod tests {
             assert!(!sion_native_audio::device_capture_allowed());
             backend.events.close();
             backend.voice.leave().await;
+        });
+    }
+    #[test]
+    fn meme_cancellation_applies_before_commands_or_downloads_finish() {
+        use super::VoiceCommand;
+        use crate::{backend::Backend, config::Preferences, meme_overlay::Requete};
+        use std::sync::Arc;
+        let directory = tempfile::tempdir().unwrap();
+        let preferences = Preferences::default();
+        let (backend, _) = Backend::with_vault(
+            directory.path().into(),
+            &preferences,
+            Arc::new(sion_matrix::CoffreMemoire::refusant()),
+        )
+        .unwrap();
+        let voice = &backend.voice;
+        backend.runtime.block_on(async {
+            let request = Requete::prendre().unwrap();
+            let token = request.jeton();
+            voice.dispatch(VoiceCommand::Mute(true));
+            assert!(
+                !token.annule(),
+                "Couper le micro ne coupe pas les mèmes reçus"
+            );
+            voice.dispatch(VoiceCommand::Deafen(true));
+            assert!(token.annule());
+            assert!(!voice.meme_allowed(0));
+            voice.dispatch(VoiceCommand::Deafen(false));
+            assert!(
+                token.annule(),
+                "Réactiver le son ne ressuscite pas une lecture"
+            );
+            voice
+                .play_meme(
+                    request,
+                    "mxc://invalid/must-not-download",
+                    1.,
+                    "Test".into(),
+                    0,
+                )
+                .await
+                .unwrap();
+
+            let request = Requete::prendre().unwrap();
+            let token = request.jeton();
+            let mut disabled = preferences.clone();
+            disabled.memeboard_enabled = false;
+            voice.dispatch(VoiceCommand::Devices(disabled));
+            assert!(token.annule());
+            assert!(!voice.meme_allowed(0));
+            voice.dispatch(VoiceCommand::Devices(preferences.clone()));
+            assert!(token.annule());
+            drop(request);
+
+            let request = Requete::prendre().unwrap();
+            let token = request.jeton();
+            voice.dispatch(VoiceCommand::Leave);
+            assert!(token.annule());
+            assert!(!voice.meme_allowed(0), "L’ancienne génération est périmée");
+            drop(request);
+            backend.events.close();
+            voice.leave().await;
         });
     }
     #[tokio::test]

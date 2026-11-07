@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    HBITMAP, HDC, HGDIOBJ,
+    AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -184,63 +182,7 @@ fn moniteur_par_index(index: u64) -> Option<(i32, i32, i32, i32)> {
     collecte.trouve
 }
 
-pub(crate) struct Surface {
-    pub(crate) dc: HDC,
-    bitmap: HBITMAP,
-    ancien: HGDIOBJ,
-    pub(crate) pixels: *mut u8,
-    pub(crate) largeur: i32,
-    pub(crate) hauteur: i32,
-}
-
-impl Surface {
-    /// Create a memory DC and top-down 32-bit DIB. Its stride is exactly width * 4.
-    pub(crate) fn new(largeur: i32, hauteur: i32) -> Result<Self, String> {
-        unsafe {
-            let ecran = GetDC(None);
-            let dc = CreateCompatibleDC(Some(ecran));
-            ReleaseDC(None, ecran);
-            if dc.is_invalid() {
-                return Err("DC mémoire indisponible".into());
-            }
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: largeur,
-                    // Negative height selects top-down rows, matching tiny-skia.
-                    biHeight: -hauteur,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut pixels: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut pixels, None, 0)
-                .map_err(|err| err.to_string())?;
-            let ancien = SelectObject(dc, bitmap.into());
-            Ok(Self {
-                dc,
-                bitmap,
-                ancien,
-                pixels: pixels.cast(),
-                largeur,
-                hauteur,
-            })
-        }
-    }
-}
-
-impl Drop for Surface {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.ancien);
-            let _ = DeleteObject(self.bitmap.into());
-            let _ = DeleteDC(self.dc);
-        }
-    }
-}
+use crate::overlay_surface_win32::Surface;
 
 struct Host {
     hwnd: Option<HWND>,

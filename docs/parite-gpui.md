@@ -1,6 +1,6 @@
 # Parité GPUI avec Sion Tauri 2.0.2 — reste à faire
 
-État au 7 novembre 2026, après les correctifs du commit `c22985b` :
+État au 7 novembre 2026, après le raccordement de l’overlay des mèmes :
 **la fidélité demandée n'est pas atteinte**.
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
@@ -26,11 +26,11 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
 | 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. Occupants vocaux Matrix rétablis avec liste dépliable et double-clic pour rejoindre. | Non-lus, invitations détaillées, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
 | 3. Conversation et médias | En-tête, saisie, bulles, actions SVG et menu contextuel repris ; historique automatique. Blocs Markdown séparés pour éviter la superposition. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple, albums, galerie et lecteurs intégrés. |
-| 4. Soundboard, memeboard et voix générées | Cartes de sons, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Onglet Voix avec galerie initiale et référence enregistrée raccordée. | Finir le parcours Voix dans le panneau, les imports/modales, les aperçus animés et raccourcis ; vérifier les panneaux très bas et les bibliothèques réelles. |
+| 4. Soundboard, memeboard et voix générées | Cartes de sons, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Onglet Voix initial raccordé. Overlay des mèmes natif partagé avec Tauri, contrôlé localement sous Wayland/X11. | Aligner les imports de mèmes (10 s / 3 Mio), finir le parcours Voix, les imports/modales, aperçus animés et raccourcis ; vérifier les panneaux très bas, bibliothèques et déclenchements vocaux réels. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; affichage commun « Partage et caméras », limité à quatre flux dans le rendu. Carte flottante et fenêtres détachées présentes. | Reproduire les vues et commandes de l'appel, la bande caméra distincte et la présentation du partage ; essais réels émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Données et commandes partiellement raccordées, présentation simplifiée et nombreux formulaires génériques. | Reprendre les sections, cartes, aperçus, contrôles, états et modales correspondants dans Tauri, notamment les réglages audio et la présentation des réunions/transcriptions. |
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
-| 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 32 tests GPUI réussis, deux ignorés, et 169 tests du cœur Matrix réussis. Régressions sur grandes listes, historique, fichiers/code, réactions couleur et visionneuse contrôlées. | Essayer le binaire optimisé dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
+| 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 41 tests GPUI réussis, deux ignorés. Les 169 tests Matrix passaient au lot précédent. Régressions médias/navigation et six essais locaux d’overlay Wayland/X11 réussis. | Confirmer la fluidité de la release dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
 
 ## Ce qui peut être conservé
 
@@ -106,3 +106,12 @@ depuis le paquet, sans dépendance WebView. Fermer l’ancienne instance GPUI et
 lancer `bash build-scripts/run-gpui.sh --release` pour mesurer la fluidité
 dans l’espace Matrix Manjaro. L’overlay des mèmes reste absent ; son plan de
 reprise figure dans `suivi-gpui.md`.
+
+Suite du 7 novembre après l’essai release : le lecteur natif des mèmes est
+extrait vers `meme_overlay.rs`, partagé par les deux clients et raccordé
+aux déclenchements GPUI locaux/reçus. Six contrôles de vidéo, GIF et
+annulation passent sous X11 et Wayland natif ; clics traversants X11 et
+captures inspectés. La lecture reçue en véritable salon, le son entre
+participants et le comportement au-dessus d’un jeu restent à confirmer.
+L’ancienne mention « overlay absent » ci-dessus est historique ; consulter
+le dernier point de reprise pour la compilation/livraison de ce nouveau lot.

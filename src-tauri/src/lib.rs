@@ -53,6 +53,10 @@ mod media_cache;
 mod media_server;
 #[cfg(not(target_os = "android"))]
 mod meme_pop;
+#[cfg(not(target_os = "android"))]
+mod meme_overlay;
+#[cfg(target_os = "windows")]
+mod overlay_surface_win32;
 mod mises_a_jour;
 mod diagnostic;
 #[cfg(target_os = "linux")]

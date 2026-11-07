@@ -668,3 +668,85 @@ Prochain travail de portage : overlay des mèmes au-dessus des autres
 fenêtres, selon le plan précédent, puis les lots de parité et les essais
 vocaux réels. L’overlay n’est pas rétabli dans cette release. `main` et les
 modifications Tauri/Android préexistantes n’ont pas été intégrés à ce lot.
+
+## Reprise migration — 7 novembre, après l’essai release
+
+Relevés mémoire à la demande de l’utilisateur : Tauri **741,4 Mio PSS** /
+**945,5 Mio RSS**, puis GPUI release **254,3 Mio PSS** / **368,1 Mio RSS**
+à 14 h 21. L’exécutable GPUI a été confirmé dans `target-release/release`.
+Tauri était fermé au second prélèvement ; ces états ne sont pas une mesure
+à activité identique. L’utilisateur autorise la poursuite du portage.
+
+### Lot overlay des mèmes — raccordement en cours
+
+- Le lecteur et les cadres sont extraits de `meme_pop.rs` vers
+  `src-tauri/src/meme_overlay.rs`, partagé directement par Tauri et GPUI.
+  Les hôtes Wayland layer-shell, X11 et Win32 restent natifs. Le petit
+  tampon GDI Win32 est partagé avec l’overlay des curseurs.
+- GPUI réserve une des trois places avant de télécharger le média,
+  borne le fichier accepté à 6 Mio, garde l’expéditeur et le gain et lance
+  le lecteur sur son propre fil. Le fichier temporaire est libéré à la
+  fermeture. Les mèmes ne passent plus par le lecteur intégré du chat.
+- L’annulation invalide aussi les téléchargements en attente, notamment
+  lors d’une désactivation/réactivation rapide. La sourdine, le départ,
+  le changement d’appel et la désactivation de la memeboard la déclenchent.
+  Le son réutilise la voie native avec référence d’annulation d’écho.
+- Le délai par émetteur est aligné sur Tauri (5 s), la durée publiée sur
+  10 s. L’envoi vocal n’attend plus le téléchargement local du mème.
+- Un contrôle local silencieux est ajouté au binaire de développement,
+  sans ouvrir de profil ni envoyer de données au salon. La compilation,
+  les essais d’affichage/annulation et le contrôle du client Tauri restent
+  à terminer ; **ne pas annoncer cet overlay comme validé à ce stade**.
+- La résolution Cargo hors ligne échouait sur une version macOS pourtant
+  déjà verrouillée ; la résolution avec accès au registre a ajouté les six
+  dépendances natives nécessaires, sans mise à jour générale du verrou.
+
+Prochaines étapes : compilation et corrections éventuelles, vidéo/GIF
+synthétiques avec lecture complète et annulation, test de réservation et
+des commandes vocales, vérification Tauri, puis compilation optimisée et
+mise à jour du paquet. Les écarts visuels des autres lots restent ouverts.
+
+### Premier contrôle de l’overlay
+
+- **40 tests GPUI réussis, deux ignorés** au premier passage. Un cas prouve
+  que couper le micro laisse les mèmes reçus actifs, tandis que sourdine,
+  désactivation et départ les invalident immédiatement. La réactivation
+  ne rend pas valable l’ancienne requête.
+- Six essais locaux silencieux réussis : vidéo de 3 s, annulation à 1,2 s
+  et GIF transparent, sur X11 puis Wayland sans `DISPLAY` (donc sans repli).
+  Vidéo : 144 000 échantillons mono décodés ; GIF : aucune piste sonore.
+  Fermeture à 1 210 ms sous X11 et 1 238 ms sous Wayland pour l’annulation.
+- Les fenêtres X11 font 452×268 px (vidéo) et 352×212 px (GIF), sont en
+  `override_redirect` et ont une région d’entrée vide : clic traversant
+  vérifié via XShape. Captures des seules fenêtres de test inspectées.
+  L’hôte Wayland est confirmé par son journal, sans repli X11 possible.
+- Les essais sont dans `check-gpui-memes.py` ; rapports/captures ignorés
+  sous `sion-gpui/artifacts/memes`. Le contrôle Tauri est encore en cours.
+- Écart connexe repéré pour le lot imports : GPUI autorise encore 15 s /
+  32 Mio dans ses formulaires et conversions, contre 10 s / 3 Mio côté
+  préparation Tauri et 6 Mio acceptés à réception. Il faut aligner ce
+  parcours avant de présenter les imports de mèmes comme équivalents.
+
+### Contrôles terminés, préparation de la release overlay
+
+- **41 tests GPUI réussis, deux ignorés** sur la source finale du lot.
+  Ajout du contrôle de conversion alpha RGBA vers BGRA prémultiplié. La
+  requête d’un mème est réservée avant de détacher son téléchargement ;
+  une annulation antérieure à l’exécution de cette tâche reste effective.
+- `cargo check --lib --locked --offline` Tauri réussi après extraction.
+  Les trois avertissements temporaires d’API d’annulation inutilisée dans
+  Tauri ont été éliminés en utilisant cette API dans le lecteur commun.
+  Les anciens avertissements WRY/CUDA restent indépendants de ce lot.
+- Dernier contrôle graphique : X11 vidéo 3 497 ms, arrêt à 1 264 ms après
+  signal prévu à 1 200 ms, GIF 1 173 ms ; Wayland 3 484 / 1 260 / 1 170 ms.
+  Deux captures successives X11 différentes confirment aussi l’animation.
+  Le son est décodé mais volontairement non joué dans ces contrôles.
+- Le microphone et le salon réel de l’utilisateur n’ont pas été utilisés.
+  Émission/réception avec un autre participant, audio audible/synchronisé,
+  comportement en jeu et Windows restent à tester en conditions réelles.
+
+Le code est stable pour la compilation optimisée. La release et l’archive
+du lot overlay ne doivent pas être annoncées livrées avant leur paquetage
+et le contrôle d’extraction/démarrage. L’utilisateur garde son instance
+release précédente ouverte pendant ce travail. Prochain lot : imports de
+mèmes et poursuite de la fidélité visuelle selon ses retours prioritaires.

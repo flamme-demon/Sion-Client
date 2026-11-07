@@ -107,10 +107,14 @@ Matrix.
   salon et réponse depuis KDE lorsque le bureau le propose.
 - Choix d'une réunion pour consulter, copier ou résumer sa transcription.
 
-L’affichage des mèmes **au-dessus des autres applications** n’est pas encore
-raccordé : ils passent actuellement par le lecteur intégré. L’overlay natif
-Tauri existe et figure dans le prochain lot à porter. Les fenêtres vidéo
-détachées et cet overlay de mèmes sont des fonctions distinctes.
+Les mèmes **au-dessus des autres applications** utilisent maintenant le
+même moteur natif que Tauri : couche Wayland overlay, repli X11, hôte Win32.
+Les contrôles locaux vidéo/GIF/annulation réussissent sous Wayland et X11,
+avec clics traversants vérifiés sous X11. Trois mèmes au plus, dix secondes
+par vidéo ; sourdine, désactivation et départ du vocal annulent aussi les
+lectures en attente. L’audio passe par la sortie native et sa référence
+d’annulation d’écho. Les essais entre participants et sous Windows restent
+à effectuer. Les fenêtres vidéo détachées et cet overlay sont distincts.
 
 Les commandes vocales passent par une file unique. Le relâchement de F10,
 la sourdine et le départ d'un appel ferment immédiatement la capture
@@ -154,9 +158,10 @@ flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
   paquet sans `LD_LIBRARY_PATH`, fenêtre de connexion avec profil temporaire
   vide ouverte puis fermée normalement. Empreinte SHA-256 vérifiée.
 - `cargo check --lib` du client existant réussi après l'extraction des moteurs.
-- 24 tests natifs réussis pour ce passage de fidélité, dont migration des
-  préférences, tailles indépendantes, accents comparés au code Tauri et
-  boucle/pause/libération d'un fond animé. Les essais matériels partagent
+- 41 tests natifs réussis, deux intégrations ignorées, dont migration des
+  préférences, tailles indépendantes, accents comparés au code Tauri,
+  boucle/pause/libération d'un fond animé et annulation des mèmes avant
+  la fin d’un téléchargement. Les essais matériels partagent
   l'état audio global et sont exécutés successivement.
 - La base précédente avait aussi validé une conversion audio FFmpeg réelle,
   le relâchement du maintien pour parler pendant une connexion et l'arrêt
@@ -230,6 +235,12 @@ réel. La découpe audio locale est testée automatiquement. Les mises à jour
 automatiques attendent un canal de publication propre au client GPUI ; les
 paquets Tauri de production ne doivent pas remplacer ce binaire. Windows
 et macOS n'ont pas été vérifiés. Ne pas remplacer la production avant ces essais.
+
+Les imports de mèmes demandent encore un alignement : le formulaire et la
+conversion GPUI acceptent 15 s / 32 Mio, alors que la préparation Tauri
+produit 10 s / 3 Mio et que la lecture reçue accepte au plus 6 Mio. Les
+mèmes existants préparés par Tauri sont compatibles ; les imports GPUI
+plus volumineux seront refusés à la lecture. Ce parcours reste à reprendre.
 
 Les modifications Android et de version 2.0.3 présentes avant le chantier
 restent séparées des changements GPUI.
