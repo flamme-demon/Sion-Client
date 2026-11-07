@@ -117,6 +117,7 @@ def main():
     allowed.add("parity-chat-overflow")
     allowed.add("parity-voice-roster")
     allowed.add("parity-image-load")
+    allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)

@@ -221,7 +221,7 @@ pub enum Event {
     Trust(EtatVerification),
     Details {
         room: String,
-        details: DetailsSalon,
+        details: Result<DetailsSalon, String>,
     },
     Boards {
         board: Option<String>,
@@ -289,6 +289,7 @@ pub struct Backend {
     pub directory: PathBuf,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
+    room_requests: crate::room_requests::RoomRequests,
     pub(crate) image_fetches: Arc<tokio::sync::Semaphore>,
     preferences: std::sync::Mutex<(u64, Preferences)>,
     preference_write: tokio::sync::Mutex<()>,
@@ -338,6 +339,7 @@ impl Backend {
             directory,
             events,
             authentication: Arc::new(tokio::sync::Mutex::new(())),
+            room_requests: Default::default(),
             image_fetches: Arc::new(tokio::sync::Semaphore::new(4)),
             preferences: std::sync::Mutex::new((0, preferences.clone())),
             preference_write: tokio::sync::Mutex::new(()),
@@ -461,8 +463,23 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        let request = match &action {
+            Action::Select(room) | Action::More(room) => {
+                let kind = if matches!(&action, Action::More(_)) {
+                    "history"
+                } else {
+                    "details"
+                };
+                let Some(permit) = self.room_requests.start(kind, room) else {
+                    return;
+                };
+                Some(permit)
+            }
+            _ => None,
+        };
         let backend = self.clone();
         self.runtime.spawn(async move {
+            let _request = request;
             let id = match &action {
                 Action::Query { id, .. }
                 | Action::LoginQr { id, .. }
@@ -607,9 +624,18 @@ impl Backend {
                 self.core.deconnecter().await?;
             }
             Action::Select(room) => {
+                let details = self
+                    .core
+                    .details_salon(&room)
+                    .await
+                    .map_err(|e| e.to_string());
+                self.events
+                    .send(Event::Details {
+                        room: room.clone(),
+                        details,
+                    })
+                    .await?;
                 self.core.marquer_lu(&room).await?;
-                let details = self.core.details_salon(&room).await?;
-                self.events.send(Event::Details { room, details }).await?;
             }
             Action::More(room) => {
                 let error = self

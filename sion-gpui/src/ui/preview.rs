@@ -199,7 +199,7 @@ impl SionApp {
         }
         self.details.insert(
             room.clone(),
-            DetailsSalon {
+            Arc::new(DetailsSalon {
                 membres: [
                     ("Camille", 100, "online"),
                     ("Alex", 50, "online"),
@@ -223,7 +223,7 @@ impl SionApp {
                 niveau_suppression: 50,
                 peut_ecrire: true,
                 regle_acces: Some("invite".into()),
-            },
+            }),
         );
         for (index, label, category, emoji) in [
             (0, "C'est pas faux", "Films/Kaamelott", "🏰"),
@@ -405,7 +405,7 @@ impl SionApp {
                 self.board_sliders[0].update(cx, |slider, cx| slider.set_value(0.2, window, cx));
             }
             if let Some(details) = self.details.get_mut(&room) {
-                details.moi = 0;
+                Arc::make_mut(details).moi = 0;
             }
             self.composer.update(cx, |input, cx| {
                 input.set_placeholder("Message #Général", window, cx)
@@ -456,7 +456,11 @@ impl SionApp {
                     event_id: format!("$load-{i}"),
                     mxc_url: format!("{origin}/movie-{i}.webm"),
                     apercu_mxc: Some(format!("{origin}/thumbnail-{i}.webp")),
-                    label: format!("Image {i}"),
+                    label: if i % 4 == 0 {
+                        "WATER SPRAY CHALLENGE 🦜 #FunnyBird #BirdPARTY un titre très long avec beaucoup de mots".into()
+                    } else if i % 4 == 1 {
+                        "UnTitreExtrêmementLongSansEspacePourVérifierLeRetourALaLigneEtLaLimiteDeDeuxLignes".into()
+                    } else { format!("Image {i}") },
                     category: "Images".into(),
                     emoji: Some("🎬".into()),
                     gain: 1.,
@@ -467,6 +471,98 @@ impl SionApp {
                     timestamp: 1793952000000,
                 })
                 .collect();
+        }
+        if scenario == "parity-large-members" {
+            self.notice = None;
+            self.preferences.panels = vec!["members".into()];
+            let details = Arc::make_mut(self.details.get_mut(&room).unwrap());
+            details.moi = 0;
+            details.membres = (0..1500)
+                .map(|i| sion_matrix::MembreSalon {
+                    user_id: format!("@member-{i:04}:sion.test"),
+                    display_name: format!("Membre {i:04}"),
+                    avatar_url: None,
+                    power_level: 0,
+                    presence: Some(if i % 3 == 0 { "online" } else { "offline" }.into()),
+                })
+                .collect();
+        }
+        if scenario == "parity-large-members" {
+            let event = self.timelines[&room]
+                .messages
+                .last()
+                .unwrap()
+                .event_id
+                .clone();
+            self.receipts.insert(
+                room.clone(),
+                LecturesSalon {
+                    salon: room.clone(),
+                    lectures: BTreeMap::from([(
+                        event,
+                        (0..1500)
+                            .map(|i| sion_matrix::Personne {
+                                id: format!("@reader-{i}:sion.test"),
+                                nom: format!("Lecteur {i}"),
+                                avatar: None,
+                            })
+                            .collect(),
+                    )]),
+                },
+            );
+        }
+        if scenario == "parity-empty-history" {
+            self.notice = None;
+            self.preferences.panels.clear();
+            self.timelines.get_mut(&room).unwrap().messages.clear();
+            self.preferences.active_room = None;
+            self.select_room(room.clone(), window, cx);
+        }
+        if scenario == "parity-chat-attachments" {
+            let origin =
+                std::env::var("SION_GPUI_TEST_IMAGE_ORIGIN").expect("serveur d’images local");
+            assert!(origin.starts_with("http://127.0.0.1:"));
+            self.notice = None;
+            self.rooms[0].has_voice = true;
+            #[cfg(feature = "native-voice")]
+            {
+                self.voice.room = None;
+            }
+            self.preferences.panels = vec!["members".into()];
+            let template = self.timelines[&room].messages[0].clone();
+            self.timelines.get_mut(&room).unwrap().messages = (0..8)
+                .map(|i| {
+                    let mut message = template.clone();
+                    message.id = format!("attachmentcase-{i}");
+                    message.event_id = format!("$attachmentcase-{i}");
+                    message.ts += i * 360_000;
+                    message.text = if i % 2 == 0 {
+                        String::new()
+                    } else {
+                        "Un message après une image, qui doit garder sa propre place.".into()
+                    };
+                    if i % 2 == 0 {
+                        message.attachments = Some(vec![sion_matrix::PieceJointe {
+                            id: format!("photo-{i}"),
+                            name: "image.png".into(),
+                            size: 680_000,
+                            mime_type: "image/webp".into(),
+                            url: format!("{origin}/attachment-{i}.webp"),
+                            thumbnail_url: None,
+                            width: Some(1280),
+                            height: Some(720),
+                        }]);
+                    }
+                    message
+                })
+                .collect();
+        }
+        if matches!(scenario, "parity-chat-attachments" | "parity-empty-history") {
+            self.list = ListState::new(
+                self.active_messages().len(),
+                ListAlignment::Bottom,
+                px(600.),
+            );
         }
         self.persist();
         cx.notify();

@@ -402,3 +402,114 @@ Le code et les scripts de ce lot sont sauvegardés sur
 restent séparées. Le binaire à essayer est
 `src-tauri/target/debug/sion-gpui` ; **l’ancienne release et l’archive ne
 contiennent toujours pas ces changements**.
+
+## Retours Manjaro et hauteurs — 7 novembre, suite du matin
+
+L’utilisateur parle de l’**espace Matrix Manjaro et de ses salons dans Sion**,
+pas de son système d’exploitation. Priorités ajoutées : 1 500 membres lents,
+salon sans messages et interface figée ; cartes de mèmes beaucoup trop hautes ;
+images de chat superposées avant l’entrée en vocal, puis correctement disposées
+après le double-clic. Les trois captures fournies ont été lues.
+
+### Causes identifiées et changements en cours
+
+- Le panneau des membres clonait/triait/construisait toute la liste à chaque
+  rendu. Passage à des détails partagés par `Arc`, tri à réception et liste
+  native ne construisant que les lignes visibles.
+- Un fil déjà présent mais vide empêchait la demande initiale d’historique.
+  Ce cas déclenche désormais une pagination lorsque `a_plus` est vrai.
+  Les sélections en cours sont suivies ; une requête identique de détails ou
+  d’historique ne se multiplie plus pour le même salon. Une erreur libère
+  l’état de chargement ; les permis se libèrent aussi à l’annulation.
+- Les listes contraintes par un panneau utilisent `ListSizingBehavior::Auto`
+  afin d’éviter la mesure intrinsèque préliminaire sans largeur. Les titres
+  de cartes sont limités à deux lignes comme dans le CSS Tauri et leur
+  hauteur maximale est bornée. Les pièces jointes réservent 240 px avant
+  le décodage et leurs conteneurs ne rétrécissent plus sous leur contenu.
+- Le profil CPU réel montrait aussi beaucoup de déchiffrement du magasin
+  et de traitement des noms sur les workers. Dans le cœur Matrix partagé :
+  profils mis en cache jusqu’aux changements de membres ; notifications du
+  cache regroupées avant traitement ; accusés lus par événement quand cela
+  demande moins de requêtes que par membre ; calcul de placement des lecteurs
+  indexé en une passe. La lecture de l’historique publie les messages avant
+  d’attendre l’envoi de l’accusé au serveur.
+
+### Contrôles préparés, résultats encore à obtenir
+
+- `check-gpui-large-room.py` : 1 500 membres avec défilement et taille de
+  fenêtre, demande d’historique sur cache vide, photos HTTP locales retenues
+  puis libérées, comparaison des hauteurs avant/après, entrée vocale simulée
+  sans micro/Matrix/LiveKit. Ces cas ne prouvent pas l’accès au vrai Manjaro.
+- Bibliothèque de 1 600 mèmes enrichie de titres très longs et de mots sans
+  espaces, contrôle de la hauteur des cartes.
+- Tests des requêtes en cours et de leur annulation, du partage/invalidation
+  des profils, et des lecteurs pour 1 500 membres / 20 000 événements.
+
+**À reprendre** : terminer la compilation, exécuter ces contrôles et les tests
+du cœur Matrix partagé, corriger leurs échecs, rejouer les régressions de chat
+et de disposition, puis sauvegarder le lot sur la branche GPUI. Ne pas faire
+relancer l’utilisateur avant d’avoir vérifié ces cas. L’ancienne release reste
+inchangée ; les modifications Tauri/Android de l’utilisateur restent séparées.
+
+## Point Manjaro vérifié — 7 novembre, 10 h 10
+
+Ce point remplace les contrôles « encore à obtenir » ci-dessus.
+
+- **Compilé** : le binaire de développement contient les correctifs des
+  grandes listes et de l’historique vide, le regroupement des demandes et
+  mises à jour, les optimisations du cœur Matrix partagé et les tailles
+  bornées des cartes/pièces jointes. Les accusés du chat résument au plus
+  trois noms puis le nombre restant : afficher les 1 500 noms à chaque
+  message produisait un autre contenu de taille non bornée.
+- **Membres/lecteurs** : fixture avec 1 500 membres et 1 500 lecteurs,
+  14 lignes initiales construites. Défilement et redimensionnement réussis,
+  réponse de la géométrie en 207 ms au dernier passage (167 ms au premier).
+  Le résumé des lecteurs reste sur deux lignes au plus.
+- **Historique** : le scénario avec fil présent mais vide affiche l’état
+  de chargement et demande la pagination. L’état de sélection évite les
+  relances à chaque mise à jour de la liste des salons, et une nouvelle
+  tentative reste possible après erreur. Le permis de requête empêche deux
+  paginations concurrentes pour le même salon et se libère à l’annulation.
+- **Pièces jointes** : le premier test ne contrôlait que les cadres des
+  messages et des aperçus, et laissait passer une bulle de 820 px dans un
+  message mesuré à environ 403 px. L’inspection de capture a révélé l’écart.
+  Le contrôle a été renforcé pour vérifier aussi chaque bulle ; son échec
+  a été reproduit avant le dernier correctif. Un cadre d’image de 240 px,
+  sa fiche de 314 px avec pied de deux lignes, des dimensions concrètes et
+  un observateur dans le cadre borné évitent cet étirement intrinsèque.
+  Le test renforcé passe avant/après le décodage HTTP volontairement retardé,
+  après défilement, à deux tailles, et après double-clic d’entrée vocale
+  **simulée**. La capture finale a été inspectée : bulles et messages séparés.
+- **Mèmes** : 1 600 entrées, titres longs et mots sans espaces, six cartes
+  initiales ; aucune hauteur supérieure à la borne du contenu. Treize
+  images initiales, pas de rechargement au retour en haut, 2 % CPU au repos
+  et réponse de redimensionnement en 84 ms sur la fixture. Capture inspectée.
+- **Tests** : 168 tests du cœur Matrix réussis ; 29 tests GPUI réussis,
+  deux intégrations ignorées. Les tests du cœur incluent le partage et
+  l’invalidation des profils et le placement des lectures pour 1 500 membres
+  avec 20 000 événements de signalisation. Le premier lancement des tests
+  du workspace Matrix a reconstruit ses dépendances, limité à un cœur.
+- **Régressions** : chat Markdown long/groupé, code, listes, défilement,
+  trois tailles et occupants vocaux réussis ; sept dispositions repassent
+  le comparateur de rectangles ; les trois scénarios de gestes sont réussis.
+
+### Reprise suivante
+
+1. Faire fermer GPUI puis relancer `bash build-scripts/run-gpui.sh`.
+   Vérifier **dans le vrai espace Matrix Manjaro** l’ouverture des membres
+   et les messages des salons, puis les images d’un salon vocal sans le
+   rejoindre et les hauteurs des mèmes. Les scénarios locaux ne valident
+   pas cette session réelle ni ses performances réseau/fédération.
+2. Si les performances restent insuffisantes, profiler ce nouveau processus
+   sur ce parcours. Les panneaux de membres/boards **horizontaux** restent
+   à virtualiser ; les panneaux très bas restent à affiner. Le profil de
+   développement conserve le coût du code non optimisé.
+3. Reprendre ensuite la parité appel/caméras/partage, Voix, menus/non-lus,
+   médias du chat et réglages. Confirmer aussi le vrai vocal bidirectionnel
+   avec Picsou. Fabriquer une nouvelle release quand le lot est validé.
+
+Le lot est sauvegardé sur `feat/gpui-interface`, main reste inchangé. Les
+trois fichiers du cœur Matrix modifiés font partie de ce correctif ; les
+changements Tauri/Android 2.0.3 préexistants de l’utilisateur restent exclus.
+**Binaire à jour :** `src-tauri/target/debug/sion-gpui`.
+**Release et archive :** toujours antérieures à ces corrections.

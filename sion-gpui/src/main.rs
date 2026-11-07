@@ -19,6 +19,7 @@ mod layout;
 mod media;
 mod notifications;
 mod qr;
+mod room_requests;
 mod runtime;
 mod shortcuts;
 #[cfg(feature = "native-voice")]

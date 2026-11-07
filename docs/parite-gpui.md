@@ -30,7 +30,7 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; affichage commun « Partage et caméras », limité à quatre flux dans le rendu. Carte flottante et fenêtres détachées présentes. | Reproduire les vues et commandes de l'appel, la bande caméra distincte et la présentation du partage ; essais réels émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Données et commandes partiellement raccordées, présentation simplifiée et nombreux formulaires génériques. | Reprendre les sections, cartes, aperçus, contrôles, états et modales correspondants dans Tauri, notamment les réglages audio et la présentation des réunions/transcriptions. |
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
-| 8. Validation finale | Onze captures natives comparables ; sept dispositions passent le contrôle de rectangles, 28 tests natifs réussis et deux ignorés. Régressions chat/occupants et test d’images sur 1 600 entrées réussis. | Confirmer la fluidité dans la session réelle et terminer les parcours, le vocal avec Picsou, puis fabriquer une nouvelle release ; celle livrée auparavant reste inchangée. |
+| 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 29 tests GPUI réussis, deux ignorés, et 168 tests du cœur Matrix réussis. Régressions sur 1 500 membres/lecteurs, historique vide, images retardées et 1 600 mèmes à titres longs contrôlées. | Confirmer la fluidité et les messages dans le vrai espace Matrix Manjaro, puis terminer les parcours, le vocal avec Picsou et une nouvelle release ; celle livrée auparavant reste inchangée. |
 
 ## Ce qui peut être conservé
 
@@ -82,3 +82,11 @@ verticaux rendent seulement les rangées visibles et les états vocaux
 identiques sont filtrés. Le scénario isolé à 1 600 mèmes revient à 2 % CPU
 au repos ; la fluidité réelle après relance reste à confirmer. Les boards
 horizontaux et les panneaux très bas demandent encore du travail.
+
+Suite du matin : liste verticale des membres limitée aux lignes visibles,
+détails partagés et triés à réception, initialisation d’un historique même
+avec un cache vide, requêtes identiques dédupliquées. Le cœur Matrix partagé
+réutilise les profils jusqu’à modification des membres et réduit les lectures
+du magasin pour les accusés. Les cartes à titres longs et les cadres des
+pièces jointes ont des tailles bornées. Le parcours réel Manjaro reste à
+confirmer après relance ; les mesures isolées ne remplacent pas cet essai.

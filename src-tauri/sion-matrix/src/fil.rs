@@ -27,6 +27,54 @@ use crate::membres;
 use crate::messages::{self, Contexte, EvenementBrut, Message};
 use crate::{Erreur, Resultat};
 
+type Profils = HashMap<String, (Option<String>, Option<String>)>;
+
+/// A room's member profiles change on UpdateMembers, not on every message,
+/// receipt or keystroke. Concurrent publishers share a single store read.
+#[derive(Default)]
+struct CacheProfils {
+    salons: Mutex<HashMap<String, Arc<tokio::sync::OnceCell<Arc<Profils>>>>>,
+}
+
+#[cfg(test)]
+mod tests_cache_profils {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn une_lecture_pour_les_publications_concurrentes_puis_invalidation_par_salon() {
+        let cache = CacheProfils::default();
+        let lectures = AtomicUsize::new(0);
+        let charger = || async {
+            lectures.fetch_add(1, Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            Ok((0..1500).map(|i| (format!("@membre{i}:local"), (Some(format!("Membre {i}")), None))).collect())
+        };
+        let (a, b, c) = tokio::join!(cache.lire("!grand:local", charger()), cache.lire("!grand:local", charger()), cache.lire("!grand:local", charger()));
+        let (a,b,c) = (a.unwrap(),b.unwrap(),c.unwrap());
+        assert_eq!(lectures.load(Ordering::SeqCst), 1);
+        assert_eq!(a.len(), 1500);
+        assert!(Arc::ptr_eq(&a, &b) && Arc::ptr_eq(&b, &c));
+        cache.oublier("!autre:local");
+        assert!(Arc::ptr_eq(&a, &cache.lire("!grand:local", charger()).await.unwrap()));
+        cache.oublier("!grand:local");
+        let nouveau = cache.lire("!grand:local", charger()).await.unwrap();
+        assert!(!Arc::ptr_eq(&a, &nouveau));
+        assert_eq!(lectures.load(Ordering::SeqCst), 2);
+        cache.vider();
+        cache.lire("!grand:local", charger()).await.unwrap();
+        assert_eq!(lectures.load(Ordering::SeqCst), 3);
+    }
+}
+impl CacheProfils {
+    async fn lire(&self, salon: &str, charger: impl std::future::Future<Output = matrix_sdk::Result<Profils>>) -> matrix_sdk::Result<Arc<Profils>> {
+        let cellule = self.salons.lock().unwrap().entry(salon.to_owned()).or_default().clone();
+        cellule.get_or_try_init(|| async { charger.await.map(Arc::new) }).await.cloned()
+    }
+    fn oublier(&self, salon: &str) { self.salons.lock().unwrap().remove(salon); }
+    fn vider(&self) { self.salons.lock().unwrap().clear(); }
+}
+
 /// Au-delà, on ne pagine plus (`MAX_HISTORY_PER_ROOM` du moteur JS).
 pub(crate) const MAX_HISTORIQUE: usize = 300;
 /// Chaque remontée ajoute ~30 messages affichables (`MESSAGES_PER_CALL`)…
@@ -77,6 +125,7 @@ pub struct Frappe {
 #[derive(Clone)]
 pub(crate) struct Fils {
     pub medias: Arc<Medias>,
+    profils: Arc<CacheProfils>,
     instantane: Arc<Mutex<HashMap<String, FilSalon>>>,
     diffusion: broadcast::Sender<FilSalon>,
     lectures: Arc<Mutex<HashMap<String, LecturesSalon>>>,
@@ -179,7 +228,7 @@ impl Fils {
         let (diffusion, _) = broadcast::channel(256);
         let (diffusion_lectures, _) = broadcast::channel(256);
         let (diffusion_frappes, _) = broadcast::channel(256);
-        Self { medias, instantane: Arc::default(), diffusion, lectures: Arc::default(), diffusion_lectures, diffusion_frappes }
+        Self { medias, profils: Arc::default(), instantane: Arc::default(), diffusion, lectures: Arc::default(), diffusion_lectures, diffusion_frappes }
     }
 
     pub fn abonner(&self) -> broadcast::Receiver<FilSalon> {
@@ -207,11 +256,13 @@ impl Fils {
     }
 
     pub fn oublier(&self, salon: &str) {
+        self.profils.oublier(salon);
         self.instantane.lock().unwrap().remove(salon);
         self.lectures.lock().unwrap().remove(salon);
     }
 
     pub fn vider(&self) {
+        self.profils.vider();
         self.instantane.lock().unwrap().clear();
         self.lectures.lock().unwrap().clear();
     }
@@ -220,10 +271,15 @@ impl Fils {
         self.instantane.lock().unwrap().get(salon).map_or(0, |f| f.messages.len())
     }
 
+    async fn profils_du_salon(&self, salon: &Room) -> Arc<Profils> {
+        self.profils.lire(salon.room_id().as_str(), profils(salon, &self.medias)).await.unwrap_or_else(|_| Arc::default())
+    }
+
     /// Les messages affichables ; ceux des utilisateurs ignorés sont écartés
     /// (le cache peut encore en contenir, reçus avant qu'on les ignore).
     async fn construire(&self, salon: &Room, evenements: &[TimelineEvent]) -> Vec<Message> {
-        let membres = profils(salon, &self.medias).await;
+        if evenements.is_empty() { return Vec::new(); }
+        let membres = self.profils_du_salon(salon).await;
         let ignores = ignores(salon);
         let bruts: Vec<EvenementBrut> = evenements.iter().filter_map(brut).filter(|e| !ignores.contains(&e.expediteur)).collect();
         let profil = |id: &str| membres.get(id).cloned().unwrap_or((None, None));
@@ -282,13 +338,20 @@ impl Fils {
                 Rien,
                 Fin,
             }
-            let quoi = tokio::select! {
+            let mut quoi = tokio::select! {
                 maj = abonnement.recv() => match maj {
-                    Ok(RoomEventCacheUpdate::UpdateTimelineEvents(_)) | Ok(RoomEventCacheUpdate::UpdateMembers { .. }) => Quoi::Fil,
+                    Ok(RoomEventCacheUpdate::UpdateTimelineEvents(_)) => Quoi::Fil,
+                    Ok(RoomEventCacheUpdate::UpdateMembers { .. }) => {
+                        self.profils.oublier(salon.room_id().as_str());
+                        Quoi::Fil
+                    },
                     Ok(RoomEventCacheUpdate::AddReadReceiptEvent { .. }) => Quoi::Lectures,
                     Ok(_) => Quoi::Rien,
                     // En retard sur les mises à jour : on relit simplement tout.
-                    Err(RecvError::Lagged(_)) => Quoi::Fil,
+                    Err(RecvError::Lagged(_)) => {
+                        self.profils.oublier(salon.room_id().as_str());
+                        Quoi::Fil
+                    },
                     Err(RecvError::Closed) => Quoi::Fin,
                 },
                 ids = frappes.recv(), if frappes_ouvertes => {
@@ -304,6 +367,29 @@ impl Fils {
                 // d'événements, qui revient ici vide (voir plus bas).
                 Some(_) = liste_ignores.next() => Quoi::Fil,
             };
+            // A sync/pagination batch can queue thousands of receipt/member
+            // updates. Read the newest snapshot once instead of replaying the
+            // same expensive store scans for every queued notification.
+            if matches!(quoi, Quoi::Fil | Quoi::Lectures) {
+                loop {
+                    match abonnement.try_recv() {
+                        Ok(RoomEventCacheUpdate::UpdateMembers { .. }) => {
+                            self.profils.oublier(salon.room_id().as_str());
+                            quoi = Quoi::Fil;
+                        }
+                        Ok(RoomEventCacheUpdate::UpdateTimelineEvents(_)) => quoi = Quoi::Fil,
+                        Ok(RoomEventCacheUpdate::AddReadReceiptEvent { .. }) => {
+                            if !matches!(quoi, Quoi::Fil) { quoi = Quoi::Lectures; }
+                        }
+                        Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                            self.profils.oublier(salon.room_id().as_str());
+                            quoi = Quoi::Fil;
+                        }
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
             match quoi {
                 Quoi::Fin => break,
                 Quoi::Rien => {}
@@ -360,25 +446,38 @@ impl Fils {
             Some(fil) => fil.messages.iter().map(|m| m.event_id.clone()).collect(),
             None => return,
         };
+        if affiches.is_empty() { return; }
         let moi = salon.own_user_id().to_string();
-        let joints: Vec<String> = salon
-            .members_no_sync(RoomMemberships::JOIN)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(|m| m.user_id().to_string())
-            .filter(|m| *m != moi)
-            .collect();
+        // IDs are enough to filter membership; materializing every RoomMember
+        // here also decrypts the full membership state on each receipt.
+        let joints: Vec<String> = salon.client().state_store()
+            .get_user_ids(salon.room_id(), RoomMemberships::JOIN).await.unwrap_or_default()
+            .into_iter().map(|id| id.to_string()).filter(|id| *id != moi).collect();
         let mut accuses: HashMap<String, Vec<String>> = HashMap::new();
-        for membre in &joints {
-            let Ok(uid) = OwnedUserId::try_from(membre.as_str()) else { continue };
-            let mut evs = Vec::new();
-            for fil in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
-                if let Ok(Some((ev, _))) = salon.load_user_receipt(TypeAccuse::Read, &fil, &uid).await {
-                    evs.push(ev.to_string());
+        if evenements.len() < joints.len() {
+            // Query receipts by event for large rooms: 30 events cost 60 reads,
+            // whether the room has 15, 1500 or 15000 members.
+            for evenement in evenements {
+                let Some(id) = evenement.event_id() else { continue };
+                for fil in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+                    if let Ok(lecteurs) = salon.load_event_receipts(TypeAccuse::Read, &fil, &id).await {
+                        for (membre, _) in lecteurs {
+                            accuses.entry(membre.to_string()).or_default().push(id.to_string());
+                        }
+                    }
                 }
             }
-            accuses.insert(membre.clone(), evs);
+        } else {
+            for membre in &joints {
+                let Ok(uid) = OwnedUserId::try_from(membre.as_str()) else { continue };
+                let mut evs = Vec::new();
+                for fil in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+                    if let Ok(Some((ev, _))) = salon.load_user_receipt(TypeAccuse::Read, &fil, &uid).await {
+                        evs.push(ev.to_string());
+                    }
+                }
+                accuses.insert(membre.clone(), evs);
+            }
         }
         let expediteurs: Vec<(String, String)> = evenements
             .iter()
@@ -391,7 +490,7 @@ impl Fils {
         let jalons: Vec<Jalon> = expediteurs.iter().map(|(id, expediteur)| Jalon { id, expediteur }).collect();
         let affiches: HashSet<&str> = affiches.iter().map(String::as_str).collect();
         let places = lectures::placer(&jalons, &affiches, &accuses, &joints, &moi, &ignores(salon));
-        let profils = profils(salon, &self.medias).await;
+        let profils = self.profils_du_salon(salon).await;
         let lectures = LecturesSalon {
             salon: id.clone(),
             lectures: places.into_iter().map(|(ev, ids)| (ev, ids.iter().map(|i| personne(&profils, i)).collect())).collect(),
@@ -408,7 +507,7 @@ impl Fils {
 
     async fn publier_frappe(&self, salon: &Room, ids: Vec<OwnedUserId>) {
         let ignores = ignores(salon);
-        let profils = profils(salon, &self.medias).await;
+        let profils = self.profils_du_salon(salon).await;
         let personnes = ids
             .iter()
             .map(|i| i.to_string())
@@ -423,7 +522,6 @@ impl Fils {
     /// jusqu'à 300 messages chargés. Envoie aussi l'accusé de lecture, comme
     /// le JS à l'ouverture d'un salon. Renvoie « il en reste ».
     pub async fn charger_historique(&self, salon: &Room) -> Resultat<bool> {
-        marquer_lu(salon).await;
         let id = salon.room_id().to_string();
         if self.nombre_de_messages(&id) >= MAX_HISTORIQUE {
             if let Ok((cache, _)) = salon.event_cache().await {
@@ -449,6 +547,7 @@ impl Fils {
                 break;
             }
         }
+        marquer_lu(salon).await;
         Ok(reste)
     }
 }
@@ -465,17 +564,17 @@ fn personne(profils: &HashMap<String, (Option<String>, Option<String>)>, id: &st
 }
 
 /// Nom affiché et avatar (URL `sion-media`) de chaque membre.
-async fn profils(salon: &Room, medias: &Medias) -> HashMap<String, (Option<String>, Option<String>)> {
-    let tous = salon.members_no_sync(RoomMemberships::all()).await.unwrap_or_default();
+async fn profils(salon: &Room, medias: &Medias) -> matrix_sdk::Result<Profils> {
+    let tous = salon.members_no_sync(RoomMemberships::all()).await?;
     let mut noms = membres::noms_du_salon(&tous);
-    tous.iter()
+    Ok(tous.iter()
         .map(|m| {
             let avatar = m.avatar_url().and_then(|u| medias.url_avatar(u.as_str()));
             let id = m.user_id().to_string();
             let nom = noms.remove(&id);
             (id, (nom, avatar))
         })
-        .collect()
+        .collect())
 }
 
 impl Fils {
@@ -491,7 +590,7 @@ impl Fils {
             }
         };
         let evenement = brut(&ev)?;
-        let membres = profils(salon, &self.medias).await;
+        let membres = self.profils_du_salon(salon).await;
         let profil = |uid: &str| membres.get(uid).cloned().unwrap_or((None, None));
         let url = |source: &messages::SourceMedia, vignette: bool| self.medias.url(source, vignette);
         messages::extraire(&[evenement], &Contexte { profil: &profil, url: &url })
@@ -511,7 +610,7 @@ impl Fils {
             Ok((cache, _)) => cache.events().await.unwrap_or_default().iter().filter_map(brut).collect(),
             Err(_) => Vec::new(),
         };
-        let membres = profils(salon, &self.medias).await;
+        let membres = self.profils_du_salon(salon).await;
         let nom = |id: &str| membres.get(id).and_then(|(n, _)| n.clone());
         let url = |s: &messages::SourceMedia| self.medias.url(s, false);
         let mut resumes = Vec::new();

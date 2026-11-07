@@ -54,6 +54,9 @@ def exercise(window, process, log, destination):
     geometry = json.loads((profile / "preview-layout.json").read_text())
     cards = [key for key in geometry if key.startswith("board-card-$load-")]
     assert 4 <= len(cards) <= 20, f"Cartes hors écran construites : {len(cards)}"
+    for key in cards:
+        rect = geometry[key]
+        assert rect[3] <= rect[2] + 53, f"Carte disproportionnée pour un titre long : {key} {rect}"
     # Account for every native thread; a render/fetch loop must not hide on
     # the worker pool. /proc stat's comm can contain spaces.
     def ticks():

@@ -268,7 +268,8 @@ pub struct SionApp {
     connection: EtatConnexion,
     rooms: Vec<Salon>,
     timelines: HashMap<String, FilSalon>,
-    details: HashMap<String, DetailsSalon>,
+    details: HashMap<String, Arc<DetailsSalon>>,
+    selecting_rooms: HashSet<String>,
     receipts: HashMap<String, LecturesSalon>,
     pins: HashMap<String, Vec<sion_matrix::ResumeEpingle>>,
     transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
@@ -499,6 +500,7 @@ impl SionApp {
             rooms: vec![],
             timelines: HashMap::new(),
             details: HashMap::new(),
+            selecting_rooms: HashSet::new(),
             receipts: HashMap::new(),
             pins: HashMap::new(),
             transcripts: HashMap::new(),
@@ -742,6 +744,7 @@ impl SionApp {
                     self.expanded_voice_rooms.clear();
                     self.pending.clear();
                     self.details.clear();
+                    self.selecting_rooms.clear();
                     self.receipts.clear();
                     self.typing.clear();
                     self.sounds.clear();
@@ -824,7 +827,18 @@ impl SionApp {
                 }
             }
             Event::Details { room, details } => {
-                self.details.insert(room, details);
+                self.selecting_rooms.remove(&room);
+                match details {
+                    Ok(mut details) => {
+                        details.membres.sort_by(|a, b| {
+                            b.power_level
+                                .cmp(&a.power_level)
+                                .then(a.display_name.cmp(&b.display_name))
+                        });
+                        self.details.insert(room, Arc::new(details));
+                    }
+                    Err(error) => self.error = Some(error),
+                }
             }
             Event::Typing(typing) => {
                 self.typing.insert(
@@ -1331,7 +1345,13 @@ impl SionApp {
     }
 
     fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.preferences.active_room.as_ref() == Some(&room) && self.details.contains_key(&room)
+        let needs_history = self
+            .timelines
+            .get(&room)
+            .is_none_or(|timeline| timeline.messages.is_empty() && timeline.a_plus);
+        if self.preferences.active_room.as_ref() == Some(&room)
+            && (self.details.contains_key(&room) || self.selecting_rooms.contains(&room))
+            && (!needs_history || self.history_loading.as_ref() == Some(&room))
         {
             return;
         }
@@ -1365,8 +1385,11 @@ impl SionApp {
             ListAlignment::Bottom,
             px(600.),
         );
-        self.backend.dispatch(Action::Select(room.clone()));
-        if !self.timelines.contains_key(&room) {
+        if self.selecting_rooms.insert(room.clone()) {
+            self.backend.dispatch(Action::Select(room.clone()));
+        }
+        if needs_history {
+            self.history_loading = Some(room.clone());
             self.backend.dispatch(Action::More(room));
         }
         self.update_board();
@@ -2179,7 +2202,7 @@ impl SionApp {
         cx.notify();
     }
 
-    fn image(&mut self, url: &str, size: f32) -> AnyElement {
+    fn image(&self, url: &str, size: f32) -> AnyElement {
         let mut tile = div()
             .relative()
             .size(px(size))
@@ -2290,6 +2313,19 @@ impl SionApp {
     }
 
     fn voice_action(&mut self, action: UiAction, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(all(debug_assertions, feature = "native-voice"))]
+        if self.preview_mode {
+            // Layout fixtures exercise the call controls without opening
+            // microphones, a Matrix session or a LiveKit connection.
+            match action {
+                UiAction::JoinVoice(room) => self.voice.room = Some(room),
+                UiAction::LeaveVoice => self.voice.room = None,
+                UiAction::Mute => self.voice.muted = !self.voice.muted,
+                UiAction::Deafen => self.voice.deafened = !self.voice.deafened,
+                _ => {}
+            }
+            return;
+        }
         #[cfg(feature = "native-voice")]
         {
             use crate::voice::VoiceCommand;

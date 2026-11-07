@@ -384,6 +384,7 @@ impl SionApp {
                             .into_any_element()
                     })
                 })
+                .with_sizing_behavior(ListSizingBehavior::Auto)
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
@@ -495,6 +496,7 @@ impl SionApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(12.))
                     .line_height(relative(1.3))
+                    .line_clamp(2)
                     .child(if meme {
                         format!("🎬 {}", entry.label)
                     } else {
@@ -536,7 +538,10 @@ impl SionApp {
             .flex()
             .gap(px(if meme { 6. } else { 8. }))
             .when(horizontal, |d| d.h(px(82.)).items_center())
-            .when(!horizontal, |d| d.flex_col())
+            .when(!horizontal, |d| {
+                d.flex_col()
+                    .max_h(px(if meme { card_width + 52. } else { 120. }))
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.act(play.clone(), window, cx)))
             .child(visual)
             .child(description);

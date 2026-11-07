@@ -182,8 +182,12 @@ impl SionApp {
         if self.history_loading.as_ref() == Some(&room.id) {
             conversation = conversation.child(
                 div()
+                    .relative()
                     .px_4()
                     .py_1()
+                    .when(self.preview_mode, |d| {
+                        d.child(self.record_bounds("history-loading"))
+                    })
                     .child(self.caption("Chargement des messages…")),
             );
         }
@@ -215,6 +219,7 @@ impl SionApp {
         let message_list = list(self.list.clone(), move |index, window, cx| {
             entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
         })
+        .with_sizing_behavior(ListSizingBehavior::Auto)
         .flex_1()
         .min_h_0()
         .py(px(20.));
@@ -329,6 +334,7 @@ impl SionApp {
             .child(message.user.clone());
         let mut body = div()
             .min_w_0()
+            .flex_shrink_0()
             .max_w(relative(0.7))
             .flex()
             .flex_col()
@@ -337,6 +343,7 @@ impl SionApp {
             .when(!grouped, |d| d.child(author));
         let mut bubble = div()
             .relative()
+            .flex_shrink_0()
             .overflow_hidden()
             .line_height(relative(1.55))
             .min_w_0()
@@ -394,6 +401,7 @@ impl SionApp {
             for attachment in attachments {
                 let mut file = div()
                     .relative()
+                    .flex_shrink_0()
                     .rounded(px(12.))
                     .p_3()
                     .bg(p.card)
@@ -405,26 +413,48 @@ impl SionApp {
                 let is_image = attachment.mime_type.starts_with("image/");
                 if is_image {
                     let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
-                    file = file.child(self.watch_image(source, 1024));
+                    let available = self
+                        .module_bounds
+                        .borrow()
+                        .get("chat")
+                        .map(|bounds| f32::from(bounds.size.width))
+                        .unwrap_or(f32::from(window.viewport_size().width) - 300.);
+                    let width = ((available - 54.) * 0.7 - 58.).clamp(64., 480.);
+                    // The preview and two-line footer have a known height.
+                    // Do not let an intrinsic flex measurement stretch this
+                    // card after the virtual list has positioned its siblings.
+                    file = file.w(px(width + 26.)).h(px(314.));
+                    // Reserve the preview before decoding, so an arriving
+                    // image never changes a virtual message's cached height.
+                    let action = UiAction::OpenImage(source.clone(), attachment.name.clone());
+                    let mut preview = div()
+                        .id(SharedString::from(format!("image-{}", attachment.id)))
+                        .relative()
+                        .w(px(width))
+                        .h(px(240.))
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .rounded(px(8.))
+                        .bg(p.high)
+                        .child(self.watch_image(source, 1024))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(action.clone(), window, cx)
+                        }));
+                    if self.preview_mode {
+                        preview = preview
+                            .child(self.record_bounds(&format!("attachment-{}", message.id)));
+                    }
                     if let Some(image) = self.images.get(source).cloned() {
-                        let action = UiAction::OpenImage(source.clone(), attachment.name.clone());
-                        file = file.child(
-                            div()
-                                .id(SharedString::from(format!("image-{}", attachment.id)))
-                                .max_w(px(480.))
+                        preview = preview.child(
+                            img(image)
+                                .w(px(width))
                                 .h(px(240.))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.act(action.clone(), window, cx)
-                                }))
-                                .child(
-                                    img(image)
-                                        .size_full()
-                                        .object_fit(ObjectFit::Contain)
-                                        .rounded(px(8.)),
-                                ),
+                                .object_fit(ObjectFit::Contain)
+                                .rounded(px(8.)),
                         );
                     }
+                    file = file.child(preview);
                 }
                 file = file.child(
                     div()
@@ -437,7 +467,7 @@ impl SionApp {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(attachment.name.clone())
+                                .child(div().text_ellipsis().child(attachment.name.clone()))
                                 .child(self.caption(format!(
                                     "{} · {}",
                                     attachment.mime_type,
@@ -612,14 +642,25 @@ impl SionApp {
             .and_then(|receipts| receipts.lectures.get(&message.event_id))
         {
             if !readers.is_empty() {
-                body = body.child(self.caption(format!(
-                        "Lu par {}",
-                        readers
-                            .iter()
-                            .map(|person| person.nom.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )));
+                let names = readers
+                    .iter()
+                    .take(3)
+                    .map(|person| person.nom.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let suffix = if readers.len() > 3 {
+                    format!(" et {} autres", readers.len() - 3)
+                } else {
+                    String::new()
+                };
+                body = body.child(
+                    self.caption(format!("Lu par {names}{suffix}"))
+                        .relative()
+                        .line_clamp(2)
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds(&format!("readers-{}", message.id)))
+                        }),
+                );
             }
         }
         div()

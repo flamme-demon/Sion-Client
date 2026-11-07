@@ -30,16 +30,23 @@ pub(crate) fn placer(
     ignores: &HashSet<String>,
 ) -> BTreeMap<String, Vec<String>> {
     let rang: HashMap<&str, usize> = fil.iter().enumerate().map(|(i, j)| (j.id, i)).collect();
+    let mut derniers_envois = HashMap::new();
+    let mut precedent = None;
+    let precedents_affiches: Vec<_> = fil.iter().enumerate().map(|(i, j)| {
+        derniers_envois.insert(j.expediteur, i);
+        if affiches.contains(j.id) { precedent = Some(j.id); }
+        precedent
+    }).collect();
     let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for membre in membres {
         if membre == moi || ignores.contains(membre) {
             continue;
         }
         let par_accuse = accuses.get(membre).into_iter().flatten().filter_map(|ev| rang.get(ev.as_str()).copied()).max();
-        let par_envoi = fil.iter().rposition(|j| j.expediteur == membre);
+        let par_envoi = derniers_envois.get(membre.as_str()).copied();
         let Some(position) = par_accuse.max(par_envoi) else { continue };
-        if let Some(j) = fil[..=position].iter().rev().find(|j| affiches.contains(j.id)) {
-            places.entry(j.id.to_owned()).or_default().push(membre.clone());
+        if let Some(id) = precedents_affiches[position] {
+            places.entry(id.to_owned()).or_default().push(membre.clone());
         }
     }
     for lecteurs in places.values_mut() {
@@ -68,6 +75,20 @@ mod tests {
         HashSet::new()
     }
 
+    #[test]
+    fn grand_salon_avec_des_milliers_de_signalisations_entre_les_messages() {
+        let ids: Vec<_> = (0..20_000).map(|i| format!("$event-{i}")).collect();
+        let fil: Vec<_> = ids.iter().map(|id| Jalon { id, expediteur: "@service:local" }).collect();
+        let affiches = HashSet::from([ids[10_000].as_str(), ids[19_000].as_str()]);
+        let membres: Vec<_> = (0..1500).map(|i| format!("@membre-{i}:local")).collect();
+        let accuses: HashMap<_, _> = membres.iter().enumerate().map(|(i, membre)| {
+            (membre.clone(), vec![ids[if i < 750 { 15_000 } else { 19_999 }].clone()])
+        }).collect();
+        let places = placer(&fil, &affiches, &accuses, &membres, "@service:local", &HashSet::new());
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[&ids[10_000]].len(), 750);
+        assert_eq!(places[&ids[19_000]].len(), 750);
+    }
     #[test]
     fn un_accuse_sur_un_message_affiche_y_place_le_membre() {
         let f = fil(&[("$1", "@a"), ("$2", "@b"), ("$3", "@a")]);

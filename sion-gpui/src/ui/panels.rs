@@ -293,7 +293,6 @@ impl SionApp {
     }
 
     fn render_members(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
         let horizontal = crate::layout::horizontal(
             self.preferences
                 .panel_positions
@@ -301,144 +300,173 @@ impl SionApp {
                 .map(String::as_str)
                 .unwrap_or("right"),
         );
-        let details = self
-            .preferences
-            .active_room
-            .as_ref()
-            .and_then(|room| self.details.get(room))
-            .cloned();
+        let room = self.preferences.active_room.clone().unwrap_or_default();
+        let Some(details) = self.details.get(&room).cloned() else {
+            return div()
+                .px_2()
+                .pb_2()
+                .child(self.caption("Chargement des membres…"))
+                .into_any_element();
+        };
         let mut body = div()
             .id("members-body")
             .px_2()
             .pb_2()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .flex()
-            .gap_1()
-            .when(!horizontal, |d| d.flex_col().overflow_y_scroll())
-            .when(horizontal, |d| d.overflow_x_scroll().items_start());
-        if let Some(details) = details {
-            let mut members = details.membres;
-            members.sort_by(|a, b| {
-                b.power_level
-                    .cmp(&a.power_level)
-                    .then(a.display_name.cmp(&b.display_name))
-            });
-            for member in members {
-                let avatar = if let Some(url) = &member.avatar_url {
-                    self.image(url, 32.)
-                } else {
-                    div()
-                        .size(px(32.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(p.high)
-                        .text_color(p.muted)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            member
-                                .display_name
-                                .chars()
-                                .next()
-                                .unwrap_or('?')
-                                .to_uppercase()
-                                .to_string(),
-                        )
-                        .into_any_element()
-                };
-                let mut items = vec![];
-                if member.user_id != self.user_id() {
-                    items.push((
-                        "Message privé".into(),
-                        UiAction::Mutate(
-                            Mutation::DirectMessage,
-                            member.user_id.clone(),
-                            Value::Null,
-                        ),
-                    ));
-                    items.push((
-                        "Bloquer".into(),
-                        UiAction::Mutate(Mutation::Ignore, member.user_id.clone(), Value::Null),
-                    ));
-                    if details.moi >= 50 && member.power_level < details.moi {
-                        items.extend([
-                            (
-                                "Expulser".into(),
-                                UiAction::Form(FormKind::Kick, member.user_id.clone()),
-                            ),
-                            (
-                                "Bannir".into(),
-                                UiAction::Form(FormKind::Ban, member.user_id.clone()),
-                            ),
-                            (
-                                "Modifier les droits".into(),
-                                UiAction::Form(FormKind::Power, member.user_id.clone()),
-                            ),
-                        ]);
-                    }
-                }
-                let presence = match member.presence.as_deref() {
-                    Some("online") => "En ligne",
-                    Some("unavailable") => "Absent",
-                    _ => "Hors ligne",
-                };
-                let mut card = div()
-                    .px_2()
-                    .py_2()
-                    .rounded(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .hover(|s| s.bg(p.high))
-                    .when(horizontal, |d| d.w(px(230.)).flex_shrink_0())
-                    .child(avatar)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_ellipsis()
-                                    .child(member.display_name.clone()),
-                            )
-                            .child(self.caption(if member.power_level >= 100 {
-                                "Administrateur"
-                            } else if member.power_level >= 50 {
-                                "Modérateur"
-                            } else {
-                                presence
-                            })),
-                    )
-                    .child(
-                        div()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(if presence == "En ligne" {
-                                p.green
-                            } else {
-                                p.outline
-                            }),
-                    );
-                if !items.is_empty() {
-                    card = card.child(self.action_menu(
-                        &format!("member-actions-{}", member.user_id),
-                        items,
-                        cx,
-                    ));
-                }
-                body = body.child(card);
-            }
+            .overflow_hidden();
+        if horizontal {
+            body = body.overflow_x_scroll().items_start().gap_1().children(
+                details
+                    .membres
+                    .iter()
+                    .map(|member| self.render_member(member, details.moi, true, cx)),
+            );
         } else {
-            body = body.child(self.caption("Chargement des membres…"));
+            let entity = cx.entity();
+            body = body.child(
+                uniform_list(
+                    SharedString::from(format!("members-{room}")),
+                    details.membres.len(),
+                    move |range, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            range
+                                .map(|i| {
+                                    this.render_member(&details.membres[i], details.moi, false, cx)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    },
+                )
+                .flex_1()
+                .min_h_0()
+                .w_full(),
+            );
         }
         body.into_any_element()
+    }
+
+    fn render_member(
+        &self,
+        member: &sion_matrix::MembreSalon,
+        moi: i64,
+        horizontal: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let avatar = if let Some(url) = &member.avatar_url {
+            self.image(url, 32.)
+        } else {
+            div()
+                .size(px(32.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(p.high)
+                .text_color(p.muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    member
+                        .display_name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string(),
+                )
+                .into_any_element()
+        };
+        let mut items = vec![];
+        if member.user_id != self.user_id() {
+            items.push((
+                "Message privé".into(),
+                UiAction::Mutate(Mutation::DirectMessage, member.user_id.clone(), Value::Null),
+            ));
+            items.push((
+                "Bloquer".into(),
+                UiAction::Mutate(Mutation::Ignore, member.user_id.clone(), Value::Null),
+            ));
+            if moi >= 50 && member.power_level < moi {
+                items.extend([
+                    (
+                        "Expulser".into(),
+                        UiAction::Form(FormKind::Kick, member.user_id.clone()),
+                    ),
+                    (
+                        "Bannir".into(),
+                        UiAction::Form(FormKind::Ban, member.user_id.clone()),
+                    ),
+                    (
+                        "Modifier les droits".into(),
+                        UiAction::Form(FormKind::Power, member.user_id.clone()),
+                    ),
+                ]);
+            }
+        }
+        let presence = match member.presence.as_deref() {
+            Some("online") => "En ligne",
+            Some("unavailable") => "Absent",
+            _ => "Hors ligne",
+        };
+        let mut card = div()
+            .relative()
+            .h(px(56.))
+            .flex_shrink_0()
+            .when(self.preview_mode, |d| {
+                d.child(self.record_bounds(&format!("member-{}", member.user_id)))
+            })
+            .px_2()
+            .py_2()
+            .rounded(px(10.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .hover(|s| s.bg(p.high))
+            .when(horizontal, |d| d.w(px(230.)).flex_shrink_0())
+            .child(avatar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_ellipsis()
+                            .child(member.display_name.clone()),
+                    )
+                    .child(self.caption(if member.power_level >= 100 {
+                        "Administrateur"
+                    } else if member.power_level >= 50 {
+                        "Modérateur"
+                    } else {
+                        presence
+                    })),
+            )
+            .child(
+                div()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(if presence == "En ligne" {
+                        p.green
+                    } else {
+                        p.outline
+                    }),
+            );
+        if !items.is_empty() {
+            card = card.child(self.action_menu(
+                &format!("member-actions-{}", member.user_id),
+                items,
+                cx,
+            ));
+        }
+        card.into_any_element()
     }
 
     fn render_pins(&mut self, cx: &mut Context<Self>) -> AnyElement {

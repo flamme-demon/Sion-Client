@@ -498,6 +498,9 @@ impl SionApp {
                     .child(Icon::new(IconName::Volume2).size(px(12.))),
                 );
             }
+            row = row.relative().when(self.preview_mode, |d| {
+                d.child(self.record_bounds(&format!("channel-row-{}", room.id)))
+            });
             list = list.child(row);
             if room.has_voice && expanded && !people.is_empty() {
                 list = list.child(self.voice_roster(&room, &people, cx));
