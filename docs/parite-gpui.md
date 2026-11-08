@@ -1,6 +1,6 @@
 # Parité GPUI avec Sion Tauri 2.0.2 — reste à faire
 
-État au 7 novembre 2026, après le raccordement de l’overlay et la reprise des réglages :
+État au 8 novembre 2026, après reprise des Paramètres et des sélecteurs :
 **la fidélité demandée n'est pas atteinte**.
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
@@ -37,26 +37,27 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
 | 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 44 tests GPUI réussis, deux ignorés. Les 169 tests Matrix passaient au lot précédent. Gestes d’édition, survol et raccourcis vérifiés sur fixtures ; six essais locaux d’overlay Wayland/X11 réussis. | Confirmer la fluidité de la release dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
 
-### Détail du prochain lot de menus
+### État des menus au 8 novembre
 
-Le panneau latéral et les modales compactes sont repris, mais leur contenu
-ne reproduit pas encore tous les réglages de 2.0.2. L’audit des composants
-de référence donne cet ordre de reprise :
+Le panneau latéral reprend les cinq onglets et les sections de Tauri. Le
+parcours de gestes passe sur un profil fictif ; il ne valide pas encore
+une parité complète ni les appareils audio réels. Détail actuel :
 
 | Parcours | Écart concret restant | Référence / contrôle attendu |
 | --- | --- | --- |
-| Canal | GPUI affiche encore la gestion du salon via `Page::Room`. Dans Tauri, l’onglet regroupe notifications, aperçus de liens/GIF, transcription et sons. Séparer ces réglages personnels de l’administration du salon. | `SettingsPanel.tsx`, section `channel` ; mêmes cartes/options, gestion du salon toujours accessible depuis son menu. |
-| Audio | Seuil/niveau du micro, test du haut-parleur, dosage RNNoise et qualité voix/HD/stéréo absents ; descriptions et espacements encore simplifiés. | `NativeAudioSettings.tsx` ; persistance et effet moteur, choix du périphérique et repli après débranchement. |
-| Sons | Les dix sons standards jouent via le moteur natif ; pas encore de choix de fichier, volume individuel, découpe et remise à zéro. Les deux interrupteurs sont actuellement dans Audio plutôt que Canal. | `SettingsPanel.tsx`, `renderCueRow` ; aperçu local, import/export du profil et règles de sourdine. |
-| Édition son/mème | Nom, emoji saisi au clavier, catégorie libre et gain du son présents ; manque la grille emoji, les catégories existantes et les aperçus/contrôles correspondants. | `SoundboardUploadModal.tsx` et éditeur de `MemeboardPanel.tsx` ; mêmes dimensions, états et gestes, aucun gain réinitialisé. |
+| Général | Thèmes personnalisés mémorisés, accents, fonds compacts, langue, salon par défaut et connexion vocale automatique présents. Disposition déplacée dans sa page native. | Le profil GPUI reste un JSON propre au client : ne pas le présenter comme compatible avec l’archive de profil Tauri. Comparer les fonds animés et petits états réels. |
+| Canal | Sections Texte/Vocal/Événements/Actions et réglages personnels présents ; l’administration du salon reste distincte. GIF activables. Quatre modèles de transcription avec téléchargements ASR/résumé et langues Whisper. Aperçus de liens rendus dans le chat. | Les métadonnées de liens passent ici par l’API Matrix ; vérifier le support du homeserver réel. Tauri utilise un récupérateur direct/oEmbed différent ; son téléchargement ASR au premier usage reste à reprendre. |
+| Audio | Périphériques, seuil/indicateur, test haut-parleur, mélange RNNoise, qualité, alerte micro coupé et arrivée micro coupé raccordés. Le vumètre possède sa capture hors appel et la libère à la fermeture. | Tests de persistance/logique et gestes simulés réussis ; écouter/tester micro, périphérique choisi, qualité/republication et fermeture en appel réel. |
+| Sons | Dix lignes dans Canal, source fichier/URL audio directe, préécoute locale et remise à zéro. Fichier converti en PCM mono 48 kHz, limité aux cinq premières secondes. | Reprendre le véritable éditeur de découpe/gain de Tauri, dont le gain après choix d’un fichier, et l’import YouTube/yt-dlp. Vérifier le son réel et l’export des fichiers du profil. |
+| Édition son/mème | Grille emoji couleur, catégorie libre ou existante, gain conservé et bouton Tester local présents ; cinq scénarios de gestes réussis avec les sélecteurs. | Comparaison finale des états et des médias réels ; aucune mutation ni lecture audio réelle lors des fixtures. |
 | Ajout d’un média | Le bouton utilise `BoardUpload` (fichier brut après sondage). Le parcours de découpe de `imports.rs` n’est ouvert que dans les aperçus de développement ; ses limites 15 s / 32 Mio ne protègent pas le parcours réel. | Raccorder aperçu/découpe et validation avant envoi ; pour les mèmes, reprendre la préparation Tauri 10 s / 3 Mio et ses vignettes. |
-| Raccourcis | Micro/sourdine/maintien configurables ; présentation encore différente, commandes statiques longues à borner dans les petites largeurs. Aucun raccourci par média. | `SettingsPanel.tsx` et modales de raccourcis des boards ; conflits, répétition, perte de focus et maintien en arrière-plan. |
-| Avancé et compte | Liens vers les pages natives présents, contenu générique. Diagnostic, mises à jour, chemin FFmpeg et plusieurs formulaires demandent leurs vues propres. | `SettingsPanel.tsx`, `DiagnosticSettings.tsx`, `UpdateSettings.tsx`, `AccountPopover.tsx`. |
+| Raccourcis | Carte à deux commandes micro/sourdine comme Tauri ; capture vérifiée. Extensions maintien/raccourcis globaux accessibles dans Disposition depuis le compte. Aucun raccourci par média. | Tester conflits et portail du bureau réel ; poursuivre les raccourcis par média. |
+| Avancé et compte | Cartes de chemins FFmpeg/yt-dlp avec sélection/remise à zéro et détection bornée, modèles TTS/résumé et export de diagnostic local présents. Pages de compte conservées. | Mise à jour automatique/expérimentale, installation/version distante yt-dlp, diagnostic verbeux/journaux/crashs complet, purge des caches et formulaires du compte restent à porter. |
 
 Comparer ces parcours sur profils fictifs équivalents avant de qualifier
-un onglet de terminé. Les captures de Général/Audio/Raccourcis dans
-`artifacts/settings-final` montrent l’état natif du lot `0bbc909`, pas une
-preuve de parité complète.
+un onglet de terminé. Les nouvelles captures de gestes se trouvent dans
+`sion-gpui/artifacts/settings-nov8`, les sélecteurs dans `artifacts/emoji`.
+Les anciennes captures `artifacts/settings-final` restent celles de `0bbc909`.
 
 ## Ce qui peut être conservé
 

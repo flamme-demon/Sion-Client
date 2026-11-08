@@ -27,7 +27,12 @@ impl SionApp {
                 IconName::Headphone,
                 Page::Audio,
             ),
-            ("channel", "settings.tabChannel", IconName::Hash, Page::Room),
+            (
+                "channel",
+                "settings.tabChannel",
+                IconName::Hash,
+                Page::ChatSettings,
+            ),
             (
                 "shortcuts",
                 "settings.tabShortcuts",
@@ -45,7 +50,7 @@ impl SionApp {
                 || (target == Page::About
                     && !matches!(
                         page,
-                        Page::Appearance | Page::Audio | Page::Room | Page::Shortcuts
+                        Page::Appearance | Page::Audio | Page::ChatSettings | Page::Shortcuts
                     ));
             tabs = tabs.child(
                 self.control(
@@ -56,11 +61,12 @@ impl SionApp {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .h(px(58.))
+                .h(px(48.))
                 .flex_col()
                 .gap(px(2.))
                 .rounded(px(12.))
-                .text_size(px(10.5))
+                .text_size(px(11.))
+                .line_height(relative(1.2))
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
                 .child(Icon::new(icon).size(px(16.)))
@@ -68,22 +74,7 @@ impl SionApp {
                 .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
-        let styled = matches!(page, Page::Appearance | Page::Audio);
-        let content = if page == Page::Room {
-            self.render_room_management(false, cx)
-        } else {
-            self.render_settings(page, window, cx)
-        };
-        let content = if styled {
-            content
-        } else {
-            div()
-                .p(px(16.))
-                .rounded(px(16.))
-                .bg(p.card)
-                .child(content)
-                .into_any_element()
-        };
+        let content = self.render_settings(page, window, cx);
         div()
             .relative()
             .w(px(280.))
@@ -138,6 +129,17 @@ impl SionApp {
         match page {
             Page::Profile => {
                 body = body
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.button(
+                                "open-layout",
+                                t("profile.section.disposition"),
+                                UiAction::Page(Page::Layout),
+                                cx,
+                            ))
+                            .child(self.record_bounds("profile-layout")),
+                    )
                     .child(self.heading(t("gpui.ui.my_account")))
                     .child(self.caption(self.user_id().to_owned()))
                     .child(self.button(
@@ -181,67 +183,9 @@ impl SionApp {
             Page::Appearance => {
                 body = self.appearance_controls(cx);
             }
-            Page::Audio => {
-                let p = self.palette;
-                let card = || {
-                    div()
-                        .p(px(16.))
-                        .rounded(px(16.))
-                        .bg(p.card)
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                };
-                let mut devices = card();
-                #[cfg(feature = "native-voice")]
-                for (key, label, selected) in [
-                    (
-                        "input",
-                        t("settings.audioInput"),
-                        self.preferences.input_device.clone(),
-                    ),
-                    (
-                        "output",
-                        t("voiceAudio.speaker"),
-                        self.preferences.output_device.clone(),
-                    ),
-                ] {
-                    let mut options = vec![(
-                        t("settings.defaultDevice").into(),
-                        UiAction::Device(key.into(), String::new()),
-                    )];
-                    let mut name = t("settings.defaultDevice").to_string();
-                    if let Some(entries) = self.audio_devices[key].as_array() {
-                        for entry in entries {
-                            let id = entry["id"].as_str().unwrap_or_default();
-                            let label = entry["name"].as_str().unwrap_or(id).to_owned();
-                            if selected == id {
-                                name = label.clone();
-                            }
-                            options.push((label, UiAction::Device(key.into(), id.into())));
-                        }
-                    }
-                    devices = devices
-                        .child(div().text_size(px(14.)).child(label))
-                        .child(self.labeled_menu(format!("audio-device-{key}"), name, options, cx));
-                }
-                body = div().flex().flex_col().gap(px(16.)).child(devices)
-                    .child(card().child(self.heading(t("gpui.ui.audio_processing")))
-                        .child(self.setting_toggle("noise",t("gpui.ui.noise_suppression_rnnoise"),self.preferences.noise_suppression,cx))
-                        .child(self.caption(t("gpui.ui.reduces_background_noise_and_preserves_voices")))
-                        .child(self.setting_toggle("echo",t("gpui.ui.echo_cancellation"),self.preferences.echo_cancellation,cx))
-                        .child(self.setting_toggle("gain",t("gpui.ui.automatic_gain"),self.preferences.auto_gain_control,cx)))
-                    .child(card().child(self.heading(t("gpui.ui.voice_channel_sounds")))
-                        .child(self.setting_toggle("voice-cues",t("gpui.ui.joins_and_departures"),self.preferences.voice_channel_sounds,cx))
-                        .child(self.setting_toggle("quiet-cues",t("gpui.ui.silence_sounds_when_deafened"),self.preferences.mute_sounds_when_deafened,cx))
-                        .child(self.caption(t("gpui.ui.sions_microphone_and_deafen_sounds_always_confirm_your_action"))))
-                    .child(card().child(self.heading(t("gpui.ui.sharing")))
-                        .child(self.setting_toggle("share-audio",t("gpui.ui.share_system_audio"),self.preferences.share_system_audio,cx)))
-                    .child(card().child(self.heading(t("gpui.ui.local_transcription")))
-                        .child(self.caption(self.preferences.transcription_model.clone().unwrap_or_else(||t("gpui.ui.no_model_selected").into())))
-                        .child(self.button("select-asr-model",t("gpui.ui.choose_a_model"),UiAction::PickTranscriptionModel,cx))
-                        .child(self.button("manage-models",t("gpui.ui.manage_models"),UiAction::Page(Page::Models),cx)));
-            }
+            Page::Audio => return self.render_audio_settings(cx),
+            Page::ChatSettings => return self.render_chat_settings(cx),
+            Page::Layout => return self.layout_controls(cx).into_any_element(),
             Page::Models => {
                 let data = self
                     .overlay
@@ -736,100 +680,8 @@ impl SionApp {
                 body = body.child(self.setting_toggle("notification-preview", t("gpui.ui.show_message_content"), self.preferences.notification_preview, cx))
                     .child(self.caption(t("gpui.ui.notifications_are_silent_while_you_use_the_sion_window_your_desktop_ca")));
             }
-            Page::Shortcuts => {
-                body = body.child(self.heading(t("gpui.ui.keyboard_shortcuts")))
-                    .child(self.setting_toggle("global-shortcuts", t("gpui.ui.enable_shortcuts_in_the_background"), self.preferences.global_shortcuts, cx))
-                    .child(self.caption(if self.shortcuts_active { t("gpui.ui.global_shortcuts_are_active") } else { t("gpui.ui.your_desktop_will_ask_you_to_confirm_the_keys_window_shortcuts_remain") }))
-                    .child(self.setting_toggle("push-to-talk", t("gpui.ui.hold_f10_to_talk"), self.preferences.push_to_talk, cx));
-                for (kind, label, value) in [
-                    (
-                        "mute",
-                        t("settings.audioInput"),
-                        self.preferences.mute_shortcut.clone(),
-                    ),
-                    (
-                        "deafen",
-                        t("controls.deafen"),
-                        self.preferences.deafen_shortcut.clone(),
-                    ),
-                    (
-                        "push",
-                        t("gpui.ui.push_to_talk"),
-                        self.preferences.push_shortcut.clone(),
-                    ),
-                ] {
-                    body = body.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(self.caption(label))
-                            .child(
-                                div()
-                                    .relative()
-                                    .child(self.button(
-                                        SharedString::from(format!("record-shortcut-{kind}")),
-                                        if self.recording_shortcut == Some(kind) {
-                                            t("gpui.ui.press_the_keys").into()
-                                        } else {
-                                            value.to_uppercase()
-                                        },
-                                        UiAction::RecordShortcut(kind),
-                                        cx,
-                                    ))
-                                    .child(self.record_bounds(&format!("record-shortcut-{kind}"))),
-                            ),
-                    );
-                }
-                for (keys, purpose) in [
-                    (t("gpui.ui.enter"), t("gpui.ui.send_the_message")),
-                    (t("gpui.ui.shift_enter"), t("gpui.ui.new_line")),
-                    ("Ctrl + K", t("spaces.searchRooms")),
-                    ("Ctrl + B", t("gpui.ui.show_or_hide_channels")),
-                    ("Ctrl + ,", t("gpui.ui.open_settings")),
-                    ("F8", t("gpui.ui.mute_or_unmute_the_microphone")),
-                    ("F9", t("gpui.ui.toggle_deafen")),
-                    (t("gpui.ui.escape"), t("gpui.ui.close_the_dialog")),
-                ] {
-                    body = body.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .gap_4()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(self.palette.border)
-                            .child(purpose)
-                            .child(self.caption(keys)),
-                    );
-                }
-            }
-            Page::About => {
-                body = body.child(self.heading(t("settings.tabAdvanced")));
-                for (id, label, target) in [
-                    ("profile", t("gpui.ui.my_account"), Page::Profile),
-                    ("devices", t("gpui.ui.devices"), Page::Devices),
-                    ("security", t("gpui.ui.encryption"), Page::Security),
-                    ("models", t("gpui.ui.local_models"), Page::Models),
-                    ("camera", t("camera.device"), Page::Camera),
-                    ("notifications", "Notifications", Page::Notifications),
-                    ("ignored", t("gpui.ui.blocked_people"), Page::Ignored),
-                ] {
-                    body = body.child(self.button(id, label, UiAction::Page(target), cx).w_full());
-                }
-                body = body
-                    .child(self.heading("Sion"))
-                    .child(self.caption(t_args(
-                        "gpui.gpuiVersion",
-                        &[("version", env!("CARGO_PKG_VERSION").into())],
-                    )))
-                    .child(t("gpui.ui.voice_and_messages_over_matrix_and_livekit"))
-                    .child(self.caption(t("gpui.ui.open_source_mit_apache_2_0")))
-                    .child(self.caption(t_args(
-                        "gpui.localData",
-                        &[("path", self.backend.directory.display().to_string())],
-                    )));
-            }
+            Page::Shortcuts => return self.render_shortcut_settings(cx),
+            Page::About => return self.render_advanced_settings(cx),
             _ => {}
         }
         body.into_any_element()
@@ -879,12 +731,7 @@ impl SionApp {
 
     pub(super) fn apply_camera_settings(&self) {
         self.persist();
-        #[cfg(feature = "native-voice")]
-        self.backend
-            .voice
-            .dispatch(crate::voice::VoiceCommand::Devices(
-                self.preferences.clone(),
-            ));
+        self.sync_voice_settings();
     }
 
     pub(super) fn toggle_setting(
@@ -907,6 +754,21 @@ impl SionApp {
                     cx,
                 );
                 component_theme(&self.preferences, cx);
+            }
+            "gifs" => {
+                self.preferences.enable_gifs = !self.preferences.enable_gifs;
+                self.request_gifs(cx);
+            }
+            "link-previews" => {
+                self.preferences.link_previews = !self.preferences.link_previews;
+                self.refresh_list();
+            }
+            "auto-join-voice" => {
+                self.preferences.auto_join_voice = !self.preferences.auto_join_voice
+            }
+            "join-muted" => self.preferences.join_muted = !self.preferences.join_muted,
+            "muted-alert" => {
+                self.preferences.muted_speak_alert = !self.preferences.muted_speak_alert
             }
             "sidebar" => self.preferences.layout.cycle_sidebar(),
             "echo" => self.preferences.echo_cancellation = !self.preferences.echo_cancellation,
@@ -934,12 +796,7 @@ impl SionApp {
             _ => return,
         }
         self.persist();
-        #[cfg(feature = "native-voice")]
-        self.backend
-            .voice
-            .dispatch(crate::voice::VoiceCommand::Devices(
-                self.preferences.clone(),
-            ));
+        self.sync_voice_settings();
     }
 
     pub(super) fn export_preferences(&self) {

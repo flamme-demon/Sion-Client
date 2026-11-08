@@ -454,6 +454,9 @@ impl SionApp {
                 window,
                 cx,
             ));
+            if let Some(preview) = self.render_link_preview(&message.text, cx) {
+                bubble = bubble.child(preview);
+            }
         }
         if let Some(attachments) = &message.attachments {
             for attachment in attachments {
@@ -723,8 +726,9 @@ impl SionApp {
                     UiAction::EmojiPicker(message.event_id.clone()),
                     cx,
                 )
-                .p(px(3.))
-                .rounded(px(8.))
+                .relative().p(px(3.)).rounded(px(8.))
+                .when(self.emoji_picker.as_ref().is_some_and(|p| matches!(&p.target, EmojiTarget::Reaction {event,..} if event == &message.event_id)), |d| d.bg(p.secondary_container))
+                .child(self.record_bounds(&format!("emoji-reaction-{}",message.event_id)))
                 .child(Icon::new(IconName::Emoji).size(px(14.))),
             )
             .child(
@@ -922,12 +926,28 @@ impl SionApp {
                             .line_height(relative(1.5)),
                     ),
                 )
-                .child(self.icon_control(
-                    "emoji-picker",
-                    IconName::Emoji,
-                    available(UiAction::EmojiPicker(String::new())),
-                    cx,
-                )),
+                .child(
+                    self.icon_control(
+                        "emoji-picker",
+                        IconName::Emoji,
+                        available(UiAction::EmojiPicker(String::new())),
+                        cx,
+                    )
+                    .relative()
+                    .size(px(38.))
+                    .p(px(10.))
+                    .rounded(px(12.))
+                    .when(
+                        self.emoji_picker
+                            .as_ref()
+                            .is_some_and(|p| p.target == EmojiTarget::Composer),
+                        |d| {
+                            d.bg(p.secondary_container)
+                                .text_color(p.on_accent_container)
+                        },
+                    )
+                    .child(self.record_bounds("emoji-picker")),
+                ),
         );
         let enabled = can_write && !self.composer.read(cx).value().trim().is_empty();
         let toolbar = div()

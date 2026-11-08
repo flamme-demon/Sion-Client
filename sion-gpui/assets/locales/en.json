@@ -358,7 +358,7 @@
       "media_unavailable": "Media unavailable",
       "invalid_matrix_address": "Invalid Matrix address",
       "meme_too_large_maximum_6_mib": "Meme too large (maximum 6 MiB)",
-      "choose_a_transcription_model_in_audio_settings": "Choose a transcription model in audio settings",
+      "choose_a_transcription_model_in_audio_settings": "Choose and download a model in Settings → Channel.",
       "no_microphone_available_waiting_for_audio_devices": "No microphone available: waiting for audio devices",
       "no_audio_output_available_waiting_for_audio_devices": "No audio output available: waiting for audio devices",
       "initializing_the_audio_engine": "Initializing the audio engine",
@@ -447,6 +447,29 @@
     "audioFormatUnsupported": "Unsupported audio output format: {{format}}",
     "dateFormat": "%m/%d/%Y",
     "fullDateTimeFormat": "%m/%d/%Y %H:%M",
-    "modelSize": "{{name}} · {{size}} MB"
+    "modelSize": "{{name}} · {{size}} MB",
+    "gifNotConfigured": "GIF search is not configured for this build.",
+    "gifLoadError": "Cannot load GIFs. Try again in a moment.",
+    "gifSendError": "Cannot send this GIF.",
+    "emojiGroups": {
+      "smileys": "Smileys",
+      "people": "People",
+      "animals": "Animals and nature",
+      "food": "Food and drink",
+      "travel": "Travel",
+      "activities": "Activities",
+      "objects": "Objects",
+      "symbols": "Symbols",
+      "flags": "Flags"
+    },
+    "audioOutputTestFailed": "Could not start the speaker test.",
+    "settings": {
+      "ffmpegPath": "ffmpeg path (optional)",
+      "ffmpegHint": "Leave empty to use the bundled or system executable.",
+      "ytdlpPath": "yt-dlp path (optional)",
+      "ytdlpHint": "Import sounds and videos from a link. Leave empty for automatic detection.",
+      "toolMissing": "Executable not found or unusable.",
+      "diagnosticHint": "Export client, system and local tool versions. The file contains no login credentials or messages."
+    }
   }
 }

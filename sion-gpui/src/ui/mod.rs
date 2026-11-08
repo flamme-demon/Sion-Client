@@ -1,3 +1,4 @@
+mod advanced_settings;
 mod appearance;
 mod backgrounds;
 mod board_editor;
@@ -11,6 +12,8 @@ mod hover;
 mod icons;
 mod image_viewer;
 mod language;
+mod layout_settings;
+mod link_preview;
 mod member_menu;
 mod navigation;
 mod panels;
@@ -19,6 +22,7 @@ mod popout;
 mod preview;
 mod rich_text;
 mod settings;
+mod settings_parity;
 mod shares;
 mod transcripts;
 
@@ -31,6 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use emoji::EmojiTarget;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Disableable, Icon, Selectable, Sizable, Theme, ThemeMode,
@@ -75,6 +80,8 @@ actions!(sion, [PreviewHistory, PreviewBackgroundTraffic]);
 enum Page {
     Profile,
     Appearance,
+    Layout,
+    ChatSettings,
     Audio,
     Camera,
     Models,
@@ -90,16 +97,15 @@ enum Page {
     Space,
     Admin,
     Summary,
-    Emoji,
 }
 impl Page {
     fn settings_panel(&self) -> bool {
         matches!(
             self,
             Self::Appearance
+                | Self::ChatSettings
                 | Self::Audio
                 | Self::Shortcuts
-                | Self::Room
                 | Self::About
                 | Self::Camera
                 | Self::Models
@@ -113,6 +119,7 @@ impl Page {
 
 #[derive(Clone, Debug)]
 enum FormKind {
+    CueUrl,
     CreateRoom,
     CreateSpace,
     JoinRoom,
@@ -242,6 +249,15 @@ enum UiAction {
     BoardEnabled(bool),
     RecordShortcut(&'static str),
     Language(&'static str),
+    SettingValue(&'static str, String),
+    SettingNumber(&'static str, f32),
+    SelectTheme(String),
+    RemoveTheme(String),
+    CopyTheme,
+    CueSource(&'static str),
+    CueReset(&'static str),
+    CuePreview(&'static str),
+    AudioTestSpeaker,
     MemberMenu(member_menu::MemberAction),
     BoardTab(bool),
     Preview(String, String),
@@ -268,6 +284,14 @@ enum UiAction {
     EmojiPicker(String),
     PickEmoji(String),
     EmojiGroup(i64),
+    BoardEmoji,
+    BoardCategoryValue(String),
+    BoardTest,
+    ClearBoardEmoji,
+    EmojiTab(bool),
+    EnableGifs,
+    RetryGifs,
+    PickGif(String),
     NotificationMode(String),
     ImportStage(&'static str),
     ImportReset,
@@ -297,6 +321,9 @@ pub struct SionApp {
     hovered_voice: Option<(String, Bounds<Pixels>)>,
     member_menu: Option<member_menu::MemberMenu>,
     member_volume: Entity<SliderState>,
+    audio_sliders: [Entity<SliderState>; 2],
+    background_sliders: [Entity<SliderState>; 7],
+    startup_room_applied: bool,
     hover_epoch: u64,
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
@@ -329,6 +356,9 @@ pub struct SionApp {
     board_lists: [ListState; 2],
     board_layout_keys: [u64; 2],
     emoji_search: Entity<InputState>,
+    gif_search: Entity<InputState>,
+    emoji_picker: Option<emoji::EmojiPicker>,
+    link_previews: HashMap<String, Option<crate::links::Preview>>,
     server: Entity<InputState>,
     username: Entity<InputState>,
     password: Entity<InputState>,
@@ -350,6 +380,7 @@ pub struct SionApp {
     board: Option<String>,
     board_scope: Option<Option<String>>,
     emoji_images: HashMap<String, Option<Arc<RenderImage>>>,
+    emoji_decode_count: u64,
     emoji_budget: crate::image_cache::ImageBudget,
     board_category: [String; 2],
     board_top: [bool; 2],
@@ -391,6 +422,8 @@ pub struct SionApp {
     popouts: HashMap<String, WindowHandle<popout::VideoPopout>>,
     #[cfg(feature = "native-voice")]
     audio_devices: Value,
+    audio_settings_active: bool,
+    audio_level: f32,
 }
 
 impl SionApp {
@@ -424,6 +457,7 @@ impl SionApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("tts.source.searchSound"))),
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.searchMeme"))),
         ];
+        let gif_search = cx.new(|cx| InputState::new(window, cx).placeholder(t("chat.searchGif")));
         let emoji_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("gpui.ui.search_emojis_e_g_smile_cat_heart"))
         });
@@ -454,6 +488,47 @@ impl SionApp {
                     .default_value(volume)
             })
         });
+        let background_scopes = [
+            "chat",
+            "channels",
+            "members",
+            "soundboard",
+            "memeboard",
+            "transcription",
+            "pins",
+        ];
+        let background_sliders = std::array::from_fn(|i| {
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.05)
+                    .max(1.)
+                    .step(0.05)
+                    .default_value(
+                        preferences
+                            .layout
+                            .backgrounds
+                            .get(background_scopes[i])
+                            .map(|b| b.opacity)
+                            .unwrap_or(0.45),
+                    )
+            })
+        });
+        let audio_sliders = [
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.001)
+                    .max(0.1)
+                    .step(0.001)
+                    .default_value(preferences.mic_threshold)
+            }),
+            cx.new(|_| {
+                SliderState::new()
+                    .min(0.)
+                    .max(1.)
+                    .step(0.05)
+                    .default_value(preferences.noise_mix)
+            }),
+        ];
         let edit_gain = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -468,7 +543,7 @@ impl SionApp {
                 .step(0.05)
                 .default_value(1.)
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&member_volume, |this, _, event: &SliderEvent, cx| {
                 let SliderEvent::Change(value) = event;
                 if let Some(menu) = &this.member_menu {
@@ -480,6 +555,22 @@ impl SionApp {
                     this.apply_member_volumes();
                     cx.notify();
                 }
+            }),
+            cx.subscribe_in(&audio_sliders[0], window, |this, _, event, window, cx| {
+                let SliderEvent::Change(value) = event;
+                this.act(
+                    UiAction::SettingNumber("mic-threshold", value.end()),
+                    window,
+                    cx,
+                );
+            }),
+            cx.subscribe_in(&audio_sliders[1], window, |this, _, event, window, cx| {
+                let SliderEvent::Change(value) = event;
+                this.act(
+                    UiAction::SettingNumber("noise-mix", value.end()),
+                    window,
+                    cx,
+                );
             }),
             cx.subscribe_in(&edit_gain, window, |this, _, event, window, cx| {
                 let SliderEvent::Change(value) = event;
@@ -541,6 +632,12 @@ impl SionApp {
             cx.subscribe(&board_search[0], |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&board_search[1], |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&gif_search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.request_gifs(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&password, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { secondary: false }) {
                     this.act(UiAction::Login, window, cx);
@@ -584,6 +681,20 @@ impl SionApp {
         component_theme(&preferences, cx);
         let board_category = preferences.board_categories.clone();
         let board_top = preferences.board_top;
+        for (i, key) in background_scopes.into_iter().enumerate() {
+            subscriptions.push(cx.subscribe_in(
+                &background_sliders[i],
+                window,
+                move |this, _, event, window, cx| {
+                    let SliderEvent::Change(value) = event;
+                    this.act(
+                        UiAction::BackgroundOption(key.into(), "opacity", value.end().to_string()),
+                        window,
+                        cx,
+                    );
+                },
+            ));
+        }
         let mut app = Self {
             #[cfg(debug_assertions)]
             preview_render_count: 0,
@@ -597,6 +708,11 @@ impl SionApp {
             hovered_voice: None,
             member_menu: None,
             member_volume,
+            audio_sliders,
+            background_sliders,
+            startup_room_applied: false,
+            audio_settings_active: false,
+            audio_level: 0.,
             hover_epoch: 0,
             hover_closing: false,
             hover_pointer: point(px(0.), px(0.)),
@@ -629,6 +745,9 @@ impl SionApp {
             board_lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, px(100.))),
             board_layout_keys: [0; 2],
             emoji_search,
+            gif_search,
+            emoji_picker: None,
+            link_previews: HashMap::new(),
             server,
             username,
             password,
@@ -650,6 +769,7 @@ impl SionApp {
             board: None,
             board_scope: None,
             emoji_images: HashMap::new(),
+            emoji_decode_count: 0,
             emoji_budget: crate::image_cache::ImageBudget::new(8 * 1024 * 1024),
             board_category,
             board_top,
@@ -746,7 +866,26 @@ impl SionApp {
                             .map(|value| (key.clone(), value.to_owned()))
                     })
                     .collect();
-                self.preferences.accent_custom = None;
+                if !self.preferences.theme_id.starts_with("custom-") {
+                    self.preferences.theme_id = format!("custom-{}", uuid::Uuid::new_v4());
+                }
+                let custom = crate::config::CustomTheme {
+                    id: self.preferences.theme_id.clone(),
+                    name: value["name"]
+                        .as_str()
+                        .unwrap_or("Imported theme")
+                        .to_owned(),
+                    author: value["author"].as_str().map(str::to_owned),
+                    mode: if self.preferences.dark {
+                        "dark"
+                    } else {
+                        "light"
+                    }
+                    .into(),
+                    tokens: self.preferences.theme_tokens.clone(),
+                };
+                self.preferences.custom_themes.retain(|t| t.id != custom.id);
+                self.preferences.custom_themes.push(custom);
                 Theme::change(
                     if self.preferences.dark {
                         ThemeMode::Dark
@@ -891,6 +1030,25 @@ impl SionApp {
             }
             Event::Rooms(rooms) => {
                 self.rooms = rooms;
+                if !self.startup_room_applied {
+                    if let Some(room) = self
+                        .rooms
+                        .iter()
+                        .find(|r| {
+                            r.id == self.preferences.default_channel && r.membership == "join"
+                        })
+                        .cloned()
+                    {
+                        self.startup_room_applied = true;
+                        self.select_room(room.id.clone(), window, cx);
+                        if self.preferences.auto_join_voice && room.has_voice {
+                            self.act(UiAction::JoinVoice(room.id), window, cx);
+                        }
+                    } else if !self.rooms.is_empty() && self.preferences.default_channel.is_empty()
+                    {
+                        self.startup_room_applied = true;
+                    }
+                }
                 if !self.rooms.is_empty() {
                     let active_valid = self.preferences.active_room.as_ref().is_some_and(|id| {
                         self.rooms
@@ -1098,6 +1256,51 @@ impl SionApp {
                 self.board_can_upload = can_upload;
             }
             Event::Boards { .. } => {}
+            Event::CueImported { key, settings } => {
+                self.preferences.voice_sounds.insert(key, settings);
+                self.persist();
+                self.sync_voice_settings();
+            }
+            Event::LinkPreview { url, preview } => {
+                if let Some(entry) = self.link_previews.get_mut(&url) {
+                    *entry = preview;
+                }
+                if self.preferences.link_previews {
+                    for (i, message) in self.active_messages().iter().enumerate() {
+                        if crate::links::first_url(&message.text).as_deref() == Some(url.as_str()) {
+                            self.list.splice(i..i + 1, 1);
+                        }
+                    }
+                }
+            }
+            Event::ToolPath { tool, path } => {
+                if tool == "ffmpeg" {
+                    self.preferences.ffmpeg_path = path;
+                } else if tool == "yt-dlp" {
+                    self.preferences.ytdlp_path = path;
+                }
+                self.persist();
+            }
+            Event::BoardTested { request, result } => {
+                if let Some(overlay) = &mut self.overlay {
+                    if overlay.data["test_request"].as_u64() == Some(request) {
+                        overlay.data["testing"] = json!(false);
+                        overlay.error = result.err();
+                    }
+                }
+            }
+            Event::Gifs { request, result } => {
+                if let Some(picker) = &mut self.emoji_picker {
+                    if picker.request == request && picker.gif {
+                        picker.gif_loading = false;
+                        picker.task_finished();
+                        match result {
+                            Ok(gifs) => picker.gifs = gifs,
+                            Err(error) => picker.gif_error = Some(error),
+                        }
+                    }
+                }
+            }
             Event::Completed { id, data } => {
                 if let Some(menu) = &mut self.member_menu {
                     if menu.request == id {
@@ -1159,7 +1362,7 @@ impl SionApp {
                             && data.get("import_cancelled").is_none()
                         {
                             let room = data.get("room").and_then(Value::as_str).map(str::to_owned);
-                            self.overlay = None;
+                            self.overlay = self.previous_overlay.take();
                             self.notice = Some((t("gpui.ui.changes_saved").into(), Instant::now()));
                             if let Some(room) = room {
                                 self.select_room(room, window, cx);
@@ -1248,8 +1451,18 @@ impl SionApp {
                 self.refresh_language(window, cx);
             }
             Event::TranscriptionModel(path) => {
+                if let Some(preset) = Preferences::asr_preset(&path) {
+                    self.preferences.transcription_preset = preset.into();
+                }
                 self.preferences.transcription_model = Some(path);
                 self.persist();
+            }
+            Event::AsrInstalled { preset, path } => {
+                if self.preferences.transcription_preset == preset {
+                    self.preferences.transcription_model = path;
+                    self.persist();
+                    self.sync_voice_settings();
+                }
             }
             Event::TtsEngine(path) => {
                 self.preferences.tts_engine = Some(path);
@@ -1550,6 +1763,7 @@ impl SionApp {
                 .drafts
                 .insert(previous, self.composer.read(cx).value().to_string());
         }
+        self.emoji_picker = None;
         self.preferences.active_room = Some(room.clone());
         self.history_loading = None;
         self.reply = None;
@@ -1657,6 +1871,49 @@ impl SionApp {
                 self.preferences.language = language.into();
                 self.persist();
                 self.refresh_language(window, cx);
+            }
+            UiAction::SettingValue(key, value) => self.setting_value(key, value, window, cx),
+            UiAction::SettingNumber(key, value) => self.setting_number(key, value),
+            UiAction::SelectTheme(id) => self.select_theme(&id, window, cx),
+            UiAction::RemoveTheme(id) => {
+                self.preferences
+                    .custom_themes
+                    .retain(|theme| theme.id != id);
+                if self.preferences.theme_id == id {
+                    self.select_theme("sion-dark", window, cx);
+                } else {
+                    self.persist();
+                }
+            }
+            UiAction::CopyTheme => {
+                cx.write_to_clipboard(ClipboardItem::new_string(serde_json::to_string_pretty(&json!({"format":1,"name":"Sion","mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)})).unwrap_or_default()));
+                self.notice = Some((t("settings.themeCopied").into(), Instant::now()));
+            }
+            UiAction::CueSource(key) => {
+                if self.preview_mode {
+                    self.preview_settings_action("cue-source", key);
+                } else {
+                    self.backend.dispatch(Action::CueSource(key.into()));
+                }
+            }
+            UiAction::CueReset(key) => {
+                self.preferences.voice_sounds.remove(key);
+                self.persist();
+                self.sync_voice_settings();
+            }
+            UiAction::CuePreview(key) => {
+                if self.preview_mode {
+                    self.preview_settings_action("cue-preview", key);
+                } else {
+                    self.backend.dispatch(Action::CuePreview(key.into()));
+                }
+            }
+            UiAction::AudioTestSpeaker => {
+                if self.preview_mode {
+                    self.preview_settings_action("speaker", "");
+                } else {
+                    self.backend.dispatch(Action::AudioTestSpeaker);
+                }
             }
             UiAction::MemberMenu(action) => self.member_menu_action(action, window, cx),
             UiAction::RecordShortcut(kind) => {
@@ -1928,6 +2185,11 @@ impl SionApp {
             UiAction::Page(page) => self.open_page(page, window, cx),
             UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
             UiAction::Close => {
+                if self.emoji_picker.is_some() {
+                    self.close_emoji_picker(window, cx);
+                    cx.notify();
+                    return;
+                }
                 if self.member_menu.take().is_some() {
                     self.queue_voice_hover(None, cx);
                     cx.notify();
@@ -2090,6 +2352,15 @@ impl SionApp {
                 }
             }
             UiAction::React(event, emoji) => {
+                if self.preview_mode {
+                    #[cfg(debug_assertions)]
+                    let _ = std::fs::write(
+                        self.backend.directory.join("preview-reaction.json"),
+                        json!({"room":self.preferences.active_room,"event":event,"emoji":emoji})
+                            .to_string(),
+                    );
+                    return;
+                }
                 if let Some(room) = &self.preferences.active_room {
                     let own_reaction = self
                         .active_messages()
@@ -2139,45 +2410,80 @@ impl SionApp {
                 self.composer
                     .update(cx, |input, cx| input.insert(emoji, window, cx));
             }
-            UiAction::EmojiPicker(target) => {
-                self.open_page(Page::Emoji, window, cx);
-                self.emoji_search.update(cx, |input, cx| {
-                    input.set_value("", window, cx);
-                    input.focus(window, cx);
-                });
-                if let Some(overlay) = &mut self.overlay {
-                    overlay.target = target;
+            UiAction::EmojiPicker(event) => {
+                let target = if event.is_empty() {
+                    EmojiTarget::Composer
+                } else {
+                    EmojiTarget::Reaction {
+                        room: self.preferences.active_room.clone().unwrap_or_default(),
+                        event,
+                    }
+                };
+                self.open_emoji_picker(target, window, cx);
+            }
+            UiAction::BoardCategoryValue(value) => {
+                if let Some(field) = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == "category"))
+                {
+                    field
+                        .input
+                        .update(cx, |input, cx| input.set_value(value, window, cx));
+                }
+            }
+            UiAction::BoardTest => self.test_board_sound(cx),
+            UiAction::BoardEmoji => self.open_emoji_picker(EmojiTarget::BoardField, window, cx),
+            UiAction::ClearBoardEmoji => {
+                self.emoji_picker = None;
+                if let Some(field) = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == "emoji"))
+                {
+                    field
+                        .input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
                 }
             }
             UiAction::EmojiGroup(group) => {
-                if let Some(overlay) = &mut self.overlay {
-                    overlay.data["group"] = json!(group);
+                if let Some(picker) = &mut self.emoji_picker {
+                    picker.group = group;
                 }
             }
-            UiAction::PickEmoji(emoji) => {
-                let target = self
-                    .overlay
-                    .as_ref()
-                    .map(|overlay| overlay.target.clone())
-                    .unwrap_or_default();
-                self.preferences
-                    .recent_emojis
-                    .retain(|value| value != &emoji);
-                self.preferences.recent_emojis.insert(0, emoji.clone());
-                self.preferences.recent_emojis.truncate(24);
+            UiAction::PickEmoji(value) => self.pick_emoji(value, window, cx),
+            UiAction::EmojiTab(gif) => self.emoji_tab(gif, window, cx),
+            UiAction::EnableGifs => {
+                self.preferences.enable_gifs = true;
                 self.persist();
-                self.overlay = None;
-                self.act(
-                    if target.is_empty() {
-                        UiAction::Emoji(emoji)
+                self.request_gifs(cx);
+            }
+            UiAction::RetryGifs => self.request_gifs(cx),
+            UiAction::PickGif(id) => {
+                let gif = self
+                    .emoji_picker
+                    .as_ref()
+                    .filter(|p| p.target == EmojiTarget::Composer && p.gif)
+                    .and_then(|p| p.gifs.iter().find(|gif| gif.id == id))
+                    .cloned();
+                if let (Some(gif), Some(room)) = (gif, self.preferences.active_room.clone()) {
+                    if !self.can_write() {
+                        return;
+                    }
+                    self.emoji_picker = None;
+                    if self.preview_mode {
+                        #[cfg(debug_assertions)]
+                        let _ = std::fs::write(
+                            self.backend.directory.join("preview-gif-send.json"),
+                            json!({"room":room,"url":gif.url}).to_string(),
+                        );
                     } else {
-                        UiAction::React(target, emoji)
-                    },
-                    window,
-                    cx,
-                );
-                self.composer
-                    .update(cx, |input, cx| input.focus(window, cx));
+                        self.backend
+                            .dispatch(Action::SendGif { room, url: gif.url });
+                    }
+                    self.composer
+                        .update(cx, |input, cx| input.focus(window, cx));
+                }
             }
             UiAction::Query(kind, term) => self.overlay_query(kind, term),
             UiAction::Mutate(kind, target, fields) => {
@@ -2358,11 +2664,22 @@ impl SionApp {
             UiAction::ExportPreferences => self.export_preferences(),
             UiAction::ImportPreferences => self.import_preferences(cx),
             UiAction::Native(command, fields) => {
-                if self
-                    .overlay
-                    .as_ref()
-                    .is_some_and(|overlay| overlay.request.is_some())
+                if !self.preview_mode && self.overlay.as_ref().is_some_and(|o| o.request.is_some())
                 {
+                    return;
+                }
+                if matches!(command, "asr-select" | "asr-model") {
+                    if let Some(preset) = fields["model"].as_str() {
+                        self.preferences.transcription_preset = preset.into();
+                        self.preferences.transcription_model = None;
+                        self.persist();
+                    }
+                }
+                if self.preview_mode {
+                    self.preview_settings_action(
+                        command,
+                        fields["tool"].as_str().unwrap_or_default(),
+                    );
                     return;
                 }
                 let id = self.next_request();
@@ -2548,10 +2865,23 @@ impl SionApp {
             // Layout fixtures exercise the call controls without opening
             // microphones, a Matrix session or a LiveKit connection.
             match action {
-                UiAction::JoinVoice(room) => self.voice.room = Some(room),
+                UiAction::JoinVoice(room) => {
+                    self.voice.room = Some(room);
+                    if self.preferences.join_muted {
+                        self.voice.muted = true;
+                    }
+                }
                 UiAction::LeaveVoice => self.voice.room = None,
                 UiAction::Mute => self.voice.muted = !self.voice.muted,
                 UiAction::Deafen => self.voice.deafened = !self.voice.deafened,
+                UiAction::Device(kind, id) => {
+                    if kind == "input" {
+                        self.preferences.input_device = id;
+                    } else {
+                        self.preferences.output_device = id;
+                    }
+                    self.persist();
+                }
                 UiAction::Push(pressed) if self.preferences.push_to_talk => {
                     self.voice.muted = !pressed
                 }
@@ -2663,6 +2993,10 @@ impl SionApp {
             VoiceEvent::Devices(devices) => {
                 self.audio_devices = devices;
             }
+            VoiceEvent::AudioLevel(level) => self.audio_level = level,
+            VoiceEvent::MutedSpeak => {
+                self.notice = Some((t("settings.mutedSpeakWarning").into(), Instant::now()))
+            }
             VoiceEvent::Error(error) => {
                 self.error = Some(error);
             }
@@ -2690,37 +3024,32 @@ impl Render for SionApp {
             );
         }
         self.background_seen.clear();
+        let audio_settings = matches!(
+            self.overlay.as_ref().map(|o| &o.kind),
+            Some(OverlayKind::Page(Page::Audio))
+        );
+        if audio_settings != self.audio_settings_active {
+            self.audio_settings_active = audio_settings;
+            self.audio_level = 0.;
+            #[cfg(feature = "native-voice")]
+            if !self.preview_mode {
+                self.backend
+                    .voice
+                    .dispatch(crate::voice::VoiceCommand::AudioSettings(audio_settings));
+            }
+        }
         if !cx.has_active_drag() {
             self.drop_target = None;
         }
         let connected = matches!(self.connection, EtatConnexion::Connecte { .. });
+        if !connected {
+            self.emoji_picker = None;
+        }
         let content = if connected {
             self.render_workspace(window, cx)
         } else {
             self.render_login(window, cx)
         };
-        #[cfg(debug_assertions)]
-        if self.preview_mode {
-            let fields: serde_json::Map<String, Value> = self
-                .overlay
-                .as_ref()
-                .map(|o| {
-                    o.fields
-                        .iter()
-                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
-                        .collect()
-                })
-                .unwrap_or_default();
-            #[cfg(feature = "native-voice")]
-            let (muted, deafened) = (self.voice.muted, self.voice.deafened);
-            #[cfg(not(feature = "native-voice"))]
-            let (muted, deafened) = (false, false);
-            let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),json!({
-                "hover":self.hovered_voice.as_ref().map(|(id,_)|id),"recording":self.recording_shortcut,"fields":fields,
-                "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
-                "muted":muted,"deafened":deafened,
-            }).to_string());
-        }
         let mut root = div()
             .id("sion")
             .key_context("Sion")
@@ -2890,6 +3219,7 @@ impl Render for SionApp {
         }
         root = root.child(self.render_voice_hover(window, cx));
         root = root.child(self.render_member_menu(window, cx));
+        root = root.child(self.render_emoji_picker(window, cx));
         if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
@@ -2936,6 +3266,36 @@ impl Render for SionApp {
                         .child(message.clone()),
                 );
             }
+        }
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let fields: serde_json::Map<String, Value> = self
+                .overlay
+                .as_ref()
+                .map(|o| {
+                    o.fields
+                        .iter()
+                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            #[cfg(feature = "native-voice")]
+            let (muted, deafened) = (self.voice.muted, self.voice.deafened);
+            #[cfg(not(feature = "native-voice"))]
+            let (muted, deafened) = (false, false);
+            let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),json!({
+                "hover":self.hovered_voice.as_ref().map(|(id,_)|id),"recording":self.recording_shortcut,"fields":fields,
+                "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
+                "muted":muted,"deafened":deafened,
+                "composer":self.composer.read(cx).value().to_string(),
+                "audio_settings_active":self.audio_settings_active,
+                "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
+                "picker":self.emoji_picker.as_ref().map(|p| json!({
+                    "target":match &p.target { EmojiTarget::Composer=>"composer",EmojiTarget::BoardField=>"board",_=>"reaction" },
+                    "reaction":match &p.target { EmojiTarget::Reaction{room,event}=>json!({"room":room,"event":event}),_=>Value::Null },
+                    "group":p.group,"gif":p.gif,"matches":p.matches.len(),"gifs":p.gifs.len(),
+                })),
+            }).to_string());
         }
         self.collect_backgrounds(window);
         root

@@ -15,6 +15,7 @@ impl SionApp {
             (&self.board_search[0], "soundboard.searchPlaceholder"),
             (&self.board_search[1], "gpui.searchMeme"),
             (&self.emoji_search, "chat.searchEmoji"),
+            (&self.gif_search, "chat.searchGif"),
         ] {
             input.update(cx, |input, cx| input.set_placeholder(t(key), window, cx));
         }

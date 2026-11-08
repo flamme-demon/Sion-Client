@@ -81,6 +81,16 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    LinkPreview(String),
+    CueSource(String),
+    CueUrl {
+        id: u64,
+        key: String,
+        url: String,
+        gain: f32,
+    },
+    CuePreview(String),
+    AudioTestSpeaker,
     LoadProfile,
     ThemeFile(Option<Value>),
     PickPanelBackground(String),
@@ -120,6 +130,15 @@ pub enum Action {
         reply: Option<String>,
         edit: Option<String>,
         transaction: String,
+    },
+    TestSound {
+        request: u64,
+        url: String,
+        gain: f32,
+    },
+    SendGif {
+        room: String,
+        url: String,
     },
     React {
         room: String,
@@ -180,6 +199,30 @@ pub enum Action {
 }
 
 pub enum Event {
+    AsrInstalled {
+        preset: String,
+        path: Option<String>,
+    },
+    LinkPreview {
+        url: String,
+        preview: Option<crate::links::Preview>,
+    },
+    ToolPath {
+        tool: String,
+        path: String,
+    },
+    CueImported {
+        key: String,
+        settings: crate::config::CueSettings,
+    },
+    BoardTested {
+        request: u64,
+        result: Result<(), String>,
+    },
+    Gifs {
+        request: u64,
+        result: Result<Vec<crate::gifs::Gif>, String>,
+    },
     Profile {
         user: String,
         name: String,
@@ -317,6 +360,7 @@ impl Backend {
         preferences: &Preferences,
         vault: Arc<dyn sion_matrix::Coffre>,
     ) -> Result<(Arc<Self>, async_channel::Receiver<Event>)> {
+        crate::tools::configure(preferences);
         let runtime = Arc::new(crate::runtime::Runtime::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -491,7 +535,8 @@ impl Backend {
         self.runtime.spawn(async move {
             let _request = request;
             let id = match &action {
-                Action::Query { id, .. }
+                Action::CueUrl { id, .. }
+                | Action::Query { id, .. }
                 | Action::LoginQr { id, .. }
                 | Action::VerificationQr { id, .. }
                 | Action::MediaImport { id, .. }
@@ -513,6 +558,36 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::LinkPreview(url) => {
+                static FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+                let _permit = FETCHES.acquire().await?;
+                let preview = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    let client = self.core.client().await?;
+                    let raw = client.media().get_media_preview(&url, None).await.ok()??;
+                    if raw.get().len() > 512 * 1024 {
+                        return None;
+                    }
+                    crate::links::parse(&serde_json::from_str::<Value>(raw.get()).ok()?)
+                })
+                .await
+                .ok()
+                .flatten();
+                self.events
+                    .send(Event::LinkPreview { url, preview })
+                    .await?;
+            }
+            Action::CueSource(key) => self.cue_source(key).await?,
+            Action::CueUrl { id, key, url, gain } => {
+                self.cue_url(key, url, gain).await?;
+                self.events
+                    .send(Event::Completed {
+                        id,
+                        data: Value::Null,
+                    })
+                    .await?;
+            }
+            Action::CuePreview(key) => self.preview_cue(&key)?,
+            Action::AudioTestSpeaker => self.test_speaker().await?,
             Action::LoadProfile => self.publish_profile().await?,
             Action::ThemeFile(data) => self.theme_file(data).await?,
             Action::PickPanelBackground(scope) => self.pick_panel_background(scope).await?,
@@ -604,6 +679,10 @@ impl Backend {
                 command,
                 fields,
             } => {
+                if command.starts_with("settings-") {
+                    self.local_setting(id, &command, fields).await?;
+                    return Ok(());
+                }
                 #[cfg(feature = "local-inference")]
                 {
                     self.native_inference(id, &command, fields).await?;
@@ -723,6 +802,22 @@ impl Backend {
                     },
                 };
                 self.events.send(event).await?;
+            }
+            Action::TestSound { request, url, gain } => {
+                // Local listening preview only. No Sion/Matrix playback event
+                // and no microphone injection is sent to the voice channel.
+                let result = async {
+                    let path = self.cached_media(&url, "preview-sound.audio").await?;
+                    crate::media::play_clip(path, gain, self.events.clone()).await
+                }
+                .await
+                .map_err(|e: anyhow::Error| e.to_string());
+                self.events
+                    .send(Event::BoardTested { request, result })
+                    .await?;
+            }
+            Action::SendGif { room, url } => {
+                self.send_gif(&room, &url).await?;
             }
             Action::React { room, event, emoji } => {
                 self.core.reagir(&room, &event, &emoji).await?;
@@ -1026,13 +1121,16 @@ impl Backend {
                 })
             }
             Query::Models => {
+                let tools = crate::tools::status().await?;
                 #[cfg(feature = "local-inference")]
                 {
-                    self.inference_status().await?
+                    let mut data = self.inference_status().await?;
+                    data["tools"] = tools;
+                    data
                 }
                 #[cfg(not(feature = "local-inference"))]
                 {
-                    Value::Null
+                    json!({"tools":tools})
                 }
             }
             Query::Conservation => {
@@ -1412,6 +1510,7 @@ impl Backend {
     }
 
     pub fn save_preferences(self: &Arc<Self>, preferences: &Preferences) {
+        crate::tools::configure(preferences);
         let revision = {
             let mut pending = self
                 .preferences

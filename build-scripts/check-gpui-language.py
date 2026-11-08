@@ -19,7 +19,14 @@ def exercise(window, process, log, destination):
     def xdo(*args):
         subprocess.run(["xdotool", *map(str,args)], check=True, capture_output=True, timeout=5)
     def choose(locale, keys):
-        bounds = json.loads((profile/"preview-layout.json").read_text())["language-selector"]
+        for _ in range(25):
+            layout = json.loads((profile/"preview-layout.json").read_text())
+            bounds = layout["language-selector"]; panel=layout["settings-panel"]
+            if panel[1]+120 < bounds[1] and bounds[1]+bounds[3] < panel[1]+panel[3]-10: break
+            xdo("mousemove","--window",window,round(panel[0]+panel[2]/2),round(panel[1]+panel[3]-80))
+            xdo("click",5 if bounds[1]>panel[1]+120 else 4)
+            time.sleep(.12)
+        else: raise AssertionError("Le choix de langue reste hors de la zone défilable")
         xdo("mousemove", "--window", window, round(bounds[0]+bounds[2]/2), round(bounds[1]+bounds[3]/2))
         assert subprocess.check_output(["xdotool","getwindowfocus"],text=True).strip()==window, "La fenêtre de contrôle a perdu le focus"
         time.sleep(0.12); xdo("click",1); time.sleep(0.15)

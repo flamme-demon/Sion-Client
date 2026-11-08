@@ -26,6 +26,9 @@ use std::{
 
 use crate::{backend::Event, config::Preferences};
 
+#[path = "voice_settings.rs"]
+mod settings;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VoiceSnapshot {
     pub room: Option<String>,
@@ -48,6 +51,8 @@ pub enum VoiceEvent {
     Frames,
     RemoveVideo(String),
     Devices(Value),
+    AudioLevel(f32),
+    MutedSpeak,
     Error(String),
     Played { event: String, meme: bool },
 }
@@ -64,6 +69,7 @@ pub enum VoiceCommand {
     CameraFailed(u64),
     Devices(Preferences),
     Enumerate,
+    AudioSettings(bool),
     Sound(Son),
     Meme(Meme),
     Transcribe(Preferences),
@@ -147,6 +153,7 @@ struct Session {
     room: Arc<Room>,
     audio: PlatformAudio,
     audio_selection: [String; 2],
+    audio_quality: String,
     microphone: LocalAudioTrack,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     capture: Option<Capture>,
@@ -211,6 +218,7 @@ pub struct VoiceService {
     meme_times: Mutex<HashMap<String, std::time::Instant>>,
     cues: Arc<crate::cues::Player>,
     recent_kicks: Mutex<HashMap<String, std::time::Instant>>,
+    settings_meter: Mutex<Option<settings::SettingsMeter>>,
     #[cfg(feature = "local-inference")]
     transcription: tokio::sync::Mutex<Option<crate::transcription::Session>>,
 }
@@ -269,6 +277,7 @@ impl VoiceService {
             meme_times: Mutex::new(HashMap::new()),
             cues: Arc::new(crate::cues::Player::default()),
             recent_kicks: Mutex::new(HashMap::new()),
+            settings_meter: Mutex::new(None),
             #[cfg(feature = "local-inference")]
             transcription: tokio::sync::Mutex::new(None),
         });
@@ -276,7 +285,9 @@ impl VoiceService {
         service.runtime.spawn(async move {
             while let Ok((generation, command)) = receiver.recv().await {
                 let Some(service) = weak.upgrade() else { break };
-                if generation != service.generation.load(Ordering::Acquire) {
+                if generation != service.generation.load(Ordering::Acquire)
+                    && !matches!(&command, VoiceCommand::AudioSettings(_))
+                {
                     continue;
                 }
                 if let Err(error) = service.execute(command, generation).await {
@@ -310,7 +321,18 @@ impl VoiceService {
                 VoiceCommand::Mute(value) => controls.muted = *value,
                 VoiceCommand::Deafen(value) => controls.deafened = *value,
                 VoiceCommand::Push(value) => controls.push(*value),
-                VoiceCommand::Join(_) | VoiceCommand::Leave => controls.release(),
+                VoiceCommand::Join(_) => {
+                    controls.release();
+                    if self
+                        .preferences
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .join_muted
+                    {
+                        controls.muted = true;
+                    }
+                }
+                VoiceCommand::Leave => controls.release(),
                 VoiceCommand::Devices(preferences) | VoiceCommand::Transcribe(preferences) => {
                     controls.set_push_to_talk(preferences.push_to_talk);
                     *self
@@ -507,7 +529,9 @@ impl VoiceService {
                         .await??;
                         session.audio_selection = requested;
                     }
+                    settings::update_quality(session, &preferences.audio_quality).await?;
                 }
+                self.update_meter_devices(&preferences).await?;
                 let settings =
                     serde_json::from_value(preferences.camera_settings).unwrap_or_default();
                 tokio::task::spawn_blocking(move || {
@@ -532,12 +556,14 @@ impl VoiceService {
                         .filter(|device| !device.name.is_empty())
                         .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
                         .collect();
-                    let cameras = crate::camera_capture::devices("ffmpeg").unwrap_or_default();
+                    let cameras = crate::camera_capture::devices(&crate::tools::resolve("ffmpeg"))
+                        .unwrap_or_default();
                     Ok(json!({ "input": inputs, "output": outputs, "camera": cameras }))
                 })
                 .await??;
                 self.emit(VoiceEvent::Devices(devices)).await;
             }
+            VoiceCommand::AudioSettings(active) => self.set_audio_settings(active).await?,
             VoiceCommand::Sound(sound) => {
                 self.play_sound(&sound.mxc_url, sound.gain as f32).await?;
                 self.publish("sion-soundboard", json!({ "mxc": sound.mxc_url, "emoji": sound.emoji, "duration": sound.duration.unwrap_or(3000), "gain": sound.gain })).await?;
@@ -757,7 +783,9 @@ impl VoiceService {
                 LocalTrack::Audio(microphone.clone()),
                 TrackPublishOptions {
                     source: TrackSource::Microphone,
-                    audio_encoding: Some(AudioEncoding { max_bitrate: 96000 }),
+                    audio_encoding: Some(AudioEncoding {
+                        max_bitrate: settings::audio_bitrate(&preferences.audio_quality),
+                    }),
                     ..Default::default()
                 },
             )
@@ -1075,6 +1103,7 @@ impl VoiceService {
         let weak = Arc::downgrade(self);
         let meter_task = self.runtime.spawn(async move {
             let mut detector = crate::speaking::RmsSpeakingDetector::new();
+            let mut muted_alert = settings::MutedSpeakDetector::default();
             let mut sequence = sion_native_audio::capture_level().0;
             let mut clock = tokio::time::interval(Duration::from_millis(50));
             clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1087,6 +1116,30 @@ impl VoiceService {
                     break;
                 }
                 let (next, rms) = sion_native_audio::capture_level();
+                let fresh = next != sequence;
+                let alert = {
+                    let controls = service.controls.lock().unwrap_or_else(|e| e.into_inner());
+                    let preferences = service
+                        .preferences
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    muted_alert.check(
+                        fresh,
+                        rms,
+                        controls.muted
+                            && !controls.deafened
+                            && !preferences.push_to_talk
+                            && preferences.muted_speak_alert,
+                        preferences.mic_threshold,
+                        std::time::Instant::now(),
+                    )
+                };
+                if alert {
+                    settings::play_muted_alert();
+                    let _ = service
+                        .events
+                        .try_send(Event::Voice(VoiceEvent::MutedSpeak));
+                }
                 let level = if next != sequence && sion_native_audio::device_capture_allowed() {
                     rms
                 } else {
@@ -1107,6 +1160,7 @@ impl VoiceService {
                 preferences.input_device.clone(),
                 preferences.output_device.clone(),
             ],
+            audio_quality: preferences.audio_quality.clone(),
             microphone,
             tasks: vec![key_task, event_task, meter_task],
             capture: None,
@@ -1635,7 +1689,8 @@ impl VoiceService {
             crate::camera_effects::control()
                 .configure(settings)
                 .map_err(anyhow::Error::msg)?;
-            let devices = crate::camera_capture::devices("ffmpeg").map_err(anyhow::Error::msg)?;
+            let devices = crate::camera_capture::devices(&crate::tools::resolve("ffmpeg"))
+                .map_err(anyhow::Error::msg)?;
             devices
                 .iter()
                 .find(|device| device.id == preferences.camera_device)
@@ -1657,7 +1712,11 @@ impl VoiceService {
         let track =
             LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
         let capture = tokio::task::spawn_blocking(move || {
-            crate::camera_capture::CameraCapture::start(device, "ffmpeg", source)
+            crate::camera_capture::CameraCapture::start(
+                device,
+                &crate::tools::resolve("ffmpeg"),
+                source,
+            )
         })
         .await?
         .map_err(anyhow::Error::msg)?;
@@ -1855,6 +1914,12 @@ impl VoiceService {
                     .clone();
                 let model = preferences
                     .transcription_model
+                    .or_else(|| {
+                        sion_inference::asr_assets::detect_asr_model(
+                            sion_inference::Context::new(self.directory.clone(), |_, _| {}),
+                            preferences.transcription_preset.clone(),
+                        )
+                    })
                     .context(t("gpui.ui.choose_a_transcription_model_in_audio_settings"))?;
                 let room = state.room.unwrap();
                 if self
@@ -1952,7 +2017,7 @@ fn configure_processing(preferences: &Preferences) {
         echo_cancellation: preferences.echo_cancellation,
         auto_gain_control: preferences.auto_gain_control,
         noise_suppression: preferences.noise_suppression,
-        mix: 1.,
+        mix: preferences.noise_mix,
     });
     webrtc_sys::sion_audio::ffi::configure_capture_processing();
 }

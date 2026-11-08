@@ -322,6 +322,25 @@ impl SionApp {
         match scenario {
             "parity-settings" => {
                 self.preferences.panels.clear();
+                self.timelines
+                    .get_mut(&room)
+                    .unwrap()
+                    .messages
+                    .last_mut()
+                    .unwrap()
+                    .text
+                    .push_str("\nhttps://sion.example.org/test");
+                self.link_previews.insert(
+                    "https://sion.example.org/test".into(),
+                    Some(crate::links::Preview {
+                        title: "Un aperçu de lien".into(),
+                        description:
+                            "Le lien et sa description restent dans la bulle, avec le style Sion."
+                                .into(),
+                        site: "Sion".into(),
+                        image: None,
+                    }),
+                );
                 self.open_page(Page::Appearance, window, cx);
             }
             "parity-audio" => {
@@ -359,7 +378,7 @@ impl SionApp {
             "audio" => self.open_page(Page::Audio, window, cx),
             "camera" => self.open_page(Page::Camera, window, cx),
             "models" => self.open_page(Page::Models, window, cx),
-            "emoji" => self.open_page(Page::Emoji, window, cx),
+            "emoji" => self.act(UiAction::EmojiPicker(String::new()), window, cx),
             "notifications" => self.open_page(Page::Notifications, window, cx),
             "import-sound" => self.open_form(FormKind::ImportSound, String::new(), window, cx),
             "import-video" => self.open_form(FormKind::ImportMeme, String::new(), window, cx),
@@ -691,6 +710,19 @@ impl SionApp {
                 ListAlignment::Bottom,
                 px(600.),
             );
+        }
+        if scenario == "parity-edit-meme" {
+            let mut other = self.memes[0].clone();
+            other.event_id = "$other-meme".into();
+            other.category = "Films".into();
+            self.memes.push(other);
+        }
+        if scenario.starts_with("parity-emoji-") {
+            self.preferences.recent_emojis = ["😆", "🐣", "🖕", "📈", "🎉", "🕺", "🚫", "💩"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            self.preferences.emoji_counts.clear();
         }
         self.persist();
         cx.notify();

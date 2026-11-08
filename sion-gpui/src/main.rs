@@ -14,12 +14,14 @@ mod config;
 #[cfg(feature = "native-voice")]
 mod cues;
 mod emoji_image;
+mod gifs;
 mod i18n;
 mod image_cache;
 mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
 mod layout;
+mod links;
 mod media;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/meme_overlay.rs"]
@@ -33,6 +35,7 @@ mod overlay_surface_win32;
 mod qr;
 mod room_requests;
 mod runtime;
+mod settings_backend;
 mod shortcuts;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/speaking.rs"]
@@ -40,6 +43,7 @@ mod speaking;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/system_audio.rs"]
 mod system_audio;
+mod tools;
 #[cfg(feature = "local-inference")]
 mod transcription;
 mod ui;
@@ -58,7 +62,7 @@ mod voice_native {
 
 pub fn hidden_command(program: &str) -> std::process::Command {
     #[allow(unused_mut)]
-    let mut command = std::process::Command::new(program);
+    let mut command = std::process::Command::new(tools::resolve(program));
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

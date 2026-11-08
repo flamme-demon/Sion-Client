@@ -120,6 +120,7 @@ def main():
     allowed.add("parity-member-menu-admin")
     allowed.update({"parity-members-band-top", "parity-members-band-bottom", "parity-members-band-large"})
     allowed.add("parity-image-load")
+    allowed.update({"parity-emoji-composer","parity-emoji-reaction","parity-emoji-edges"})
     allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})
     allowed.update({"parity-chat-documents", "parity-history-scroll", "parity-viewer-portrait", "parity-viewer-landscape", "parity-viewer-small"})
     if set(args.scenarios) - allowed:

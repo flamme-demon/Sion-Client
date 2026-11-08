@@ -19,6 +19,36 @@ pub enum Cue {
     Undeafen,
 }
 impl Cue {
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "join" => Self::Join,
+            "leave" => Self::Leave,
+            "timeout" => Self::Timeout,
+            "poke" => Self::Poke,
+            "kick" => Self::Kick,
+            "memberKicked" => Self::MemberKicked,
+            "mute" => Self::Mute,
+            "unmute" => Self::Unmute,
+            "deafen" => Self::Deafen,
+            "undeafen" => Self::Undeafen,
+            _ => return None,
+        })
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Join => "join",
+            Self::Leave => "leave",
+            Self::Timeout => "timeout",
+            Self::Poke => "poke",
+            Self::Kick => "kick",
+            Self::MemberKicked => "memberKicked",
+            Self::Mute => "mute",
+            Self::Unmute => "unmute",
+            Self::Deafen => "deafen",
+            Self::Undeafen => "undeafen",
+        }
+    }
+
     fn action(self) -> bool {
         matches!(
             self,
@@ -69,12 +99,31 @@ impl Player {
             self.automatic.load(Ordering::Acquire)
         };
         let weak = Arc::downgrade(self);
-        let samples = cue
-            .bytes()
+        let custom = preferences.voice_sounds.get(cue.key());
+        use std::io::Read;
+        let bytes = custom
+            .and_then(|c| c.path.as_ref())
+            .and_then(|p| {
+                let mut bytes = Vec::new();
+                std::fs::File::open(p)
+                    .ok()?
+                    .take(5 * 48000 * 2 + 1)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                Some(bytes)
+            })
+            .filter(|b| !b.is_empty() && b.len() <= 5 * 48000 * 2);
+        let bytes = bytes.as_deref().unwrap_or_else(|| cue.bytes());
+        let samples = bytes
             .chunks_exact(2)
             .map(|s| i16::from_le_bytes([s[0], s[1]]))
             .collect();
-        let _ = crate::media::play_short_audio(samples, 0.7, move || {
+        let gain = custom
+            .map(|c| c.gain)
+            .filter(|g| g.is_finite())
+            .unwrap_or(0.7)
+            .clamp(0., 3.);
+        let _ = crate::media::play_short_audio(samples, gain, move || {
             weak.upgrade().is_some_and(|player| {
                 (if action {
                     &player.actions

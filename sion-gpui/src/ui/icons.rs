@@ -2,6 +2,7 @@ use gpui_component::Icon;
 
 #[derive(Clone, Copy)]
 pub(super) enum IconName {
+    Image,
     PanelLeft,
     House,
     MessageCircle,
@@ -68,6 +69,7 @@ impl IconName {
 impl From<IconName> for Icon {
     fn from(name: IconName) -> Self {
         let path = match name {
+            IconName::Image => "sion/image.svg",
             IconName::Keyboard => "sion-real/Keyboard.svg",
             IconName::Wrench => "sion-real/Wrench.svg",
             IconName::CameraOn => "sion-real/CameraOn.svg",

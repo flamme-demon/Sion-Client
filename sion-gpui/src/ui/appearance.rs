@@ -1,383 +1,346 @@
 use super::*;
-use crate::layout::SidebarMode;
 use gpui_component::color_picker::ColorPicker;
 
 impl SionApp {
     pub(super) fn appearance_controls(&self, cx: &mut Context<Self>) -> Div {
-        let card = || {
-            div()
-                .p_4()
-                .rounded(px(16.))
-                .bg(self.palette.card)
-                .flex()
-                .flex_col()
-                .gap_3()
-        };
+        let p = self.palette;
         let mut themes = div().flex().flex_col().gap(px(6.));
-        for (id, label, colors) in [
-            ("sion-dark", "Sion Dark", [0x101114, 0x25292e, 0xa9c8ff]),
-            ("sion-light", "Sion Light", [0xffffff, 0xe8edf4, 0x315d99]),
-            ("sion-amoled", "Sion AMOLED", [0x000000, 0x191919, 0xa9c8ff]),
-        ] {
-            let selected = self.preferences.theme_id == id;
-            let mut swatches = div().flex().items_center();
-            for (i, color) in colors.iter().enumerate() {
+        let mut choices: Vec<(String, String, Option<String>)> = [
+            ("sion-dark", "Sion Dark"),
+            ("sion-light", "Sion Light"),
+            ("sion-amoled", "Sion AMOLED"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.into(), name.into(), None))
+        .collect();
+        choices.extend(
+            self.preferences
+                .custom_themes
+                .iter()
+                .map(|th| (th.id.clone(), th.name.clone(), th.author.clone())),
+        );
+        for (id, name, author) in choices {
+            let active = self.preferences.theme_id == id;
+            let mut preference = self.preferences.clone();
+            preference.theme_id = id.clone();
+            if let Some(th) = self.preferences.custom_themes.iter().find(|th| th.id == id) {
+                preference.theme_tokens = th.tokens.clone();
+                preference.dark = th.mode == "dark";
+            } else {
+                preference.theme_tokens.clear();
+                preference.dark = id != "sion-light";
+            }
+            let colors = Palette::new(&preference);
+            let mut swatches = div().flex().items_center().flex_shrink_0();
+            for (i, color) in [colors.background, colors.high, colors.accent]
+                .into_iter()
+                .enumerate()
+            {
                 swatches = swatches.child(
                     div()
-                        .size(px(15.))
+                        .size(px(16.))
                         .rounded_full()
                         .border_1()
-                        .border_color(self.palette.outline)
-                        .bg(rgb(*color))
-                        .when(i > 0, |d| d.ml(px(-4.))),
+                        .border_color(p.outline)
+                        .bg(color)
+                        .when(i > 0, |d| d.ml(px(-5.))),
                 );
             }
-            themes = themes.child(
-                self.control(id, UiAction::LayoutOption("theme", id.into()), cx)
-                    .w_full()
-                    .justify_start()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .h(px(38.))
-                    .rounded(px(12.))
-                    .border(px(if selected { 2. } else { 1. }))
-                    .border_color(if selected {
-                        self.palette.accent
-                    } else {
-                        self.palette.border
-                    })
-                    .when(selected, |d| d.bg(self.palette.secondary_container))
-                    .text_size(px(12.))
-                    .text_color(self.palette.text)
-                    .child(swatches)
-                    .child(div().flex_1().child(label))
-                    .when(selected, |d| d.child("✓")),
+            let mut label = div().flex_1().min_w_0().child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_ellipsis()
+                    .child(name),
             );
+            if let Some(author) = author {
+                label = label.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(if active {
+                            p.on_accent_container
+                        } else {
+                            p.outline
+                        })
+                        .child(author),
+                );
+            }
+            let mut row = div().flex().items_center().gap(px(6.)).child(
+                self.control(
+                    SharedString::from(id.clone()),
+                    UiAction::SelectTheme(id.clone()),
+                    cx,
+                )
+                .flex_1()
+                .min_w_0()
+                .justify_start()
+                .px(px(10.))
+                .py(px(8.))
+                .gap(px(10.))
+                .rounded(px(12.))
+                .border(px(if active { 2. } else { 1. }))
+                .border_color(if active { p.accent } else { p.outline_variant })
+                .text_color(if active {
+                    p.on_accent_container
+                } else {
+                    p.text
+                })
+                .when(active, |d| d.bg(p.secondary_container))
+                .child(swatches)
+                .child(label)
+                .child(self.record_bounds(&format!("theme-{id}")))
+                .when(active, |d| {
+                    d.child(div().text_size(px(13.)).text_color(p.accent).child("✓"))
+                }),
+            );
+            if id.starts_with("custom-") {
+                row = row.child(
+                    self.icon_control(
+                        SharedString::from(format!("theme-remove-{id}")),
+                        IconName::X,
+                        UiAction::RemoveTheme(id),
+                        cx,
+                    )
+                    .size(px(22.))
+                    .p(px(4.)),
+                );
+            }
+            themes = themes.child(row);
         }
         let mut accents = div().flex().flex_wrap().gap(px(8.)).items_center();
-        for (name, value) in [
-            ("Bleu", 0x83aaf1),
-            ("Vert", 0x3a9d4a),
-            ("Sarcelle", 0x00897b),
-            ("Violet", 0x7e57c2),
-            ("Rose", 0xd81b60),
-            ("Orange", 0xf57c00),
-            ("Rouge", 0xe53935),
-            ("Jaune", 0xfbc02d),
+        for (key, value) in [
+            ("settings.accentName.theme", None),
+            ("settings.accentName.green", Some(0x3a9d4a)),
+            ("settings.accentName.teal", Some(0x00897b)),
+            ("settings.accentName.purple", Some(0x7e57c2)),
+            ("settings.accentName.pink", Some(0xd81b60)),
+            ("settings.accentName.orange", Some(0xf57c00)),
+            ("settings.accentName.red", Some(0xe53935)),
+            ("settings.accentName.yellow", Some(0xfbc02d)),
         ] {
+            let chosen = self.preferences.accent_custom == value;
+            let mut preferences = self.preferences.clone();
+            preferences.accent_custom = value;
+            let color = Palette::new(&preferences).accent;
             accents = accents.child(
                 self.control(
-                    SharedString::from(format!("accent-{value}")),
-                    if name == "Bleu" {
-                        UiAction::LayoutOption("accent-default", String::new())
-                    } else {
-                        UiAction::Accent(value)
-                    },
+                    SharedString::from(format!("accent-{}", value.unwrap_or(0))),
+                    value
+                        .map(UiAction::Accent)
+                        .unwrap_or_else(|| UiAction::LayoutOption("accent-default", String::new())),
                     cx,
                 )
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t(match name {
-                        "Bleu" => "settings.accentName.theme",
-                        "Vert" => "settings.accentName.green",
-                        "Sarcelle" => "settings.accentName.teal",
-                        "Violet" => "settings.accentName.purple",
-                        "Rose" => "settings.accentName.pink",
-                        "Orange" => "settings.accentName.orange",
-                        "Rouge" => "settings.accentName.red",
-                        _ => "settings.accentName.yellow",
-                    }))
-                    .build(window, cx)
-                })
                 .size(px(28.))
                 .rounded_full()
-                .bg({
-                    let scheme = material_colors::scheme::variant::SchemeTonalSpot::new(
-                        material_colors::hct::Hct::new(material_colors::color::Rgb::from_u32(
-                            value,
-                        )),
-                        self.preferences.dark,
-                        Some(0.),
-                    )
-                    .scheme;
-                    let c = scheme.primary();
-                    rgb((u32::from(c.red) << 16) | (u32::from(c.green) << 8) | u32::from(c.blue))
+                .border(px(if chosen { 2. } else { 1. }))
+                .border_color(if chosen { p.text } else { p.outline_variant })
+                .bg(color)
+                .text_color(p.on_accent)
+                .text_size(px(12.))
+                .font_weight(FontWeight::BOLD)
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t(key)).build(window, cx)
                 })
-                .border_1()
-                .border_color(self.palette.border)
-                .when(
-                    self.preferences.accent_custom == Some(value)
-                        || name == "Bleu" && self.preferences.accent_custom.is_none(),
-                    |d| d.border_2().border_color(self.palette.text).child("✓"),
-                ),
+                .when(chosen, |d| d.child("✓")),
             );
+            if value.is_none() {
+                accents = accents.child(div().w(px(1.)).h(px(20.)).bg(p.outline_variant));
+            }
         }
-        accents = accents.child(ColorPicker::new(&self.accent_picker));
-        let mut body = div().flex().flex_col().gap_4().child(
-            card()
-                .child(div().text_size(px(14.)).child(t("settings.appearance")))
-                .child(themes)
-                .child(self.caption(t("settings.accent")))
-                .child(accents)
+        let picker_focus = self.accent_picker.read(cx).focus_handle(cx);
+        accents = accents.child(
+            div()
+                .relative()
+                .size(px(28.))
+                .capture_any_mouse_down(move |event, window, _| {
+                    if event.button == MouseButton::Left {
+                        picker_focus.focus(window);
+                    }
+                })
+                .child(self.record_bounds("accent-custom"))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(self.button(
-                            "theme-import",
-                            t("settings.themeImport"),
-                            UiAction::ThemeFile(false),
-                            cx,
-                        ))
-                        .child(self.button(
-                            "theme-export",
-                            t("gpui.exportTheme"),
-                            UiAction::ThemeFile(true),
-                            cx,
-                        )),
-                ),
-        );
-        body = body.child(
-            card()
-                .child(div().text_size(px(14.)).child(t("settings.language")))
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(36.))
-                        .child(self.record_bounds("language-selector"))
-                        .child(
-                            self.labeled_menu(
-                                "ui-language".into(),
-                                t(match self.preferences.language.as_str() {
-                                    "fr" => "settings.languageFr",
-                                    "en" => "settings.languageEn",
-                                    _ => "settings.languageSystem",
-                                })
-                                .into(),
-                                vec![
-                                    (t("settings.languageSystem").into(), UiAction::Language("")),
-                                    (t("settings.languageFr").into(), UiAction::Language("fr")),
-                                    (t("settings.languageEn").into(), UiAction::Language("en")),
-                                ],
-                                cx,
-                            ),
-                        ),
-                ),
-        );
-        let mut disposition = card().child(self.heading(t("profile.section.disposition")));
-        let mut modes = div().flex().flex_wrap().gap_2();
-        for (value, label, mode) in [
-            ("full", t("gpui.sidebarFull"), SidebarMode::Full),
-            ("rail", t("gpui.sidebarRail"), SidebarMode::Rail),
-            ("hidden", t("gpui.sidebarHidden"), SidebarMode::Hidden),
-        ] {
-            modes = modes.child(
-                self.button(
-                    value,
-                    label,
-                    UiAction::LayoutOption("sidebar-mode", value.into()),
-                    cx,
+                    canvas(
+                        |_, _, _| {},
+                        |area, _, window, _| {
+                            let center = area.center();
+                            for i in 0..60 {
+                                let mut path = gpui::PathBuilder::fill();
+                                path.move_to(center);
+                                for j in 0..=2 {
+                                    let angle =
+                                        std::f32::consts::TAU * (i as f32 + j as f32 / 2.) / 60.;
+                                    path.line_to(
+                                        center
+                                            + point(px(angle.cos() * 14.), px(angle.sin() * 14.)),
+                                    );
+                                }
+                                path.close();
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(
+                                        path,
+                                        Hsla {
+                                            h: i as f32 / 60.,
+                                            s: 0.7,
+                                            l: 0.6,
+                                            a: 1.,
+                                        },
+                                    );
+                                }
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
                 )
-                .selected(self.preferences.layout.sidebar_mode == mode),
-            );
-        }
-        disposition = disposition
-            .child(self.caption(t("gpui.sidebarModeHint")))
-            .child(modes)
+                .child(
+                    ColorPicker::new(&self.accent_picker)
+                        .icon(Icon::new(IconName::Plus).text_color(gpui::transparent_black()))
+                        .xsmall()
+                        .w(px(28.))
+                        .h(px(28.)),
+                ),
+        );
+        let appearance = self
+            .settings_card()
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .mb(px(10.))
+                    .child(t("settings.appearance")),
+            )
+            .child(themes)
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .mt(px(14.))
+                    .mb(px(8.))
+                    .child(t("settings.accent")),
+            )
+            .child(accents)
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .line_height(relative(1.45))
+                    .text_color(p.outline)
+                    .mt(px(6.))
+                    .child(t("settings.accentHint")),
+            )
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .child(
-                        self.button(
-                            "menu-left",
-                            t("gpui.sidebarLeft"),
-                            UiAction::LayoutOption("sidebar-side", "left".into()),
-                            cx,
-                        )
-                        .selected(self.preferences.layout.sidebar_side == "left"),
-                    )
-                    .child(
-                        self.button(
-                            "menu-right",
-                            t("gpui.sidebarRight"),
-                            UiAction::LayoutOption("sidebar-side", "right".into()),
-                            cx,
-                        )
-                        .selected(self.preferences.layout.sidebar_side == "right"),
-                    ),
-            );
-        let mut nav = div().flex().flex_wrap().gap_2();
-        for (zone, label) in [
-            ("left", t("layout.panelLeft")),
-            ("right", t("layout.panelRight")),
-            ("top", t("layout.zoneTop")),
-            ("bottom", t("layout.panelBottom")),
-        ] {
-            nav = nav.child(
-                self.button(
-                    SharedString::from(format!("nav-{zone}")),
-                    label,
-                    UiAction::LayoutOption("navigation", zone.into()),
-                    cx,
-                )
-                .selected(self.preferences.layout.navigation_position == zone),
-            );
-        }
-        disposition = disposition
-            .child(self.caption(t("gpui.spacesNavigation")))
-            .child(nav)
-            .child(self.caption(t("gpui.dragHint")));
-        for zone in crate::layout::ZONES {
-            let size = self.preferences.layout.size(zone);
-            disposition = disposition.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().flex_1().child(t_args(
-                            "gpui.zoneSize",
-                            &[
-                                (
-                                    "edge",
-                                    t(match zone {
-                                        "left" => "gpui.edgeLeft",
-                                        "right" => "gpui.edgeRight",
-                                        "top" => "gpui.edgeTop",
-                                        _ => "gpui.edgeBottom",
-                                    })
-                                    .into(),
-                                ),
-                                ("size", (size as u32).to_string()),
-                            ],
-                        )),
-                    )
-                    .child(self.button(
-                        SharedString::from(format!("size-{zone}-minus")),
-                        "−",
-                        UiAction::LayoutOption(
-                            match zone {
-                                "left" => "size-left",
-                                "right" => "size-right",
-                                "top" => "size-top",
-                                _ => "size-bottom",
-                            },
-                            (size - 20.).to_string(),
-                        ),
+                    .gap(px(8.))
+                    .mt(px(12.))
+                    .child(self.settings_small_button(
+                        "theme-import",
+                        t("settings.themeImport"),
+                        UiAction::ThemeFile(false),
                         cx,
                     ))
-                    .child(self.button(
-                        SharedString::from(format!("size-{zone}-plus")),
-                        "+",
-                        UiAction::LayoutOption(
-                            match zone {
-                                "left" => "size-left",
-                                "right" => "size-right",
-                                "top" => "size-top",
-                                _ => "size-bottom",
-                            },
-                            (size + 20.).to_string(),
-                        ),
+                    .child(self.settings_small_button(
+                        "theme-export",
+                        t("settings.themeExport"),
+                        UiAction::CopyTheme,
                         cx,
                     )),
-            );
-        }
-        disposition = disposition.child(
-            self.button(
-                "layout-reset",
-                t("gpui.layoutReset"),
-                UiAction::LayoutOption("reset-layout", String::new()),
-                cx,
             )
-            .ghost(),
-        );
-        body = body.child(disposition);
-        let mut backgrounds = card().child(self.heading(t("layout.backgrounds")));
-        for (scope, label) in [
-            ("chat", t("layout.chat")),
-            ("channels", t("layout.channels")),
-            ("soundboard", t("soundboard.title")),
-            ("memeboard", t("memeboard.title")),
-            ("members", t("members.title")),
-            ("pins", t("chat.pinnedList")),
-            ("transcription", t("transcript.title")),
-        ] {
-            let mut controls = div().flex().flex_col().gap_2().child(
+            .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(label))
-                    .child(self.button(
+                    .text_size(px(10.))
+                    .line_height(relative(1.45))
+                    .text_color(p.outline)
+                    .mt(px(8.))
+                    .child(t("settings.themeHint")),
+            );
+        let mut backgrounds = self.settings_card().child(
+            div()
+                .text_size(px(14.))
+                .mb(px(12.))
+                .child(t("layout.backgrounds")),
+        );
+        for (i, (scope, label)) in [
+            ("chat", "layout.chat"),
+            ("channels", "layout.channels"),
+            ("members", "members.title"),
+            ("soundboard", "soundboard.title"),
+            ("memeboard", "memeboard.title"),
+            ("transcription", "transcript.title"),
+            ("pins", "chat.pinnedList"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cfg = self.preferences.layout.backgrounds.get(scope);
+            let mut header = div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().flex_1().text_size(px(13.)).child(t(label)))
+                .child(
+                    self.icon_control(
                         SharedString::from(format!("bg-pick-{scope}")),
-                        t("gpui.chooseBackground"),
+                        IconName::Image,
                         UiAction::BackgroundPick(scope.into()),
                         cx,
-                    ))
-                    .child(
-                        self.button(
-                            SharedString::from(format!("bg-clear-{scope}")),
-                            t("layout.bgRemove"),
-                            UiAction::BackgroundOption(scope.into(), "clear", String::new()),
-                            cx,
-                        )
-                        .ghost(),
-                    ),
-            );
-            if let Some(config) = self.preferences.layout.backgrounds.get(scope) {
+                    )
+                    .size(px(26.))
+                    .p(px(5.)),
+                );
+            if cfg.is_some() {
+                header = header.child(
+                    self.icon_control(
+                        SharedString::from(format!("bg-remove-{scope}")),
+                        IconName::X,
+                        UiAction::BackgroundOption(scope.into(), "clear", String::new()),
+                        cx,
+                    )
+                    .size(px(26.))
+                    .p(px(5.)),
+                );
+            }
+            let mut controls = div().flex().flex_col().py(px(5.)).child(header);
+            if let Some(cfg) = cfg {
+                let mode = if cfg.mode == "blur" { "veil" } else { "blur" };
                 controls = controls.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(8.))
+                        .pt(px(6.))
                         .child(
-                            self.button(
+                            self.control(
                                 SharedString::from(format!("bg-mode-{scope}")),
-                                if config.mode == "blur" {
-                                    t("layout.bgModeBlur")
-                                } else {
-                                    t("layout.bgModeVeil")
-                                },
-                                UiAction::BackgroundOption(
-                                    scope.into(),
-                                    "mode",
-                                    if config.mode == "blur" {
-                                        "veil"
-                                    } else {
-                                        "blur"
-                                    }
-                                    .into(),
-                                ),
+                                UiAction::BackgroundOption(scope.into(), "mode", mode.into()),
                                 cx,
-                            ),
+                            )
+                            .px(px(8.))
+                            .py(px(5.))
+                            .rounded(px(8.))
+                            .bg(p.high)
+                            .text_size(px(11.))
+                            .child(t(if cfg.mode == "blur" {
+                                "layout.bgModeBlur"
+                            } else {
+                                "layout.bgModeVeil"
+                            })),
                         )
-                        .child(self.caption(t_args(
-                            "gpui.opacity",
-                            &[("opacity", ((config.opacity * 100.) as u32).to_string())],
-                        )))
-                        .child(self.button(
-                            SharedString::from(format!("bg-minus-{scope}")),
-                            "−",
-                            UiAction::BackgroundOption(
-                                scope.into(),
-                                "opacity",
-                                (config.opacity - 0.1).to_string(),
-                            ),
-                            cx,
-                        ))
-                        .child(self.button(
-                            SharedString::from(format!("bg-plus-{scope}")),
-                            "+",
-                            UiAction::BackgroundOption(
-                                scope.into(),
-                                "opacity",
-                                (config.opacity + 0.1).to_string(),
-                            ),
-                            cx,
-                        )),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .text_size(px(10.))
+                                        .text_color(p.muted)
+                                        .child(t("layout.bgOpacity"))
+                                        .child(format!("{}%", (cfg.opacity * 100.).round())),
+                                )
+                                .child(Slider::new(&self.background_sliders[i])),
+                        ),
                 );
-                let mut anchors = div().flex().flex_wrap().gap_1();
+                let mut grid = div().flex().flex_wrap().w(px(60.)).gap(px(2.));
                 for (anchor, label) in [
                     ("tl", "↖"),
                     ("tc", "↑"),
@@ -389,111 +352,143 @@ impl SionApp {
                     ("bc", "↓"),
                     ("br", "↘"),
                 ] {
-                    anchors = anchors.child(
-                        self.button(
+                    grid = grid.child(
+                        self.control(
                             SharedString::from(format!("bg-{scope}-{anchor}")),
-                            label,
                             UiAction::BackgroundOption(scope.into(), "anchor", anchor.into()),
                             cx,
                         )
-                        .ghost()
-                        .selected(config.anchor == anchor),
+                        .size(px(18.))
+                        .rounded(px(4.))
+                        .text_size(px(11.))
+                        .when(cfg.anchor == anchor, |d| {
+                            d.bg(p.secondary_container).text_color(p.accent)
+                        })
+                        .child(label),
                     );
                 }
-                controls = controls.child(anchors);
+                controls = controls.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .pt(px(6.))
+                        .child(self.caption(t("layout.bgPosition")))
+                        .child(grid),
+                );
             }
             backgrounds = backgrounds.child(controls);
         }
-        body.child(backgrounds)
+        let profile = self
+            .settings_card()
             .child(
-                card()
-                    .child(self.heading(t("screenShare.title")))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                self.button(
-                                    "share-inline",
-                                    t("gpui.shareInline"),
-                                    UiAction::LayoutOption("share-dock", "inline".into()),
-                                    cx,
-                                )
-                                .selected(!self.preferences.layout.share_floating),
-                            )
-                            .child(
-                                self.button(
-                                    "share-floating",
-                                    t("gpui.shareFloat"),
-                                    UiAction::LayoutOption("share-dock", "floating".into()),
-                                    cx,
-                                )
-                                .selected(self.preferences.layout.share_floating),
-                            ),
-                    )
-                    .child(self.caption(t_args(
-                        "gpui.shareMaxHeight",
-                        &[(
-                            "height",
-                            (self.preferences.layout.share_height_vh as u32).to_string(),
-                        )],
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(self.button(
-                                "share-height-minus",
-                                "−",
-                                UiAction::LayoutOption(
-                                    "share-height",
-                                    (self.preferences.layout.share_height_vh - 5.).to_string(),
-                                ),
-                                cx,
-                            ))
-                            .child(self.button(
-                                "share-height-plus",
-                                "+",
-                                UiAction::LayoutOption(
-                                    "share-height",
-                                    (self.preferences.layout.share_height_vh + 5.).to_string(),
-                                ),
-                                cx,
-                            )),
-                    ),
+                div()
+                    .text_size(px(14.))
+                    .mb(px(6.))
+                    .child(t("profile.title")),
             )
             .child(
-                card()
-                    .child(self.heading(t("gpui.textProfile")))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(self.caption(t_args(
-                                "gpui.fontSize",
-                                &[("size", (self.preferences.font_size as u32).to_string())],
-                            )))
-                            .child(self.button("font-minus", "−", UiAction::Font(-1.), cx))
-                            .child(self.button("font-plus", "+", UiAction::Font(1.), cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(self.button(
-                                "export-preferences",
-                                t("profile.exportButton"),
-                                UiAction::ExportPreferences,
-                                cx,
-                            ))
-                            .child(self.button(
-                                "import-preferences",
-                                t("profile.importButton"),
-                                UiAction::ImportPreferences,
-                                cx,
-                            )),
-                    ),
+                div()
+                    .text_size(px(11.))
+                    .line_height(relative(1.45))
+                    .text_color(p.outline)
+                    .child(t("profile.hint")),
             )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .mt(px(12.))
+                    .child(self.settings_small_button(
+                        "export-preferences",
+                        t("profile.exportButton"),
+                        UiAction::ExportPreferences,
+                        cx,
+                    ))
+                    .child(self.settings_small_button(
+                        "import-preferences",
+                        t("profile.importButton"),
+                        UiAction::ImportPreferences,
+                        cx,
+                    )),
+            );
+        let mut locale = self
+            .settings_card()
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .mb(px(6.))
+                    .child(t("settings.language")),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        self.settings_select(
+                            "language",
+                            t(match self.preferences.language.as_str() {
+                                "fr" => "settings.languageFr",
+                                "en" => "settings.languageEn",
+                                _ => "settings.languageSystem",
+                            })
+                            .into(),
+                            vec![
+                                (t("settings.languageSystem").into(), UiAction::Language("")),
+                                (t("settings.languageFr").into(), UiAction::Language("fr")),
+                                (t("settings.languageEn").into(), UiAction::Language("en")),
+                            ],
+                            cx,
+                        ),
+                    )
+                    .child(self.record_bounds("language-selector")),
+            );
+        let mut channels = vec![(
+            t("settings.noDefault").into(),
+            UiAction::SettingValue("default-channel", String::new()),
+        )];
+        let mut selected = t("settings.noDefault").to_owned();
+        for room in self
+            .rooms
+            .iter()
+            .filter(|r| !r.is_dm && !r.is_space && !r.is_soundboard && r.membership == "join")
+        {
+            if room.id == self.preferences.default_channel {
+                selected = room.name.clone();
+            }
+            channels.push((
+                format!("{} {}", if room.has_voice { "🔊" } else { "💬" }, room.name),
+                UiAction::SettingValue("default-channel", room.id.clone()),
+            ));
+        }
+        locale = locale
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .mt(px(14.))
+                    .mb(px(6.))
+                    .child(t("settings.defaultChannel")),
+            )
+            .child(self.settings_select("default-channel", selected, channels, cx));
+        if self
+            .rooms
+            .iter()
+            .any(|r| r.id == self.preferences.default_channel && r.has_voice)
+        {
+            locale = locale.child(div().mt(px(14.)).child(self.settings_switch(
+                "auto-join-voice",
+                t("settings.autoJoinVoice"),
+                Some("settings.autoJoinVoiceDesc"),
+                self.preferences.auto_join_voice,
+                cx,
+            )));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(appearance)
+            .child(backgrounds)
+            .child(profile)
+            .child(locale)
     }
 }

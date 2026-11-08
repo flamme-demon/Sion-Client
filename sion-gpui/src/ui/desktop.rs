@@ -16,7 +16,7 @@ impl SionApp {
         items: Vec<(String, UiAction)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let audio_device = id.starts_with("audio-device-") || id == "ui-language";
+        let audio_device = id.starts_with("audio-device-") || id == "ui-language" || id.starts_with("settings-");
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(id))
             .label(label)
@@ -25,8 +25,8 @@ impl SionApp {
             .h(px(if audio_device { 36. } else { 28. }))
             .w(px(if audio_device { 212. } else { 126. }))
             .rounded(px(if audio_device { 12. } else { 8. }))
-            .border_1()
-            .border_color(self.palette.border)
+            .border(px(if audio_device{2.}else{1.}))
+            .border_color(self.palette.outline_variant)
             .bg(self.palette.high)
             .text_size(px(if audio_device { 12. } else { 11. }))
             .dropdown_menu(move |mut menu, _, _| {

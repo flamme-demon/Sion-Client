@@ -1,41 +1,66 @@
 use super::*;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 impl SionApp {
-    pub(super) fn render_board_editor(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_board_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(overlay) = &self.overlay else {
             return div().into_any_element();
         };
         let p = self.palette;
         let sound = matches!(overlay.kind, OverlayKind::Form(FormKind::EditSound));
         let busy = overlay.request.is_some();
+        let testing = overlay.data["testing"].as_bool().unwrap_or(false);
+        let error = overlay.error.clone();
+        let fields: HashMap<_, _> = overlay
+            .fields
+            .iter()
+            .map(|f| (f.key, f.input.clone()))
+            .collect();
         let value = |key: &str| {
-            overlay
-                .fields
-                .iter()
-                .find(|f| f.key == key)
-                .map(|f| f.input.read(cx).value().to_string())
+            fields
+                .get(key)
+                .map(|f| f.read(cx).value().to_string())
                 .unwrap_or_default()
         };
+        let name = value("name");
+        let emoji = value("emoji");
+        let gain = value("gain").parse::<f32>().unwrap_or(1.);
         let changed = overlay.fields.iter().any(|f| {
             overlay.data["original_fields"][f.key].as_str()
                 != Some(f.input.read(cx).value().as_ref())
         });
-        let valid = !value("name").trim().is_empty() && changed && !busy;
-        let field = |key: &str, width: Option<f32>| {
-            let input = overlay.fields.iter().find(|f| f.key == key).unwrap();
+        let valid = !name.trim().is_empty() && changed && !busy;
+        let mut categories: std::collections::BTreeSet<String> = if sound {
+            self.sounds.iter().map(|s| s.category.clone()).collect()
+        } else {
+            self.memes.iter().map(|m| m.category.clone()).collect()
+        };
+        categories.retain(|s| !s.trim().is_empty());
+        let image = self.color_emoji(
+            if emoji.is_empty() {
+                if sound { "🔊" } else { "🎬" }
+            } else {
+                &emoji
+            },
+            20.,
+            window,
+        );
+        let field = |key: &'static str| {
             div()
                 .relative()
                 .min_w_0()
-                .when_some(width, |d, width| d.w(px(width)).flex_shrink_0())
-                .when(width.is_none(), |d| d.flex_1())
-                .h(px(38.))
+                .h(px(36.))
                 .px(px(10.))
                 .rounded(px(10.))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.card)
                 .child(
-                    Input::new(&input.input)
+                    Input::new(&fields[key])
                         .appearance(false)
                         .bordered(false)
                         .disabled(busy)
@@ -43,6 +68,101 @@ impl SionApp {
                 )
                 .child(self.record_bounds(&format!("board-edit-{key}")))
         };
+        let mut emoji_field = div().flex().flex_col().gap(px(4.)).flex_shrink_0().child(
+            div().text_size(px(12.)).child(t(if sound {
+                "soundboard.emoji"
+            } else {
+                "memeboard.emoji"
+            })),
+        );
+        let mut emoji_buttons = div().flex().items_center().gap(px(4.)).child(
+            self.control(
+                "board-edit-emoji",
+                if busy {
+                    UiAction::Noop
+                } else {
+                    UiAction::BoardEmoji
+                },
+                cx,
+            )
+            .relative()
+            .w(px(38.))
+            .h(px(36.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.card)
+            .child(image)
+            .child(self.record_bounds("board-edit-emoji")),
+        );
+        if !emoji.is_empty() {
+            emoji_buttons = emoji_buttons.child(
+                self.icon_control(
+                    "board-emoji-clear",
+                    IconName::X,
+                    if busy {
+                        UiAction::Noop
+                    } else {
+                        UiAction::ClearBoardEmoji
+                    },
+                    cx,
+                )
+                .relative()
+                .size(px(22.))
+                .p(px(2.))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t(if sound {
+                        "soundboard.emojiClear"
+                    } else {
+                        "memeboard.emojiClear"
+                    }))
+                    .build(window, cx)
+                })
+                .child(self.record_bounds("board-emoji-clear")),
+            );
+        }
+        emoji_field = emoji_field.child(emoji_buttons);
+        let mut category = field("category");
+        if !categories.is_empty() {
+            let view = cx.entity().downgrade();
+            category = category.pr(px(30.)).child(
+                div()
+                    .absolute()
+                    .right(px(3.))
+                    .top(px(5.))
+                    .child(
+                        Button::new("board-category-options")
+                            .label("⌄")
+                            .ghost()
+                            .xsmall()
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .disabled(busy)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for category in &categories {
+                                    let view = view.clone();
+                                    let category = category.clone();
+                                    menu =
+                                        menu.item(PopupMenuItem::new(category.clone()).on_click(
+                                            move |_, window, cx| {
+                                                let _ = view.update(cx, |this, cx| {
+                                                    this.act(
+                                                        UiAction::BoardCategoryValue(
+                                                            category.clone(),
+                                                        ),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                });
+                                            },
+                                        ));
+                                }
+                                menu
+                            }),
+                    )
+                    .child(self.record_bounds("board-category-options")),
+            );
+        }
         let mut body = div()
             .flex()
             .flex_col()
@@ -52,37 +172,82 @@ impl SionApp {
                     .font_family("Sion Heading")
                     .text_size(px(16.))
                     .font_weight(FontWeight::BOLD)
-                    .child(overlay.title.clone()),
+                    .child(t(if sound {
+                        "soundboard.editTitle"
+                    } else {
+                        "memeboard.editTitle"
+                    })),
             )
             .child(
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(field("name", None))
-                    .child(field("emoji", Some(72.))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(div().text_size(px(12.)).child(t(if sound {
+                                "soundboard.label"
+                            } else {
+                                "memeboard.name"
+                            })))
+                            .child(field("name")),
+                    )
+                    .child(emoji_field),
             )
-            .child(self.caption(t("soundboard.category")))
-            .child(field("category", None));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(div().text_size(px(12.)).child(t("soundboard.category")))
+                    .child(category),
+            );
         if sound {
-            let gain = value("gain").parse::<f32>().unwrap_or(1.);
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .child("Volume")
-                        .child(format!("{} %", (gain * 100.).round())),
-                )
-                .child(Slider::new(&self.edit_gain).disabled(busy));
-        }
-        if let Some(error) = &overlay.error {
             body = body.child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(p.error)
-                    .child(error.clone()),
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(12.))
+                            .child(t("soundboard.gain.label"))
+                            .child(format!("{}%", (gain * 100.).round())),
+                    )
+                    .child(Slider::new(&self.edit_gain).disabled(busy))
+                    .child(
+                        self.control(
+                            "board-test-sound",
+                            if busy || testing {
+                                UiAction::Noop
+                            } else {
+                                UiAction::BoardTest
+                            },
+                            cx,
+                        )
+                        .relative()
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(10.))
+                        .bg(p.highest)
+                        .text_color(p.text)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .max_w(px(110.))
+                        .opacity(if busy || testing { 0.5 } else { 1. })
+                        .child(format!("▶ {}", t("soundboard.gain.test")))
+                        .child(self.record_bounds("board-test-sound")),
+                    ),
             );
+        }
+        if let Some(error) = error {
+            body = body.child(div().text_size(px(12.)).text_color(p.error).child(error));
         }
         let mut button =
             |id: &'static str, label: &'static str, action: UiAction, primary: bool| {
@@ -112,7 +277,7 @@ impl SionApp {
                     button(
                         "save-board-edit",
                         if busy {
-                            "Enregistrement…"
+                            t("memeboard.saving")
                         } else {
                             t("channels.save")
                         },
@@ -135,6 +300,12 @@ impl SionApp {
             .flex()
             .items_center()
             .justify_center()
+            .occlude()
+            .capture_any_mouse_down(|event, _, cx| {
+                if event.button == MouseButton::Right {
+                    cx.stop_propagation();
+                }
+            })
             .child(
                 div()
                     .id("board-edit-dialog")
@@ -151,5 +322,44 @@ impl SionApp {
                     .child(body),
             )
             .into_any_element()
+    }
+
+    pub(super) fn test_board_sound(&mut self, cx: &mut Context<Self>) {
+        let Some(overlay) = self
+            .overlay
+            .as_ref()
+            .filter(|o| matches!(o.kind, OverlayKind::Form(FormKind::EditSound)))
+        else {
+            return;
+        };
+        if overlay.request.is_some() || overlay.data["testing"] == true {
+            return;
+        }
+        let Some(sound) = self.sounds.iter().find(|s| s.event_id == overlay.target) else {
+            return;
+        };
+        let url = sound.mxc_url.clone();
+        let gain = overlay
+            .fields
+            .iter()
+            .find(|f| f.key == "gain")
+            .and_then(|f| f.input.read(cx).value().parse::<f32>().ok())
+            .unwrap_or(1.)
+            .clamp(0., 3.);
+        if self.preview_mode {
+            #[cfg(debug_assertions)]
+            let _ = std::fs::write(
+                self.backend.directory.join("preview-board-test.json"),
+                json!({"url":url,"gain":gain,"local":true}).to_string(),
+            );
+            return;
+        }
+        let request = self.next_request();
+        let overlay = self.overlay.as_mut().unwrap();
+        overlay.data["testing"] = json!(true);
+        overlay.data["test_request"] = json!(request);
+        overlay.error = None;
+        self.backend
+            .dispatch(Action::TestSound { request, url, gain });
     }
 }

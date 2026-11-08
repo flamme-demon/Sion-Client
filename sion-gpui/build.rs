@@ -1,6 +1,11 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn main() {
+    configure_gifs();
     println!("cargo:rerun-if-changed=build.rs");
     let profile = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"))
         .ancestors()
@@ -47,4 +52,38 @@ fn main() {
             "cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/sion-gpui-libs:$ORIGIN/../sion-gpui-libs"
         );
     }
+}
+
+fn assignment(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()?.lines().find_map(|line| {
+        let line = line.trim().strip_prefix("export ").unwrap_or(line.trim());
+        let (name, value) = line.split_once('=')?;
+        if name.trim() != "VITE_KLIPY_API_KEY" {
+            return None;
+        }
+        let value = value.trim();
+        let value = if let Some(quote) = value.chars().next().filter(|c| matches!(c, '\'' | '"')) {
+            value[1..].split(quote).next().unwrap_or("").to_owned()
+        } else {
+            value.split(" #").next().unwrap_or("").trim().to_owned()
+        };
+        (!value.is_empty()).then_some(value)
+    })
+}
+
+fn configure_gifs() {
+    println!("cargo:rerun-if-env-changed=VITE_KLIPY_API_KEY");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let paths = [root.join(".env.local"), root.join(".env")];
+    for path in &paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let key = env::var("VITE_KLIPY_API_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| paths.iter().find_map(|p| assignment(p)))
+        .unwrap_or_default();
+    // This key is public in Sion's shipped frontend too. Keep it out of
+    // diagnostics and request errors, which can otherwise contain the URL.
+    println!("cargo:rustc-env=SION_GPUI_KLIPY_KEY={}", key.trim());
 }

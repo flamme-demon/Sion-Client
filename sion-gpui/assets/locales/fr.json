@@ -358,7 +358,7 @@
       "media_unavailable": "Média indisponible",
       "invalid_matrix_address": "Adresse Matrix invalide",
       "meme_too_large_maximum_6_mib": "Mème trop volumineux (6 Mio maximum)",
-      "choose_a_transcription_model_in_audio_settings": "Choisis un modèle de transcription dans les réglages audio",
+      "choose_a_transcription_model_in_audio_settings": "Choisis et télécharge un modèle dans Paramètres → Canal.",
       "no_microphone_available_waiting_for_audio_devices": "Aucun microphone disponible : énumération audio en attente",
       "no_audio_output_available_waiting_for_audio_devices": "Aucune sortie audio disponible : énumération audio en attente",
       "initializing_the_audio_engine": "Initialisation du moteur audio",
@@ -447,6 +447,29 @@
     "audioFormatUnsupported": "Format de sortie audio non pris en charge : {{format}}",
     "dateFormat": "%d/%m/%Y",
     "fullDateTimeFormat": "%d/%m/%Y %H:%M",
-    "modelSize": "{{name}} · {{size}} Mo"
+    "modelSize": "{{name}} · {{size}} Mo",
+    "gifNotConfigured": "La recherche de GIF n’est pas configurée pour cette compilation.",
+    "gifLoadError": "Impossible de charger les GIF. Réessaie dans un instant.",
+    "gifSendError": "Impossible d’envoyer ce GIF.",
+    "emojiGroups": {
+      "smileys": "Émotions",
+      "people": "Personnes",
+      "animals": "Animaux et nature",
+      "food": "Nourriture et boissons",
+      "travel": "Voyages",
+      "activities": "Activités",
+      "objects": "Objets",
+      "symbols": "Symboles",
+      "flags": "Drapeaux"
+    },
+    "audioOutputTestFailed": "Impossible de démarrer le test haut-parleur.",
+    "settings": {
+      "ffmpegPath": "Chemin ffmpeg (optionnel)",
+      "ffmpegHint": "Laisser vide pour utiliser le binaire fourni ou celui du système.",
+      "ytdlpPath": "Chemin yt-dlp (optionnel)",
+      "ytdlpHint": "Pour importer des sons et vidéos depuis un lien. Laisser vide pour la détection automatique.",
+      "toolMissing": "Exécutable introuvable ou non utilisable.",
+      "diagnosticHint": "Exporter les versions du client, du système et des outils locaux. Aucun identifiant de connexion ni message ne figure dans ce fichier."
+    }
   }
 }

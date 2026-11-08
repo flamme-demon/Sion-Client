@@ -1,6 +1,6 @@
 # Suivi du portage GPUI
 
-Mis à jour le 7 novembre 2026. Branche : `feat/gpui-interface`.
+Mis à jour le 8 novembre 2026. Branche : `feat/gpui-interface`.
 
 ## Objectif demandé
 
@@ -18,27 +18,31 @@ testée automatiquement ou essayée sur le compte réel.
 **Retour utilisateur après relance : la parité avec Tauri n'est pas atteinte.
 Une part importante du portage de l'interface reste à faire.**
 
-Mise à jour du 7 novembre : écran principal et bibliothèques repris,
-comparaisons disponibles et gestes de modularité vérifiés. Voir le dernier
-point de reprise en bas de ce fichier.
+Dernier lot vérifié : Paramètres réorganisés et restylés, réglages audio et
+sons personnalisés raccordés, quatre modèles de transcription, sélecteurs
+emoji couleur/GIF et éditeurs de boards repris. **58 tests natifs réussis,
+2 ignorés ; 701 clés FR/EN contrôlées.** Gestes Paramètres/langues/éditeurs/
+participants/raccourcis vérifiés sur profils fictifs ; appareils et appel
+réels restent à essayer. Les détails se trouvent au point du 8 novembre,
+en bas de ce fichier.
 
 Le reste à faire et les critères de validation sont détaillés dans
-[parite-gpui.md](parite-gpui.md). Priorité actuelle : composants visuels,
-navigation et écran principal, puis conversation et bibliothèques.
+[parite-gpui.md](parite-gpui.md). Restent notamment Avancé complet, profils
+Tauri et éditeur de sons, puis vrai parcours d’import média, albums/lecteurs,
+menus de messages et vues de transcription.
 Les tests précédents valident le démarrage et certains gestes du prototype.
 Leur réussite ne prouve pas la fidélité demandée.
 
-Le binaire optimisé et l'archive du prototype sont disponibles pour les essais.
-La compilation optimisée a terminé en 36 min 02 s sous la limite d'un cœur.
-L'archive a été extraite dans un autre dossier : empreinte vérifiée,
-bibliothèques ASR chargées depuis le paquet, aucune dépendance WebView
-et fenêtre de connexion ouverte puis fermée normalement avec un profil vide.
-Les captures de l'interface complète utilisent des profils fictifs.
+Le nouveau lot compile en debug et sans moteurs optionnels. **Il n’a pas
+encore de nouvelle archive release.** L’archive précédente reste celle de
+`0bbc909` ; la release lancée par l’utilisateur avant ce lot est `08704ae`.
+Les captures de l’interface complète utilisent des profils fictifs.
 
-Lancement à la prochaine relance de l'application :
+Pour reconstruire ce nouveau code en release et le lancer, après fermeture
+de l’ancienne instance :
 
 ```sh
-./sion-gpui/target-release/release/sion-gpui
+bash build-scripts/run-gpui.sh --release
 ```
 
 Archive : `dist/gpui/sion-gpui-linux-x86_64.tar.gz` et son fichier `.sha256`.
@@ -1049,3 +1053,155 @@ Prochaine reprise de la parité : sélecteurs emoji couleur compacts ancrés,
 labels/choix de catégorie/Test des éditeurs, puis médias/mosaïques/aperçus,
 menus de messages et les autres points de l’audit. Le menu participant
 n’est pas encore déclaré identique à Tauri (latence/détails visuels).
+
+## Lot suivant — sélecteurs emoji/GIF et éditeurs de boards
+
+L’utilisateur a lancé sa release du lot `08704ae` et demande de poursuivre.
+Compilation constatée active ; aucune seconde compilation lancée pendant
+ce travail. Les modifications de cette section appartiennent au lot
+suivant et ne sont pas annoncées présentes dans sa release en cours.
+
+- Remplacement de la grande modale Emoji par un état de sélecteur séparé
+  de la fenêtre principale : saisie, réaction ou champ d’éditeur. Fermeture
+  au clic extérieur et à Échap, sans perdre les champs du formulaire parent.
+- Dimensions reprises de Tauri : saisie 352×400, réaction 320×360, champ
+  de board 320×300. Position ancrée au déclencheur et bornée à la fenêtre.
+- Glyphes couleur issus de la police embarquée ; grille par rangées
+  virtualisées, sans limite arbitraire aux 300 premiers résultats. Recherche
+  par shortcode et caractère Unicode, catégories, huit favoris d’usage
+  avec fréquence/ordre récent persistants.
+- Onglet GIF réservé à la saisie, activation explicite comme Tauri. Même
+  service de recherche et même clé publique de quota que le client Tauri,
+  chargée à la compilation sans exécuter le fichier d’environnement.
+  Requêtes différées/annulables ; réponse tardive ignorée quand le sélecteur
+  est remplacé. Résultats bornés, erreurs sans URL contenant la clé.
+- Éditeurs : libellés Nom/Emoji, sélecteur couleur et effacement, choix
+  d’une catégorie existante en conservant le texte libre, volume et bouton
+  Tester pour le son. Préécoute locale via le mélangeur de rendu ; aucun
+  événement de lancement dans le salon vocal.
+
+En cours : raccordement final, compilation et contrôles de gestes après
+la fin du build utilisateur. Les nouveaux parcours GIF/réaction/Test sont
+prévus en simulation dans les profils fictifs : pas de message ni de son
+à envoyer aux autres membres pendant ces vérifications. Ne pas considérer
+ce lot comme validé à ce stade.
+
+### Reprise du 8 novembre — priorité Paramètres
+
+L’utilisateur confirme que les options et le style des Paramètres restent
+très différents de Tauri. La priorité est maintenant la correspondance
+réelle des cinq onglets, en conservant le reste de l’audit comme travail
+à faire. Aucun agent supplémentaire lancé.
+
+Écart confirmé dans le code : l’onglet Salon de GPUI ouvre la gestion des
+droits/salons (`Page::Room`), alors que Tauri y place Texte (notifications,
+aperçus, GIF), Vocal (modèle de transcription, sons d’entrée/sortie) et les
+sons d’événements/actions. Général GPUI contient des contrôles de
+disposition et de partage qui ne sont pas dans Général de Tauri.
+
+Plan de correction en cours :
+- Général : thèmes et accents avec les bons contrôles, fonds, profil,
+  langue, salon par défaut et connexion vocale automatique optionnelle.
+- Audio : périphériques, seuil/indicateur, test haut-parleur, RNNoise et
+  mélange, écho/gain, qualité, alerte micro coupé, arrivée micro coupé et
+  partage du son. Relier les réglages au moteur, sans interrupteur factice.
+- Salon : remettre les sections et les sons au bon endroit, dont les
+  personnalisations et les préécoutes. Garder la gestion d’un salon sur
+  son parcours distinct depuis l’en-tête du chat.
+- Raccourcis : présentation des deux commandes micro/sourdine de Tauri ;
+  garder les autres commandes natives accessibles à un endroit explicite.
+- Avancé : reprendre les outils et modèles déjà raccordés, puis traiter
+  les écarts de mise à jour/diagnostic/profil restants sans annoncer une
+  compatibilité non vérifiée.
+
+Le lot emoji/éditeurs précédent compile. **54 tests natifs réussissent,
+2 ignorés.** Un double style de survol qui faisait paniquer le sélecteur
+a été corrigé ; les contrôles graphiques sont encore en cours (attendre
+la mise en page, puis vérifier les gestes). Le script de build a retrouvé
+intégralement son corps d’origine pour les bibliothèques ASR, avec le
+chargement de la clé publique GIF ajouté séparément. Rien de ce lot n’a
+encore été annoncé livré dans une nouvelle release.
+
+### Point vérifié du 8 novembre — Paramètres et sélecteurs
+
+Sur `feat/gpui-interface`, sans changement de `main` ni remplacement de
+l’instance release déjà ouverte. Les modifications utilisateur Tauri/Android
+et la préparation 2.0.3 restent séparées.
+
+1. **Organisation et style** : Général reprend Apparence, Fonds, Profil,
+   Langue et Salon par défaut. Thèmes importés conservés et sélectionnables,
+   accents avec roue couleur, fonds compacts. La disposition a sa page
+   accessible depuis le compte. Panneau 280 px, onglets 48 px, cartes à
+   arrondi 16 px/padding 16 px, interrupteurs 44×24, listes 36 px. Correction
+   de boutons de thème qui débordaient et d’icônes de fond absentes.
+2. **Audio** : choix des périphériques, seuil/indicateur, test haut-parleur,
+   mélange RNNoise, écho/gain, presets 24/48/128 kbit/s, alerte micro coupé,
+   arrivée micro coupé et partage du son. Qualité changée par republication
+   du micro ; tentative de restauration si elle échoue. Capture de niveau
+   limitée à l’ouverture d’Audio, avec propriétaire libéré à la fermeture ;
+   son arrêt ne doit pas être perdu pendant un changement de génération
+   d’appel. Les essais de GUI utilisent une simulation, sans ouvrir le micro.
+3. **Canal** : Texte/Vocal/Événements/Actions remplacent l’administration du
+   salon dans cet onglet. Notifications, aperçus, GIF, modèles/langue de
+   transcription (quatre presets, langues Whisper et téléchargements ASR/résumé
+   dans la carte), deux préférences de sons et dix sons individuels. Sources
+   fichier et URL audio directe, conversion bornée à 5 s/mono 48 kHz, test
+   local et remise à zéro. Le formulaire URL rend bien la page parent.
+4. **Raccourcis / Avancé** : carte micro/sourdine compacte. Les commandes
+   maintien/globales restent dans Disposition. Cartes pour les chemins
+   FFmpeg et yt-dlp (les commandes natives les utilisent), moteurs/modèles
+   et diagnostic exportable sans messages ni identifiants Matrix. Détection
+   des binaires bornée à 3 s, indépendante du créneau d’import média.
+5. **Emoji/éditeurs** : les cinq scénarios de gestes passent : saisie avec
+   insertion au curseur et récents ; réaction ciblée sans traverser le menu ;
+   petite fenêtre ; édition son ; édition mème. Recherche complète, cache
+   couleur borné, catégories existantes, champs parents conservés, préécoute
+   locale et activation explicite des GIF. Envois/réactions/sons simulés.
+6. **Aperçus de liens** : carte compacte avec titre/description/site et
+   miniature Matrix. Requête déclenchée par une ligne affichée, trois fetches
+   simultanés au maximum, cache limité à 200 et mesure de ligne invalidée
+   à réception. L’interrupteur Canal retire réellement les cartes. Le fetch
+   passe par le homeserver Matrix ; son support reste à confirmer sur Sion.
+7. **Vérifications** : 58 tests natifs réussis, 0 échec, 2 ignorés. Contrôle
+   des 701 clés françaises/anglaises réussi. Parcours graphique des cinq
+   onglets réussi : thèmes, défaut vocal, seuil/qualité, préférences audio,
+   notifications, GIF, son ciblé, source URL/retour parent, capture de touche,
+   outils et diagnostic. Langue anglais/français/système vérifiée après
+   déplacement dans Général. Compilations debug et sans moteurs optionnels
+   vérifiées ; captures dans `sion-gpui/artifacts/settings-nov8`, `emoji` et
+   `languages`. Aucune session Matrix réelle ou appareil utilisateur utilisé
+   par ces gestes. L’appel avec Picsou reste à tester par l’utilisateur.
+
+**Ce lot ne termine pas la parité.** Points Paramètres encore ouverts :
+éditeur complet de découpe/gain des sons, URL YouTube/yt-dlp pour les sons,
+compatibilité de l’archive profil Tauri (le profil natif actuel est un JSON),
+téléchargement ASR automatique au premier usage (bouton explicite présent),
+mises à jour, diagnostic verbeux/journaux/crashs, installation/mise à jour
+et versions distantes des outils, purge des caches et détails du compte.
+Le contenu des quatre premiers onglets est nettement repris ; Avancé reste
+partiel. Voir le tableau actualisé dans `docs/parite-gpui.md`.
+
+**Suite de la migration** : raccorder le vrai parcours d’ajout/préparation
+média (mèmes 10 s / 3 Mio), puis albums/mosaïques et lecteurs intégrés,
+menus de messages/sondages/épinglés, vues de transcription et derniers détails
+des participants. Garder les 16 captures de l’audit comme références. Aucun
+de ces points n’est déclaré terminé par la réussite des fixtures de ce lot.
+
+La release ouverte reste l’ancienne : aucun redémarrage ni paquet remplacé.
+Pour construire ce nouveau code et le tester en release :
+`bash build-scripts/run-gpui.sh --release`.
+
+Dernier complément du lot : le sélecteur de couleur est ouvert par un vrai
+clic et Échap ferme uniquement sa palette. Les quatre modèles de Tauri
+(Whisper base/small/medium, Parakeet v3) sont proposés même non téléchargés,
+avec leur indication de taille, téléchargement/suppression et les actifs
+de résumé. La langue parlée est nommée et réservée aux modèles Whisper.
+Les profils natifs existants qui contiennent un chemin de modèle connu
+retrouvent le bon preset ; un résultat de téléchargement tardif ne remplace
+pas le choix d’un autre modèle.
+
+Régressions de gestes passées après ces changements : les cinq onglets,
+la palette, les quatre presets/langues Whisper, les trois choix de langue,
+les deux éditeurs, le rail vocal, le menu participant administrateur, la
+capture de raccourcis et le maintien depuis Compte → Disposition. Les sons,
+imports, téléchargements et exports restent simulés dans ces fixtures.

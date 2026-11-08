@@ -8,10 +8,15 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.emoji_picker = None;
+        if matches!(kind, FormKind::CueUrl) {
+            self.previous_overlay = self.overlay.take();
+        }
         if let Some(image) = self.login_qr.take() {
             let _ = window.drop_image(image);
         }
         let title = match kind {
+            FormKind::CueUrl => t("soundboard.importLinkTitle"),
             FormKind::LoginQr => t("gpui.ui.connect_a_phone_with_a_qr_code"),
             FormKind::ImportSound => t("gpui.ui.import_and_trim_a_sound"),
             FormKind::ImportMeme => t("gpui.ui.import_and_trim_a_video"),
@@ -120,6 +125,17 @@ impl SionApp {
             });
         };
         match kind {
+            FormKind::CueUrl => {
+                add("url", "URL", String::new(), true, false, false);
+                add(
+                    "gain",
+                    t("soundboard.gain.label"),
+                    "0.7".into(),
+                    true,
+                    false,
+                    false,
+                );
+            }
             FormKind::AdminAccount(_) => add(
                 "target",
                 t("gpui.ui.account_person_server"),
@@ -541,6 +557,7 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.emoji_picker = None;
         let title = match page {
             Page::Discover => t("gpui.ui.discover_channels"),
             Page::People => t("gpui.ui.find_a_person"),
@@ -548,7 +565,6 @@ impl SionApp {
             Page::Space => t("gpui.ui.manage_the_space"),
             Page::Admin => t("gpui.ui.administration"),
             Page::Summary => t("gpui.ui.local_summary"),
-            Page::Emoji => "Emojis",
             _ => t("camera.effects.adjustments"),
         };
         let room = if matches!(page, Page::Space | Page::Admin) {
@@ -588,7 +604,7 @@ impl SionApp {
             Page::Devices => Some(Query::Devices),
             Page::Security => Some(Query::Security),
             Page::Discover => Some(Query::Discover),
-            Page::Models => Some(Query::Models),
+            Page::Models | Page::About | Page::ChatSettings => Some(Query::Models),
             Page::Room => Some(Query::Members),
             Page::Space => Some(Query::SpaceHierarchy),
             Page::Admin => Some(Query::Admin),
@@ -599,7 +615,7 @@ impl SionApp {
             self.overlay_query(query, String::new());
         }
         #[cfg(feature = "native-voice")]
-        if matches!(page, Page::Audio | Page::Camera) {
+        if !self.preview_mode && matches!(page, Page::Audio | Page::Camera) {
             self.backend
                 .voice
                 .dispatch(crate::voice::VoiceCommand::Enumerate);
@@ -659,6 +675,29 @@ impl SionApp {
         }
         for (key, value) in &overlay.flags {
             fields.insert((*key).into(), Value::Bool(*value));
+        }
+        if matches!(kind, FormKind::CueUrl) {
+            let id = self.next_request();
+            let key = self
+                .overlay
+                .as_ref()
+                .map(|o| o.target.clone())
+                .unwrap_or_default();
+            if let Some(o) = &mut self.overlay {
+                o.request = Some(id);
+                o.error = None;
+            }
+            let gain = fields["gain"]
+                .as_str()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.7);
+            self.backend.dispatch(Action::CueUrl {
+                id,
+                key,
+                url: fields["url"].as_str().unwrap_or_default().into(),
+                gain,
+            });
+            return;
         }
         if matches!(kind, FormKind::LoginQr) {
             let password = fields["password"].as_str().unwrap_or_default().to_owned();
@@ -810,7 +849,7 @@ impl SionApp {
                 OverlayKind::Form(FormKind::EditSound | FormKind::EditMeme)
             )
         }) {
-            return self.render_board_editor(cx);
+            return self.render_board_editor(window, cx);
         }
         let p = self.palette;
         let Some(overlay) = &self.overlay else {
@@ -820,7 +859,14 @@ impl SionApp {
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
-                | OverlayKind::Page(Page::Profile | Page::People | Page::Discover | Page::Space)
+                | OverlayKind::Page(
+                    Page::Profile
+                        | Page::Layout
+                        | Page::Room
+                        | Page::People
+                        | Page::Discover
+                        | Page::Space
+                )
         );
         let compact_height = if matches!(overlay.kind, OverlayKind::Form(_)) {
             (overlay.fields.len() as f32 * 70. + overlay.flags.len() as f32 * 42. + 170.)
@@ -1271,6 +1317,8 @@ impl SionApp {
     ) -> AnyElement {
         match page {
             Page::Profile
+            | Page::Layout
+            | Page::ChatSettings
             | Page::Appearance
             | Page::Audio
             | Page::Camera
@@ -1284,7 +1332,6 @@ impl SionApp {
             Page::Room | Page::Space => self.render_room_management(page == Page::Space, cx),
             Page::Discover | Page::People => self.render_directory(page == Page::People, cx),
             Page::Admin => self.render_admin(cx),
-            Page::Emoji => self.render_emoji(cx),
             Page::Summary => {
                 let summary = self
                     .overlay

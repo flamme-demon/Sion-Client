@@ -103,8 +103,24 @@ def exercise(window, process, log, destination):
     assert abs(bounds("settings-panel")[2]-280)<2
     click("record-shortcut-mute");key("ctrl+alt+m")
     wait(lambda:load("preferences.json")["mute_shortcut"]=="ctrl-alt-m","La combinaison du micro n’est pas enregistrée")
+    # Native extensions live in Account > Layout; Tauri's shortcut tab has two rows.
+    key("Escape")
+    profile_rect=bounds("profile")
+    xdo("mousemove","--window",window,round(profile_rect[0]+70),round(profile_rect[1]+25));time.sleep(.12);xdo("click",1)
+    wait(lambda:"profile-layout" in load("preview-layout.json"),"La page du compte ne propose pas Disposition")
+    click("profile-layout")
+    def show_extension(name):
+        for _ in range(60):
+            try:
+                b=bounds(name);d=bounds("dialog")
+                if d[1]+60<b[1] and b[1]+b[3]<d[1]+d[3]-12:return
+                point([d[0]+40,d[1]+d[3]-120,100,40]);xdo("click",5 if b[1]>d[1]+60 else 4);time.sleep(.08)
+            except KeyError:time.sleep(.05)
+        raise AssertionError(f"Extension inaccessible : {name}")
+    show_extension("record-shortcut-push")
     click("record-shortcut-push");key("ctrl+alt+space")
     wait(lambda:load("preferences.json")["push_shortcut"]=="ctrl-alt-space","La combinaison de maintien n’est pas enregistrée")
+    show_extension("setting-push-to-talk")
     click("setting-push-to-talk")
     wait(lambda:load("preferences.json")["push_to_talk"],"Le maintien pour parler n’est pas activé")
     capture("shortcuts-recorded")

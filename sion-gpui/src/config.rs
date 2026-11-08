@@ -35,12 +35,54 @@ impl ParticipantVolume {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub mode: String,
+    pub tokens: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CueSettings {
+    pub path: Option<String>,
+    pub label: Option<String>,
+    pub gain: f32,
+}
+impl Default for CueSettings {
+    fn default() -> Self {
+        Self {
+            path: None,
+            label: None,
+            gain: 0.7,
+        }
+    }
+}
+
+pub const VOICE_CUES: [&str; 10] = [
+    "join",
+    "leave",
+    "timeout",
+    "poke",
+    "kick",
+    "memberKicked",
+    "mute",
+    "unmute",
+    "deafen",
+    "undeafen",
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     #[serde(default)]
     pub layout_revision: u32,
     pub layout: crate::layout::DesktopLayout,
     pub theme_id: String,
+    pub custom_themes: Vec<CustomTheme>,
+    pub ffmpeg_path: String,
+    pub ytdlp_path: String,
     pub language: String,
     pub theme_tokens: BTreeMap<String, String>,
     pub accent_custom: Option<u32>,
@@ -52,6 +94,15 @@ pub struct Preferences {
     pub sidebar_width: f32,
     pub panel_width: f32,
     pub sidebar_visible: bool,
+    pub default_channel: String,
+    pub auto_join_voice: bool,
+    pub join_muted: bool,
+    pub muted_speak_alert: bool,
+    pub mic_threshold: f32,
+    pub noise_mix: f32,
+    pub audio_quality: String,
+    pub link_previews: bool,
+    pub voice_sounds: BTreeMap<String, CueSettings>,
     pub active_room: Option<String>,
     pub active_space: Option<String>,
     pub panels: Vec<String>,
@@ -76,9 +127,12 @@ pub struct Preferences {
     pub voice_channel_sounds: bool,
     pub mute_sounds_when_deafened: bool,
     pub recent_emojis: Vec<String>,
+    pub emoji_counts: BTreeMap<String, u64>,
+    pub enable_gifs: bool,
     pub notification_mode: String,
     pub notification_preview: bool,
     pub transcription_model: Option<String>,
+    pub transcription_preset: String,
     pub transcription_language: String,
     pub tts_engine: Option<String>,
     pub camera_device: String,
@@ -97,6 +151,9 @@ impl Default for Preferences {
             layout_revision: 2,
             layout: crate::layout::DesktopLayout::default(),
             theme_id: "sion-dark".into(),
+            custom_themes: vec![],
+            ffmpeg_path: String::new(),
+            ytdlp_path: String::new(),
             language: String::new(),
             theme_tokens: BTreeMap::new(),
             accent_custom: None,
@@ -108,6 +165,15 @@ impl Default for Preferences {
             sidebar_width: 260.,
             panel_width: 340.,
             sidebar_visible: true,
+            default_channel: String::new(),
+            auto_join_voice: false,
+            join_muted: false,
+            muted_speak_alert: true,
+            mic_threshold: 0.015,
+            noise_mix: 1.,
+            audio_quality: "voiceHD".into(),
+            link_previews: true,
+            voice_sounds: BTreeMap::new(),
             active_room: None,
             active_space: None,
             panels: vec![],
@@ -132,10 +198,13 @@ impl Default for Preferences {
             voice_channel_sounds: true,
             mute_sounds_when_deafened: false,
             recent_emojis: vec![],
+            emoji_counts: BTreeMap::new(),
+            enable_gifs: false,
             notification_mode: "mentions".into(),
             notification_preview: true,
             transcription_model: None,
-            transcription_language: "fr".into(),
+            transcription_preset: "parakeet-v3".into(),
+            transcription_language: "auto".into(),
             tts_engine: None,
             camera_device: String::new(),
             camera_settings: serde_json::json!({}),
@@ -150,6 +219,45 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn asr_preset(path: &str) -> Option<&'static str> {
+        [
+            ("whisper-base", "whisper-base"),
+            ("whisper-small", "whisper-small"),
+            ("whisper-medium", "whisper-medium"),
+            ("parakeet-", "parakeet-v3"),
+        ]
+        .into_iter()
+        .find(|(part, _)| {
+            std::path::Path::new(path)
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains(part))
+        })
+        .map(|(_, id)| id)
+    }
+    pub fn remember_emoji(&mut self, value: &str) {
+        self.normalize_emojis();
+        let count = self.emoji_counts.entry(value.into()).or_default();
+        *count = count.saturating_add(1);
+        self.recent_emojis.retain(|e| e != value);
+        self.recent_emojis.insert(0, value.into());
+        self.recent_emojis
+            .sort_by(|a, b| self.emoji_counts.get(b).cmp(&self.emoji_counts.get(a)));
+        self.recent_emojis.truncate(8);
+    }
+
+    fn normalize_emojis(&mut self) {
+        if self.emoji_counts.is_empty() {
+            for (i, value) in self.recent_emojis.iter().enumerate() {
+                self.emoji_counts
+                    .insert(value.clone(), (self.recent_emojis.len() - i) as u64);
+            }
+        }
+        self.recent_emojis
+            .sort_by(|a, b| self.emoji_counts.get(b).cmp(&self.emoji_counts.get(a)));
+        self.recent_emojis.dedup();
+        self.recent_emojis.truncate(8);
+    }
+
     pub fn participant_gain(&self, identity: &str) -> f32 {
         self.participant_volumes
             .iter()
@@ -183,6 +291,22 @@ impl Preferences {
     }
 
     pub fn normalize(&mut self) {
+        if let Some(preset) = self
+            .transcription_model
+            .as_deref()
+            .and_then(Self::asr_preset)
+        {
+            self.transcription_preset = preset.into();
+        }
+        if !matches!(
+            self.transcription_preset.as_str(),
+            "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3"
+        ) {
+            self.transcription_preset = "parakeet-v3".into();
+        }
+        if !matches!(self.transcription_language.as_str(), "auto" | "fr" | "en") {
+            self.transcription_language = "auto".into();
+        }
         if !matches!(self.language.as_str(), "" | "fr" | "en") {
             self.language.clear();
         }
@@ -214,6 +338,21 @@ impl Preferences {
             volume.volume = bound(volume.volume, 0., 2., 1.);
             !user.is_empty()
         });
+        self.mic_threshold = bound(self.mic_threshold, 0.001, 0.1, 0.015);
+        self.noise_mix = bound(self.noise_mix, 0., 1., 1.);
+        if !matches!(
+            self.audio_quality.as_str(),
+            "voice" | "voiceHD" | "musicStereo"
+        ) {
+            self.audio_quality = "voiceHD".into();
+        }
+        self.voice_sounds.retain(|key, cfg| {
+            cfg.gain = bound(cfg.gain, 0., 3., 0.7);
+            VOICE_CUES.contains(&key.as_str())
+        });
+        self.custom_themes.retain(|theme| {
+            theme.id.starts_with("custom-") && matches!(theme.mode.as_str(), "dark" | "light")
+        });
         self.accent &= 0xffffff;
         self.panels.retain(|p| {
             matches!(
@@ -232,7 +371,7 @@ impl Preferences {
         self.drafts.retain(|_, value| !value.trim().is_empty());
         self.recent_emojis
             .retain(|value| !value.is_empty() && value.len() <= 128);
-        self.recent_emojis.truncate(24);
+        self.normalize_emojis();
         if !matches!(
             self.notification_mode.as_str(),
             "all" | "mentions" | "minimal" | "off"
@@ -338,6 +477,82 @@ impl Coffre for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_migrate_old_profiles_and_round_trip_independent_audio_controls() {
+        let mut p: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.audio_quality, "voiceHD");
+        assert_eq!(p.transcription_preset, "parakeet-v3");
+        assert_eq!(p.transcription_language, "auto");
+        assert!(p.link_previews && p.muted_speak_alert);
+        assert!(!p.join_muted && !p.auto_join_voice && !p.enable_gifs);
+        p.default_channel = "!voice:example.org".into();
+        p.auto_join_voice = true;
+        p.join_muted = true;
+        p.noise_mix = 0.4;
+        p.mic_threshold = 0.02;
+        p.audio_quality = "musicStereo".into();
+        p.transcription_preset = "whisper-small".into();
+        p.transcription_language = "fr".into();
+        p.voice_sounds.insert(
+            "poke".into(),
+            CueSettings {
+                path: Some("/tmp/example.pcm".into()),
+                label: Some("Coucou".into()),
+                gain: 0.2,
+            },
+        );
+        p.voice_sounds
+            .insert("unsupported".into(), CueSettings::default());
+        p.normalize();
+        let copy: Preferences = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert!(copy.join_muted && copy.auto_join_voice);
+        assert_eq!(copy.default_channel, p.default_channel);
+        assert_eq!(copy.noise_mix, 0.4);
+        assert_eq!(copy.mic_threshold, 0.02);
+        assert_eq!(copy.audio_quality, "musicStereo");
+        assert_eq!(copy.transcription_preset, "whisper-small");
+        assert_eq!(copy.transcription_language, "fr");
+        assert_eq!(copy.voice_sounds.len(), 1);
+        assert_eq!(copy.voice_sounds["poke"].gain, 0.2);
+        assert!(!copy.voice_sounds.contains_key("join"));
+        let mut legacy: Preferences =
+            serde_json::from_str(r#"{"transcription_model":"/models/whisper-small-Q5_K_M.gguf"}"#)
+                .unwrap();
+        legacy.normalize();
+        assert_eq!(legacy.transcription_preset, "whisper-small");
+        assert_eq!(
+            Preferences::asr_preset("/models/parakeet-tdt-0.6b-v3-Q5_K_M.gguf"),
+            Some("parakeet-v3")
+        );
+    }
+
+    #[test]
+    fn emoji_frequency_migrates_old_recents_and_survives_restart() {
+        let mut preferences: Preferences =
+            serde_json::from_str(r#"{"recent_emojis":["😂","❤️","👍"]}"#).unwrap();
+        preferences.normalize();
+        assert_eq!(preferences.recent_emojis, vec!["😂", "❤️", "👍"]);
+        assert!(!preferences.enable_gifs);
+        for _ in 0..5 {
+            preferences.remember_emoji("❤️");
+        }
+        preferences.remember_emoji("😂");
+        assert_eq!(preferences.recent_emojis[0], "❤️");
+        for value in ["😀", "👋", "🐱", "🍔", "✈️", "⚽", "💡", "🏳️", "🎉"] {
+            preferences.remember_emoji(value);
+        }
+        assert_eq!(preferences.recent_emojis.len(), 8);
+        assert_eq!(preferences.recent_emojis[0], "❤️");
+        assert_eq!(preferences.recent_emojis[2], "🎉");
+        preferences.enable_gifs = true;
+        let directory = tempfile::tempdir().unwrap();
+        preferences.save(directory.path()).unwrap();
+        let loaded = Preferences::load(directory.path());
+        assert_eq!(loaded.recent_emojis, preferences.recent_emojis);
+        assert_eq!(loaded.emoji_counts, preferences.emoji_counts);
+        assert!(loaded.enable_gifs);
+    }
 
     #[test]
     fn language_choice_survives_restart_and_legacy_profiles_follow_the_system() {

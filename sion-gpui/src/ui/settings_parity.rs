@@ -1,0 +1,951 @@
+//! Sion's settings sections share the same labels, cards and destinations as
+//! SettingsPanel.tsx. Room administration remains a separate dialog.
+use super::*;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+impl SionApp {
+    pub(super) fn preview_settings_action(&self, action: &str, key: &str) {
+        #[cfg(debug_assertions)]
+        let _ = std::fs::write(
+            self.backend.directory.join("preview-settings-action.json"),
+            json!({"action":action,"key":key}).to_string(),
+        );
+    }
+
+    pub(super) fn settings_card(&self) -> Div {
+        div()
+            .w_full()
+            .p(px(16.))
+            .rounded(px(16.))
+            .bg(self.palette.card)
+            .flex()
+            .flex_col()
+    }
+    pub(super) fn settings_heading(&self, key: &'static str) -> Div {
+        div()
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(t(key).to_uppercase())
+    }
+    pub(super) fn settings_small_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        self.control(id.clone(), action, cx)
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(self.palette.outline_variant)
+            .bg(self.palette.high)
+            .text_color(self.palette.text)
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_center()
+                    .line_height(relative(1.3))
+                    .child(label.into()),
+            )
+            .child(self.record_bounds(&id))
+    }
+    pub(super) fn settings_switch(
+        &self,
+        key: &'static str,
+        label: impl Into<SharedString>,
+        description: Option<&'static str>,
+        value: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let mut text = div().flex_1().min_w_0().child(
+            div()
+                .text_size(px(14.))
+                .line_height(relative(1.35))
+                .child(label.into()),
+        );
+        if let Some(key) = description {
+            text = text.child(
+                div()
+                    .pt(px(2.))
+                    .text_size(px(12.))
+                    .line_height(relative(1.45))
+                    .text_color(p.muted)
+                    .child(t(key)),
+            );
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(text)
+            .child(
+                self.control(
+                    SharedString::from(format!("setting-{key}")),
+                    UiAction::ToggleSetting(key),
+                    cx,
+                )
+                .relative()
+                .w(px(44.))
+                .h(px(24.))
+                .rounded_full()
+                .bg(if value { p.accent } else { p.high })
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .left(px(if value { 23. } else { 3. }))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(if value { p.on_accent } else { p.muted }),
+                )
+                .child(self.record_bounds(&format!("setting-{key}"))),
+            )
+    }
+    pub(super) fn settings_select(
+        &self,
+        id: &str,
+        label: String,
+        choices: Vec<(String, UiAction)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .relative()
+            .w_full()
+            .h(px(36.))
+            .child(self.labeled_menu(format!("settings-{id}"), label, choices, cx))
+            .child(self.record_bounds(&format!("settings-{id}")))
+            .into_any_element()
+    }
+    pub(super) fn select_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(theme) = self
+            .preferences
+            .custom_themes
+            .iter()
+            .find(|t| t.id == id)
+            .cloned()
+        {
+            self.preferences.theme_id = theme.id;
+            self.preferences.theme_tokens = theme.tokens;
+            self.preferences.dark = theme.mode == "dark";
+        } else if matches!(id, "sion-dark" | "sion-light" | "sion-amoled") {
+            self.preferences.theme_id = id.into();
+            self.preferences.theme_tokens.clear();
+            self.preferences.dark = id != "sion-light";
+        } else {
+            return;
+        }
+        self.palette = Palette::new(&self.preferences);
+        Theme::change(
+            if self.preferences.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            Some(window),
+            cx,
+        );
+        component_theme(&self.preferences, cx);
+        self.persist();
+    }
+    pub(super) fn sync_voice_settings(&self) {
+        #[cfg(feature = "native-voice")]
+        if !self.preview_mode {
+            self.backend
+                .voice
+                .dispatch(crate::voice::VoiceCommand::Devices(
+                    self.preferences.clone(),
+                ));
+        }
+    }
+    pub(super) fn setting_value(
+        &mut self,
+        key: &str,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match key {
+            "default-channel" => self.preferences.default_channel = value,
+            "audio-quality" => self.preferences.audio_quality = value,
+            "transcription-model" => {
+                if !matches!(
+                    value.as_str(),
+                    "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3"
+                ) {
+                    return;
+                }
+                self.preferences.transcription_preset = value.clone();
+                self.preferences.transcription_model = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.data["asr"].as_array())
+                    .and_then(|models| {
+                        models
+                            .iter()
+                            .find(|m| m["id"].as_str() == Some(value.as_str()))
+                    })
+                    .and_then(|m| m["path"].as_str())
+                    .map(str::to_owned);
+            }
+            "transcription-language" => self.preferences.transcription_language = value,
+            "open-layout" => {
+                self.open_page(Page::Layout, window, cx);
+                return;
+            }
+            _ => return,
+        }
+        self.persist();
+        self.sync_voice_settings();
+    }
+    pub(super) fn setting_number(&mut self, key: &str, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        match key {
+            "mic-threshold" => self.preferences.mic_threshold = value.clamp(0.001, 0.1),
+            "noise-mix" => self.preferences.noise_mix = value.clamp(0., 1.),
+            _ => return,
+        }
+        self.persist();
+        self.sync_voice_settings();
+    }
+    pub(super) fn render_audio_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut devices = self.settings_card().gap(px(14.));
+        for (key, label, selected) in [
+            (
+                "input",
+                "settings.audioInput",
+                self.preferences.input_device.clone(),
+            ),
+            (
+                "output",
+                "settings.audioOutput",
+                self.preferences.output_device.clone(),
+            ),
+        ] {
+            let mut name = t("settings.defaultDevice").to_owned();
+            let mut choices = vec![(name.clone(), UiAction::Device(key.into(), String::new()))];
+            #[cfg(feature = "native-voice")]
+            if let Some(entries) = self.audio_devices[key].as_array() {
+                for entry in entries {
+                    let id = entry["id"].as_str().unwrap_or_default();
+                    let label = entry["name"].as_str().unwrap_or(id);
+                    if id == "default" || id.is_empty() {
+                        continue;
+                    }
+                    if selected == id {
+                        name = label.into();
+                    }
+                    choices.push((label.into(), UiAction::Device(key.into(), id.into())));
+                }
+            }
+            if !selected.is_empty() && name == t("settings.defaultDevice") {
+                name = t("settings.nativeAudioDeviceMissing").into();
+            }
+            devices = devices.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().text_size(px(14.)).child(t(label)))
+                    .child(self.settings_select(&format!("audio-{key}"), name, choices, cx)),
+            );
+        }
+        let level = self.audio_level;
+        devices = devices
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(p.outline_variant)
+                    .pt(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(14.))
+                            .child(t("settings.micThreshold"))
+                            .child(self.caption(format!(
+                                "{}",
+                                (self.preferences.mic_threshold * 1000.).round()
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .h(px(28.))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(px(10.))
+                                    .h(px(8.))
+                                    .rounded(px(4.))
+                                    .bg(p.highest)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative((level * 10.).clamp(0., 1.)))
+                                            .rounded(px(4.))
+                                            .bg(if level > self.preferences.mic_threshold {
+                                                p.accent
+                                            } else {
+                                                p.muted
+                                            }),
+                                    ),
+                            )
+                            .child(Slider::new(&self.audio_sliders[0]))
+                            .child(self.record_bounds("audio-threshold")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(t("settings.sensitive"))
+                            .child(t("settings.aggressive")),
+                    ),
+            )
+            .child(
+                self.settings_small_button(
+                    "audio-test-speaker",
+                    t("settings.speakerTestStart"),
+                    UiAction::AudioTestSpeaker,
+                    cx,
+                )
+                .bg(p.accent_container)
+                .text_color(p.on_accent_container)
+                .child(self.record_bounds("audio-test-speaker")),
+            );
+        let mut processing = self
+            .settings_card()
+            .gap(px(14.))
+            .child(self.settings_heading("settings.audioProcessing"));
+        processing = processing.child(self.settings_switch(
+            "noise",
+            format!("{} (RNNoise)", t("settings.noiseSuppression")),
+            Some("settings.noiseSuppressionDesc"),
+            self.preferences.noise_suppression,
+            cx,
+        ));
+        if self.preferences.noise_suppression {
+            processing = processing.child(
+                div()
+                    .pl(px(12.))
+                    .border_l_2()
+                    .border_color(p.outline_variant)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(13.))
+                            .child(t("settings.aiNoiseSuppressionMix"))
+                            .child(self.caption(format!(
+                                "{}%",
+                                (self.preferences.noise_mix * 100.).round()
+                            ))),
+                    )
+                    .child(Slider::new(&self.audio_sliders[1]))
+                    .child(self.caption(t("settings.aiNoiseSuppressionMixDesc"))),
+            );
+        }
+        processing = processing
+            .child(self.settings_switch(
+                "echo",
+                t("settings.echoCancellation"),
+                Some("settings.echoCancellationDesc"),
+                self.preferences.echo_cancellation,
+                cx,
+            ))
+            .child(self.settings_switch(
+                "gain",
+                t("settings.autoGainControl"),
+                Some("settings.autoGainControlDesc"),
+                self.preferences.auto_gain_control,
+                cx,
+            ));
+        let choices = [
+            ("voice", "settings.audioQualityVoice"),
+            ("voiceHD", "settings.audioQualityVoiceHD"),
+            ("musicStereo", "settings.audioQualityMusicStereo"),
+        ];
+        let selected = choices
+            .iter()
+            .find(|(id, _)| *id == self.preferences.audio_quality)
+            .map(|(_, key)| t(key))
+            .unwrap_or("");
+        processing = processing.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_size(px(14.)).child(t("settings.audioQuality")))
+                .child(
+                    self.settings_select(
+                        "audio-quality",
+                        selected.into(),
+                        choices
+                            .into_iter()
+                            .map(|(id, label)| {
+                                (
+                                    t(label).into(),
+                                    UiAction::SettingValue("audio-quality", id.into()),
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                ),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(devices)
+            .child(processing)
+            .child(
+                self.settings_card()
+                    .gap(px(14.))
+                    .child(self.settings_switch(
+                        "muted-alert",
+                        t("settings.mutedSpeakAlert"),
+                        Some("settings.mutedSpeakAlertDesc"),
+                        self.preferences.muted_speak_alert,
+                        cx,
+                    ))
+                    .child(self.settings_switch(
+                        "join-muted",
+                        t("settings.joinMuted"),
+                        Some("settings.joinMutedDesc"),
+                        self.preferences.join_muted,
+                        cx,
+                    ))
+                    .child(self.settings_switch(
+                        "share-audio",
+                        t("settings.screenShareAudio"),
+                        Some("settings.screenShareAudioDesc"),
+                        self.preferences.share_system_audio,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+    fn settings_cue_row(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let configured = self.preferences.voice_sounds.get(key);
+        let name = configured
+            .and_then(|s| s.label.clone())
+            .unwrap_or_else(|| t("settings.cueDefault").into());
+        let view = cx.entity().downgrade();
+        let source = Button::new(SharedString::from(format!("cue-source-{key}")))
+            .icon(IconName::Paperclip)
+            .ghost()
+            .xsmall()
+            .h(px(30.))
+            .w(px(30.))
+            .rounded(px(8.))
+            .bg(p.high)
+            .dropdown_menu(move |menu, _, _| {
+                let file_view = view.clone();
+                let url_view = view.clone();
+                menu.item(PopupMenuItem::new(t("soundboard.modeFile")).on_click(
+                    move |_, window, cx| {
+                        let _ = file_view.update(cx, |this, cx| {
+                            this.act(UiAction::CueSource(key), window, cx)
+                        });
+                    },
+                ))
+                .item(
+                    PopupMenuItem::new(t("soundboard.modeUrl")).on_click(move |_, window, cx| {
+                        let _ = url_view.update(cx, |this, cx| {
+                            this.act(UiAction::Form(FormKind::CueUrl, key.into()), window, cx)
+                        });
+                    }),
+                )
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .pt(px(10.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(13.)).child(t(label)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(p.outline)
+                            .text_ellipsis()
+                            .child(name),
+                    ),
+            )
+            .child(
+                self.control(
+                    SharedString::from(format!("cue-preview-{key}")),
+                    UiAction::CuePreview(key),
+                    cx,
+                )
+                .relative()
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .bg(p.high)
+                .text_color(p.text)
+                .child("▶")
+                .child(self.record_bounds(&format!("cue-preview-{key}"))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(source)
+                    .child(self.record_bounds(&format!("cue-source-{key}"))),
+            )
+            .when(configured.is_some(), |d| {
+                d.child(
+                    self.icon_control(
+                        SharedString::from(format!("cue-reset-{key}")),
+                        IconName::X,
+                        UiAction::CueReset(key),
+                        cx,
+                    )
+                    .size(px(28.))
+                    .rounded(px(8.))
+                    .bg(p.high),
+                )
+            })
+    }
+    pub(super) fn render_chat_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let modes = [
+            ("minimal", "settings.notifyMinimal"),
+            ("mentions", "settings.notifyMentions"),
+            ("all", "settings.notifyAll"),
+        ];
+        let selected = modes
+            .iter()
+            .position(|(id, _)| *id == self.preferences.notification_mode)
+            .unwrap_or(1);
+        let mut choices = div()
+            .relative()
+            .h(px(32.))
+            .mx(px(6.))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(14.))
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(p.highest),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(14.))
+                    .h(px(4.))
+                    .w(relative(selected as f32 * 0.5))
+                    .rounded(px(2.))
+                    .bg(p.accent),
+            );
+        for (i, (id, _)) in modes.iter().enumerate() {
+            let size = if i == selected { 20. } else { 10. };
+            choices = choices.child(
+                self.control(
+                    SharedString::from(format!("notification-mode-{id}")),
+                    UiAction::NotificationMode((*id).into()),
+                    cx,
+                )
+                .absolute()
+                .left(relative(i as f32 * 0.5))
+                .ml(px(-16.))
+                .top_0()
+                .size(px(32.))
+                .child(div().size(px(size)).rounded_full().bg(if i <= selected {
+                    p.accent
+                } else {
+                    p.highest
+                }))
+                .child(self.record_bounds(&format!("notification-mode-{id}"))),
+            );
+        }
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.settings_heading("settings.channelTextSection"))
+            .child(
+                self.settings_card()
+                    .gap(px(14.))
+                    .child(self.settings_heading("settings.notifications"))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(14.))
+                            .child(t("settings.notificationMode"))
+                            .child(self.caption(if selected == 0 {
+                                "Minimal"
+                            } else if selected == 1 {
+                                "Mentions"
+                            } else {
+                                t("settings.notificationAll")
+                            })),
+                    )
+                    .child(choices)
+                    .child(self.caption(t(modes[selected].1)))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.outline)
+                            .child(t("settings.notifyPokeAlways")),
+                    ),
+            )
+            .child(
+                self.settings_card()
+                    .gap(px(14.))
+                    .child(self.settings_switch(
+                        "link-previews",
+                        t("settings.linkPreviews"),
+                        Some("settings.linkPreviewsDesc"),
+                        self.preferences.link_previews,
+                        cx,
+                    ))
+                    .child(self.settings_switch(
+                        "gifs",
+                        t("settings.enableGifs"),
+                        Some("settings.enableGifsDesc"),
+                        self.preferences.enable_gifs,
+                        cx,
+                    )),
+            )
+            .child(self.settings_heading("settings.channelVoiceSection"));
+        let presets = [
+            (
+                "whisper-base",
+                "settings.transcribeModelBase",
+                "settings.transcribeModelBaseHint",
+            ),
+            (
+                "whisper-small",
+                "settings.transcribeModelSmall",
+                "settings.transcribeModelSmallHint",
+            ),
+            (
+                "whisper-medium",
+                "settings.transcribeModelMedium",
+                "settings.transcribeModelMediumHint",
+            ),
+            (
+                "parakeet-v3",
+                "settings.transcribeModelParakeet",
+                "settings.transcribeModelParakeetHint",
+            ),
+        ];
+        let preset = self.preferences.transcription_preset.as_str();
+        let selected = presets
+            .iter()
+            .find(|(id, _, _)| *id == preset)
+            .unwrap_or(&presets[3]);
+        let data = self
+            .overlay
+            .as_ref()
+            .map(|o| o.data.clone())
+            .unwrap_or_default();
+        let installed = data["asr"].as_array().is_some_and(|models| {
+            models
+                .iter()
+                .any(|m| m["id"].as_str() == Some(preset) && m["path"].is_string())
+        });
+        let mut transcription = self
+            .settings_card()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .child(t("settings.transcribeTitle")),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .mb(px(6.))
+                    .child(t("settings.transcribeDesc")),
+            )
+            .child(self.caption(t("settings.transcribeModel")))
+            .child(
+                self.settings_select(
+                    "transcription-model",
+                    t(selected.1).into(),
+                    presets
+                        .into_iter()
+                        .map(|(id, label, _)| {
+                            (
+                                t(label).into(),
+                                UiAction::SettingValue("transcription-model", id.into()),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.outline)
+                    .child(t(selected.2)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(if installed { p.green } else { p.muted })
+                            .child(t(if installed {
+                                "settings.assetDownloaded"
+                            } else {
+                                "settings.assetMissing"
+                            })),
+                    )
+                    .child(
+                        self.settings_small_button(
+                            "settings-asr-download",
+                            t(if installed {
+                                "settings.assetDelete"
+                            } else {
+                                "settings.assetDownload"
+                            }),
+                            UiAction::Native(
+                                if installed { "asr-delete" } else { "asr-model" },
+                                json!({"model":preset}),
+                            ),
+                            cx,
+                        )
+                        .flex_none(),
+                    ),
+            );
+        if preset.starts_with("whisper") {
+            let languages = [
+                ("auto", "settings.transcribeLangAuto"),
+                ("fr", "settings.languageFr"),
+                ("en", "settings.languageEn"),
+            ];
+            let label = languages
+                .iter()
+                .find(|(id, _)| *id == self.preferences.transcription_language)
+                .map(|(_, label)| t(label))
+                .unwrap_or(t("settings.transcribeLangAuto"));
+            transcription = transcription
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .child(self.caption(t("settings.transcribeLang"))),
+                )
+                .child(
+                    self.settings_select(
+                        "transcription-language",
+                        label.into(),
+                        languages
+                            .into_iter()
+                            .map(|(id, key)| {
+                                (
+                                    t(key).into(),
+                                    UiAction::SettingValue("transcription-language", id.into()),
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                );
+        }
+        let summary_ready =
+            data["summary"]["llama"].is_string() && data["summary"]["model"].is_string();
+        transcription = transcription.child(
+            div()
+                .mt(px(4.))
+                .pt(px(10.))
+                .border_t_1()
+                .border_color(p.outline_variant)
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(self.caption(t("settings.assetSummary")))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.outline)
+                        .child(t("settings.assetSummaryHint")),
+                )
+                .child(self.settings_small_button(
+                    "settings-summary-download",
+                    t(if summary_ready {
+                        "settings.assetDelete"
+                    } else {
+                        "settings.assetDownload"
+                    }),
+                    UiAction::Native(
+                        if summary_ready {
+                            "summary-delete"
+                        } else {
+                            "summary-assets"
+                        },
+                        Value::Null,
+                    ),
+                    cx,
+                )),
+        );
+        body = body.child(transcription);
+        let mut voice = self
+            .settings_card()
+            .child(self.settings_switch(
+                "voice-cues",
+                t("settings.voiceChannelSounds"),
+                Some("settings.voiceChannelSoundsDesc"),
+                self.preferences.voice_channel_sounds,
+                cx,
+            ))
+            .child(
+                div()
+                    .mt(px(8.))
+                    .pt(px(10.))
+                    .border_t_1()
+                    .border_color(p.highest)
+                    .child(self.settings_switch(
+                        "quiet-cues",
+                        t("settings.muteSoundsWhenDeafened"),
+                        Some("settings.muteSoundsWhenDeafenedDesc"),
+                        self.preferences.mute_sounds_when_deafened,
+                        cx,
+                    )),
+            );
+        if self.preferences.voice_channel_sounds {
+            for (key, label) in [
+                ("join", "settings.cueJoin"),
+                ("leave", "settings.cueLeave"),
+                ("timeout", "settings.cueTimeout"),
+            ] {
+                voice = voice.child(self.settings_cue_row(key, label, cx));
+            }
+        }
+        body = body.child(voice);
+        for (section, description, cues) in [
+            (
+                "settings.eventSoundsSection",
+                "settings.eventSoundsDesc",
+                vec![
+                    ("poke", "settings.cuePoke"),
+                    ("kick", "settings.cueKick"),
+                    ("memberKicked", "settings.cueMemberKicked"),
+                ],
+            ),
+            (
+                "settings.actionSoundsSection",
+                "settings.actionSoundsDesc",
+                vec![
+                    ("mute", "settings.cueMute"),
+                    ("unmute", "settings.cueUnmute"),
+                    ("deafen", "settings.cueDeafen"),
+                    ("undeafen", "settings.cueUndeafen"),
+                ],
+            ),
+        ] {
+            let mut card = self.settings_card().child(self.caption(t(description)));
+            for (key, label) in cues {
+                card = card.child(self.settings_cue_row(key, label, cx));
+            }
+            body = body.child(self.settings_heading(section)).child(card);
+        }
+        body.into_any_element()
+    }
+    pub(super) fn render_shortcut_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut card = self.settings_card().gap(px(12.));
+        for (key, label, value) in [
+            (
+                "mute",
+                "settings.muteShortcut",
+                &self.preferences.mute_shortcut,
+            ),
+            (
+                "deafen",
+                "settings.deafenShortcut",
+                &self.preferences.deafen_shortcut,
+            ),
+        ] {
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(div().text_size(px(14.)).child(t(label)))
+                    .child(
+                        self.control(
+                            SharedString::from(format!("record-shortcut-{key}")),
+                            UiAction::RecordShortcut(key),
+                            cx,
+                        )
+                        .relative()
+                        .min_w(px(80.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if self.recording_shortcut == Some(key) {
+                            p.accent
+                        } else {
+                            p.outline_variant
+                        })
+                        .bg(if self.recording_shortcut == Some(key) {
+                            p.accent_container
+                        } else {
+                            p.card
+                        })
+                        .text_size(px(12.))
+                        .text_color(p.text)
+                        .child(if self.recording_shortcut == Some(key) {
+                            t("settings.pressKey").to_owned()
+                        } else if value.is_empty() {
+                            t("settings.none").into()
+                        } else {
+                            value.to_uppercase()
+                        })
+                        .child(self.record_bounds(&format!("record-shortcut-{key}"))),
+                    ),
+            );
+        }
+        card.child(self.caption(t("settings.shortcutHint")))
+            .into_any_element()
+    }
+}

@@ -111,7 +111,7 @@ impl Backend {
                     t("gpui.ui.this_file_is_not_a_voice_generated_by_this_profile")
                 );
                 let output = source.with_extension("ogg");
-                let status = tokio::process::Command::new("ffmpeg")
+                let status = tokio::process::Command::from(crate::hidden_command("ffmpeg"))
                     .args(["-v", "error", "-nostdin", "-y", "-i"])
                     .arg(&source)
                     .args(["-t", "20", "-vn", "-c:a", "libopus", "-b:a", "64k"])
@@ -181,15 +181,41 @@ impl Backend {
                         let path = asr_assets::download_asr_model(context, text("model"))
                             .await
                             .map_err(anyhow::Error::msg)?;
-                        self.events.send(Event::TranscriptionModel(path)).await?;
+                        self.events
+                            .send(Event::AsrInstalled {
+                                preset: text("model"),
+                                path: Some(path),
+                            })
+                            .await?;
                     }
                     "asr-select" => {
                         let path = asr_assets::detect_asr_model(context, text("model"))
                             .context(t("gpui.ui.model_not_installed"))?;
-                        self.events.send(Event::TranscriptionModel(path)).await?;
+                        self.events
+                            .send(Event::AsrInstalled {
+                                preset: text("model"),
+                                path: Some(path),
+                            })
+                            .await?;
                     }
-                    "asr-delete" => asr_assets::delete_asr_model(context, text("model"))
-                        .map_err(anyhow::Error::msg)?,
+                    "asr-delete" => {
+                        asr_assets::delete_asr_model(context, text("model"))
+                            .map_err(anyhow::Error::msg)?;
+                        self.events
+                            .send(Event::AsrInstalled {
+                                preset: text("model"),
+                                path: None,
+                            })
+                            .await?;
+                    }
+                    "summary-assets" => {
+                        summarize::download_llama(context.clone())
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                        summarize::download_summary_model(context)
+                            .await
+                            .map_err(anyhow::Error::msg)?;
+                    }
                     _ => anyhow::bail!("Action locale inconnue"),
                 }
                 self.inference_status().await?
