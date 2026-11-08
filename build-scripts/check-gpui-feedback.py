@@ -164,6 +164,19 @@ def wave(window, process, log, destination):
 def background(window, process, log, destination):
     f = Fixture(window, process, log, destination)
     f.wait(lambda: f.status()["background_ticks"] >= 3, "Le fond animé ne démarre pas")
+    f.wait(lambda: f.status()["texture_reuses"] >= 2, "La texture vidéo n’est pas réutilisée")
+    # Reusing the GPU key must still display new pixels. The middle of the chat
+    # panel contains the solid-color fixture, away from text/rounded borders.
+    chat = f.bounds("chat")
+    pixels = set()
+    # Irregular intervals avoid repeatedly sampling the same phase of the
+    # 300 ms fixture (capture itself already waits and costs some time).
+    for index, delay in enumerate((.017, .061, .113, .179, .227, .041, .097, .153)):
+        path = f.capture(f"background-frame-{index}")
+        with Image.open(path) as frame:
+            pixels.add(frame.convert("RGB").getpixel((round(chat[0]+chat[2]*.85),round(chat[1]+chat[3]*.6))))
+        time.sleep(delay)
+    assert len(pixels) > 1, "La clé GPU est réutilisée mais les pixels restent figés"
     other = subprocess.Popen(["xmessage", "-title", "Sion Focus Test", "-geometry", "200x80+1500+10", "Focus de contrôle"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

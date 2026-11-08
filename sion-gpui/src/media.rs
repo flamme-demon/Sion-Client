@@ -186,6 +186,7 @@ struct Clock {
 }
 
 pub struct Player {
+    decoder: Option<Arc<crate::video_loader::Decoder>>,
     background: bool,
     blur: bool,
     pub id: u64,
@@ -202,6 +203,10 @@ pub struct Player {
 }
 
 impl Player {
+    #[cfg(debug_assertions)]
+    pub fn native_decoding(&self) -> bool {
+        self.decoder.is_some()
+    }
     pub fn open(
         path: PathBuf,
         offset_ms: u64,
@@ -223,11 +228,31 @@ impl Player {
         background: bool,
         blur: bool,
     ) -> Result<Arc<Self>> {
-        let mut info = info(&path)?;
+        let mut decoder = crate::video_loader::available();
+        let mut info = if let Some(native) = &decoder {
+            match native.info(&path) {
+                Ok(info) => MediaInfo {
+                    duration_ms: info.duration_ms,
+                    width: info.width,
+                    height: info.height,
+                    audio: info.audio != 0,
+                },
+                Err(error) => {
+                    log::warn!(
+                        "Métadonnées natives indisponibles, essai du lecteur externe : {error:#}"
+                    );
+                    decoder = None;
+                    info(&path)?
+                }
+            }
+        } else {
+            info(&path)?
+        };
         if background {
             info.audio = false;
         }
         let player = Arc::new(Self {
+            decoder,
             background,
             blur,
             id: uuid::Uuid::new_v4().as_u64_pair().0,
@@ -353,6 +378,42 @@ impl Player {
     }
 
     fn start_audio(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
+        if let Some(decoder) = self.decoder.clone() {
+            let path = self.path.clone();
+            let offset = self.offset_ms;
+            let stream = self.audio.clone();
+            let stopped = self.stopped.clone();
+            let failures = events.clone();
+            std::thread::Builder::new()
+                .name("sion-audio-native".into())
+                .spawn(move || {
+                    let result = decoder.audio(&path, offset, &stopped, |samples, _| {
+                        for samples in samples.chunks(1920) {
+                            while !stopped.load(Ordering::Acquire)
+                                && (stream.paused.load(Ordering::Acquire)
+                                    || stream.status().1 >= 48000)
+                            {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            if stopped.load(Ordering::Acquire)
+                                || stream.push(samples, 2, false).is_err()
+                            {
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                    if let Err(error) = result {
+                        log::warn!("Décodage audio intégré : {error:#}");
+                        let _ = failures.try_send(Event::Failed {
+                            id: None,
+                            message: t("gpui.ui.cannot_play_this_file").to_string(),
+                        });
+                    }
+                    let _ = stream.push(&[], 2, true);
+                })?;
+            return self.start_audio_output(events);
+        }
         let mut command = self.command();
         command.args(["-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
         let mut child = command
@@ -395,6 +456,10 @@ impl Player {
                 }
                 let _ = stream.push(&[], 2, true);
             })?;
+        self.start_audio_output(events)
+    }
+
+    fn start_audio_output(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
         let stream = self.audio.clone();
         let stopped = self.stopped.clone();
         std::thread::Builder::new()
@@ -411,6 +476,62 @@ impl Player {
     }
 
     fn start_video(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
+        if let Some(decoder) = self.decoder.clone() {
+            let options = crate::video_loader::abi::Options {
+                offset_ms: self.offset_ms,
+                max_width: if self.background { 1024 } else { 1280 },
+                max_height: if self.background { 576 } else { 720 },
+                fps: if self.background { 12 } else { 30 },
+                blur: u32::from(self.blur),
+                looping: u32::from(self.background),
+            };
+            let path = self.path.clone();
+            let stopped = self.stopped.clone();
+            let weak = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name("sion-video-native".into())
+                .spawn(move || {
+                    let result = decoder.video(&path, options, &stopped, |frame| {
+                        let Some(player) = weak.upgrade() else {
+                            return false;
+                        };
+                        while !stopped.load(Ordering::Acquire)
+                            && (player.paused() || player.position_ms() < frame.timestamp_ms)
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        if stopped.load(Ordering::Acquire) {
+                            return false;
+                        }
+                        if player.position_ms() > frame.timestamp_ms + 150 {
+                            return true;
+                        }
+                        let mut bytes =
+                            Vec::with_capacity(frame.width as usize * frame.height as usize * 4);
+                        for row in frame.bytes.chunks(frame.stride).take(frame.height as usize) {
+                            bytes.extend_from_slice(&row[..frame.width as usize * 4]);
+                        }
+                        let image = image::RgbaImage::from_raw(frame.width, frame.height, bytes)
+                            .expect("native BGRA dimensions");
+                        *player.frame.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
+                        if !player.notification.swap(true, Ordering::AcqRel)
+                            && events.try_send(Event::PlayerTick(player.id)).is_err()
+                        {
+                            player.notification.store(false, Ordering::Release);
+                        }
+                        true
+                    });
+                    if let Err(error) = result {
+                        log::warn!("Décodage vidéo intégré : {error:#}");
+                        let _ = events.try_send(Event::Failed {
+                            id: None,
+                            message: t("gpui.ui.cannot_play_this_file").to_string(),
+                        });
+                    }
+                })?;
+            return Ok(());
+        }
         let scale = ((if self.background { 1024. } else { 1280. }) / self.info.width as f32)
             .min((if self.background { 576. } else { 720. }) / self.info.height as f32)
             .min(1.);
@@ -422,7 +543,7 @@ impl Player {
             "-an",
             "-vf",
             &format!(
-                "scale={width}:{height},fps={fps}{}",
+                "fps={fps},scale={width}:{height}{}",
                 if self.blur { ",gblur=sigma=12" } else { "" }
             ),
             "-pix_fmt",
@@ -526,6 +647,18 @@ mod background_tests {
         );
         let (events, _receiver) = async_channel::bounded(16);
         let player = Player::open_background(path, events, true).unwrap();
+        let native_available = crate::video_loader::available().is_some();
+        assert_eq!(
+            player.native_decoding(),
+            native_available,
+            "le fichier de test ne doit pas masquer un échec natif par le repli externe"
+        );
+        if native_available {
+            assert!(
+                player.children.lock().unwrap().is_empty(),
+                "un décodeur externe a démarré malgré le module natif"
+            );
+        }
         struct Stop(Arc<Player>);
         impl Drop for Stop {
             fn drop(&mut self) {

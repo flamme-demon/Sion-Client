@@ -301,14 +301,28 @@ impl SionApp {
                 self.preferences.layout.set_size("top", 160.);
                 self.preferences.layout.set_size("bottom", 240.);
             }
-            "background" | "parity-background-focus" | "parity-settings" => {
+            "background"
+            | "parity-background-focus"
+            | "parity-video-performance"
+            | "parity-settings" => {
                 let file = self.backend.directory.join("background-preview.png");
                 image::RgbaImage::from_fn(240, 160, |x, y| {
                     image::Rgba([(x * 255 / 240) as u8, (y * 255 / 160) as u8, 100, 255])
                 })
                 .save(&file)
                 .unwrap();
-                let file = if scenario == "parity-background-focus" {
+                let file = if scenario == "parity-video-performance" {
+                    let path = std::env::var_os("SION_GPUI_PREVIEW_VIDEO")
+                        .expect("fixture vidéo locale requise");
+                    let path = std::path::PathBuf::from(path);
+                    assert!(
+                        path.is_file()
+                            && std::fs::metadata(&path).unwrap().len() < 100 * 1024 * 1024
+                    );
+                    let fixture = self.backend.directory.join("video-performance.mkv");
+                    std::fs::copy(path, &fixture).unwrap();
+                    fixture
+                } else if scenario == "parity-background-focus" {
                     let gif = self.backend.directory.join("animated-background.gif");
                     let mut encoder =
                         image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());

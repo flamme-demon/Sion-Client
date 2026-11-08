@@ -53,6 +53,10 @@ mod tools;
 #[cfg(feature = "local-inference")]
 mod transcription;
 mod ui;
+mod video_loader;
+#[cfg(all(debug_assertions, feature = "video-integration-probe"))]
+#[path = "../../crates/sion-video/src/probe.rs"]
+mod video_probe;
 #[cfg(feature = "native-voice")]
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/video_timing.rs"]
@@ -97,6 +101,51 @@ fn main() {
         std::env::set_var("DISABLE_LSFGVK", "1");
     }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    #[cfg(not(debug_assertions))]
+    if std::env::args().any(|a| a.starts_with("--check-video-")) {
+        eprintln!("Les contrôles vidéo sont réservés aux compilations de développement.");
+        std::process::exit(2);
+    }
+    #[cfg(debug_assertions)]
+    if let Some(path) =
+        std::env::args().find_map(|a| a.strip_prefix("--check-video-playback=").map(str::to_owned))
+    {
+        let plugin = std::env::args()
+            .find_map(|a| a.strip_prefix("--check-video-plugin=").map(str::to_owned))
+            .expect("--check-video-plugin requis");
+        match video_loader::inspect(std::path::Path::new(&plugin), std::path::Path::new(&path)) {
+            Ok(result) => println!("{result}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    #[cfg(all(debug_assertions, feature = "video-integration-probe"))]
+    if let Some(path) =
+        std::env::args().find_map(|a| a.strip_prefix("--check-video-library=").map(str::to_owned))
+    {
+        let plugin = std::env::args()
+            .find_map(|a| a.strip_prefix("--check-video-plugin=").map(str::to_owned));
+        let result = if let Some(plugin) = plugin {
+            video_loader::probe(std::path::Path::new(&plugin), std::path::Path::new(&path))
+        } else {
+            video_probe::run(std::path::Path::new(&path)).map(|mut value| {
+                value["native_voice_linked"] = cfg!(feature = "native-voice").into();
+                value["gpui"] = "0.2.2".into();
+                value
+            })
+        };
+        match result {
+            Ok(report) => println!("{report}"),
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     #[cfg(all(debug_assertions, feature = "native-voice"))]
     if memes::check_preview() {
         return;

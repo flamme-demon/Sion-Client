@@ -28,17 +28,30 @@ else
   gpui_build=(cargo build --locked --jobs "$gpui_jobs" --bin sion-gpui "${gpui_cargo_args[@]}")
 fi
 if command -v nice >/dev/null 2>&1; then gpui_build=(nice -n 15 "${gpui_build[@]}"); fi
-if [[ "$(uname -s)" == Linux && "${SION_BUILD_LIMITS:-1}" != 0 ]] && command -v systemd-run >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+gpui_limited_build() {
+  local gpui_stage="$1"
+  shift
+  if [[ "$(uname -s)" == Linux && "${SION_BUILD_LIMITS:-1}" != 0 ]] && command -v systemd-run >/dev/null 2>&1 && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
   # Cargo's job limit alone does not bound LLVM/LTO or native build tools.
   # Limit the whole process tree and leave the desktop scheduling priority.
-  systemd-run --user --scope --quiet --unit="sion-gpui-build-$$" \
+  systemd-run --user --scope --quiet --unit="sion-gpui-build-$$-$gpui_stage" \
     -p "CPUQuota=${SION_BUILD_CPU_QUOTA:-400%}" \
     -p "MemoryHigh=${SION_BUILD_MEMORY_HIGH:-6G}" \
     -p "MemoryMax=${SION_BUILD_MEMORY_MAX:-12G}" -p IOWeight=10 \
-    "${gpui_build[@]}"
-else
-  "${gpui_build[@]}"
+    "$@"
+  else
+    "$@"
+  fi
+}
+# No FFmpeg symbols are linked into the LiveKit executable. Build the isolated
+# decoder only when the local Linux SDK is available; keep the process backend
+# on other systems or when explicitly disabled.
+if [[ "$(uname -s)" == Linux && -z "${CARGO_BUILD_TARGET:-}" && "${SION_BUILD_NATIVE_VIDEO:-1}" != 0 ]] && \
+    command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libavformat libavcodec libavutil libavfilter libswscale libswresample; then
+  gpui_limited_build video nice -n 15 bash "$repo_dir/build-scripts/build-gpui-video.sh" \
+    "${CARGO_TARGET_DIR:-$repo_dir/src-tauri/target}" "$gpui_profile" "$gpui_jobs"
 fi
+gpui_limited_build app "${gpui_build[@]}"
 if "$gpui_test"; then exit 0; fi
 gpui_binary="${CARGO_TARGET_DIR:-$repo_dir/src-tauri/target}/$gpui_profile/sion-gpui"
 if "$gpui_build_only"; then

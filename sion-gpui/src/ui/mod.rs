@@ -321,6 +321,8 @@ pub struct SionApp {
     preview_render_count: u64,
     #[cfg(debug_assertions)]
     preview_background_ticks: u64,
+    #[cfg(debug_assertions)]
+    preview_texture_reuses: u64,
     accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
     background_players: HashMap<String, Arc<crate::media::Player>>,
     background_frames: HashMap<String, Arc<RenderImage>>,
@@ -709,6 +711,8 @@ impl SionApp {
             preview_render_count: 0,
             #[cfg(debug_assertions)]
             preview_background_ticks: 0,
+            #[cfg(debug_assertions)]
+            preview_texture_reuses: 0,
             accent_picker,
             background_players: HashMap::new(),
             background_frames: HashMap::new(),
@@ -1642,14 +1646,23 @@ impl SionApp {
             Event::PlayerTick(id) => {
                 for (key, player) in &self.background_players {
                     if player.id == id {
-                        if let Some(image) = player.take_frame() {
+                        if let Some(mut image) = player.take_frame() {
                             #[cfg(debug_assertions)]
                             {
                                 self.preview_background_ticks += 1;
                             }
-                            if let Some(old) = self.background_frames.insert(key.clone(), image) {
-                                let _ = window.drop_image(old);
+                            if let Some(old) = self.background_frames.get(key) {
+                                let reused = Arc::get_mut(&mut image)
+                                    .is_some_and(|next| window.reuse_image(old, next));
+                                #[cfg(debug_assertions)]
+                                if reused {
+                                    self.preview_texture_reuses += 1;
+                                }
+                                if !reused {
+                                    let _ = window.drop_image(old.clone());
+                                }
                             }
+                            self.background_frames.insert(key.clone(), image);
                         }
                     }
                 }
@@ -1659,10 +1672,15 @@ impl SionApp {
                 }) = &self.overlay
                 {
                     if player.id == id {
-                        if let Some(image) = player.take_frame() {
-                            if let Some(old) = self.player_image.replace(image) {
-                                let _ = window.drop_image(old);
+                        if let Some(mut image) = player.take_frame() {
+                            if let Some(old) = &self.player_image {
+                                let reused = Arc::get_mut(&mut image)
+                                    .is_some_and(|next| window.reuse_image(old, next));
+                                if !reused {
+                                    let _ = window.drop_image(old.clone());
+                                }
                             }
+                            self.player_image = Some(image);
                         }
                     }
                 }
@@ -3509,7 +3527,8 @@ impl Render for SionApp {
                 "composer":self.composer.read(cx).value().to_string(),
                 "audio_settings_active":self.audio_settings_active,
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
-                "background_ticks":self.preview_background_ticks,"window_active":window.is_window_active(),
+                "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
+                "native_video":self.background_players.values().any(|p|p.native_decoding()),"window_active":window.is_window_active(),
                 "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
                 "picker":self.emoji_picker.as_ref().map(|p| json!({
                     "target":match &p.target { EmojiTarget::Composer=>"composer",EmojiTarget::BoardField=>"board",_=>"reaction" },

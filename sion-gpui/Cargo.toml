@@ -18,12 +18,14 @@ cpal = "=0.18.2"
 directories = "6"
 env_logger = "0.11"
 futures-util = "0.3"
+ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
 gpui = "=0.2.2"
 gpui-component = { version = "=0.5.1", default-features = false }
 gpui-component-assets = "=0.5.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
+libloading = "=0.8.9"
 material-colors = "=0.5.0"
 mime_guess = "2"
 open = "5"
@@ -52,6 +54,9 @@ zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 default = ["native-voice", "local-inference"]
 native-voice = ["dep:livekit", "dep:webrtc-sys", "dep:sion-camera-effects"]
 local-inference = ["dep:sion-asr"]
+# Developer-only reproduction of the direct FFmpeg/LiveKit symbol conflict.
+# Normal playback loads sion-video separately; never enable this in a release.
+video-integration-probe = ["dep:ffmpeg-next"]
 
 [dependencies.livekit]
 version = "0.9.5"
@@ -76,6 +81,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gd
 windows-core = "0.62"
 
 [patch.crates-io]
+gpui = { path = "vendor/gpui" }
 webrtc-sys = { path = "../src-tauri/vendor/webrtc-sys" }
 libwebrtc = { path = "../src-tauri/vendor/libwebrtc" }
 # gpui's tar reader uses xattr 0.2. Modern libc removed the Linux ENOATTR

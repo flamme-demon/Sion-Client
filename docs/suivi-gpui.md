@@ -20,6 +20,36 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Lecture vidéo intégrée raccordée et vérifiée en développement.** Le conflit FFmpeg/LiveKit est reproduit
+dans le vrai binaire (avformat/avcodec 62 contre SDK 63, avutil 60 contre 61,
+zéro protocole d'entrée). Le module `crates/sion-video`, chargé localement avec
+liaison profonde des symboles, le résout sans processus de décodage séparé.
+H.264, HEVC, VP9, AV1, FFV1 : pixels BGRA identiques à la référence FFmpeg ;
+déplacement à 500 ms, flou, rotations 90/180/270°, boucles/arrêt du callback
+réussis. Les boucles de sept images gardent les mêmes pixels et cadence que
+FFmpeg continu, sans arrondi cumulatif. PCM AAC converti en stéréo 48 kHz
+identique à la référence, depuis le début et après déplacement. Piste audio
+décalée de 250 ms : silence initial conservé au début et après déplacement.
+Ces essais n'ouvrent ni session, ni fenêtre, ni périphérique audio. Rapports dans
+`sion-gpui/artifacts/video-native`. La release de l'utilisateur reste inchangée.
+
+Le lecteur est raccordé dans le code GPUI, avec la file audio existante et une
+seule image de présentation. Le lanceur construit le module avant l'application
+sous les mêmes limites de ressources ; le lecteur externe reste disponible si
+le module manque/est incompatible, et via `SION_GPUI_VIDEO_BACKEND=process`.
+GPUI 0.2.2 est conservé localement avec une petite extension de mise à jour des
+textures Blade, afin de garder l'allocation pendant la lecture. Contrôle des
+pixels affichés et du fond visible sans focus réussi sur affichage logiciel
+isolé. **69 tests GPUI réussis, 2 ignorés** ; compilation minimale réussie.
+Mesure finale de développement : **340,7 → 283,6 Mio PSS** pour l'arbre de
+processus et **111,3 → 107,2 % CPU** (100 % = un cœur), sur une source 1080p30
+réduite en fond 576p12. Deux passes donnent 56–57 Mio de moins et 4–7 % de CPU
+de moins. Module optimisé compilé (541 Kio hors dépendances) et mêmes contrôles
+pixels/PCM réussis dans l'hôte GPUI/LiveKit ; application complète à reconstruire
+en release. Rendu logiciel, aucune mesure GPU réel/release ni essai
+vocal réel : ne pas présenter ces valeurs comme celles du client au repos.
+Protocole, résultats et limites détaillés dans `video-gpui.md`.
+
 **Nouveaux retours utilisateur : inventaire encore incomplet.** Salon admin
 et bouton de gestion serveur absents ; carte « Fonds des panneaux » et états
 Télécharger/Supprimer à reprendre malgré les fixtures précédentes. Ajouter le

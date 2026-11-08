@@ -36,6 +36,19 @@ def main():
         linked = subprocess.run(["ldd", str(binary)], env=environment, capture_output=True, text=True, check=True).stdout
         if "not found" in linked:
             raise RuntimeError("Une bibliothèque du paquet est absente :\n" + linked)
+        video_module = folder / "sion-gpui-libs/libsion_video.so"
+        if video_module.is_file():
+            video_linked = subprocess.run(["ldd", str(video_module)], env=environment, capture_output=True, text=True, check=True).stdout
+            if "not found" in video_linked:
+                raise RuntimeError("Une dépendance du lecteur intégré est absente :\n" + video_linked)
+            import ctypes
+            module = ctypes.CDLL(str(video_module), mode=os.RTLD_NOW | os.RTLD_LOCAL | os.RTLD_DEEPBIND)
+            check = module.sion_video_check_v1
+            check.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+            check.restype = ctypes.c_int
+            error = ctypes.create_string_buffer(2048)
+            if check(error, len(error)) != 0:
+                raise RuntimeError("Lecteur intégré incompatible : " + error.value.decode(errors="replace"))
         forbidden = {"webkit", "javascriptcore", "tauri", "wry"}
         for line in linked.splitlines():
             name = line.strip().split(" => ", 1)[0].lower()
@@ -56,6 +69,7 @@ def main():
             "binary_bytes": binary.stat().st_size,
             "installed_bytes": sum(file.stat().st_size for file in folder.rglob("*") if file.is_file()),
             "relocated_libraries": True, "webview_dependencies": [],
+            "integrated_video_module": video_module.is_file(),
             "empty_profile_window": not args.no_gui,
         }
         (destination / "package.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -1,0 +1,107 @@
+# Lecture vidéo intégrée GPUI
+
+Branche `feat/gpui-interface`, chantier du 8 novembre 2026.
+
+## Choix et compatibilité
+
+Le moteur utilise les bibliothèques FFmpeg via `ffmpeg-next`, dans un module
+Rust `cdylib` (`crates/sion-video`). Il est chargé **dans le processus Sion**,
+sans processus FFmpeg de lecture ni transport des images par tube. Le module
+échange des buffers empruntés par une petite ABI C versionnée ; les allocations
+Rust et objets FFmpeg restent du côté qui les possède.
+
+Une liaison directe échoue dans le vrai binaire GPUI/LiveKit : libwebrtc
+embarque déjà avformat/avcodec 62 et avutil 60, alors que le SDK local est en
+63/63/61. Cette copie ne propose aucun protocole de fichier. Le module est
+chargé avec `RTLD_LOCAL | RTLD_NOW | RTLD_DEEPBIND` sur Linux GNU, puis vérifie
+les versions majeures des six bibliothèques avant d'inspecter leurs structures.
+Les preuves de liaison directe et isolée sont conservées dans
+`sion-gpui/artifacts/video-native`.
+
+Le démarrage et le son de notification utilisent encore leurs parcours
+existants. Le module concerne les lecteurs de médias et fonds de panneaux.
+FFmpeg externe reste utile aux conversions, imports, captures et autres
+fonctions : ce chantier ne supprime pas cet outil de Sion.
+
+## Lecture et ressources
+
+- Un décodeur vidéo et, si nécessaire, un décodeur audio, sur leurs threads de
+  travail. Un thread de décodage par contexte FFmpeg et un thread de filtrage.
+- Cadence limitée **avant** redimensionnement/flou : 12 images/s et 1024×576 au
+  plus pour les fonds ; 30 images/s et 1280×720 pour les lecteurs.
+- Une seule image en attente, notifications regroupées ; le thread attend
+  l'horloge ou la pause avant de livrer l'image et abandonne les images en retard.
+- PCM stéréo 48 kHz vers la file bornée du mixeur existant. La lecture en appel
+  conserve son routage et l'annulation d'écho ; aucun périphérique n'est ouvert
+  par le module. Les décalages initiaux significatifs de piste sont conservés.
+- Arrêt transmis au lecteur, aux callbacks et à l'entrée FFmpeg ; contextes
+  détruits sur le thread de travail. La reprise/déplacement crée un nouveau
+  lecteur avec sa position initiale ; les boucles gardent une horloge continue.
+- Les fichiers sont locaux, les protocoles imbriqués sont limités à `file`.
+
+GPUI 0.2.2 ne fournit pas de mise à jour publique des textures vidéo sous Linux.
+La copie locale, sous Apache-2.0, ajoute `Window::reuse_image` et un remplacement
+des pixels d'une tuile Blade de mêmes dimensions. Cela conserve son allocation
+jusqu'à la fermeture du lecteur. Premier affichage, redimensionnement ou moteur
+non pris en charge : parcours habituel de remplacement. Les trois fichiers
+modifiés sont décrits dans `sion-gpui/vendor/gpui/SION-PATCHES.md`.
+
+Le décodage actuel reste logiciel, avec pixels BGRA transmis au GPU. Il ne
+s'agit pas de décodage matériel ni de zéro copie. Les gains mesurés ci-dessous
+ne démontrent pas encore le coût sur la carte graphique du bureau réel.
+
+## Construction et repli
+
+`bash build-scripts/run-gpui.sh --release` construit et installe d'abord le
+module dans `sion-gpui-libs`, puis l'application, successivement sous la limite
+de **4 cœurs/4 tâches**, nice 15, MemoryHigh 6G, MemoryMax 12G, IOWeight 10.
+Le SDK système `pkg-config` doit fournir avformat, avcodec, avutil, avfilter,
+swscale et swresample. Le module chargé exige les versions majeures utilisées
+à sa compilation ; les dépendances partagées FFmpeg proviennent du système.
+
+Le lecteur externe est conservé si le module manque, ne se charge pas, ou si
+les métadonnées natives ne sont pas prises en charge. Windows/macOS et les
+matrices de réflexion/rotation arbitraire gardent aussi ce repli. Pour forcer
+ce parcours sur Linux : `SION_GPUI_VIDEO_BACKEND=process`. Pour omettre la
+construction du module : `SION_BUILD_NATIVE_VIDEO=0` (ne désactive pas un module
+déjà présent au lancement).
+
+L'archive GPUI existante n'a pas été remplacée par cette validation.
+
+## Vérifications
+
+`build-scripts/check-gpui-native-video.py` compare dans le **vrai binaire avec
+le moteur vocal lié**, sans compte ni périphérique : H.264, HEVC, VP9, AV1,
+FFV1, déplacement à 500 ms, flou, rotations 90/180/270°, boucles et annulation.
+Les empreintes portent sur chaque pixel BGRA, sans le remplissage des lignes.
+Le PCM converti est comparé échantillon par échantillon à la référence FFmpeg.
+
+Les gestes GPUI sont vérifiés sur Xvfb/Lavapipe isolés : les pixels changent
+pendant la réutilisation des textures, et la fenêtre visible continue d'animer
+son fond lorsqu'elle perd le focus. Le test de lecteur vérifie pause/reprise,
+boucles et libération du thread. **69 tests GPUI réussis, 2 ignorés.**
+
+Comparaison contrôlée finale (`measure-gpui-video.py`, `performance.json`) :
+source H.264 1920×1080 à 30 images/s, fond 1024×576 à 12 images/s, sans audio,
+binaire de développement et rendu logiciel sur un worker. Les deux parcours
+utilisent la même mise à jour des textures et la limitation avant mise à taille.
+CPU et PSS incluent **tout l'arbre de processus**. Fenêtre d'échantillonnage
+d'environ 8,4 secondes après échauffement :
+
+| Parcours | PSS moyenne | CPU, 100 % = un cœur | Images présentées |
+| --- | ---: | ---: | ---: |
+| Processus FFmpeg | 340,7 Mio | 111,3 % | 49 |
+| Module intégré | 283,6 Mio | 107,2 % | 51 |
+
+Soit environ **57 Mio de moins (-17 %)** et **4 % de CPU de moins** dans ce
+scénario. Une première passe conservée dans `performance-first.json` donnait
+56 Mio et 7 % de moins : le CPU varie entre les deux passes. La cadence est
+limitée par le rendu logiciel de toute l'interface.
+Ces valeurs ne sont pas une mesure release sur GPU réel, ni une comparaison
+du client Tauri et GPUI au repos. Il reste à confirmer ces bénéfices sur le
+bureau réel, les médias habituels et un appel vocal réel.
+
+Le module compilé en release (environ 541 Kio, hors dépendances système) passe
+la même batterie de pixels/PCM dans le binaire hôte GPUI/LiveKit de développement.
+Cela valide son ABI optimisée ; l'application GPUI complète n'a pas été
+reconstruite en release dans ce lot.

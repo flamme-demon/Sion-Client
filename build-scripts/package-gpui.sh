@@ -13,6 +13,8 @@ cp "$CARGO_TARGET_DIR/release/sion-gpui" "$gpui_bundle/sion-gpui"
 if command -v strip >/dev/null 2>&1; then strip --strip-unneeded "$gpui_bundle/sion-gpui"; fi
 cp -a "$CARGO_TARGET_DIR/release/sion-gpui-libs" "$gpui_bundle/sion-gpui-libs"
 cp "$repo_dir/docs/migration-gpui.md" "$gpui_bundle/LISEZ-MOI.md"
+cp "$repo_dir/docs/video-gpui.md" "$gpui_bundle/LECTEUR-VIDEO.md"
+cp "$repo_dir/sion-gpui/vendor/gpui/LICENSE-APACHE" "$gpui_bundle/GPUI-LICENSE-APACHE"
 cp "$repo_dir/sion-gpui/assets/fonts/Outfit-OFL.txt" "$repo_dir/sion-gpui/assets/fonts/Roboto-OFL.txt" \
   "$repo_dir/sion-gpui/assets/fonts/NOTO-OFL.txt" "$repo_dir/sion-gpui/assets/fonts/NOTO-EMOJI-LICENSE.txt" "$gpui_bundle/"
 cp "$repo_dir/sion-gpui/assets/EMOJIBASE-LICENSE" "$gpui_bundle/EMOJIBASE-LICENSE"
