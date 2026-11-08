@@ -29,6 +29,11 @@ fond sans focus vérifiés sur profils fictifs. Compilation debug et sans
 fonctionnalités optionnelles réussies. Appareils, F8/F9 globaux et appel
 réels restent à essayer. Les détails se trouvent en bas de ce fichier.
 
+**Release de test prête pour le code `e990ab0`.** Compilation optimisée
+réussie sous les limites du mode jeu ; ouverture/fermeture du binaire avec
+profil vide vérifiée sur affichage isolé. Pour l'essayer :
+`bash build-scripts/run-gpui.sh --release`.
+
 Le reste à faire et les critères de validation sont détaillés dans
 [parite-gpui.md](parite-gpui.md). Restent notamment Avancé complet, profils
 Tauri et éditeur de sons, puis vrai parcours d’import média, albums/lecteurs,
@@ -1290,8 +1295,8 @@ Captures et mesures : `sion-gpui/artifacts/feedback-nov8`,
 Ces profils fictifs valident les régressions ciblées, pas l'égalité pixel
 par pixel ni la totalité du parcours Tauri. Le compte reste notamment à
 compléter pour le recadrage d'avatar et les formulaires intégrés au panneau.
-Une compilation release de ce lot, limitée au mode jeu, est la prochaine
-étape ; ne pas confondre le binaire debug vérifié et une release déjà prête.
+La compilation release de ce lot a ensuite réussi sous les limites du mode
+jeu ; son contrôle avec profil vide passe également (détail plus bas).
 
 Prochain chantier prioritaire : imports réels des boards. Le bouton Ajouter
 utilise encore `BoardUpload` brut ; le découpeur natif de développement n'est
@@ -1300,6 +1305,58 @@ pas raccordé à ce bouton. Reprendre les règles du préparateur Tauri dans
 H.264 compact avec solutions de repli et aperçu WebP animé/JPEG. Ne pas
 annoncer ce parcours terminé tant que le bouton réel, la préécoute et
 l'envoi du fichier préparé ne sont pas raccordés.
+
+Point de sauvegarde : `e990ab0` contient le lot vérifié ci-dessus. Sa release
+a été compilée avec les limites du mode jeu, puis testée sur affichage isolé.
+Le bureau et la session Tauri de l'utilisateur restent ouverts ; aucun
+lancement automatique du nouveau client sur son profil n'a été effectué.
+
+Repères précis du prochain lot imports, relevés pendant cette compilation :
+1. `ui/boards.rs` ouvre encore `UploadSound`/`UploadMeme` et
+   `ui/dialogs.rs::submit` appelle `Action::BoardUpload`. Raccorder à la
+   préparation avant envoi ; conserver la bibliothèque cible dès l'ouverture
+   du formulaire, sans la recalculer après un choix de fichier asynchrone.
+2. Les étapes `choose`/`inspect-url`/préparation et `PublishImport` existent
+   déjà dans `imports.rs`. Les formulaires `ImportSound`/`ImportMeme` sont
+   aujourd'hui des aperçus de développement. Leur interface de découpe reste
+   générique : reprendre le choix fichier/lien, région et préécoute de Tauri.
+3. Garder les règles son : 20 s / 1 Mio (`soundboardService.ts`). Remplacer
+   pour les mèmes les anciennes limites 15 s / 32 Mio par 10 s / 3 Mio à
+   chaque étape, y compris juste avant la publication.
+4. Extraire/réutiliser la préparation de `meme_pop.rs` plutôt que multiplier
+   les encodeurs divergents : GIF transparent si possible ; MP4 compact,
+   plusieurs passes/codecs si besoin ; aperçu WebP animé ou JPEG. Conserver
+   les délais, annulation et sorties bornées de `MediaJob` côté GPUI.
+5. `MemeImportModal` garde le fichier préparé pour une même source/région :
+   Tester puis Envoyer ne réencodent pas deux fois. Garder cet invariant,
+   l'emoji, la catégorie, le gain et les dimensions/durée réelles ; envoyer
+   aussi la vignette Matrix. Nettoyer les fichiers temporaires à l'annulation
+   et ignorer les résultats tardifs d'une source remplacée.
+6. Vérifier avec fichiers générés localement (vidéo >10 s, GIF transparent,
+   audio >20 s), gestes du vrai bouton Ajouter et publication simulée. Aucun
+   envoi à la bibliothèque réelle ou démarrage du microphone pour ces tests.
+
+### Livraison de la release de test `e990ab0`
+
+`bash build-scripts/run-gpui.sh --release --build-only` a terminé avec succès
+en **38 min 53 s**, avec CPUQuota 100 %, nice 15, MemoryHigh 6 Gio,
+MemoryMax 12 Gio et poids d'E/S 10. La longue phase finale était le Thin LTO ;
+les threads du compilateur passaient bien d'une unité de code à la suivante.
+
+Binaire : `sion-gpui/target-release/release/sion-gpui`. Le contrôle de ses
+bibliothèques ne trouve ni dépendance manquante ni WebKit/JavaScriptCore/Wry.
+Le scénario `--release-login` a ouvert puis fermé la fenêtre sans erreur,
+avec profil temporaire vide et raccourcis globaux désactivés pour ce profil.
+Le bureau de jeu, le compte Matrix et les périphériques audio réels ne sont
+pas utilisés par ce contrôle. Résultat :
+`sion-gpui/artifacts/feedback-release-nov8/login.png` et `login.memory.json`.
+Les mesures de ce profil vide de test ne remplacent pas celles d'une session
+réelle ; aucune nouvelle comparaison mémoire avec Tauri n'est annoncée.
+
+Pour essayer cette release dans son profil GPUI habituel, l'utilisateur
+peut lancer `bash build-scripts/run-gpui.sh --release`. La construction est
+déjà effectuée pour `e990ab0`. Confirmer ensuite les raccourcis globaux dans
+KDE et le vocal réel ; le lot ne termine pas la parité ni les imports.
 
 Ressources : l’utilisateur a demandé de revenir en mode jeu. Aucun build
 était actif lors de la vérification ; les compilations suivantes gardent
