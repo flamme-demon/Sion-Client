@@ -3,6 +3,10 @@
 État au 8 novembre 2026, après reprise des Paramètres, sélecteurs et imports :
 **la fidélité demandée n'est pas atteinte**.
 
+Release de test disponible pour le code `eff3842` : imports et contrôles
+du lot compilés, archive extraite et connexion sur profil vide vérifiées.
+Le point de reprise et les preuves se trouvent dans [suivi-gpui.md](suivi-gpui.md).
+
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
 Le bilan précédent présentait trop largement l'avancement des vues.

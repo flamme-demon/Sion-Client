@@ -1,6 +1,6 @@
 # Client GPUI — branche expérimentale
 
-Branche : `feat/gpui-interface`. État au 7 novembre 2026.
+Branche : `feat/gpui-interface`. État au 8 novembre 2026.
 
 Le nouveau client ordinateur se trouve dans `sion-gpui`, workspace Cargo
 indépendant, sans Tauri, WRY, WebKit ou moteur JavaScript. Il ne remplace
@@ -76,7 +76,7 @@ La session GPUI utilise un autre dossier et une autre entrée du trousseau
 que la production. Les deux applications ne partagent pas leur magasin
 Matrix.
 
-## Portage réalisé
+## Fonctions raccordées — parité à terminer
 
 - Connexion, inscription par jeton, reprise, déconnexion, profil, appareils,
   vérification SAS ou QR affiché, récupération et sauvegarde des clés ;
@@ -103,7 +103,9 @@ Matrix.
 - Thèmes, accent, taille de texte, export/import de préférences sans
   jetons ni brouillons, modules déplaçables et raccourcis clavier.
   Raccourcis micro/sourdine/maintien configurables (F8/F9/F10 par défaut),
-  disponibles dans la fenêtre et via le portail global Linux sur activation.
+  disponibles dans la fenêtre et via le portail global Linux après son
+  accord. L'activation globale est proposée par défaut lors de la migration
+  des anciennes préférences ; F8/F9 réels dans KDE restent à essayer.
 - Notifications natives Linux, modes et aperçu du message, ouverture du
   salon et réponse depuis KDE lorsque le bureau le propose.
 - Choix d'une réunion pour consulter, copier ou résumer sa transcription.
@@ -138,12 +140,16 @@ Les réglages proposent aussi l'import/export de thèmes JSON Sion.
 Ils s’ouvrent dans un panneau latéral de 280 px à cinq onglets, avec les
 cartes, interrupteurs et choix de couleurs repris de Sion. Les éditeurs de
 mèmes et de sons ont leur propre modale compacte ; modifier le nom d’un son
-conserve son gain. Les sélecteurs d’emoji/catégorie restent à compléter.
+conserve son gain. Emoji couleur et catégorie libre/existante sont raccordés.
+Le compte s'ouvre au-dessus du profil et a été retiré d'Avancé. Les modèles
+ASR, résumé et TTS déjà présents dans le profil Tauri sont détectés en lecture ;
+les nouveaux téléchargements et suppressions restent dans le profil GPUI.
 
 La liste des membres utilise des groupes (vocal, en ligne, AFK, hors ligne),
 une recherche et des avatars de 36 px. Les listes verticales et les colonnes
 horizontales construisent seulement les lignes visibles. Le rail affiche
-les occupants au survol ; la souris peut entrer dans cette carte.
+les occupants au survol ; la souris peut entrer dans cette carte. L'icône du
+salon reste au-dessus des avatars, avec le même ordre qu'en mode classique.
 
 La navigation des espaces se place sur les quatre bords. Le menu des salons
 se place à gauche ou à droite et passe entre déployé, rail et masqué avec
@@ -156,8 +162,8 @@ valeur par défaut. La disposition et les favoris sont enregistrés.
 
 Chaque module peut recevoir un fond image/GIF/vidéo avec opacité, voile/flou
 et ancrage. Les fonds animés restent silencieux, limités à 12 images/s,
-suspendus lorsque la fenêtre n'est pas active et libérés lorsque le module
-n'est plus affiché. Le partage peut rester intégré ou devenir une carte
+continuent quand une autre fenêtre prend le focus et sont libérés lorsque
+le module n'est plus affiché. Le partage peut rester intégré ou devenir une carte
 flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
 
 ## Vérifications réalisées
@@ -168,7 +174,7 @@ flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
   paquet sans `LD_LIBRARY_PATH`, fenêtre de connexion avec profil temporaire
   vide ouverte puis fermée normalement. Empreinte SHA-256 vérifiée.
 - `cargo check --lib` du client existant réussi après l'extraction des moteurs.
-- 44 tests natifs réussis, deux intégrations ignorées, dont migration des
+- 61 tests natifs réussis, deux intégrations ignorées, dont migration des
   préférences, tailles indépendantes, accents comparés au code Tauri,
   boucle/pause/libération d'un fond animé et annulation des mèmes avant
   la fin d’un téléchargement. Les essais matériels partagent
@@ -181,8 +187,14 @@ flottante déplaçable et redimensionnable, en plus des fenêtres détachées.
   limites et règles de silence sans jouer de son sur la machine.
 - La base précédente avait aussi validé une conversion audio FFmpeg réelle,
   le relâchement du maintien pour parler pendant une connexion et l'arrêt
-  des tâches vidéo avec l'appel. 21 tests TTS/résumé réussis après les
-  derniers changements ; 6 tests ASR réussis lors de l'extraction.
+  des tâches vidéo avec l'appel. 27 tests du moteur partagé réussis, un
+  ignoré, dont actifs IA existants et préparation des mèmes (vidéo 60 images/s,
+  GIF transparent, limites et nettoyage sur erreur/annulation) ; 6 tests ASR
+  réussis lors de l'extraction.
+- Deux parcours du vrai bouton Ajouter vérifiés sur affichage privé :
+  sélection/analyse simulées, limites, aperçu local centré, emoji/catégorie/gain,
+  même fichier pour Tester/Envoyer, relecture des champs avant envoi simulé et
+  nettoyage à l'annulation. Aucun son ni envoi Matrix réels dans ces fixtures.
 - Compilation sans les fonctionnalités voix et inférence locale réussie.
 - Test Matrix contre un serveur local jetable : deux comptes, salon chiffré,
   échanges et déchiffrement dans les deux sens, réaction, épingle, édition,
@@ -203,10 +215,11 @@ Les modes `--preview=workspace`, `login`, `settings`, `audio`, `poll`,
 `members`, `light`, `camera`, `models` et `emoji` sont réservés aux builds
 de développement. Les aperçus `notifications`, `import-sound`, `import-video`
 et `admin` sont aussi disponibles. Ils utilisent des données fictives et
-un profil temporaire. Le contrôle visuel reproductible sous XWayland :
+un profil temporaire. Les gestes et captures utilisent un affichage privé
+avec Xvfb et un pilote Vulkan logiciel, sans prendre le focus du bureau :
 
 ```sh
-python3 build-scripts/check-gpui-ui.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-ui.py
 ```
 
 Les tests natifs peuvent utiliser les mêmes dépendances et limites que le
@@ -221,13 +234,15 @@ puis la ferme avant le scénario suivant. La série de fidélité a ouvert et
 fermé 25 vues sans panique. Les gestes peuvent être revérifiés avec :
 
 ```sh
-python3 build-scripts/check-gpui-layout.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-layout.py
 ```
 
 Les réglages, éditeurs, raccourcis et survol ont aussi leur contrôle isolé :
 
 ```sh
-python3 build-scripts/check-gpui-controls.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-controls.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-settings.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-imports.py
 ```
 
 Captures et journaux restent
@@ -236,7 +251,7 @@ dans `sion-gpui/artifacts`, ignoré par Git.
 Pour revérifier l'archive après extraction et démarrage avec un profil vide :
 
 ```sh
-python3 build-scripts/check-gpui-package.py
+python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-package.py
 ```
 
 Les mesures `/proc` du paquet précédent, enregistrées à l'ouverture de la
@@ -252,9 +267,10 @@ Vérifier ensuite ASR et sessions mixtes, génération locale, récupération
 depuis un autre appareil et pièces jointes chiffrées sur le serveur réel.
 Écouter les confirmations micro/sourdine, connexions/départs, timeout,
 expulsion et poke ; vérifier le cercle de parole local et les autres
-participants. Les sons personnalisés et les raccourcis propres à chaque
-son/mème ne sont pas encore portés. Les paramètres avancés de qualité audio
-et plusieurs formulaires restent en deçà de la référence 2.0.2.
+participants. Les sons personnalisés sont raccordés, mais leur découpe/gain
+visuels et l'import yt-dlp restent à reproduire. Les raccourcis propres à
+chaque son/mème, le diagnostic complet et plusieurs formulaires restent en
+deçà de la référence 2.0.2 ; la qualité audio doit être essayée en appel réel.
 
 Les nouveaux parcours QR, notifications système, administration et imports
 par URL doivent encore être essayés avec d'autres appareils et le serveur
@@ -263,13 +279,14 @@ automatiques attendent un canal de publication propre au client GPUI ; les
 paquets Tauri de production ne doivent pas remplacer ce binaire. Windows
 et macOS n'ont pas été vérifiés. Ne pas remplacer la production avant ces essais.
 
-Les imports de mèmes restent à raccorder : le bouton Ajouter utilise
-actuellement `BoardUpload`, qui sonde le fichier puis l’envoie sans passer
-par la découpe/conversion. Le parcours préparé dans `imports.rs` accepte
-15 s / 32 Mio, mais ses formulaires sont seulement ouverts par les aperçus
-de développement. Ces valeurs ne bornent donc pas le bouton Ajouter réel.
-Il faut unifier ces parcours sur la préparation Tauri (10 s / 3 Mio), avec
-aperçu et vérification avant envoi. La lecture reçue accepte au plus 6 Mio ;
+Le bouton Ajouter passe maintenant par une préparation locale commune à
+Tauri et GPUI : mème 10 s / 3 Mio / côté maximal 480 px, GIF transparent si
+possible ou MP4, vignette WebP/JPEG ; son Opus 20 s / 1 Mio. Les bornes
+début/fin sont saisissables ; le découpeur visuel à poignées de Tauri reste
+à porter. Tester et Envoyer réutilisent le même extrait, avec les champs
+relus et la bibliothèque initiale conservée à l'envoi. Les fichiers temporaires
+et vignettes sont nettoyés à l'annulation. Les téléchargements URL et l'envoi
+réel restent à essayer sur le serveur. La lecture reçue accepte au plus 6 Mio ;
 les mèmes existants préparés par Tauri sont compatibles, les fichiers plus
 volumineux seront refusés à la lecture.
 

@@ -18,7 +18,7 @@ testée automatiquement ou essayée sur le compte réel.
 **Retour utilisateur après relance : la parité avec Tauri n'est pas atteinte.
 Une part importante du portage de l'interface reste à faire.**
 
-Dernier lot vérifié : Paramètres réorganisés et restylés, réglages audio et
+Lot précédent vérifié (`e990ab0`) : Paramètres réorganisés et restylés, réglages audio et
 sons personnalisés raccordés, quatre modèles de transcription, sélecteurs
 emoji couleur/GIF et éditeurs de boards repris. Retours du 8 novembre traités
 pour les cadres, le Compte ancré, les actifs IA existants, les fonds sans
@@ -29,18 +29,19 @@ fond sans focus vérifiés sur profils fictifs. Compilation debug et sans
 fonctionnalités optionnelles réussies. Appareils, F8/F9 globaux et appel
 réels restent à essayer. Les détails se trouvent en bas de ce fichier.
 
-**Release de test prête pour le code `e990ab0`.** Compilation optimisée
-réussie sous les limites du mode jeu ; ouverture/fermeture du binaire avec
-profil vide vérifiée sur affichage isolé. Copie conservée dans
-`sion-gpui/artifacts/releases/e990ab0/sion-gpui`.
-
-**Nouveau lot imports vérifié en debug après `73bc0ba`** : le vrai bouton
+**Dernier lot livré : imports, code `eff3842`.** Le vrai bouton
 Ajouter ouvre la préparation mème/son. Conversions partagées avec Tauri,
 limites, vignettes, emoji/catégorie/gain, réutilisation de l'extrait et
 nettoyage contrôlés. 61 tests GPUI et 27 tests du moteur partagé réussis,
 conversion audio réelle et deux parcours graphiques isolés réussis.
 Compilation sans moteurs optionnels et adaptateur Tauri vérifiés.
-La release `e990ab0` ne contient pas ce lot ; les sources courantes ont avancé.
+
+**Release `eff3842` prête.** Compilation optimisée réussie en 39 min 20 s,
+avec les limites du mode jeu. Archive extraite et vérifiée : empreinte,
+bibliothèques relocalisées, absence de moteur web et connexion sur profil vide.
+Le binaire courant et `dist/gpui` contiennent ce lot. Copie de l'archive dans
+`sion-gpui/artifacts/releases/eff3842`, avec rapport et empreinte.
+Le binaire du lot précédent reste dans `artifacts/releases/e990ab0/sion-gpui`.
 
 Le reste à faire et les critères de validation sont détaillés dans
 [parite-gpui.md](parite-gpui.md). Restent notamment Avancé complet, profils
@@ -49,10 +50,9 @@ menus de messages et vues de transcription.
 Les tests précédents valident le démarrage et certains gestes du prototype.
 Leur réussite ne prouve pas la fidélité demandée.
 
-Les imports n'ont pas encore de release optimisée vérifiée. L'archive
-`dist/gpui` reste celle de `0bbc909` ; une copie du binaire vérifié plus
-récent `e990ab0` avec ses bibliothèques est dans `artifacts/releases/e990ab0`.
-Les captures de l'interface complète utilisent des profils fictifs.
+L'archive antérieure a été conservée dans
+`sion-gpui/artifacts/releases/avant-imports-eff3842`. Les captures de
+l'interface complète utilisent des profils fictifs.
 
 Pour reconstruire ce nouveau code en release et le lancer, après fermeture
 de l’ancienne instance :
@@ -71,7 +71,7 @@ La version installée en production reste inchangée.
 | 3. Modularité | Gestes validés sur profils fictifs | Quatre bords, ordre, fermeture isolée, repli, taille, navigation et persistance. Menu des salons à gauche/droite raccordé. |
 | 4. Design des vues | Parité non atteinte, travail important restant | Composants et écrans encore simplifiés ; reprendre navigation, chat, bibliothèques, vocal et réglages selon la référence. |
 | 5. Personnalisation | Compilé, premiers essais validés | Thèmes JSON, accents libres, fonds par module, voile/flou/ancrage, partage intégré/flottant. Sélecteurs natifs à essayer sur le profil réel. |
-| 6. Vérifications | Automatisations réussies ; essais réels restants | 24 tests natifs, 25 vues fictives, gestes de disposition et de partage. Vocal réel avec Picsou non validé. |
+| 6. Vérifications | Automatisations réussies ; essais réels restants | 61 tests natifs et 27 du moteur partagé, vues fictives, gestes de disposition/partage/paramètres/import. Vocal réel avec Picsou non validé. |
 | 7. Livraison | Prototype empaqueté ; livraison fidèle restante | Archive techniquement vérifiée. Une release de parité attend la reprise des vues et leur comparaison avec Tauri. |
 
 ## Ce qui était à reprendre dans le prototype
@@ -1366,7 +1366,7 @@ peut lancer `bash build-scripts/run-gpui.sh --release`. La construction est
 déjà effectuée pour `e990ab0`. Confirmer ensuite les raccourcis globaux dans
 KDE et le vocal réel ; le lot ne termine pas la parité ni les imports.
 
-### Lot imports réels des boards — vérifié en debug
+### Lot imports réels des boards — code `eff3842`, release vérifiée
 
 - Bouton Ajouter raccordé à `ImportSound`/`ImportMeme` ; `BoardUpload` brut
   retiré du backend et des formulaires. La bibliothèque cible vient du
@@ -1399,8 +1399,57 @@ KDE et le vocal réel ; le lot ne termine pas la parité ni les imports.
   exige maintenant le lanceur d'affichage isolé pour éviter un lancement direct.
 - Ce lot ne reproduit pas encore le découpeur visuel à poignées de Tauri :
   les bornes sont saisissables et la préécoute utilise le lecteur natif.
+  Reprendre aussi les minima de sélection de ses trimmers (500 ms pour un
+  mème, 300 ms pour un son, bornés à la durée source) : le préparateur commun
+  garde actuellement le plancher de 300 ms de Tauri, donc une saisie de
+  mème plus courte est allongée et la durée réelle est indiquée dans l'aperçu.
   Les téléchargements réseau réels et l'envoi à une bibliothèque Matrix restent
   à essayer. Ne pas annoncer une parité complète.
+
+Livraison : `bash build-scripts/run-gpui.sh --release --build-only` terminé
+en **39 min 20 s**, un cœur / nice 15 / mémoire 6–12 Gio / poids d'E/S 10.
+L'empaquetage réutilise le build terminé (1,37 s pour le contrôle Cargo).
+`check-gpui-package.py`, via l'affichage isolé, vérifie l'empreinte, les
+bibliothèques depuis le paquet et l'absence de WebKit/JavaScriptCore/Tauri/WRY,
+puis ouvre/ferme la connexion avec un profil temporaire vide.
+
+Archive : `dist/gpui/sion-gpui-linux-x86_64.tar.gz`, **81,4 Mio compressés /
+197,3 Mio extraits**, modèles et FFmpeg exclus. Empreinte :
+`6af9a386a50aa618c3fcf9e66749b01ffacaf74de51f12dacd3b8301394e670a`.
+Rapport/capture : `sion-gpui/artifacts/release`. Copie conservée par commit
+dans `sion-gpui/artifacts/releases/eff3842`, empreinte recopiée et vérifiée.
+Ces tailles de fichiers et le profil vide ne sont pas une mesure de RAM
+d'une session connectée. Aucun nouvel essai vocal ou F8/F9 réels annoncé.
+
+### Préparation du prochain lot Avancé — inventaire seulement
+
+Pendant la compilation de la release des imports, les sources Tauri ont été
+relues. Cet inventaire ne représente pas des fonctions GPUI implémentées :
+
+1. Reprendre l'ordre et les cartes de `SettingsPanel.tsx` : mise à jour avec
+   logo Sion, diagnostic, FFmpeg, TTS, yt-dlp, résumé et purge finale.
+   Le panneau GPUI met actuellement les outils en premier et n'a qu'un
+   export JSON de diagnostic.
+2. Diagnostic : `DiagnosticSettings.tsx` / `diagnostic.rs` ont mode détaillé
+   temporaire (une heure), statut de capture propre à la plateforme,
+   journaux/crashs et export avec choix d'inclure les rapports. Le filtre
+   actuel vise `app_lib`/`sion_matrix` ; l'extraction devra aussi viser
+   `sion_gpui`, sans dépendre d'un `AppHandle` ou d'une webview.
+3. Outils : reprendre version locale/distante et installation/réinstallation
+   yt-dlp/llama avec progression et erreurs. Les chemins GPUI choisis et la
+   détection bornée existent ; ne pas confondre cela avec un installeur.
+4. Purge : ne retirer que les caches régénérables du profil GPUI ; arrêter
+   lecteurs et tâches concernés puis libérer les images GPU. Préserver
+   session, chiffrement, préférences, modèles, fonds et sons personnalisés.
+   Essayer le nettoyage sur un dossier temporaire avant les gestes de modale.
+5. Mise à jour : le backend `mises_a_jour.rs` utilise le plugin Tauri et son
+   paquet signé (AppImage sous Linux). Le paquet GPUI est une archive native
+   distincte ; définir sa version et son canal/artefact avant de raccorder
+   une installation. Une vérification ne doit pas annoncer « à jour » en
+   l'absence d'un canal GPUI publié, ni proposer le paquet Tauri.
+6. Rejouer les gestes de chaque carte, états occupés/erreurs et défilement
+   étroit sur affichage isolé ; distinguer les téléchargements simulés des
+   installations effectivement essayées. Comparer ensuite à Tauri.
 
 Ressources : l’utilisateur a demandé de revenir en mode jeu. Aucun build
 était actif lors de la vérification ; les compilations suivantes gardent
