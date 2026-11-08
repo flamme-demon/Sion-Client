@@ -30,6 +30,31 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 
 ## Lots à terminer, dans l'ordre
 
+### Compléments et réouvertures signalés le 8 novembre
+
+Les lots ci-dessous ne couvrent pas encore exhaustivement les parcours Tauri.
+Ces retours sont ouverts même lorsque des fixtures partielles réussissaient.
+Une entrée backend ou un test de rendu ne valide pas à lui seul le parcours
+accessible à l'utilisateur. Reprendre les références Tauri avant de cocher.
+
+| Parcours à traiter | Constat actuel / référence | Résultat attendu |
+| --- | --- | --- |
+| Salon d'administration | Signalé absent par l'utilisateur. `sidebar_rooms` filtre les salons par enfants de l'espace courant ; le salon admin peut se trouver hors de ce périmètre. Les requêtes admin du moteur ne rétablissent pas sa navigation. | Accès au vrai salon admin selon les droits, après connexion et changement d'espace ; messages et sélection fonctionnels. Vérifier les cas admin/non-admin. |
+| Bouton dédié de gestion du serveur | Tauri a des commandes dans `ServerHeader.tsx` et `RailServeurs.tsx`. GPUI propose surtout une entrée conditionnelle dans Compte, alimentée par `Query::Account`. | Reproduire les boutons et leur position dans l'en-tête et le rail, l'état ouvert, les droits et les indicateurs utiles ; séparer gestion d'espace et administration serveur. |
+| Carte « Fonds des panneaux » — réouverte | L'utilisateur confirme une mauvaise taille. `appearance.rs` et le test Paramètres ne couvrent pas suffisamment toutes les lignes actives à la fois. | Carte contenant l'ensemble des commandes pour sept fonds configurés, flou/voile, opacité et position ; aucune ligne comprimée ni débordement, mêmes dimensions/rythme que Tauri, fenêtre étroite incluse. |
+| Modèles déjà téléchargés / Supprimer | Signalement utilisateur ouvert. Les vues Canal, Avancé et Modèles ont des conditions différentes et affichent parfois Télécharger pendant que le statut est inconnu. Les actifs Tauri partagés sont détectés en lecture et leurs actions de suppression sont actuellement neutralisées. | Distinguer vérification, absent, installé, téléchargement et erreur ; état installé fiable pour chemins GPUI, Tauri et personnalisés. Bouton Supprimer cohérent pour les éléments installés, périmètre de suppression explicite pour les actifs partagés ; aucun retéléchargement induit par un état de chargement. Tester ASR, TTS, moteur et modèle de résumé dans chaque vue. |
+| Lecteur vidéo du chat | GPUI a un lecteur natif de préécoute, mais pas le parcours complet du lecteur intégré Tauri. Référence de version `v2.0.2:src/components/chat/NativeVideoPlayer.tsx` ; les modifications utilisateur 2.0.3 du fichier courant sont à préserver. | Vignette et ouverture dans le message, lecture/pause, position, durée, volume/sourdine, déplacement et aperçu, plein écran et fermeture ; son synchronisé, erreurs/chargement, mémoire bornée et annulation. |
+| Vidéo externe via yt-dlp dans le chat | `attach-video` et `attach-file` déclenchent tous deux `UiAction::Upload` et le sélecteur local. L'import URL des boards est distinct (10 s / 20 s) et ne porte pas le parcours de `ExternalVideoImport.tsx`. | Analyse du lien, formats/résolutions/tailles, plage temporelle selon la durée, limite réelle du serveur, compression si nécessaire, progression, annulation, ajout à la saisie puis envoi. Ne pas appliquer les limites de mème au lecteur ou aux vidéos du chat. |
+| Copier/coller et dépôt de documents/images | La copie de texte est présente ; `Action::Upload` choisit des fichiers puis les envoie directement. Aucun raccordement d'images/fichiers du presse-papiers ou de dépôt externe au chat n'a été trouvé. Le déplacement interne de panneaux est un autre parcours. | Ctrl+V d'une capture/image, fichiers copiés depuis le gestionnaire et dépôt externe de documents/images/vidéos. Préparation et aperçu avant envoi, retrait/annulation, envois multiples et texte associé ; respecter le salon cible et les droits, préserver le collage de texte. Vérifier X11/Wayland et Windows séparément. |
+| Performance vidéo des fonds et du lecteur | FFmpeg séparé, décodage logiciel et images BGRA envoyées à GPUI. Le bruit de console a été corrigé ; l'intégration vidéo reste à améliorer. | Mesurer CPU/RAM et saccades, comparer un moteur intégré et la réutilisation des textures ; garder le fond visible sans focus, suspendre ce qui est réellement masqué. Une dépendance vidéo Rust seule ne garantit pas le décodage matériel ni l'absence de copies. |
+
+Priorité de reprise issue de ces retours : accès admin, carte des fonds et
+états des modèles ; puis composition/envoi de pièces jointes, lecteur et
+import vidéo externe. Les autres lots (albums, menus, sondages, épinglés,
+transcription, vocal réel, profils et découpe visuelle) restent ouverts.
+
+### Tableau des lots
+
 | Lot | État constaté dans GPUI | Travail restant / critère de validation |
 | --- | --- | --- |
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |

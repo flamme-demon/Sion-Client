@@ -20,6 +20,14 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Nouveaux retours utilisateur : inventaire encore incomplet.** Salon admin
+et bouton de gestion serveur absents ; carte « Fonds des panneaux » et états
+Télécharger/Supprimer à reprendre malgré les fixtures précédentes. Ajouter le
+lecteur vidéo du chat, l'import vidéo externe complet par yt-dlp et le collage/
+dépôt de documents/images avec préparation avant envoi. Ces huit parcours
+(performance vidéo incluse) sont détaillés en tête des lots de
+`parite-gpui.md`, avec état réel, références et critères de validation.
+
 **Lot Avancé vérifié après redémarrage.** Cartes dans l'ordre Tauri, diagnostic
 local temporaire/export ZIP, chemins éditables (bouton/Entrée), versions des
 outils, installation yt-dlp et purge du cache de lecture raccordés. **69 tests
@@ -1616,3 +1624,42 @@ Autres suites : mise à jour GPUI/capture Windows, découpeur à poignées,
 transcription et comparaison des captures. Le prochain paquet optimisé doit
 être reconstruit depuis le nouveau commit et vérifié ; `dist/gpui` reste
 l'archive des imports `eff3842` tant que ce paquetage n'a pas été fait.
+
+### Précisions après les nouveaux manques et la question sur un lecteur Rust
+
+Les constats ajoutés à `parite-gpui.md` sont un audit des sources, pas des
+correctifs annoncés : aucun accès admin, carte de fonds ou gestionnaire de
+pièces jointes n'a été réparé dans cette étape de documentation.
+
+- Navigation : `sidebar_rooms` restreint les salons aux enfants de l'espace
+  courant ; le bouton serveur Tauri est dans `ServerHeader` et `RailServeurs`.
+  GPUI n'en reproduit pas encore les deux accès. Vérifier les droits globaux
+  dès la connexion, sans dépendre de l'ouverture du Compte.
+- Modèles : les états manquants et en cours de détection doivent être séparés.
+  Les modèles Tauri réutilisés sont actuellement protégés en lecture ; porter
+  un bouton Supprimer implique de définir son action réelle, pas seulement son
+  libellé. Ne supprimer aucun actif pendant les contrôles.
+- Chat : même action de sélecteur local derrière Vidéo et Fichier ; l'import
+  externe complet Tauri (formats, résolution, taille, progression et annulation)
+  n'est pas couvert par le découpage URL des boards. L'envoi local doit aussi
+  passer par la préparation de pièces jointes pour le collage et le dépôt.
+
+Un moteur vidéo peut être intégré au processus Rust. Sources primaires lues :
+[GStreamer Rust](https://github.com/GStreamer/gstreamer-rs),
+[ffmpeg-next](https://docs.rs/ffmpeg-next/latest/ffmpeg_next/),
+[gpui-video-player](https://github.com/cijiugechu/gpui-video-player) et son
+`src/video.rs`, ainsi que le rendu libmpv. Pas de moteur sélectionné ni installé.
+Le code de gpui-video-player utilise un appsink et des tampons CPU lisibles :
+sa seule présence ne prouve pas une chaîne sans copie ou une baisse de CPU/RAM.
+L'accélération dépend du pipeline, des codecs, des plugins et du pilote.
+
+**Contrainte historique de Sion retrouvée** : `docs/lecteur-video-natif.md`
+et l'en-tête de `src-tauri/src/lecteur_video.rs` documentent un essai direct
+`ffmpeg-next` ayant rencontré une collision de symboles FFmpeg avec la copie
+statique de LiveKit/libwebrtc. Le processus séparé avait isolé ces symboles.
+Reproduire ce point sur les dépendances actuelles avant de généraliser ce
+résultat historique ou de choisir un nouveau moteur. Rust autorise l'intégration
+d'une bibliothèque vidéo ; ce contexte propre au projet doit guider le test.
+
+Pas de changement au binaire ni de compilation relancée pour cet inventaire.
+Les changements utilisateur Tauri/Android restent séparés.
