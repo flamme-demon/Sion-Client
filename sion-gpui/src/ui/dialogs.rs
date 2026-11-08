@@ -50,8 +50,6 @@ impl SionApp {
             },
             FormKind::EditSound => t("gpui.ui.edit_sound"),
             FormKind::EditMeme => t("gpui.ui.edit_meme"),
-            FormKind::UploadSound => t("soundboard.upload"),
-            FormKind::UploadMeme => t("gpui.ui.add_a_meme"),
             FormKind::DeleteMessage => t("chat.deleteMessage"),
             FormKind::LeaveRoom => t("channels.leave"),
             FormKind::DeleteBoardEntry => t("gpui.ui.delete_this_media"),
@@ -97,8 +95,8 @@ impl SionApp {
             kind,
             FormKind::EditSound
                 | FormKind::EditMeme
-                | FormKind::UploadSound
-                | FormKind::UploadMeme
+                | FormKind::ImportSound
+                | FormKind::ImportMeme
                 | FormKind::DeleteBoardEntry
         ) {
             self.board.clone().unwrap_or_default()
@@ -188,7 +186,16 @@ impl SionApp {
                 add(
                     "category",
                     t("soundboard.category"),
-                    "Autre".into(),
+                    {
+                        let selected = self.board_category
+                            [usize::from(matches!(kind, FormKind::ImportMeme))]
+                        .clone();
+                        if selected.is_empty() {
+                            "Autre".into()
+                        } else {
+                            selected
+                        }
+                    },
                     false,
                     false,
                     false,
@@ -205,7 +212,7 @@ impl SionApp {
                     "end",
                     t("gpui.ui.end_seconds_or_mm_ss"),
                     if matches!(kind, FormKind::ImportMeme) {
-                        "15"
+                        "10"
                     } else {
                         "20"
                     }
@@ -214,6 +221,17 @@ impl SionApp {
                     false,
                     false,
                 );
+                add("emoji", "Emoji", String::new(), false, false, false);
+                if matches!(kind, FormKind::ImportSound) {
+                    add(
+                        "gain",
+                        t("soundboard.gain.label"),
+                        "1".into(),
+                        true,
+                        false,
+                        false,
+                    );
+                }
             }
             FormKind::CreateRoom | FormKind::CreateSpace => {
                 add(
@@ -395,10 +413,7 @@ impl SionApp {
                 false,
                 false,
             ),
-            FormKind::UploadSound
-            | FormKind::UploadMeme
-            | FormKind::EditSound
-            | FormKind::EditMeme => {
+            FormKind::EditSound | FormKind::EditMeme => {
                 let sound = self.sounds.iter().find(|sound| sound.event_id == target);
                 let meme = self.memes.iter().find(|meme| meme.event_id == target);
                 add(
@@ -510,8 +525,21 @@ impl SionApp {
         }
         self.form_subscriptions.clear();
         for field in &fields {
-            self.form_subscriptions
-                .push(cx.subscribe(&field.input, |_, _, _: &InputEvent, cx| cx.notify()));
+            if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+                self.form_subscriptions.push(cx.subscribe_in(
+                    &field.input,
+                    window,
+                    |this, _, event, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                            this.act(UiAction::Submit, window, cx);
+                        }
+                        cx.notify();
+                    },
+                ));
+            } else {
+                self.form_subscriptions
+                    .push(cx.subscribe(&field.input, |_, _, _: &InputEvent, cx| cx.notify()));
+            }
         }
         let mut flags = BTreeMap::new();
         if matches!(kind, FormKind::DeleteAccount) {
@@ -532,11 +560,16 @@ impl SionApp {
         if matches!(kind, FormKind::Conservation) {
             flags.insert("unlimited", false);
         }
-        if let Some(field) = fields.first() {
+        let initial = if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            fields.iter().find(|f| f.key == "name")
+        } else {
+            fields.first()
+        };
+        if let Some(field) = initial {
             field.input.update(cx, |input, cx| input.focus(window, cx));
         }
         let board_edit = matches!(kind, FormKind::EditSound | FormKind::EditMeme);
-        if matches!(kind, FormKind::EditSound) {
+        if matches!(kind, FormKind::EditSound | FormKind::ImportSound) {
             let gain = fields
                 .iter()
                 .find(|f| f.key == "gain")
@@ -704,6 +737,15 @@ impl SionApp {
             return;
         }
         let kind = kind.clone();
+        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            let action = if overlay.data["import_preview"]["file"].is_string() {
+                UiAction::ImportPublish
+            } else {
+                UiAction::ImportStage("prepare")
+            };
+            self.act(action, _window, cx);
+            return;
+        }
         let mut fields = serde_json::Map::new();
         if let FormKind::AdminAccount(action) = &kind {
             fields.insert("action".into(), json!(action));
@@ -754,10 +796,6 @@ impl SionApp {
                 overlay.error = None;
             }
             self.backend.dispatch(Action::LoginQr { id, password });
-            return;
-        }
-        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            self.act(UiAction::ImportStage("prepare"), _window, cx);
             return;
         }
         if matches!(kind, FormKind::Password) && fields.get("new") != fields.get("confirm") {
@@ -826,16 +864,6 @@ impl SionApp {
             self.overlay = None;
             return;
         }
-        if matches!(kind, FormKind::UploadSound | FormKind::UploadMeme) {
-            self.backend.dispatch(Action::BoardUpload {
-                board: self.board.clone(),
-                meme: matches!(kind, FormKind::UploadMeme),
-                label: fields["name"].as_str().unwrap_or_default().into(),
-                category: fields["category"].as_str().unwrap_or("Autre").into(),
-            });
-            self.overlay = None;
-            return;
-        }
         let mutation = match kind {
             FormKind::DeleteAccount => Mutation::DeleteAccount,
             FormKind::CreateRoom => Mutation::CreateRoom,
@@ -891,6 +919,14 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.overlay.as_ref().is_some_and(|o| {
+            matches!(
+                o.kind,
+                OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
+            )
+        }) {
+            return self.render_board_import(window, cx);
+        }
         if self.overlay.as_ref().is_some_and(|o| {
             matches!(
                 o.kind,
@@ -1190,12 +1226,6 @@ impl SionApp {
                 FormKind::RecoveryKey => Some(t(
                     "gpui.ui.the_current_key_will_be_replaced_save_the_new_key_after_creating_it",
                 )),
-                FormKind::UploadSound => Some(t(
-                    "gpui.ui.then_choose_an_audio_file_maximum_duration_20_seconds_maximum_size_1_m",
-                )),
-                FormKind::UploadMeme => {
-                    Some(t("gpui.ui.then_choose_a_video_or_gif_for_the_library"))
-                }
                 FormKind::Recover => Some(t(
                     "gpui.ui.the_key_stays_in_the_local_encryption_engine_it_is_not_published_in_ch",
                 )),
@@ -1205,45 +1235,7 @@ impl SionApp {
                 body = body.child(self.caption(description));
             }
         }
-        if matches!(
-            overlay.kind,
-            OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
-        ) && !preview
-        {
-            body = body.child(div().flex().flex_wrap().gap_2()
-                .child(self.button("pick-import-file", t("gpui.ui.choose_a_file"), UiAction::ImportStage("choose"), cx).disabled(overlay.request.is_some()))
-                .child(self.button("inspect-import-url", t("gpui.ui.analyze_url"), UiAction::ImportStage("inspect-url"), cx).disabled(overlay.request.is_some())))
-                .child(self.caption(t("gpui.ui.prepare_a_clip_of_up_to_20_seconds_for_sound_or_15_seconds_for_video_y")));
-        }
-        if let Some(preview) = overlay.data.get("import_preview") {
-            let mut fields = overlay.data["import_fields"].clone();
-            fields["file"] = preview["file"].clone();
-            fields["board"] = overlay.data["board"].clone();
-            body = body
-                .child(self.heading(t("gpui.ui.clip_prepared")))
-                .child(self.button(
-                    "listen-import",
-                    t("gpui.ui.preview"),
-                    UiAction::LocalPreview(preview["file"].as_str().unwrap_or_default().into()),
-                    cx,
-                ))
-                .child(
-                    self.button(
-                        "publish-import",
-                        t("gpui.ui.add_to_the_library"),
-                        UiAction::Mutate(Mutation::PublishImport, String::new(), fields),
-                        cx,
-                    )
-                    .primary()
-                    .disabled(overlay.request.is_some()),
-                )
-                .child(self.button(
-                    "change-import-range",
-                    t("gpui.ui.edit_the_clip"),
-                    UiAction::ImportReset,
-                    cx,
-                ));
-        } else if overlay.data["qr"] == true {
+        if overlay.data["qr"] == true {
             let valid = overlay.data["expires_at"]
                 .as_i64()
                 .is_some_and(|expires| chrono::Utc::now().timestamp_millis() < expires);

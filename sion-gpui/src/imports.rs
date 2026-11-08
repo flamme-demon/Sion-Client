@@ -71,7 +71,7 @@ pub fn range(start: &str, end: &str, max_seconds: f64) -> Result<(f64, f64)> {
         }
         let mut total = 0.;
         for (index, part) in parts.iter().enumerate() {
-            let value: f64 = part.parse().ok()?;
+            let value: f64 = part.replace(',', ".").parse().ok()?;
             if !value.is_finite() || value < 0. || (index > 0 && value >= 60.) {
                 return None;
             }
@@ -118,7 +118,16 @@ impl Backend {
             };
             let path = file.path().to_path_buf();
             let mut metadata = tokio::task::spawn_blocking(move || probe(&job, &path)).await??;
-            metadata["name"] = json!(file.file_name());
+            let name = file.file_name();
+            metadata["name"] = json!(
+                Path::new(&name)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .chars()
+                    .take(40)
+                    .collect::<String>()
+            );
             self.events
                 .send(Event::Completed {
                     id,
@@ -147,7 +156,7 @@ impl Backend {
             return Ok(());
         }
         let meme = fields["meme"].as_bool().unwrap_or(false);
-        let (start, end) = range(&text("start"), &text("end"), if meme { 15. } else { 20. })?;
+        let (start, end) = range(&text("start"), &text("end"), if meme { 10. } else { 20. })?;
         let duration = end - start;
         std::fs::create_dir_all(&folder)?;
         #[cfg(unix)]
@@ -155,12 +164,10 @@ impl Backend {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
         }
-        let output = folder.join(format!(
-            "{}.{}",
-            uuid::Uuid::new_v4(),
-            if meme { "mp4" } else { "ogg" }
-        ));
-        crate::config::private_write(&output, &[])?;
+        let output = folder.join(format!("{}.ogg", uuid::Uuid::new_v4()));
+        if !meme {
+            crate::config::private_write(&output, &[])?;
+        }
         let target = output.clone();
         let fields_worker = fields.clone();
         let prepared = tokio::task::spawn_blocking(move || -> Result<Value> {
@@ -179,17 +186,31 @@ impl Backend {
                     .args(["--", url.as_str()]), 180, 1024 * 1024)?;
                 start = 0.; path
             } else { PathBuf::from(fields_worker["source"].as_str().context(t("gpui.ui.first_choose_a_file_or_url"))?) };
+            let source_info = probe(&job, &source)?;
+            let source_duration = source_info["duration"].as_f64().unwrap_or_default();
+            anyhow::ensure!(start < source_duration && start + duration <= source_duration + 0.1, t("gpui.importOutsideSource"));
             let convert = (|| -> Result<Value> {
+                if meme {
+                    let ffmpeg = crate::tools::resolve("ffmpeg");
+                    let prepared = sion_inference::meme_prepare::prepare(
+                        &job, &ffmpeg, &source, target.parent().unwrap(),
+                        (start * 1000.).round() as u64, (duration * 1000.).round() as u64,
+                        |path| {
+                            let info = if path == source.as_path() { source_info.clone() } else { probe(&job, path).ok()? };
+                            Some((info["width"].as_u64()? as u32, info["height"].as_u64()? as u32, info["duration"].as_f64()?))
+                        },
+                    ).map_err(anyhow::Error::msg)?;
+                    return Ok(json!({"file":prepared.video,"mime":prepared.mime,"thumbnail":prepared.apercu,
+                        "thumbnail_mime":prepared.apercu_mime,"width":prepared.largeur,"height":prepared.hauteur,
+                        "duration":prepared.duree_ms as f64 / 1000.,"size":prepared.taille}));
+                }
                 let mut command = crate::hidden_command("ffmpeg");
                 command.args(["-v", "error", "-nostdin", "-y", "-threads", "1", "-ss"]).arg(start.to_string()).arg("-i").arg(&source)
-                    .arg("-t").arg(duration.to_string());
-                if meme {
-                    command.args(["-vf", "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30", "-filter_threads", "1", "-c:v", "libx264", "-threads", "1", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"]);
-                } else { command.args(["-vn", "-c:a", "libopus", "-b:a", "64k", "-ar", "48000"]); }
-                command.arg(&target);
+                    .arg("-t").arg(duration.to_string())
+                    .args(["-vn", "-c:a", "libopus", "-b:a", "64k", "-ar", "48000", "-threads", "1"]).arg(&target);
                 checked_output(&job, &mut command, 120, 1024 * 1024)?;
                 let size = std::fs::metadata(&target)?.len();
-                anyhow::ensure!(size <= if meme { 32 * 1024 * 1024 } else { 1024 * 1024 }, t("gpui.ui.the_clip_is_too_large"));
+                anyhow::ensure!(size <= 1024 * 1024, t("gpui.ui.the_clip_is_too_large"));
                 let mut info = probe(&job, &target)?;
                 info["file"] = json!(target);
                 Ok(info)
@@ -207,17 +228,43 @@ impl Backend {
         Ok(())
     }
 
+    pub(super) fn import_path(&self, path: &str) -> Result<PathBuf> {
+        let path = PathBuf::from(path).canonicalize()?;
+        anyhow::ensure!(
+            path.is_file()
+                && path.parent()
+                    == Some(
+                        self.directory
+                            .join("cache/imports")
+                            .canonicalize()?
+                            .as_path()
+                    ),
+            t("gpui.ui.the_clip_does_not_belong_to_this_profile")
+        );
+        Ok(path)
+    }
+    pub async fn discard_import(&self, path: &Path) {
+        let Some(text) = path.to_str() else { return };
+        let Ok(path) = self.import_path(text) else {
+            return;
+        };
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            for extension in ["webp", "jpg"] {
+                let thumbnail = path.with_file_name(format!("{stem}_apercu.{extension}"));
+                if let Ok(checked) = self.import_path(thumbnail.to_string_lossy().as_ref()) {
+                    let _ = tokio::fs::remove_file(checked).await;
+                }
+            }
+        }
+        let _ = tokio::fs::remove_file(path).await;
+    }
+
     pub async fn publish_import(&self, fields: Value) -> Result<()> {
-        let path = PathBuf::from(
+        let path = self.import_path(
             fields["file"]
                 .as_str()
                 .context(t("gpui.ui.no_clip_prepared"))?,
-        )
-        .canonicalize()?;
-        anyhow::ensure!(
-            path.starts_with(self.directory.join("cache/imports").canonicalize()?),
-            t("gpui.ui.the_clip_does_not_belong_to_this_profile")
-        );
+        )?;
         let meme = fields["meme"].as_bool().unwrap_or(false);
         let name = fields["name"].as_str().unwrap_or("Extrait");
         let category = fields["category"].as_str().unwrap_or("Autre");
@@ -228,7 +275,11 @@ impl Backend {
         );
         anyhow::ensure!(
             tokio::fs::metadata(&path).await?.len()
-                <= if meme { 32 * 1024 * 1024 } else { 1024 * 1024 },
+                <= if meme {
+                    sion_inference::meme_prepare::MAX_BYTES
+                } else {
+                    1024 * 1024
+                },
             t("gpui.ui.the_clip_is_too_large")
         );
         let bytes = tokio::fs::read(&path).await?;
@@ -238,21 +289,48 @@ impl Backend {
         let info = tokio::task::spawn_blocking(move || probe(&job, &check)).await??;
         let duration = (info["duration"].as_f64().unwrap_or_default() * 1000.) as i64;
         anyhow::ensure!(
-            duration > 0 && duration <= if meme { 15_100 } else { 20_100 },
+            duration > 0 && duration <= if meme { 10_100 } else { 20_100 },
             t("gpui.ui.the_clip_duration_exceeds_the_limit")
         );
+        let gain = fields["gain"].as_str().unwrap_or("1").parse::<f32>()?;
+        anyhow::ensure!(
+            gain.is_finite() && (0. ..=3.).contains(&gain),
+            t("gpui.importInvalidVolume")
+        );
+        let emoji = fields["emoji"].as_str().filter(|s| !s.trim().is_empty());
         if meme {
+            let thumbnail = match (
+                fields["thumbnail"].as_str(),
+                fields["thumbnail_mime"].as_str(),
+            ) {
+                (Some(path), Some(mime)) => {
+                    let thumbnail = self.import_path(path)?;
+                    anyhow::ensure!(
+                        tokio::fs::metadata(&thumbnail).await?.len() <= 3 * 1024 * 1024,
+                        t("gpui.ui.the_clip_is_too_large")
+                    );
+                    Some((tokio::fs::read(thumbnail).await?, mime.to_owned()))
+                }
+                _ => None,
+            };
             self.core
                 .envoyer_meme_dans(
                     board,
                     bytes,
-                    "video/mp4",
+                    if path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
+                    {
+                        "image/gif"
+                    } else {
+                        "video/mp4"
+                    },
                     info["width"].as_i64().unwrap_or_default(),
                     info["height"].as_i64().unwrap_or_default(),
                     duration,
-                    None,
+                    thumbnail,
                     name,
-                    Some("🎬"),
+                    emoji,
                     Some(category),
                 )
                 .await?;
@@ -266,14 +344,14 @@ impl Backend {
                     Some(duration),
                     name,
                     category,
-                    Some("♫"),
-                    1.,
+                    emoji,
+                    gain as f64,
                     None,
                     None,
                 )
                 .await?;
         }
-        let _ = tokio::fs::remove_file(path).await;
+        self.discard_import(&path).await;
         self.load_boards(board.map(str::to_owned)).await?;
         Ok(())
     }
@@ -285,6 +363,7 @@ mod tests {
     #[test]
     fn rejects_non_finite_times_and_oversized_clips() {
         assert_eq!(range("1:30", "1:45.5", 20.).unwrap(), (90., 105.5));
+        assert_eq!(range("0,5", "2,75", 10.).unwrap(), (0.5, 2.75));
         for (start, end) in [
             ("NaN", "10"),
             ("0", "inf"),

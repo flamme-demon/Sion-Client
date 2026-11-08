@@ -27,7 +27,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-pub use crate::meme_overlay::DUREE_MAX_S;
 
 /// Fait surgir un meme.
 ///
@@ -96,26 +95,8 @@ fn jouer(
     })
 }
 
-/// Côté maximal d'un meme envoyé : la boîte d'affichage, arrondie. Au-delà,
-/// on paierait en poids ce que personne ne verra.
-const COTE_MAX_ENVOI: u32 = 480;
-/// Poids maximal d'un meme envoyé. Tout le salon le télécharge au premier
-/// déclenchement : un meme lourd arriverait après la blague.
-const POIDS_MAX: u64 = 3 * 1024 * 1024;
-
-/// Un meme prêt à envoyer : fichiers dans le dossier média temporaire, que le
-/// front relit par `read_media`.
-#[derive(serde::Serialize)]
-pub struct MemePrepare {
-    pub video: String,
-    pub mime: String,
-    pub apercu: Option<String>,
-    pub apercu_mime: Option<String>,
-    pub largeur: u32,
-    pub hauteur: u32,
-    pub duree_ms: u64,
-    pub taille: u64,
-}
+const POIDS_MAX: u64 = sion_inference::meme_prepare::MAX_BYTES;
+pub use sion_inference::meme_prepare::PreparedMeme as MemePrepare;
 
 /// Découpe et réencode un meme avant l'envoi.
 ///
@@ -143,124 +124,13 @@ pub async fn memeboard_preparer(
 }
 
 fn preparer(ffmpeg: &str, chemin: &str, debut_ms: u64, duree_ms: u64) -> Result<MemePrepare, String> {
-    let (_, _, duree_source) = crate::probe_video(ffmpeg, std::path::Path::new(chemin))
-        .ok_or_else(|| "vidéo illisible, ou ffmpeg absent".to_string())?;
-    let total_ms = (duree_source * 1000.0) as u64;
-    // Une image fixe ou une durée inconnue : on garde ce que l'utilisateur a
-    // demandé, ffmpeg s'arrêtera de lui-même au bout du fichier.
-    let debut_ms = if total_ms > 0 { debut_ms.min(total_ms.saturating_sub(100)) } else { debut_ms };
-    let mut duree_ms = duree_ms.clamp(300, (DUREE_MAX_S * 1000.0) as u64);
-    if total_ms > 0 {
-        duree_ms = duree_ms.min(total_ms - debut_ms).max(100);
-    }
-    let (debut, duree) = (
-        format!("{:.3}", debut_ms as f64 / 1000.0),
-        format!("{:.3}", duree_ms as f64 / 1000.0),
-    );
-    let tampon = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dossier = crate::sion_media_dir();
-    let lancer = |args: &[&str], sortie: &std::path::Path| -> bool {
-        crate::hidden_command(ffmpeg)
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &debut, "-i"])
-            .arg(chemin)
-            // La limite porte sur la sortie : l'entrée peut encore devoir
-            // lire des paquets pour restituer les dernières images réordonnées.
-            .args(["-t", &duree])
-            .args(args)
-            .arg(sortie)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            && sortie.metadata().map(|m| m.len() > 0).unwrap_or(false)
-    };
-    let poids = |p: &std::path::Path| p.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-    let echelle = |cote: u32| {
-        format!(
-            "scale=w='min({cote},iw)':h='min({cote},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-        )
-    };
-
-    let mut sortie: Option<(std::path::PathBuf, &str)> = None;
-    if chemin.to_ascii_lowercase().ends_with(".gif") {
-        let gif = dossier.join(format!("meme_{tampon:x}.gif"));
-        let filtre = format!(
-            "{},split[a][b];[a]palettegen=reserve_transparent=1:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:alpha_threshold=128",
-            echelle(360)
-        );
-        if lancer(&["-vf", &filtre, "-loop", "0"], &gif) && poids(&gif) <= POIDS_MAX {
-            sortie = Some((gif, "image/gif"));
-        }
-    }
-    if sortie.is_none() {
-        let mp4 = dossier.join(format!("meme_{tampon:x}.mp4"));
-        // Du plus fin au plus compact : on garde la première passe qui tient
-        // dans le poids.
-        //
-        // x264 est sous GPL : le ffmpeg livré avec l'installeur Windows — la
-        // variante LGPL de BtbN — ne l'a pas. Il a en revanche OpenH264
-        // (BSD) : le meme reste du H.264. `mpeg4` n'est plus que le dernier
-        // recours d'un ffmpeg qui n'aurait ni l'un ni l'autre.
-        let passes: [(u32, &[&str]); 6] = [
-            (COTE_MAX_ENVOI, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]),
-            (360, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "32"]),
-            (COTE_MAX_ENVOI, &["-c:v", "libopenh264", "-b:v", "1800k"]),
-            (360, &["-c:v", "libopenh264", "-b:v", "900k"]),
-            (COTE_MAX_ENVOI, &["-c:v", "mpeg4", "-q:v", "6"]),
-            (360, &["-c:v", "mpeg4", "-q:v", "12"]),
-        ];
-        for (cote, video) in passes {
-            let filtre = echelle(cote);
-            let mut args: Vec<&str> = vec!["-vf", &filtre];
-            args.extend_from_slice(video);
-            args.extend_from_slice(&[
-                "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "aac", "-b:a", "96k",
-                "-ac", "2", "-ar", "48000",
-                "-fps_mode", "vfr",
-            ]);
-            if lancer(&args, &mp4) && poids(&mp4) <= POIDS_MAX {
-                sortie = Some((mp4, "video/mp4"));
-                break;
-            }
-        }
-    }
-    let (video, mime) = sortie.ok_or_else(|| {
-        format!("impossible de ramener le meme sous {} Mo", POIDS_MAX / 1024 / 1024)
-    })?;
-    let (largeur, hauteur, duree_sortie) = crate::probe_video(ffmpeg, &video)
-        .ok_or_else(|| "le meme préparé est illisible".to_string())?;
-
-    // Aperçu animé des trois premières secondes, repli sur une image fixe.
-    let webp = dossier.join(format!("meme_{tampon:x}_apercu.webp"));
-    let jpg = dossier.join(format!("meme_{tampon:x}_apercu.jpg"));
-    let apercu = if lancer(
-        &[
-            "-t", "3", "-vf", "fps=12,scale=w='min(220,iw)':h=-2:flags=lanczos", "-an", "-loop",
-            "0", "-c:v", "libwebp", "-quality", "55",
-        ],
-        &webp,
-    ) {
-        Some((webp, "image/webp"))
-    } else if lancer(&["-frames:v", "1", "-vf", "scale=w='min(220,iw)':h=-2", "-q:v", "4"], &jpg) {
-        Some((jpg, "image/jpeg"))
-    } else {
-        None
-    };
-
-    Ok(MemePrepare {
-        taille: poids(&video),
-        video: video.to_string_lossy().into_owned(),
-        mime: mime.to_string(),
-        apercu_mime: apercu.as_ref().map(|(_, m)| m.to_string()),
-        apercu: apercu.map(|(p, _)| p.to_string_lossy().into_owned()),
-        largeur,
-        hauteur,
-        duree_ms: (duree_sortie * 1000.0) as u64,
-    })
+    static NEXT_PREPARATION: AtomicU64 = AtomicU64::new(0);
+    let request = format!("tauri-meme-{}", NEXT_PREPARATION.fetch_add(1, Ordering::Relaxed));
+    let job = sion_inference::MediaJob::reserve(request)?;
+    sion_inference::meme_prepare::prepare(
+        &job, ffmpeg, std::path::Path::new(chemin), &crate::sion_media_dir(),
+        debut_ms, duree_ms, |path| crate::probe_video(ffmpeg, path),
+    )
 }
 
 /// Ce que le découpeur doit savoir d'une source.
@@ -419,7 +289,7 @@ mod tests {
         assert_eq!(p.mime, "video/mp4");
         assert!(p.duree_ms <= 10_100, "durée {}", p.duree_ms);
         assert!(p.duree_ms >= 9_500, "durée {}", p.duree_ms);
-        assert!(p.largeur <= COTE_MAX_ENVOI && p.hauteur <= COTE_MAX_ENVOI);
+        assert!(p.largeur <= sion_inference::meme_prepare::MAX_SIDE && p.hauteur <= sion_inference::meme_prepare::MAX_SIDE);
         assert!(p.taille <= POIDS_MAX);
         assert!(p.apercu.is_some(), "aperçu manquant");
         for f in [Some(&p.video), p.apercu.as_ref()].into_iter().flatten() {

@@ -188,12 +188,6 @@ pub enum Action {
         url: String,
         name: String,
     },
-    BoardUpload {
-        board: Option<String>,
-        meme: bool,
-        label: String,
-        category: String,
-    },
     Native {
         id: u64,
         command: String,
@@ -595,16 +589,7 @@ impl Backend {
             Action::LoadProfile => self.publish_profile().await?,
             Action::ThemeFile(data) => self.theme_file(data).await?,
             Action::PickPanelBackground(scope) => self.pick_panel_background(scope).await?,
-            Action::DiscardImport(path) => {
-                if let (Ok(path), Ok(folder)) = (
-                    path.canonicalize(),
-                    self.directory.join("cache/imports").canonicalize(),
-                ) {
-                    if path.parent() == Some(folder.as_path()) && path.is_file() {
-                        let _ = tokio::fs::remove_file(path).await;
-                    }
-                }
-            }
+            Action::DiscardImport(path) => self.discard_import(&path).await,
             Action::CancelOperation(id) => {
                 let request = format!("gpui-native-{id}");
                 sion_inference::cancel_media(request.clone());
@@ -994,59 +979,6 @@ impl Backend {
             Action::OpenMedia { url, name } => {
                 let path = self.cached_media(&url, &name).await?;
                 self.events.send(Event::OpenFile(path, name)).await?;
-            }
-            Action::BoardUpload {
-                board,
-                meme,
-                label,
-                category,
-            } => {
-                let dialog = rfd::AsyncFileDialog::new().set_title(if meme {
-                    t("gpui.ui.add_a_meme")
-                } else {
-                    t("soundboard.upload")
-                });
-                if let Some(file) = dialog.pick_file().await {
-                    let mime = mime_guess::from_path(file.path())
-                        .first_or_octet_stream()
-                        .to_string();
-                    if meme {
-                        // Media probing keeps the uploaded Matrix metadata faithful to the file.
-                        let metadata = probe(file.path()).await?;
-                        self.core
-                            .envoyer_meme_dans(
-                                board.as_deref(),
-                                file.read().await,
-                                &mime,
-                                metadata.0,
-                                metadata.1,
-                                metadata.2,
-                                None,
-                                &label,
-                                None,
-                                Some(&category),
-                            )
-                            .await?;
-                    } else {
-                        let metadata = probe(file.path()).await?;
-                        self.core
-                            .ajouter_son_dans(
-                                board.as_deref(),
-                                file.read().await,
-                                &file.file_name(),
-                                &mime,
-                                Some(metadata.2),
-                                &label,
-                                &category,
-                                None,
-                                1.,
-                                None,
-                                None,
-                            )
-                            .await?;
-                    }
-                    self.load_boards(board).await?;
-                }
             }
         }
         Ok(())
@@ -1520,7 +1452,21 @@ impl Backend {
             let Ok(_permit) = backend.image_fetches.acquire().await else {
                 return;
             };
-            let image = match backend.media(&url).await {
+            let bytes = async {
+                if std::path::Path::new(&url).is_absolute() {
+                    let path = backend.import_path(&url)?;
+                    anyhow::ensure!(
+                        tokio::fs::metadata(&path).await?.len()
+                            <= sion_inference::meme_prepare::MAX_BYTES,
+                        t("gpui.ui.media_too_large")
+                    );
+                    Ok(tokio::fs::read(path).await?)
+                } else {
+                    backend.media(&url).await
+                }
+            }
+            .await;
+            let image = match bytes {
                 Ok(bytes) => {
                     tokio::task::spawn_blocking(move || crate::media::decode_image(bytes, max_side))
                         .await
@@ -1602,34 +1548,4 @@ impl Backend {
             });
         }
     }
-}
-
-async fn probe(path: &std::path::Path) -> Result<(i64, i64, i64)> {
-    let output = tokio::process::Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_streams",
-            "-show_format",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .await
-        .context(t("gpui.ui.ffprobe_is_required_to_read_media_information"))?;
-    anyhow::ensure!(output.status.success(), t("gpui.ui.cannot_read_this_media"));
-    let metadata: Value = serde_json::from_slice(&output.stdout)?;
-    let video = metadata["streams"]
-        .as_array()
-        .and_then(|s| s.iter().find(|s| s["codec_type"] == "video"));
-    Ok((
-        video.and_then(|v| v["width"].as_i64()).unwrap_or(0),
-        video.and_then(|v| v["height"].as_i64()).unwrap_or(0),
-        (metadata["format"]["duration"]
-            .as_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or_default()
-            * 1000.) as i64,
-    ))
 }

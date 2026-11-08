@@ -6,6 +6,7 @@ intents. No microphone, output device, Matrix account or live profile is used.
 """
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -114,5 +115,7 @@ def exercise(window,process,log,destination):
     print("OK paramètres : thèmes, défaut vocal, audio, notifications, GIF, sons/URL, raccourcis, outils et diagnostic",flush=True)
 
 if __name__=="__main__":
+    if os.environ.get("SION_GPUI_HEADLESS") != "1":
+        raise SystemExit("Utiliser run-gpui-headless.py pour garder le contrôle hors du bureau utilisateur")
     destination=ROOT/"sion-gpui/artifacts/settings-nov8";destination.mkdir(parents=True,exist_ok=True)
     ui.run_scenario(ROOT/"src-tauri/target/debug/sion-gpui",destination,"parity-settings",exercise=exercise)

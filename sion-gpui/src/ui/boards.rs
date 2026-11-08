@@ -227,9 +227,9 @@ impl SionApp {
         }
         let upload = UiAction::Form(
             if meme {
-                FormKind::UploadMeme
+                FormKind::ImportMeme
             } else {
-                FormKind::UploadSound
+                FormKind::ImportSound
             },
             String::new(),
         );
@@ -262,12 +262,14 @@ impl SionApp {
             .when(self.board_can_upload, |d| {
                 d.child(
                     self.control(SharedString::from(format!("add-{panel}")), upload, cx)
+                        .relative()
                         .size(px(if horizontal { 24. } else { 26. }))
                         .rounded(px(8.))
                         .bg(p.green.opacity(0.12))
                         .text_color(p.green)
                         .text_size(px(20.))
-                        .child("+"),
+                        .child("+")
+                        .child(self.record_bounds(&format!("add-{panel}"))),
                 )
             });
         let volume = self.render_board_volume(meme, horizontal, cx);

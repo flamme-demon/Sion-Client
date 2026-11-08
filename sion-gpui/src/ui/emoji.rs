@@ -181,7 +181,18 @@ impl SionApp {
         }
         let anchor_key = match &target {
             EmojiTarget::Composer => "emoji-picker".to_owned(),
-            EmojiTarget::BoardField => "board-edit-emoji".to_owned(),
+            EmojiTarget::BoardField => {
+                if self.overlay.as_ref().is_some_and(|o| {
+                    matches!(
+                        o.kind,
+                        OverlayKind::Form(FormKind::ImportMeme | FormKind::ImportSound)
+                    )
+                }) {
+                    "board-import-emoji".to_owned()
+                } else {
+                    "board-edit-emoji".to_owned()
+                }
+            }
             EmojiTarget::Reaction { event, .. } => format!("emoji-reaction-{event}"),
         };
         let anchor = self

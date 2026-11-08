@@ -31,7 +31,7 @@ const MARGE: u32 = 16;
 const MARGE_ECRAN: i32 = 24;
 const RAYON: f32 = 14.0;
 /// Au-delà, le meme est coupé : c'est une réaction, pas un film.
-pub const DUREE_MAX_S: f64 = 10.0;
+pub const DUREE_MAX_S: f64 = sion_inference::meme_prepare::MAX_DURATION_MS as f64 / 1000.;
 const IMAGES_PAR_SECONDE: u32 = 30;
 /// Au-delà, les memes suivants sont ignorés : trois vidéos à la fois, c'est
 /// déjà beaucoup par-dessus une partie.

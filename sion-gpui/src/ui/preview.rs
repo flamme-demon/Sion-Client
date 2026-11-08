@@ -758,6 +758,23 @@ impl SionApp {
                 .collect();
             self.preferences.emoji_counts.clear();
         }
+        if scenario.starts_with("parity-import-") {
+            #[cfg(feature = "native-voice")]
+            {
+                self.voice.room = Some("!preview-3:sion.test".into());
+            }
+            self.board = Some("!preview-board:sion.test".into());
+            self.board_can_upload = true;
+            self.board_category[usize::from(scenario.ends_with("meme"))] = "Jeux".into();
+            self.preferences.panels = vec![
+                if scenario.ends_with("meme") {
+                    "memeboard"
+                } else {
+                    "soundboard"
+                }
+                .into(),
+            ];
+        }
         self.persist();
         cx.notify();
     }

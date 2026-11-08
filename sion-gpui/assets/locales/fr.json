@@ -472,6 +472,13 @@
       "toolMissing": "Exécutable introuvable ou non utilisable.",
       "diagnosticHint": "Exporter les versions du client, du système et des outils locaux. Aucun identifiant de connexion ni message ne figure dans ce fichier."
     },
-    "shortcutsNotAssigned": "Le bureau n’a pas attribué ce raccourci. Vérifie les conflits et autorise Sion dans la demande du bureau."
+    "shortcutsNotAssigned": "Le bureau n’a pas attribué ce raccourci. Vérifie les conflits et autorise Sion dans la demande du bureau.",
+    "importLimitsMeme": "Vidéo ou GIF · 10 secondes maximum · 3 Mio maximum.",
+    "importLimitsSound": "Extrait audio · 20 secondes maximum · 1 Mio maximum.",
+    "importReady": "Extrait prêt · {{seconds}} s",
+    "importPreparing": "Préparation…",
+    "importPrepare": "Préparer l’extrait",
+    "importInvalidVolume": "Le volume doit être compris entre 0 et 300 %.",
+    "importOutsideSource": "L’extrait doit rester dans la durée du fichier."
   }
 }

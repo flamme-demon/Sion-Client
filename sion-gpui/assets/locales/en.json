@@ -472,6 +472,13 @@
       "toolMissing": "Executable not found or unusable.",
       "diagnosticHint": "Export client, system and local tool versions. The file contains no login credentials or messages."
     },
-    "shortcutsNotAssigned": "The desktop did not assign this shortcut. Check conflicts and allow Sion in the desktop prompt."
+    "shortcutsNotAssigned": "The desktop did not assign this shortcut. Check conflicts and allow Sion in the desktop prompt.",
+    "importLimitsMeme": "Video or GIF · up to 10 seconds · up to 3 MiB.",
+    "importLimitsSound": "Audio clip · up to 20 seconds · up to 1 MiB.",
+    "importReady": "Clip ready · {{seconds}} s",
+    "importPreparing": "Preparing…",
+    "importPrepare": "Prepare clip",
+    "importInvalidVolume": "Volume must be between 0 and 300%.",
+    "importOutsideSource": "The clip must stay within the source duration."
   }
 }

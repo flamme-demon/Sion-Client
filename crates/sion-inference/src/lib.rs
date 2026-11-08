@@ -5,6 +5,7 @@ use std::{
 };
 pub mod asr_assets;
 mod inference_job;
+pub mod meme_prepare;
 mod process_output;
 pub mod summarize;
 pub mod tts;
@@ -54,6 +55,9 @@ pub fn shutdown() {
 /// Own a bounded media subprocess, including cancellation before dispatch.
 pub struct MediaJob(inference_job::InferenceJob);
 impl MediaJob {
+    pub fn ensure_active(&self) -> Result<(), String> {
+        self.0.ensure_active()
+    }
     pub fn reserve(request: String) -> Result<Self, String> {
         inference_job::reserve(inference_job::Engine::Media, Some(request)).map(Self)
     }

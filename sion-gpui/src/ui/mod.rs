@@ -3,6 +3,7 @@ mod advanced_settings;
 mod appearance;
 mod backgrounds;
 mod board_editor;
+mod board_import;
 mod boards;
 mod chat;
 mod components;
@@ -142,8 +143,6 @@ enum FormKind {
     AdminAccount(&'static str),
     EditSound,
     EditMeme,
-    UploadSound,
-    UploadMeme,
     DeleteMessage,
     LeaveRoom,
     DeleteBoardEntry,
@@ -302,6 +301,8 @@ enum UiAction {
     NotificationMode(String),
     ImportStage(&'static str),
     ImportReset,
+    ImportListen,
+    ImportPublish,
     #[cfg(feature = "native-voice")]
     Popout(String),
 }
@@ -833,7 +834,30 @@ impl SionApp {
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         // Fixtures never open a Matrix session. Only local appearance/media
         // events are accepted so background decoding can be exercised too.
+        // Import fixtures also feed their local, request-matched responses
+        // through the production form handler, without opening a session.
+        let local_import_response = match &event {
+            Event::Completed { id, data }
+                if data.get("import").is_some()
+                    || data.get("import_preview").is_some()
+                    || data.get("import_cancelled").is_some() =>
+            {
+                Some(*id)
+            }
+            Event::Failed { id: Some(id), .. } => Some(*id),
+            _ => None,
+        }
+        .is_some_and(|id| {
+            self.overlay.as_ref().is_some_and(|overlay| {
+                overlay.request == Some(id)
+                    && matches!(
+                        overlay.kind,
+                        OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
+                    )
+            })
+        });
         if self.preview_mode
+            && !local_import_response
             && !matches!(
                 &event,
                 Event::BackgroundLoaded { .. }
@@ -1323,6 +1347,12 @@ impl SionApp {
                 }
             }
             Event::Completed { id, data } => {
+                if let Some(file) = data["import_preview"]["file"].as_str() {
+                    if self.overlay.as_ref().and_then(|o| o.request) != Some(id) {
+                        self.backend.dispatch(Action::DiscardImport(file.into()));
+                        return;
+                    }
+                }
                 if let Some(menu) = &mut self.member_menu {
                     if menu.request == id {
                         menu.data = data;
@@ -1349,6 +1379,7 @@ impl SionApp {
                                         metadata["url"].as_str().unwrap_or_default().to_owned(),
                                     ),
                                     "name" => metadata["name"].as_str().map(str::to_owned),
+                                    "start" => Some("0".into()),
                                     "end" => metadata["duration"].as_f64().map(|duration| {
                                         duration
                                             .min(
@@ -1356,7 +1387,7 @@ impl SionApp {
                                                     overlay.kind,
                                                     OverlayKind::Form(FormKind::ImportMeme)
                                                 ) {
-                                                    15.
+                                                    10.
                                                 } else {
                                                     20.
                                                 },
@@ -1366,6 +1397,11 @@ impl SionApp {
                                     _ => None,
                                 };
                                 if let Some(value) = value {
+                                    if field.key == "name"
+                                        && !field.input.read(cx).value().trim().is_empty()
+                                    {
+                                        continue;
+                                    }
                                     field
                                         .input
                                         .update(cx, |input, cx| input.set_value(value, window, cx));
@@ -1397,7 +1433,7 @@ impl SionApp {
                             for (key, value) in data.as_object().unwrap() {
                                 overlay.data[key] = value.clone();
                             }
-                        } else {
+                        } else if data.get("import_cancelled").is_none() {
                             overlay.data = data;
                         }
                     }
@@ -2007,9 +2043,12 @@ impl SionApp {
                     if let Some(path) = overlay.data["import_preview"]["file"].as_str() {
                         self.backend.dispatch(Action::DiscardImport(path.into()));
                     }
-                    overlay.data = Value::Null;
+                    let duration = overlay.data["import_fields"]["source_duration"].clone();
+                    overlay.data = json!({"import":{"duration":duration}});
                 }
             }
+            UiAction::ImportListen => self.listen_import(window, cx),
+            UiAction::ImportPublish => self.publish_board_import(window, cx),
             UiAction::ImportStage(stage) => {
                 let Some(overlay) = &self.overlay else { return };
                 if overlay.request.is_some() {
@@ -2029,16 +2068,27 @@ impl SionApp {
                         OverlayKind::Form(FormKind::ImportMeme)
                     )),
                 );
+                fields.insert(
+                    "source_duration".into(),
+                    overlay.data["import"]["duration"].clone(),
+                );
+                let board = (!overlay.room.is_empty()).then(|| overlay.room.clone());
                 let id = self.next_request();
                 if let Some(overlay) = &mut self.overlay {
                     overlay.request = Some(id);
                     overlay.error = None;
                 }
+                #[cfg(debug_assertions)]
+                if self.preview_mode {
+                    self.preview_import(id, stage, Value::Object(fields), board, window, cx);
+                    cx.notify();
+                    return;
+                }
                 self.backend.dispatch(Action::MediaImport {
                     id,
                     stage: stage.into(),
                     fields: Value::Object(fields),
-                    board: self.board.clone(),
+                    board,
                 });
             }
             UiAction::NotificationMode(mode) => {

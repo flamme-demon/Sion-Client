@@ -31,20 +31,28 @@ réels restent à essayer. Les détails se trouvent en bas de ce fichier.
 
 **Release de test prête pour le code `e990ab0`.** Compilation optimisée
 réussie sous les limites du mode jeu ; ouverture/fermeture du binaire avec
-profil vide vérifiée sur affichage isolé. Pour l'essayer :
-`bash build-scripts/run-gpui.sh --release`.
+profil vide vérifiée sur affichage isolé. Copie conservée dans
+`sion-gpui/artifacts/releases/e990ab0/sion-gpui`.
+
+**Nouveau lot imports vérifié en debug après `73bc0ba`** : le vrai bouton
+Ajouter ouvre la préparation mème/son. Conversions partagées avec Tauri,
+limites, vignettes, emoji/catégorie/gain, réutilisation de l'extrait et
+nettoyage contrôlés. 61 tests GPUI et 27 tests du moteur partagé réussis,
+conversion audio réelle et deux parcours graphiques isolés réussis.
+Compilation sans moteurs optionnels et adaptateur Tauri vérifiés.
+La release `e990ab0` ne contient pas ce lot ; les sources courantes ont avancé.
 
 Le reste à faire et les critères de validation sont détaillés dans
 [parite-gpui.md](parite-gpui.md). Restent notamment Avancé complet, profils
-Tauri et éditeur de sons, puis vrai parcours d’import média, albums/lecteurs,
+Tauri et éditeur de sons, puis découpe visuelle des imports, albums/lecteurs,
 menus de messages et vues de transcription.
 Les tests précédents valident le démarrage et certains gestes du prototype.
 Leur réussite ne prouve pas la fidélité demandée.
 
-Le nouveau lot compile en debug et sans moteurs optionnels. **Il n’a pas
-encore de nouvelle archive release.** L’archive précédente reste celle de
-`0bbc909` ; la release lancée par l’utilisateur avant ce lot est `08704ae`.
-Les captures de l’interface complète utilisent des profils fictifs.
+Les imports n'ont pas encore de release optimisée vérifiée. L'archive
+`dist/gpui` reste celle de `0bbc909` ; une copie du binaire vérifié plus
+récent `e990ab0` avec ses bibliothèques est dans `artifacts/releases/e990ab0`.
+Les captures de l'interface complète utilisent des profils fictifs.
 
 Pour reconstruire ce nouveau code en release et le lancer, après fermeture
 de l’ancienne instance :
@@ -1357,6 +1365,42 @@ Pour essayer cette release dans son profil GPUI habituel, l'utilisateur
 peut lancer `bash build-scripts/run-gpui.sh --release`. La construction est
 déjà effectuée pour `e990ab0`. Confirmer ensuite les raccourcis globaux dans
 KDE et le vocal réel ; le lot ne termine pas la parité ni les imports.
+
+### Lot imports réels des boards — vérifié en debug
+
+- Bouton Ajouter raccordé à `ImportSound`/`ImportMeme` ; `BoardUpload` brut
+  retiré du backend et des formulaires. La bibliothèque cible vient du
+  formulaire ouvert et ne suit pas les changements ultérieurs d'espace.
+- Préparateur extrait dans `crates/sion-inference/src/meme_prepare.rs` et
+  appelé par Tauri/GPUI : 10 s / 3 Mio / côté maximal 480 px, GIF transparent,
+  passes H.264 et codecs de repli, aperçu depuis le clip préparé. Processus
+  bornés et annulables, fichiers privés, nettoyage des essais ratés.
+- Nouvelle modale GPUI au style Sion, fichier/URL, début/fin, nom, catégorie,
+  emoji, gain audio, préparation, Test puis Envoi du même fichier préparé.
+  Les champs descriptifs sont relus à l'envoi. Une sortie tardive d'une
+  préparation abandonnée est nettoyée ; l'annulation enlève aussi les aperçus.
+- `cargo check` natif et sans fonctionnalités optionnelles réussis ;
+  **61 tests GPUI passent, 2 ignorés**. **27 tests du moteur partagé passent,
+  1 ignoré**, dont GIF transparent, vidéo 60 images/s sans perte de la
+  dernière image, bornes 10 s / 3 Mio / 480 px et nettoyage sur échec/annulation.
+  Conversion WAV → Opus réellement exécutée et source/permissions préservées.
+- `cargo check --lib` Tauri réussi. La compilation du binaire complet de
+  tests Tauri a été interrompue pour éviter de reconstruire tout son moteur
+  IA pendant la partie ; elle n'est pas annoncée comme réussie. Le moteur
+  extrait est couvert directement par les tests du crate partagé.
+- Les deux parcours du vrai bouton Ajouter passent sur affichage privé :
+  fichier et analyse URL simulés, changement de source, limites/source,
+  nom conservé, catégorie présélectionnée, image locale centrée sans débordement,
+  emoji couleur, gain, Tester sans réencodage, Envoi par bouton/Entrée relisant
+  les champs et gardant la cible initiale, nettoyage du clip et de la vignette.
+  Captures : `sion-gpui/artifacts/imports-nov8`. Aucun envoi Matrix ni son réel.
+- 716 clés référencées vérifiées dans les catalogues FR/EN. Ancien formulaire
+  d'import générique et son téléchargement brut retirés. Le contrôle Paramètres
+  exige maintenant le lanceur d'affichage isolé pour éviter un lancement direct.
+- Ce lot ne reproduit pas encore le découpeur visuel à poignées de Tauri :
+  les bornes sont saisissables et la préécoute utilise le lecteur natif.
+  Les téléchargements réseau réels et l'envoi à une bibliothèque Matrix restent
+  à essayer. Ne pas annoncer une parité complète.
 
 Ressources : l’utilisateur a demandé de revenir en mode jeu. Aucun build
 était actif lors de la vérification ; les compilations suivantes gardent
