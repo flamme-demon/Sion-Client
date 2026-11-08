@@ -12,6 +12,7 @@ pub mod tts;
 #[derive(Clone)]
 pub struct Context {
     directory: PathBuf,
+    asset_roots: Vec<PathBuf>,
     progress: Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>,
 }
 impl Context {
@@ -21,11 +22,22 @@ impl Context {
     ) -> Self {
         Self {
             directory,
+            asset_roots: Vec::new(),
             progress: Arc::new(progress),
         }
     }
     pub fn data_dir(&self) -> Result<PathBuf, String> {
         Ok(self.directory.clone())
+    }
+    /// Additional existing asset locations. Downloads and deletion always
+    /// target data_dir; the fallback locations are read-only.
+    pub fn with_asset_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.asset_roots = roots.into_iter().filter(|p| p != &self.directory).collect();
+        self
+    }
+    pub fn asset_dirs(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.directory.as_path())
+            .chain(self.asset_roots.iter().map(PathBuf::as_path))
     }
     pub fn emit(&self, event: &str, payload: impl serde::Serialize) -> Result<(), String> {
         (self.progress)(

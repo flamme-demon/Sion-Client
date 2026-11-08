@@ -10,6 +10,86 @@ pub(super) struct VoicePerson {
 }
 
 impl SionApp {
+    pub(super) fn sidebar_rooms(&self) -> Vec<Salon> {
+        let dm = self.preferences.active_space.as_deref() == Some("@dm");
+        let space = self
+            .rooms
+            .iter()
+            .find(|r| Some(&r.id) == self.preferences.active_space.as_ref());
+        let mut rooms: Vec<_> = self
+            .rooms
+            .iter()
+            .filter(|r| {
+                !r.is_space
+                    && !r.is_soundboard
+                    && if dm {
+                        r.is_dm
+                    } else {
+                        !r.is_dm && space.is_none_or(|s| s.space_children.contains(&r.id))
+                    }
+            })
+            .cloned()
+            .collect();
+        rooms.sort_by(|a, b| {
+            match self.preferences.channel_sort.as_str() {
+                "name" => a.name.cmp(&b.name),
+                "activity" => b.last_activity.cmp(&a.last_activity),
+                _ => a.created_at.cmp(&b.created_at),
+            }
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+        });
+        rooms
+    }
+
+    pub(super) fn voice_avatar(&mut self, person: &VoicePerson, size: f32) -> AnyElement {
+        let p = self.palette;
+        let avatar = self.avatar_tile(person.avatar.as_deref(), &person.name, size, true);
+        let mut tile = div().relative().size(px(size)).flex_shrink_0().child(
+            div()
+                .size_full()
+                .opacity(if person.deafened { 0.55 } else { 1. })
+                .child(avatar),
+        );
+        if person.speaking && !person.muted && !person.deafened {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .left(px(-2.))
+                    .top(px(-2.))
+                    .size(px(size + 4.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(p.green),
+            );
+        }
+        if person.deafened || person.muted {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .right(px(-3.))
+                    .bottom(px(-3.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(p.surface)
+                    .bg(p.high)
+                    .text_color(p.error)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(if person.deafened {
+                            IconName::HeadphoneOff
+                        } else {
+                            IconName::MicOff
+                        })
+                        .size(px(9.)),
+                    ),
+            );
+        }
+        tile.into_any_element()
+    }
     pub(super) fn voice_people(&self, room: &Salon) -> Vec<VoicePerson> {
         // Matrix call.member describes every room, including calls we have
         // not joined. A shared SFU's remote participant list cannot do that.
@@ -82,7 +162,7 @@ impl SionApp {
                 .flex_shrink_0()
                 .rounded_full()
                 .child(self.avatar_tile(person.avatar.as_deref(), &person.name, 24., true))
-                .when(person.speaking, |d| {
+                .when(person.speaking && !person.muted && !person.deafened, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -122,11 +202,30 @@ impl SionApp {
                         .opacity(if person.deafened { 0.55 } else { 0.8 })
                         .child(person.name.clone()),
                 );
-            if person.muted {
-                row = row.child(Icon::new(IconName::MicOff).size(px(12.)));
+            if person.muted && !person.deafened {
+                row = row.child(
+                    Icon::new(IconName::MicOff)
+                        .size(px(12.))
+                        .text_color(p.error),
+                );
             }
             if person.deafened {
-                row = row.child(Icon::new(IconName::HeadphoneOff).size(px(12.)));
+                row = row
+                    .child(
+                        div()
+                            .px(px(4.))
+                            .py(px(2.))
+                            .rounded(px(4.))
+                            .bg(p.error.opacity(0.12))
+                            .text_color(p.error)
+                            .text_size(px(9.))
+                            .child("AFK"),
+                    )
+                    .child(
+                        Icon::new(IconName::HeadphoneOff)
+                            .size(px(12.))
+                            .text_color(p.error),
+                    );
             }
             let (user, name, avatar, room_id) = (
                 person.id.clone(),
@@ -420,28 +519,7 @@ impl SionApp {
                     .child(t("spaces.browseRooms")),
             );
         }
-        let mut rooms: Vec<_> = self
-            .rooms
-            .iter()
-            .filter(|room| {
-                !room.is_space
-                    && !room.is_soundboard
-                    && if dm {
-                        room.is_dm
-                    } else {
-                        !room.is_dm
-                            && space
-                                .as_ref()
-                                .is_none_or(|s| s.space_children.contains(&room.id))
-                    }
-            })
-            .cloned()
-            .collect();
-        match self.preferences.channel_sort.as_str() {
-            "name" => rooms.sort_by(|a, b| a.name.cmp(&b.name)),
-            "activity" => rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity)),
-            _ => rooms.sort_by_key(|r| r.created_at),
-        }
+        let rooms = self.sidebar_rooms();
         for room in rooms {
             let people = self.voice_people(&room);
             let connected = {
@@ -511,8 +589,7 @@ impl SionApp {
                 if !people.is_empty() {
                     let mut avatars = div().flex().items_center();
                     for (index, person) in people.iter().take(3).enumerate() {
-                        let avatar =
-                            self.avatar_tile(person.avatar.as_deref(), &person.name, 20., true);
+                        let avatar = self.voice_avatar(person, 20.);
                         avatars = avatars.child(
                             div()
                                 .size(px(20.))

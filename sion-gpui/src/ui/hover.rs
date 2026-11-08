@@ -121,7 +121,7 @@ impl SionApp {
             .min_h_0()
             .overflow_y_scroll();
         for person in &people {
-            let avatar = self.avatar_tile(person.avatar.as_deref(), &person.name, 36., true);
+            let avatar = self.voice_avatar(person, 36.);
             let mut row = div()
                 .id(SharedString::from(format!("hover-person-{}", person.id)))
                 .relative()
@@ -134,25 +134,7 @@ impl SionApp {
                 .rounded(px(10.))
                 .hover(|d| d.bg(p.highest))
                 .child(self.record_bounds(&format!("hover-person-{}", person.id)))
-                .child(
-                    div()
-                        .size(px(36.))
-                        .relative()
-                        .rounded_full()
-                        .child(avatar)
-                        .when(person.speaking, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .left(px(-2.))
-                                    .top(px(-2.))
-                                    .size(px(40.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(p.green),
-                            )
-                        }),
-                )
+                .child(div().size(px(36.)).relative().rounded_full().child(avatar))
                 .child(
                     div()
                         .flex_1()
@@ -162,11 +144,30 @@ impl SionApp {
                         .opacity(if person.deafened { 0.6 } else { 1. })
                         .child(person.name.clone()),
                 );
-            if person.muted {
-                row = row.child(Icon::new(IconName::MicOff).size(px(12.)));
+            if person.muted && !person.deafened {
+                row = row.child(
+                    Icon::new(IconName::MicOff)
+                        .size(px(12.))
+                        .text_color(p.error),
+                );
             }
             if person.deafened {
-                row = row.child(Icon::new(IconName::HeadphoneOff).size(px(12.)));
+                row = row
+                    .child(
+                        div()
+                            .rounded(px(4.))
+                            .px(px(4.))
+                            .py(px(2.))
+                            .bg(p.error.opacity(0.12))
+                            .text_color(p.error)
+                            .text_size(px(9.))
+                            .child("AFK"),
+                    )
+                    .child(
+                        Icon::new(IconName::HeadphoneOff)
+                            .size(px(12.))
+                            .text_color(p.error),
+                    );
             }
             content = content.child(row);
         }

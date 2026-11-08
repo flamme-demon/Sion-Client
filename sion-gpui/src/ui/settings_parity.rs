@@ -4,6 +4,9 @@ use super::*;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 impl SionApp {
+    pub(super) fn owns_model(&self, path: Option<&str>) -> bool {
+        path.is_some_and(|path| std::path::Path::new(path).starts_with(&self.backend.directory))
+    }
     pub(super) fn preview_settings_action(&self, action: &str, key: &str) {
         #[cfg(debug_assertions)]
         let _ = std::fs::write(
@@ -14,7 +17,9 @@ impl SionApp {
 
     pub(super) fn settings_card(&self) -> Div {
         div()
+            .relative()
             .w_full()
+            .flex_shrink_0()
             .p(px(16.))
             .rounded(px(16.))
             .bg(self.palette.card)
@@ -37,8 +42,9 @@ impl SionApp {
         let id = id.into();
         self.control(id.clone(), action, cx)
             .relative()
-            .flex_1()
-            .min_w_0()
+            .flex_shrink_0()
+            .min_w(px(88.))
+            .min_h(px(36.))
             .px(px(10.))
             .py(px(8.))
             .rounded(px(12.))
@@ -50,11 +56,13 @@ impl SionApp {
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .min_w_0()
                     .text_center()
                     .line_height(relative(1.3))
-                    .child(label.into()),
+                    .child(label.into())
+                    .child(self.record_bounds(&format!("{id}-label"))),
             )
             .child(self.record_bounds(&id))
     }
@@ -447,6 +455,12 @@ impl SionApp {
                         cx,
                     )),
             )
+            .child(self.settings_small_button(
+                "audio-camera",
+                t("camera.device"),
+                UiAction::Page(Page::Camera),
+                cx,
+            ))
             .into_any_element()
     }
     fn settings_cue_row(
@@ -684,6 +698,11 @@ impl SionApp {
                 .iter()
                 .any(|m| m["id"].as_str() == Some(preset) && m["path"].is_string())
         });
+        let model_path = data["asr"]
+            .as_array()
+            .and_then(|models| models.iter().find(|m| m["id"].as_str() == Some(preset)))
+            .and_then(|m| m["path"].as_str());
+        let shared = installed && !self.owns_model(model_path);
         let mut transcription = self
             .settings_card()
             .gap(px(6.))
@@ -742,14 +761,22 @@ impl SionApp {
                         self.settings_small_button(
                             "settings-asr-download",
                             t(if installed {
-                                "settings.assetDelete"
+                                if shared {
+                                    "settings.assetDownloaded"
+                                } else {
+                                    "settings.assetDelete"
+                                }
                             } else {
                                 "settings.assetDownload"
                             }),
-                            UiAction::Native(
-                                if installed { "asr-delete" } else { "asr-model" },
-                                json!({"model":preset}),
-                            ),
+                            if shared {
+                                UiAction::Noop
+                            } else {
+                                UiAction::Native(
+                                    if installed { "asr-delete" } else { "asr-model" },
+                                    json!({"model":preset}),
+                                )
+                            },
                             cx,
                         )
                         .flex_none(),
@@ -791,6 +818,9 @@ impl SionApp {
         }
         let summary_ready =
             data["summary"]["llama"].is_string() && data["summary"]["model"].is_string();
+        let summary_shared = summary_ready
+            && (!self.owns_model(data["summary"]["llama"].as_str())
+                || !self.owns_model(data["summary"]["model"].as_str()));
         transcription = transcription.child(
             div()
                 .mt(px(4.))
@@ -810,18 +840,26 @@ impl SionApp {
                 .child(self.settings_small_button(
                     "settings-summary-download",
                     t(if summary_ready {
-                        "settings.assetDelete"
+                        if summary_shared {
+                            "settings.assetDownloaded"
+                        } else {
+                            "settings.assetDelete"
+                        }
                     } else {
                         "settings.assetDownload"
                     }),
-                    UiAction::Native(
-                        if summary_ready {
-                            "summary-delete"
-                        } else {
-                            "summary-assets"
-                        },
-                        Value::Null,
-                    ),
+                    if summary_shared {
+                        UiAction::Noop
+                    } else {
+                        UiAction::Native(
+                            if summary_ready {
+                                "summary-delete"
+                            } else {
+                                "summary-assets"
+                            },
+                            Value::Null,
+                        )
+                    },
                     cx,
                 )),
         );

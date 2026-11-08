@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -108,6 +109,12 @@ def exercise(window, process, log, destination):
     profile_rect=bounds("profile")
     xdo("mousemove","--window",window,round(profile_rect[0]+70),round(profile_rect[1]+25));time.sleep(.12);xdo("click",1)
     wait(lambda:"profile-layout" in load("preview-layout.json"),"La page du compte ne propose pas Disposition")
+    for _ in range(60):
+        b=bounds("profile-layout");d=bounds("account-popover")
+        if d[1]+12 < b[1] and b[1]+b[3] < d[1]+d[3]-12:break
+        point([d[0]+20,d[1]+d[3]-50,d[2]-40,20])
+        xdo("click",5 if b[1]>d[1]+12 else 4);time.sleep(.08)
+    else:raise AssertionError("Disposition inaccessible dans le panneau Compte")
     click("profile-layout")
     def show_extension(name):
         for _ in range(60):
@@ -127,12 +134,23 @@ def exercise(window, process, log, destination):
     key("Escape")
     before=status()["muted"];key("ctrl+alt+m")
     wait(lambda:status()["muted"]!=before,"La combinaison personnalisée ne fonctionne pas")
-    for held in ("ctrl","alt","space"): xdo("keydown","--window",window,held)
+    # XSendEvent (--window) does not update XKB's physical modifier state.
+    # On the private display, use XTest so releases match real keyboard input.
+    hold_target = [] if os.environ.get("SION_GPUI_HEADLESS") == "1" else ["--window", window]
+    assert subprocess.check_output(["xdotool","getwindowfocus"],text=True).strip()==window
+    for held in ("ctrl","alt","space"): xdo("keydown",*hold_target,held)
     wait(lambda:not status()["muted"],"Le maintien n’ouvre pas le micro de l’aperçu")
-    xdo("keyup","--window",window,"ctrl")
-    xdo("keyup","--window",window,"space")
-    xdo("keyup","--window",window,"alt")
+    xdo("keyup",*hold_target,"ctrl")
+    wait(lambda:status()["muted"],"Relâcher un modificateur laisse le micro ouvert")
+    xdo("keyup",*hold_target,"space")
+    xdo("keyup",*hold_target,"alt")
     wait(lambda:status()["muted"],"Relâcher après un modificateur laisse le micro ouvert")
+    for held in ("ctrl","alt","space"): xdo("keydown",*hold_target,held)
+    wait(lambda:not status()["muted"],"Le maintien ne se réactive pas")
+    xdo("keyup",*hold_target,"space")
+    wait(lambda:status()["muted"],"Relâcher la touche principale laisse le micro ouvert")
+    xdo("keyup",*hold_target,"ctrl")
+    xdo("keyup",*hold_target,"alt")
     print("OK raccourcis: enregistrement, persistance, action et relâchement du maintien",flush=True)
 
 

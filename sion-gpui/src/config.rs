@@ -121,6 +121,8 @@ pub struct Preferences {
     pub push_to_talk: bool,
     pub share_system_audio: bool,
     pub global_shortcuts: bool,
+    #[serde(default)]
+    pub shortcuts_revision: u32,
     pub mute_shortcut: String,
     pub deafen_shortcut: String,
     pub push_shortcut: String,
@@ -191,7 +193,8 @@ impl Default for Preferences {
             memeboard_enabled: true,
             push_to_talk: false,
             share_system_audio: false,
-            global_shortcuts: false,
+            global_shortcuts: true,
+            shortcuts_revision: 1,
             mute_shortcut: "f8".into(),
             deafen_shortcut: "f9".into(),
             push_shortcut: "f10".into(),
@@ -291,6 +294,12 @@ impl Preferences {
     }
 
     pub fn normalize(&mut self) {
+        // Old GPUI profiles silently limited the configured F8/F9 keys to
+        // the application. Match Sion's system-wide shortcut default once.
+        if self.shortcuts_revision == 0 {
+            self.global_shortcuts = true;
+            self.shortcuts_revision = 1;
+        }
         if let Some(preset) = self
             .transcription_model
             .as_deref()
@@ -477,6 +486,23 @@ impl Coffre for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_shortcuts_become_global_once_and_explicit_opt_out_is_preserved() {
+        let mut old: Preferences = serde_json::from_str(
+            r#"{"global_shortcuts":false,"mute_shortcut":"f8","deafen_shortcut":"f9"}"#,
+        )
+        .unwrap();
+        old.normalize();
+        assert!(old.global_shortcuts);
+        assert_eq!(old.shortcuts_revision, 1);
+        old.global_shortcuts = false;
+        let mut saved: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        saved.normalize();
+        assert!(!saved.global_shortcuts);
+        assert_eq!(saved.mute_shortcut, "f8");
+        assert_eq!(saved.deafen_shortcut, "f9");
+    }
 
     #[test]
     fn settings_migrate_old_profiles_and_round_trip_independent_audio_controls() {

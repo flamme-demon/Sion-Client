@@ -7,7 +7,7 @@ use sion_inference::{asr_assets, summarize, tts};
 impl Backend {
     fn inference_context(&self, id: u64) -> sion_inference::Context {
         let events = self.events.clone();
-        sion_inference::Context::new(self.directory.clone(), move |operation, value| {
+        crate::model_storage::context(self.directory.clone(), move |operation, value| {
             let _ = events.try_send(Event::Progress {
                 id,
                 operation: operation.into(),
@@ -24,7 +24,10 @@ impl Backend {
         let asr = ["whisper-base", "whisper-small", "whisper-medium", "parakeet-v3"].map(|id| {
             json!({ "id": id, "path": asr_assets::detect_asr_model(context.clone(), id.into()) })
         });
-        Ok(json!({ "summary": summary, "tts": tts::list_tts_models(context), "asr": asr }))
+        let engine = tts::detect_tts_engine(context.clone(), None).await;
+        Ok(
+            json!({ "summary": summary, "tts": tts::list_tts_models(context), "tts_engine":engine,"asr": asr }),
+        )
     }
 
     pub async fn native_inference(&self, id: u64, command: &str, fields: Value) -> Result<()> {
@@ -199,12 +202,12 @@ impl Backend {
                             .await?;
                     }
                     "asr-delete" => {
-                        asr_assets::delete_asr_model(context, text("model"))
+                        asr_assets::delete_asr_model(context.clone(), text("model"))
                             .map_err(anyhow::Error::msg)?;
                         self.events
                             .send(Event::AsrInstalled {
                                 preset: text("model"),
-                                path: None,
+                                path: asr_assets::detect_asr_model(context, text("model")),
                             })
                             .await?;
                     }

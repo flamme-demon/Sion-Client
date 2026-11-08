@@ -32,12 +32,10 @@ pub fn delete_asr_model(app: Context, model: String) -> Result<(), String> {
 /// webview profile and its cache purges.
 pub fn detect_asr_model(app: Context, model: String) -> Option<String> {
     let (_, file) = asr_model_source(&model)?;
-    let path = app.data_dir().ok()?.join("models").join(file);
-    if path.exists() {
-        Some(path.to_string_lossy().into_owned())
-    } else {
-        None
-    }
+    app.asset_dirs()
+        .map(|root| root.join("models").join(file))
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Download an ASR GGUF model from the handy-computer Hugging Face org into
@@ -45,6 +43,9 @@ pub fn detect_asr_model(app: Context, model: String) -> Option<String> {
 /// UX as the ffmpeg installer). Returns the model path.
 pub async fn download_asr_model(app: Context, model: String) -> Result<String, String> {
     use std::io::Write;
+    if let Some(path) = detect_asr_model(app.clone(), model.clone()) {
+        return Ok(path);
+    }
 
     let (repo, file) = asr_model_source(&model).ok_or("modèle inconnu")?;
     let models_dir = app.data_dir().map_err(|e| e.to_string())?.join("models");

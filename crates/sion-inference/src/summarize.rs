@@ -122,25 +122,31 @@ fn find_llama_bin(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 
 fn find_llama(app: &Context) -> Option<std::path::PathBuf> {
     let dir = llama_dir(app)?;
-    let bin = find_llama_bin(&dir)?;
-    // CPU-only install on a Vulkan-capable host (typically installed before
-    // the Vulkan-first preference, or after a transient failure): report it
-    // as absent so the next asset check purges and re-downloads the Vulkan
-    // build. The marker prevents looping when the fall-back was deliberate.
-    if find_file(&dir, vulkan_lib_name()).is_none()
-        && !dir.join(CPU_FALLBACK_MARKER).exists()
-        && host_has_vulkan()
-    {
+    if let Some(bin) = find_llama_bin(&dir) {
+        if find_file(&dir, vulkan_lib_name()).is_some()
+            || dir.join(CPU_FALLBACK_MARKER).exists()
+            || !host_has_vulkan()
+        {
+            return Some(bin);
+        }
         log::info!(
-            "[Sion][summary] CPU-only llama build on a Vulkan host — will reinstall the Vulkan build"
+            "[Sion][summary] CPU-only local llama build on a Vulkan host — will reinstall the Vulkan build"
         );
-        return None;
     }
-    Some(bin)
+    // Existing read-only assets from another Sion client are valid as-is;
+    // detecting them must not trigger an upgrade or change that installation.
+    app.asset_dirs()
+        .skip(1)
+        .find_map(|root| find_llama_bin(&root.join("bin/llama")))
 }
 
 fn summary_model_path(app: &Context) -> Option<std::path::PathBuf> {
     Some(app.data_dir().ok()?.join("models").join(SUMMARY_MODEL_FILE))
+}
+fn existing_summary_model(app: &Context) -> Option<std::path::PathBuf> {
+    app.asset_dirs()
+        .map(|root| root.join("models").join(SUMMARY_MODEL_FILE))
+        .find(|path| path.is_file())
 }
 
 /// What the summary feature needs and whether each piece is present.
@@ -154,9 +160,7 @@ pub struct SummaryAssets {
 pub async fn detect_summary_assets(app: Context) -> Result<SummaryAssets, String> {
     tokio::task::spawn_blocking(move || SummaryAssets {
         llama: find_llama(&app).map(|p| p.to_string_lossy().into_owned()),
-        model: summary_model_path(&app)
-            .filter(|p| p.exists())
-            .map(|p| p.to_string_lossy().into_owned()),
+        model: existing_summary_model(&app).map(|p| p.to_string_lossy().into_owned()),
     })
     .await
     .map_err(|e| e.to_string())
@@ -379,6 +383,9 @@ pub fn delete_summary_assets(app: Context) -> Result<(), String> {
 /// Download the summary model (Qwen3-4B-Instruct Q4_K_M, ~2.5 GB) into
 /// `<app-data>/models/`, emitting `summary-model-progress` percent events.
 pub async fn download_summary_model(app: Context) -> Result<String, String> {
+    if let Some(path) = existing_summary_model(&app) {
+        return Ok(path.to_string_lossy().into_owned());
+    }
     let dest = summary_model_path(&app).ok_or("app-data introuvable")?;
     if dest.exists() {
         return Ok(dest.to_string_lossy().into_owned());
@@ -471,7 +478,7 @@ fn generate_summary(
 ) -> Result<String, String> {
     job.ensure_active()?;
     let bin = find_llama(&app).ok_or("llama-cli non installé")?;
-    let model = summary_model_path(&app)
+    let model = existing_summary_model(&app)
         .filter(|p| p.exists())
         .ok_or("modèle de résumé non téléchargé")?;
 

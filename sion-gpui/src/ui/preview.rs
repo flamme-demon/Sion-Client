@@ -173,6 +173,7 @@ impl SionApp {
         }
         if scenario == "parity-voice-roster"
             || scenario.starts_with("parity-members-band")
+            || scenario == "parity-wave"
             || scenario == "parity-member-menu-admin"
         {
             self.rooms
@@ -199,6 +200,16 @@ impl SionApp {
             .collect();
             self.expanded_voice_rooms
                 .insert("!preview-3:sion.test".into());
+        }
+        #[cfg(feature = "native-voice")]
+        if scenario == "parity-wave" {
+            self.preferences.panels = vec!["members".into()];
+            self.preferences
+                .panel_positions
+                .insert("members".into(), "right".into());
+            self.voice.room = Some("!preview-3:sion.test".into());
+            self.voice.local_speaking = true;
+            self.voice.speakers = vec!["@camille:sion.test".into()];
         }
         self.details.insert(
             room.clone(),
@@ -290,13 +301,36 @@ impl SionApp {
                 self.preferences.layout.set_size("top", 160.);
                 self.preferences.layout.set_size("bottom", 240.);
             }
-            "background" => {
+            "background" | "parity-background-focus" | "parity-settings" => {
                 let file = self.backend.directory.join("background-preview.png");
                 image::RgbaImage::from_fn(240, 160, |x, y| {
                     image::Rgba([(x * 255 / 240) as u8, (y * 255 / 160) as u8, 100, 255])
                 })
                 .save(&file)
                 .unwrap();
+                let file = if scenario == "parity-background-focus" {
+                    let gif = self.backend.directory.join("animated-background.gif");
+                    let mut encoder =
+                        image::codecs::gif::GifEncoder::new(std::fs::File::create(&gif).unwrap());
+                    encoder
+                        .set_repeat(image::codecs::gif::Repeat::Infinite)
+                        .unwrap();
+                    encoder
+                        .encode_frames([[230, 60, 40, 255], [40, 160, 230, 255]].into_iter().map(
+                            |color| {
+                                image::Frame::from_parts(
+                                    image::RgbaImage::from_pixel(128, 96, image::Rgba(color)),
+                                    0,
+                                    0,
+                                    image::Delay::from_numer_denom_ms(150, 1),
+                                )
+                            },
+                        ))
+                        .unwrap();
+                    gif
+                } else {
+                    file
+                };
                 self.preferences.layout.backgrounds.insert(
                     "chat".into(),
                     crate::layout::Background {
@@ -571,7 +605,7 @@ impl SionApp {
         if scenario == "parity-member-menu-admin" {
             Arc::make_mut(self.details.get_mut(&room).unwrap()).moi = 100;
         }
-        if scenario.starts_with("parity-members-band") {
+        if scenario.starts_with("parity-members-band") || scenario == "parity-wave" {
             self.notice = None;
             self.preferences.panels = vec!["members".into()];
             let zone = if scenario.ends_with("bottom") {

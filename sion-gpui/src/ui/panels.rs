@@ -757,20 +757,42 @@ impl SionApp {
         if group == 0 {
             let speaking = self.voice_speaking(&member.user_id);
             let mut wave = div()
+                .relative()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
+                .justify_center()
                 .gap(px(2.))
                 .w(px(16.))
                 .h(px(16.))
                 .text_color(p.green);
-            for height in [6., 12., 15., 9.] {
-                wave = wave.child(
-                    div()
-                        .w(px(2.))
-                        .h(px(if speaking { height } else { height * 0.4 }))
-                        .rounded_full()
-                        .bg(p.green),
-                );
+            for (i, height) in [6., 12., 15., 9.].into_iter().enumerate() {
+                let bar = div()
+                    .w(px(2.))
+                    .h(px(height))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(p.green);
+                wave = if speaking {
+                    wave.child(bar.with_animation(
+                        SharedString::from(format!("voice-wave-{}-{i}", member.user_id)),
+                        Animation::new(Duration::from_millis(850)).repeat(),
+                        move |bar, delta| {
+                            let phase = (delta + i as f32 * 200. / 850.) % 1.;
+                            let progress = if phase < 0.5 {
+                                ease_in_out(phase * 2.)
+                            } else {
+                                1. - ease_in_out((phase - 0.5) * 2.)
+                            };
+                            bar.h(px(height * (0.4 + 0.6 * progress)))
+                        },
+                    ))
+                } else {
+                    wave.child(bar)
+                };
+            }
+            if self.preview_mode {
+                wave = wave.child(self.record_bounds(&format!("voice-wave-{}", member.user_id)));
             }
             row = row.child(wave);
         }

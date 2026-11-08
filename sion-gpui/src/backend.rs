@@ -16,6 +16,7 @@ mod tests;
 
 #[derive(Clone, Debug)]
 pub enum Query {
+    Account,
     Devices,
     Security,
     Members,
@@ -35,6 +36,7 @@ pub enum Query {
 
 #[derive(Clone, Debug)]
 pub enum Mutation {
+    DeleteAccount,
     Join,
     Leave,
     CreateRoom,
@@ -174,6 +176,7 @@ pub enum Action {
         room: String,
     },
     ProfileAvatar,
+    ProfileBanner(bool),
     PickTranscriptionModel,
     PickCameraBackground,
     Shortcuts(Preferences),
@@ -199,6 +202,7 @@ pub enum Action {
 }
 
 pub enum Event {
+    AccountBanner(Option<String>),
     AsrInstalled {
         preset: String,
         path: Option<String>,
@@ -879,6 +883,28 @@ impl Backend {
                     self.notice(t("gpui.ui.files_sent")).await;
                 }
             }
+            Action::ProfileBanner(clear) => {
+                let image = if clear {
+                    None
+                } else {
+                    let Some(file) = rfd::AsyncFileDialog::new()
+                        .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                        .pick_file()
+                        .await
+                    else {
+                        return Ok(());
+                    };
+                    anyhow::ensure!(
+                        tokio::fs::metadata(file.path()).await?.len() <= 20 * 1024 * 1024,
+                        t("gpui.ui.media_too_large")
+                    );
+                    let bytes = file.read().await;
+                    let format = image::guess_format(&bytes)?;
+                    Some((bytes, format.to_mime_type().to_owned()))
+                };
+                let banner = self.core.changer_banniere(image).await?;
+                self.events.send(Event::AccountBanner(banner)).await?;
+            }
             Action::ProfileAvatar => {
                 if let Some(file) = rfd::AsyncFileDialog::new()
                     .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
@@ -1053,6 +1079,20 @@ impl Backend {
 
     async fn query(&self, kind: Query, room: &str, term: &str) -> Result<Value> {
         Ok(match kind {
+            Query::Account => {
+                let user = self
+                    .core
+                    .client()
+                    .await
+                    .and_then(|c| c.user_id().map(ToString::to_string))
+                    .unwrap_or_default();
+                let (banner, ignored, admins) = tokio::join!(
+                    self.core.banniere(&user),
+                    self.core.ignores(),
+                    self.core.admins_serveur()
+                );
+                json!({"banner":banner.unwrap_or_default(),"ignored_count":ignored.unwrap_or_default().len(),"server_admin":admins.unwrap_or_default().contains(&user)})
+            }
             Query::Devices => serde_json::to_value(self.core.appareils().await?)?,
             Query::Security => {
                 json!({ "verified": self.core.appareil_verifie().await?, "needs_setup": self.core.a_besoin_amorcage().await?, "verification": self.core.verification_actuelle() })
@@ -1219,6 +1259,11 @@ impl Backend {
             Mutation::ProfileName => {
                 self.core.changer_nom(text("name")).await?;
                 self.publish_profile().await?;
+            }
+            Mutation::DeleteAccount => {
+                self.core
+                    .supprimer_compte(text("password"), fields["erase"].as_bool().unwrap_or(false))
+                    .await?
             }
             Mutation::Password => {
                 self.core

@@ -89,6 +89,7 @@ impl SionApp {
                     self.preferences
                         .tts_engine
                         .clone()
+                        .or_else(|| data["tts_engine"].as_str().map(str::to_owned))
                         .unwrap_or_else(|| t("gpui.ui.no_audio_cpp_engine_selected").into()),
                 ),
             )
@@ -96,23 +97,30 @@ impl SionApp {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(self.settings_small_button(
-                        "advanced-tts-pick",
-                        t("tts.settings.browse"),
-                        UiAction::Native("tts-pick-engine", Value::Null),
-                        cx,
-                    ))
-                    .child(self.settings_small_button(
-                        "advanced-tts-engine",
-                        t("gpui.ui.install_audio_cpp"),
-                        UiAction::Native("tts-engine", Value::Null),
-                        cx,
-                    )),
+                    .child(
+                        self.settings_small_button(
+                            "advanced-tts-pick",
+                            t("tts.settings.browse"),
+                            UiAction::Native("tts-pick-engine", Value::Null),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        self.settings_small_button(
+                            "advanced-tts-engine",
+                            t("gpui.ui.install_audio_cpp"),
+                            UiAction::Native("tts-engine", Value::Null),
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             );
         if let Some(models) = data["tts"].as_array() {
             for model in models {
                 let id = model["id"].as_str().unwrap_or_default();
                 let installed = model["installed"].as_bool() == Some(true);
+                let shared = installed && !self.owns_model(model["path"].as_str());
                 tts = tts.child(
                     div()
                         .flex()
@@ -129,14 +137,22 @@ impl SionApp {
                             self.settings_small_button(
                                 SharedString::from(format!("advanced-tts-{id}")),
                                 t(if installed {
-                                    "tts.settings.delete"
+                                    if shared {
+                                        "settings.assetDownloaded"
+                                    } else {
+                                        "tts.settings.delete"
+                                    }
                                 } else {
                                     "update.download"
                                 }),
-                                UiAction::Native(
-                                    if installed { "tts-delete" } else { "tts-model" },
-                                    json!({"model":id}),
-                                ),
+                                if shared {
+                                    UiAction::Noop
+                                } else {
+                                    UiAction::Native(
+                                        if installed { "tts-delete" } else { "tts-model" },
+                                        json!({"model":id}),
+                                    )
+                                },
                                 cx,
                             )
                             .flex_none(),
@@ -168,7 +184,11 @@ impl SionApp {
                     } else {
                         "gpui.ui.download_the_summary_model"
                     }),
-                    UiAction::Native("summary-model", Value::Null),
+                    if data["summary"]["model"].is_string() {
+                        UiAction::Noop
+                    } else {
+                        UiAction::Native("summary-model", Value::Null)
+                    },
                     cx,
                 ))
                 .child(self.settings_small_button(
@@ -195,37 +215,16 @@ impl SionApp {
                     cx,
                 )),
         );
-        let mut account = self.settings_card().gap(px(8.));
-        for (id, label, page) in [
-            ("account", "gpui.ui.my_account", Page::Profile),
-            ("devices", "gpui.ui.devices", Page::Devices),
-            ("security", "gpui.ui.encryption", Page::Security),
-            ("camera", "camera.device", Page::Camera),
-            (
-                "notifications",
-                "gpui.ui.system_notifications",
-                Page::Notifications,
-            ),
-            ("ignored", "gpui.ui.blocked_people", Page::Ignored),
-        ] {
-            account = account.child(self.settings_small_button(
-                SharedString::from(format!("advanced-{id}")),
-                t(label),
-                UiAction::Page(page),
-                cx,
-            ));
-        }
-        body.child(account)
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(p.outline)
-                    .text_center()
-                    .child(t_args(
-                        "gpui.gpuiVersion",
-                        &[("version", env!("CARGO_PKG_VERSION").into())],
-                    )),
-            )
-            .into_any_element()
+        body.child(
+            div()
+                .text_size(px(11.))
+                .text_color(p.outline)
+                .text_center()
+                .child(t_args(
+                    "gpui.gpuiVersion",
+                    &[("version", env!("CARGO_PKG_VERSION").into())],
+                )),
+        )
+        .into_any_element()
     }
 }

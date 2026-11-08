@@ -25,6 +25,11 @@ pub fn configure(
         let _ = cancel.send(());
     }
     let _ = events.try_send(Event::ShortcutsActive(generation, false));
+    // Isolated previews exercise the foreground handlers only. Never grab
+    // the user's real F8/F9 keys or open the compositor's permission dialog.
+    if cfg!(test) {
+        return;
+    }
     if !enabled {
         return;
     }
@@ -93,23 +98,50 @@ async fn portal(
     let session = tokio::select! { result = portal.create_session(Default::default()) => result?, _ = &mut cancel => return Ok(()) };
     let mut activated = std::pin::pin!(portal.receive_activated().await?);
     let mut deactivated = std::pin::pin!(portal.receive_deactivated().await?);
-    let triggers = bindings.map(|binding| portal_trigger(&binding));
-    let shortcuts = [
-        NewShortcut::new(
-            "sion-gpui-mute-f8",
-            t("gpui.ui.mute_or_unmute_the_microphone"),
-        )
-        .preferred_trigger(triggers[0].as_str()),
-        NewShortcut::new("sion-gpui-deafen-f9", t("gpui.ui.toggle_deafen"))
-            .preferred_trigger(triggers[1].as_str()),
-        NewShortcut::new("sion-gpui-push-f10", t("gpui.ui.push_to_talk"))
-            .preferred_trigger(triggers[2].as_str()),
+    let triggers = bindings.each_ref().map(|binding| portal_trigger(binding));
+    let entries = [
+        ("mute", t("gpui.ui.mute_or_unmute_the_microphone")),
+        ("deafen", t("gpui.ui.toggle_deafen")),
+        ("push", t("gpui.ui.push_to_talk")),
     ];
+    let ids: Vec<_> = entries
+        .iter()
+        .zip(bindings.iter())
+        .map(|((action, _), key)| shortcut_id(action, key))
+        .collect();
+    let shortcuts: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !bindings[*i].is_empty())
+        .map(|(i, (_, label))| {
+            NewShortcut::new(ids[i].clone(), *label).preferred_trigger(triggers[i].as_str())
+        })
+        .collect();
     let request = tokio::select! {
         result = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => result?,
         _ = &mut cancel => { let _ = session.close().await; return Ok(()); }
     };
-    request.response()?;
+    let response = match request.response() {
+        Ok(response) => response,
+        Err(error) => {
+            let _ = session.close().await;
+            return Err(error.into());
+        }
+    };
+    let bound: std::collections::HashSet<_> = response
+        .shortcuts()
+        .iter()
+        .map(|shortcut| shortcut.id().to_owned())
+        .collect();
+    if let Some(id) = ids
+        .iter()
+        .enumerate()
+        .find(|(i, id)| !bindings[*i].is_empty() && !bound.contains(*id))
+        .map(|(_, id)| id)
+    {
+        let _ = session.close().await;
+        anyhow::bail!("{}: {id}", t("gpui.shortcutsNotAssigned"));
+    }
     events
         .send(Event::ShortcutsActive(generation, true))
         .await?;
@@ -119,13 +151,10 @@ async fn portal(
             signal = deactivated.next() => { let Some(signal) = signal else { break }; (signal.shortcut_id().to_owned(), false) }
             _ = &mut cancel => break,
         };
-        let action = if action.contains("mute") {
-            "mute"
-        } else if action.contains("deafen") {
-            "deafen"
-        } else {
-            "push"
+        let Some(index) = ids.iter().position(|id| id == &action) else {
+            continue;
         };
+        let action = entries[index].0;
         if events
             .send(Event::Shortcut {
                 generation,
@@ -147,8 +176,24 @@ pub fn bindings(preferences: &crate::config::Preferences) -> [String; 3] {
     [
         preferences.mute_shortcut.clone(),
         preferences.deafen_shortcut.clone(),
-        preferences.push_shortcut.clone(),
+        if preferences.push_to_talk {
+            preferences.push_shortcut.clone()
+        } else {
+            String::new()
+        },
     ]
+}
+fn shortcut_id(action: &str, key: &str) -> String {
+    format!(
+        "sion-gpui-{action}-{}",
+        key.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            })
+            .collect::<String>()
+    )
 }
 fn portal_trigger(key: &str) -> String {
     key.split('-')
@@ -172,9 +217,34 @@ pub fn matches(key: &gpui::Keystroke, configured: &str) -> bool {
     })
 }
 
+/// A held combination ends when any required modifier is released, even
+/// before the base key produces its key-up event.
+pub fn required_modifiers_held(current: gpui::Modifiers, configured: &str) -> bool {
+    gpui::Keystroke::parse(configured).is_ok_and(|key| {
+        let needed = key.modifiers;
+        (!needed.control || current.control)
+            && (!needed.alt || current.alt)
+            && (!needed.shift || current.shift)
+            && (!needed.platform || current.platform)
+            && (!needed.function || current.function)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn releasing_a_required_modifier_ends_push_to_talk() {
+        let held = gpui::Keystroke::parse("ctrl-alt-space").unwrap().modifiers;
+        assert!(required_modifiers_held(held, "ctrl-alt-space"));
+        let released = gpui::Modifiers {
+            control: false,
+            ..held
+        };
+        assert!(!required_modifiers_held(released, "ctrl-alt-space"));
+        assert!(required_modifiers_held(released, "alt-space"));
+        assert!(required_modifiers_held(gpui::Modifiers::default(), "f10"));
+    }
     #[test]
     fn portal_and_window_use_the_same_recorded_combination() {
         assert_eq!(portal_trigger("ctrl-alt-m"), "CTRL+ALT+m");
@@ -187,6 +257,12 @@ mod tests {
             &gpui::Keystroke::parse("alt-m").unwrap(),
             "ctrl-alt-m"
         ));
+        assert_ne!(shortcut_id("mute", "f8"), shortcut_id("mute", "ctrl-alt-m"));
+        assert_ne!(shortcut_id("mute", "f8"), shortcut_id("deafen", "f8"));
+        let mut prefs = crate::config::Preferences::default();
+        assert_eq!(bindings(&prefs)[2], "");
+        prefs.push_to_talk = true;
+        assert_eq!(bindings(&prefs)[2], "f10");
         assert!(!matches(
             &gpui::Keystroke::parse("f8").unwrap(),
             "ctrl-alt-m"

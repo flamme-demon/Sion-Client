@@ -154,6 +154,7 @@ pub struct TtsModelInfo {
     pub size_mb: u64,
     pub needs_reference_text: bool,
     pub installed: bool,
+    pub path: Option<String>,
 }
 
 fn models_root(app: &Context) -> Option<std::path::PathBuf> {
@@ -168,10 +169,12 @@ fn model_dir(app: &Context, m: &TtsModel) -> Option<std::path::PathBuf> {
 /// interrompu laisse un dossier partiel qu'audio.cpp refuserait de charger avec
 /// une erreur peu parlante — mieux vaut le signaler comme absent et réinstaller.
 fn model_installed(app: &Context, m: &TtsModel) -> bool {
-    match model_dir(app, m) {
-        Some(dir) => m.files.iter().all(|(_, local)| dir.join(local).exists()),
-        None => false,
-    }
+    installed_model_dir(app, m).is_some()
+}
+fn installed_model_dir(app: &Context, m: &TtsModel) -> Option<std::path::PathBuf> {
+    app.asset_dirs()
+        .map(|root| root.join("tts-models").join(m.dir))
+        .find(|dir| m.files.iter().all(|(_, local)| dir.join(local).is_file()))
 }
 
 pub fn list_tts_models(app: Context) -> Vec<TtsModelInfo> {
@@ -183,6 +186,7 @@ pub fn list_tts_models(app: Context) -> Vec<TtsModelInfo> {
             size_mb: m.size_mb,
             needs_reference_text: m.needs_reference_text,
             installed: model_installed(&app, m),
+            path: installed_model_dir(&app, m).map(|dir| dir.to_string_lossy().into_owned()),
         })
         .collect()
 }
@@ -238,8 +242,10 @@ fn detect_engine(
             return Some(p);
         }
     }
-    let bin = crate::find_file(&engine_dir(&app)?, engine_bin_name())?;
-    engine_runs(&bin, cancel).then(|| bin.to_string_lossy().into_owned())
+    app.asset_dirs().find_map(|root| {
+        let bin = crate::find_file(&root.join("bin/audiocpp"), engine_bin_name())?;
+        engine_runs(&bin, cancel).then(|| bin.to_string_lossy().into_owned())
+    })
 }
 
 /// Dossier `model_specs/` associé à un binaire donné.
@@ -416,6 +422,9 @@ pub fn delete_tts_model(app: Context, model: String) -> Result<(), String> {
 /// dans chaque modèle, et pondérer par octets demanderait un HEAD par fichier.
 pub async fn download_tts_model(app: Context, model: String) -> Result<String, String> {
     let m = find_model(&model).ok_or("modèle inconnu")?;
+    if let Some(dir) = installed_model_dir(&app, m) {
+        return Ok(dir.to_string_lossy().into_owned());
+    }
     let dir = model_dir(&app, m).ok_or("app-data indisponible")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -606,7 +615,7 @@ fn generate(
     if !model_installed(&app, m) {
         return Err(format!("modèle {} non installé", m.id));
     }
-    let dir = model_dir(&app, m).ok_or("app-data indisponible")?;
+    let dir = installed_model_dir(&app, m).ok_or("app-data indisponible")?;
     let model_arg = match m.model_arg {
         Some(f) => dir.join(f),
         None => dir.clone(),
@@ -711,6 +720,36 @@ fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_assets_require_a_complete_model_and_keep_deletion_in_the_native_profile() {
+        let native = tempfile::tempdir().unwrap();
+        let previous = tempfile::tempdir().unwrap();
+        let context = Context::new(native.path().into(), |_, _| {})
+            .with_asset_roots(vec![previous.path().into()]);
+        let model = find_model("qwen3_tts").unwrap();
+        let directory = previous.path().join("tts-models").join(model.dir);
+        std::fs::create_dir_all(&directory).unwrap();
+        for (_, name) in &model.files[..model.files.len() - 1] {
+            let path = directory.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        assert!(!model_installed(&context, model));
+        let missing = directory.join(model.files.last().unwrap().1);
+        std::fs::create_dir_all(missing.parent().unwrap()).unwrap();
+        std::fs::write(&missing, b"fixture").unwrap();
+        let info = list_tts_models(context.clone())
+            .into_iter()
+            .find(|model| model.id == "qwen3_tts")
+            .unwrap();
+        assert!(info.installed);
+        assert_eq!(info.path, Some(directory.to_string_lossy().into_owned()));
+        delete_tts_model(context.clone(), "qwen3_tts".into()).unwrap();
+        assert!(model_installed(&context, model));
+        assert!(!native.path().join("tts-models").exists());
+        assert_eq!(std::fs::read(missing).unwrap(), b"fixture");
+    }
 
     #[test]
     fn catalogue_ids_uniques() {

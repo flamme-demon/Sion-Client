@@ -413,7 +413,8 @@
       "suspension_unavailable": "suspension unavailable",
       "global_shortcuts_in_this_version_use_the_linux_portal_window_shortcuts": "Global shortcuts in this version use the Linux portal. Window shortcuts remain available.",
       "user_folder_unavailable": "User folder unavailable",
-      "new_voice": "+ New voice"
+      "new_voice": "+ New voice",
+      "back_to_account": "Back to account"
     },
     "requiredField": "The “{{field}}” field is required.",
     "retentionCurrent": "Current retention: {{duration}}",
@@ -470,6 +471,7 @@
       "ytdlpHint": "Import sounds and videos from a link. Leave empty for automatic detection.",
       "toolMissing": "Executable not found or unusable.",
       "diagnosticHint": "Export client, system and local tool versions. The file contains no login credentials or messages."
-    }
+    },
+    "shortcutsNotAssigned": "The desktop did not assign this shortcut. Check conflicts and allow Sion in the desktop prompt."
   }
 }

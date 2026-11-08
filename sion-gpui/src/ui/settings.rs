@@ -47,10 +47,15 @@ impl SionApp {
             ),
         ] {
             let selected = page == target
+                || (target == Page::Audio && page == Page::Camera)
                 || (target == Page::About
                     && !matches!(
                         page,
-                        Page::Appearance | Page::Audio | Page::ChatSettings | Page::Shortcuts
+                        Page::Appearance
+                            | Page::Audio
+                            | Page::Camera
+                            | Page::ChatSettings
+                            | Page::Shortcuts
                     ));
             tabs = tabs.child(
                 self.control(
@@ -59,8 +64,9 @@ impl SionApp {
                     cx,
                 )
                 .relative()
-                .flex_1()
-                .min_w_0()
+                .flex_grow()
+                .flex_shrink_0()
+                .px(px(4.))
                 .h(px(48.))
                 .flex_col()
                 .gap(px(2.))
@@ -70,7 +76,13 @@ impl SionApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
                 .child(Icon::new(icon).size(px(16.)))
-                .child(div().whitespace_nowrap().child(t(label)))
+                .child(
+                    div()
+                        .relative()
+                        .whitespace_nowrap()
+                        .child(t(label))
+                        .child(self.record_bounds(&format!("settings-label-{id}"))),
+                )
                 .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
@@ -127,59 +139,7 @@ impl SionApp {
     ) -> AnyElement {
         let mut body = div().flex().flex_col().gap_5();
         match page {
-            Page::Profile => {
-                body = body
-                    .child(
-                        div()
-                            .relative()
-                            .child(self.button(
-                                "open-layout",
-                                t("profile.section.disposition"),
-                                UiAction::Page(Page::Layout),
-                                cx,
-                            ))
-                            .child(self.record_bounds("profile-layout")),
-                    )
-                    .child(self.heading(t("gpui.ui.my_account")))
-                    .child(self.caption(self.user_id().to_owned()))
-                    .child(self.button(
-                        "change-name",
-                        t("gpui.ui.change_my_display_name"),
-                        UiAction::Form(FormKind::ProfileName, String::new()),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "change-avatar",
-                        t("gpui.ui.change_my_picture"),
-                        UiAction::Avatar,
-                        cx,
-                    ))
-                    .child(self.button(
-                        "phone-login-qr",
-                        t("gpui.ui.connect_my_phone_with_a_qr_code"),
-                        UiAction::Form(FormKind::LoginQr, String::new()),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "change-password",
-                        t("gpui.ui.change_my_password"),
-                        UiAction::Form(FormKind::Password, String::new()),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "open-administration",
-                        t("gpui.ui.server_administration"),
-                        UiAction::Page(Page::Admin),
-                        cx,
-                    ))
-                    .child(div().h_px().bg(self.palette.border))
-                    .child(self.button(
-                        "logout",
-                        t("gpui.ui.sign_out_of_this_client"),
-                        UiAction::Logout,
-                        cx,
-                    ));
-            }
+            Page::Profile => return self.render_account_profile(cx),
             Page::Appearance => {
                 body = self.appearance_controls(cx);
             }
@@ -223,17 +183,23 @@ impl SionApp {
                                     ),
                                     cx,
                                 ))
-                                .when(installed, |row| {
-                                    row.child(
-                                        self.button(
-                                            SharedString::from(format!("asr-delete-{id}")),
-                                            t("soundboard.deleteHint"),
-                                            UiAction::Native("asr-delete", json!({ "model": id })),
-                                            cx,
+                                .when(
+                                    installed && self.owns_model(model["path"].as_str()),
+                                    |row| {
+                                        row.child(
+                                            self.button(
+                                                SharedString::from(format!("asr-delete-{id}")),
+                                                t("soundboard.deleteHint"),
+                                                UiAction::Native(
+                                                    "asr-delete",
+                                                    json!({ "model": id }),
+                                                ),
+                                                cx,
+                                            )
+                                            .ghost(),
                                         )
-                                        .ghost(),
-                                    )
-                                }),
+                                    },
+                                ),
                         );
                     }
                 }
@@ -241,9 +207,9 @@ impl SionApp {
                     .child(self.caption(t("gpui.ui.the_summary_model_uses_about_2_5_gb_generation_runs_on_this_computer")))
                     .child(self.button("install-summary-engine", if data["summary"]["llama"].is_string() { t("gpui.ui.llama_cpp_engine_installed_update") } else { t("gpui.ui.install_llama_cpp") }, UiAction::Native("summary-engine", Value::Null), cx))
                     .child(self.button("install-summary-model", if data["summary"]["model"].is_string() { t("gpui.ui.model_installed") } else { t("gpui.ui.download_the_summary_model") }, UiAction::Native("summary-model", Value::Null), cx).disabled(data["summary"]["model"].is_string()))
-                    .child(self.button("delete-summary", t("gpui.ui.delete_the_engine_and_model"), UiAction::Native("summary-delete", Value::Null), cx).ghost())
+                    .child(self.button("delete-summary", t("gpui.ui.delete_the_engine_and_model"), UiAction::Native("summary-delete", Value::Null), cx).ghost().disabled(!self.owns_model(data["summary"]["llama"].as_str()) && !self.owns_model(data["summary"]["model"].as_str())))
                     .child(self.heading(t("tts.settings.title")))
-                    .child(self.caption(self.preferences.tts_engine.clone().unwrap_or_else(|| t("gpui.ui.no_audio_cpp_engine_selected").into())))
+                    .child(self.caption(self.preferences.tts_engine.clone().or_else(|| data["tts_engine"].as_str().map(str::to_owned)).unwrap_or_else(|| t("gpui.ui.no_audio_cpp_engine_selected").into())))
                     .child(div().flex().flex_wrap().gap_3()
                         .child(self.button("install-tts-engine", t("gpui.ui.install_audio_cpp"), UiAction::Native("tts-engine", Value::Null), cx))
                         .child(self.button("pick-tts-engine", t("gpui.ui.choose_the_engine"), UiAction::Native("tts-pick-engine", Value::Null), cx)));
@@ -251,6 +217,7 @@ impl SionApp {
                     for model in models {
                         let id = model["id"].as_str().unwrap_or_default();
                         let installed = model["installed"].as_bool() == Some(true);
+                        let shared = installed && !self.owns_model(model["path"].as_str());
                         body = body.child(
                             div()
                                 .p_3()
@@ -277,14 +244,22 @@ impl SionApp {
                                 .child(self.button(
                                     SharedString::from(format!("tts-model-{id}")),
                                     if installed {
-                                        t("soundboard.deleteHint")
+                                        t(if shared {
+                                            "settings.assetDownloaded"
+                                        } else {
+                                            "soundboard.deleteHint"
+                                        })
                                     } else {
                                         t("update.download")
                                     },
-                                    UiAction::Native(
-                                        if installed { "tts-delete" } else { "tts-model" },
-                                        json!({ "model": id }),
-                                    ),
+                                    if shared {
+                                        UiAction::Noop
+                                    } else {
+                                        UiAction::Native(
+                                            if installed { "tts-delete" } else { "tts-model" },
+                                            json!({ "model": id }),
+                                        )
+                                    },
                                     cx,
                                 )),
                         );

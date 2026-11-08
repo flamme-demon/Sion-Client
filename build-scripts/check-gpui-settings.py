@@ -54,8 +54,17 @@ def exercise(window,process,log,destination):
         p=bounds("settings-panel");point(p[0]+150,p[1]+180)
         xdo("click","--repeat",30,"--delay",8,4);time.sleep(.2)
     def tab(name):click("settings-tab-"+name,False);top()
+    def contains(outer,inner):
+        return (outer[0]-1<=inner[0] and outer[1]-1<=inner[1]
+                and inner[0]+inner[2]<=outer[0]+outer[2]+1
+                and inner[1]+inner[3]<=outer[1]+outer[3]+1)
     xdo("windowactivate","--sync",window)
     assert abs(bounds("settings-panel")[2]-280)<1
+    for name in ("general","audio","channel","shortcuts","advanced"):
+        assert contains(bounds("settings-tab-"+name),bounds("settings-label-"+name)),f"Libellé hors de son onglet : {name}"
+    card=bounds("settings-background-card")
+    for scope in ("chat","channels","members","soundboard","memeboard","transcription","pins"):
+        assert contains(card,bounds("settings-background-row-"+scope)),f"Réglage hors de sa carte : {scope}"
     capture("general-top")
     click("accent-custom");capture("custom-accent");key("Escape")
     click("theme-sion-light");wait(lambda:prefs()["theme_id"]=="sion-light","Le thème clair n’est pas mémorisé")
@@ -79,6 +88,9 @@ def exercise(window,process,log,destination):
     wait(lambda:prefs()["transcription_preset"]=="whisper-base","Modèle non mémorisé")
     choose("settings-transcription-language",3)
     wait(lambda:prefs()["transcription_language"]=="en","Langue parlée non mémorisée")
+    button=show("settings-asr-download")
+    assert button[2]>=80 and button[3]<=60,f"Bouton Télécharger comprimé : {button}"
+    assert contains(button,bounds("settings-asr-download-label")),"Libellé Télécharger hors de son bouton"
     click("settings-asr-download")
     wait(lambda:read("preview-settings-action.json")["action"]=="asr-model","Téléchargement du modèle non raccordé")
     choose("settings-transcription-model",4)

@@ -1916,7 +1916,7 @@ impl VoiceService {
                     .transcription_model
                     .or_else(|| {
                         sion_inference::asr_assets::detect_asr_model(
-                            sion_inference::Context::new(self.directory.clone(), |_, _| {}),
+                            crate::model_storage::context(self.directory.clone(), |_, _| {}),
                             preferences.transcription_preset.clone(),
                         )
                     })

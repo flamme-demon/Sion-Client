@@ -231,18 +231,24 @@ impl SionApp {
                     .flex()
                     .gap(px(8.))
                     .mt(px(12.))
-                    .child(self.settings_small_button(
-                        "theme-import",
-                        t("settings.themeImport"),
-                        UiAction::ThemeFile(false),
-                        cx,
-                    ))
-                    .child(self.settings_small_button(
-                        "theme-export",
-                        t("settings.themeExport"),
-                        UiAction::CopyTheme,
-                        cx,
-                    )),
+                    .child(
+                        self.settings_small_button(
+                            "theme-import",
+                            t("settings.themeImport"),
+                            UiAction::ThemeFile(false),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        self.settings_small_button(
+                            "theme-export",
+                            t("settings.themeExport"),
+                            UiAction::CopyTheme,
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             )
             .child(
                 div()
@@ -252,12 +258,15 @@ impl SionApp {
                     .mt(px(8.))
                     .child(t("settings.themeHint")),
             );
-        let mut backgrounds = self.settings_card().child(
-            div()
-                .text_size(px(14.))
-                .mb(px(12.))
-                .child(t("layout.backgrounds")),
-        );
+        let mut backgrounds = self
+            .settings_card()
+            .child(self.record_bounds("settings-background-card"))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .mb(px(12.))
+                    .child(t("layout.backgrounds")),
+            );
         for (i, (scope, label)) in [
             ("chat", "layout.chat"),
             ("channels", "layout.channels"),
@@ -377,7 +386,11 @@ impl SionApp {
                         .child(grid),
                 );
             }
-            backgrounds = backgrounds.child(controls);
+            backgrounds = backgrounds.child(
+                controls
+                    .relative()
+                    .child(self.record_bounds(&format!("settings-background-row-{scope}"))),
+            );
         }
         let profile = self
             .settings_card()
@@ -399,18 +412,24 @@ impl SionApp {
                     .flex()
                     .gap(px(8.))
                     .mt(px(12.))
-                    .child(self.settings_small_button(
-                        "export-preferences",
-                        t("profile.exportButton"),
-                        UiAction::ExportPreferences,
-                        cx,
-                    ))
-                    .child(self.settings_small_button(
-                        "import-preferences",
-                        t("profile.importButton"),
-                        UiAction::ImportPreferences,
-                        cx,
-                    )),
+                    .child(
+                        self.settings_small_button(
+                            "export-preferences",
+                            t("profile.exportButton"),
+                            UiAction::ExportPreferences,
+                            cx,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        self.settings_small_button(
+                            "import-preferences",
+                            t("profile.importButton"),
+                            UiAction::ImportPreferences,
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             );
         let mut locale = self
             .settings_card()

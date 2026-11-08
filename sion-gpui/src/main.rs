@@ -28,6 +28,7 @@ mod media;
 mod meme_overlay;
 #[cfg(feature = "native-voice")]
 mod memes;
+mod model_storage;
 mod notifications;
 #[cfg(all(feature = "native-voice", target_os = "windows"))]
 #[path = "../../src-tauri/src/overlay_surface_win32.rs"]
@@ -130,7 +131,10 @@ fn main() {
         eprintln!("Sion GPUI utilise déjà ce profil. Reviens à la fenêtre ouverte.");
         return;
     }
-    let preferences = config::Preferences::load(&directory);
+    let mut preferences = config::Preferences::load(&directory);
+    if preview.is_some() {
+        preferences.global_shortcuts = false;
+    }
     let (backend, receiver) =
         backend::Backend::new(directory, &preferences).expect("services de Sion");
     Application::new()

@@ -20,11 +20,14 @@ Une part importante du portage de l'interface reste à faire.**
 
 Dernier lot vérifié : Paramètres réorganisés et restylés, réglages audio et
 sons personnalisés raccordés, quatre modèles de transcription, sélecteurs
-emoji couleur/GIF et éditeurs de boards repris. **58 tests natifs réussis,
-2 ignorés ; 701 clés FR/EN contrôlées.** Gestes Paramètres/langues/éditeurs/
-participants/raccourcis vérifiés sur profils fictifs ; appareils et appel
-réels restent à essayer. Les détails se trouvent au point du 8 novembre,
-en bas de ce fichier.
+emoji couleur/GIF et éditeurs de boards repris. Retours du 8 novembre traités
+pour les cadres, le Compte ancré, les actifs IA existants, les fonds sans
+focus et le vocal/classique/réduit. **61 tests GPUI réussis, 2 ignorés ;
+22 tests du moteur IA réussis, 1 ignoré ; 716 clés FR/EN contrôlées.**
+Gestes Paramètres/Compte/rail/participants/raccourcis, animation vocale et
+fond sans focus vérifiés sur profils fictifs. Compilation debug et sans
+fonctionnalités optionnelles réussies. Appareils, F8/F9 globaux et appel
+réels restent à essayer. Les détails se trouvent en bas de ce fichier.
 
 Le reste à faire et les critères de validation sont détaillés dans
 [parite-gpui.md](parite-gpui.md). Restent notamment Avancé complet, profils
@@ -83,8 +86,8 @@ Références : `src/index.css`, `src/themes/{builtin,accent}.ts`, `src/fonts.css
   cartes et contrôles compacts ; recherches/filtres séparés sons et mèmes.
 - `ui/appearance.rs`, `backgrounds.rs`, `ui/backgrounds.rs` : réglages et
   fonds image/GIF/vidéo, opacité, voile/flou et neuf ancrages. Les fonds
-  animés restent silencieux, à 12 images/s, se suspendent avec la fenêtre
-  inactive et sont libérés lorsque le module n'est plus affiché.
+  animés restent silencieux, à 12 images/s, continuent sans focus et sont
+  libérés lorsque le module n'est plus affiché.
 - `ui/shares.rs` : partage intégré ou flottant, déplacement, taille,
   réintégration et conservation des fenêtres détachées.
 - Scripts : contrôle des gestes, nouvelles vues d'aperçu, tests matériels
@@ -1205,3 +1208,109 @@ la palette, les quatre presets/langues Whisper, les trois choix de langue,
 les deux éditeurs, le rail vocal, le menu participant administrateur, la
 capture de raccourcis et le maintien depuis Compte → Disposition. Les sons,
 imports, téléchargements et exports restent simulés dans ces fixtures.
+
+## Lot en cours — retours des captures du 8 novembre, après `8489c06`
+
+Demandes à garder ensemble :
+1. Cadres adaptables des réglages/fonds, boutons Télécharger comprimés et
+   onglet Raccourcis dont le fond ne contient pas le libellé.
+2. Retirer les options du compte d’Avancé ; reprendre le panneau utilisateur
+   de `src/components/sidebar/AccountPopover.tsx` (nom/avatar, bannière,
+   sécurité, appareils et ignorés, suppression du compte).
+3. Reconnaître les modèles et moteurs déjà téléchargés par Tauri. Confirmé
+   dans `~/.local/share/com.sion.client/models` : Parakeet et Qwen3.5. GPUI
+   n’examinait que son propre dossier. Rechercher les anciens actifs en
+   lecture, sans les déplacer ni partager les identifiants de connexion.
+4. Laisser jouer le fond vidéo visible quand la fenêtre perd le focus.
+5. F8/F9 globaux : corriger le défaut désactivé et la réutilisation d’IDs
+   figés du portail après changement de combinaison ; vérifier les réponses
+   du bureau et préserver le relâchement du maintien.
+6. Indicateur vocal du clip `Enregistrement d'écran_20261108_113335.mp4` :
+   quatre barres animées comme le CSS Tauri (850 ms, décalages de 200 ms),
+   boîte fixe 16×16, aucune translation du nom/avatar.
+7. Classique/réduit : badge AFK/casque en rouge, masquer le micro redondant,
+   trier les canaux exactement de la même façon dans les deux modes et
+   conserver leur icône ; les avatars vocaux vont en dessous dans le rail.
+
+État source en cours : corrections de géométrie, panneau Compte ancré,
+recherche des actifs existants, migration des raccourcis et animation vocale
+écrites. `cargo check`, compilation debug et 60 tests natifs passent (0 échec,
+2 ignorés). Les régressions visuelles restent en cours. Ne pas annoncer ce
+lot livré à ce stade.
+
+Point d’étape demandé ensuite : contrôle des cinq onglets sur affichage
+isolé parvenu jusqu’à l’export diagnostic simulé ; la fermeture du processus
+de test sans gestionnaire de fenêtres reste à revérifier après adaptation
+du harnais. Le parcours Compte → Disposition tient maintenant compte du
+défilement du nouveau panneau. Le survol vocal reprend aussi le badge AFK
+et le casque rouges, en supprimant le micro redondant et le cercle de parole
+des personnes en sourdine. Ces derniers changements de survol restent à
+recompiler/vérifier. Syntaxe Python des deux harnais vérifiée.
+
+Avant livraison : terminer les contrôles graphiques (géométrie, compte,
+classique/réduit, animation sans déplacement, vidéo sans focus), vérifier la
+réutilisation des actifs IA et les fonctions partagées avec Tauri ; confirmer
+F8/F9 sur le vrai bureau avec l’utilisateur. Aucune nouvelle release produite.
+
+### Reprise autonome : validations des retours
+
+- Compilation debug réussie, 61 tests GPUI passent (2 ignorés), 22 tests
+  `sion-inference` passent (1 ignoré). Le test du crate partagé emploie son
+  propre manifeste et son verrou de dépendances ; il n'est pas membre du
+  workspace GPUI. 716 clés FR/EN contrôlées.
+- `check-gpui-feedback.py` vérifie par gestes et captures : Compte ancré,
+  nom/bannière en simulation, ratio 3:1, appareils et retours Échap,
+  ouverture puis annulation du formulaire de suppression ; ordre identique
+  des salons entre classique/réduit, icône au-dessus des avatars.
+- Animation vocale : plusieurs rendus différents, boîte fixe 16×16,
+  rectangles des membres identiques sur les six captures. Fond animé :
+  plusieurs nouvelles images après passage du focus à une autre fenêtre,
+  la fenêtre Sion restant visible. Ces contrôles passent sur affichage isolé.
+- Le survol vocal partage les badges et couleurs du rail ; le micro est
+  masqué en sourdine, AFK/casque sont rouges et l'anneau de parole est retiré.
+- Le cadre du compte reste fixe pendant que son contenu défile. Le harnais
+  attend les positions après une modification de nom avant le clic suivant.
+- Nouveaux contrôles exécutables via `run-gpui-headless.py` avec Xvfb et un
+  ICD Vulkan logiciel. Aucun affichage ni focus du bureau n'est utilisé.
+  Les copies temporaires des outils sont sous `/tmp/sion-gpui-headless` ;
+  aucune installation système effectuée.
+
+Géométrie des cinq onglets et parcours Compte → Disposition/raccourcis
+vérifiés, compilation sans fonctionnalités optionnelles réussie. Le maintien
+se ferme désormais dès le relâchement d'un modificateur requis ; tests de
+Ctrl+Alt+Espace réussis dans les deux ordres (Ctrl d'abord / Espace d'abord).
+Le test sur affichage privé utilise XTest pour mettre à jour l'état XKB,
+puis contrôle les états simulés du micro. Aucune capture audio réelle.
+F8/F9 globaux et l'appel réel restent à confirmer sur le bureau utilisateur ;
+les fixtures n'enregistrent pas les touches globales et n'utilisent ni compte
+Matrix ni microphone réel.
+
+Captures et mesures : `sion-gpui/artifacts/feedback-nov8`,
+`sion-gpui/artifacts/settings-nov8` et `sion-gpui/artifacts/controls`.
+Ces profils fictifs valident les régressions ciblées, pas l'égalité pixel
+par pixel ni la totalité du parcours Tauri. Le compte reste notamment à
+compléter pour le recadrage d'avatar et les formulaires intégrés au panneau.
+Une compilation release de ce lot, limitée au mode jeu, est la prochaine
+étape ; ne pas confondre le binaire debug vérifié et une release déjà prête.
+
+Prochain chantier prioritaire : imports réels des boards. Le bouton Ajouter
+utilise encore `BoardUpload` brut ; le découpeur natif de développement n'est
+pas raccordé à ce bouton. Reprendre les règles du préparateur Tauri dans
+`src-tauri/src/meme_pop.rs` : 10 s, 3 Mio, conservation des GIF/transparence,
+H.264 compact avec solutions de repli et aperçu WebP animé/JPEG. Ne pas
+annoncer ce parcours terminé tant que le bouton réel, la préécoute et
+l'envoi du fichier préparé ne sont pas raccordés.
+
+Ressources : l’utilisateur a demandé de revenir en mode jeu. Aucun build
+était actif lors de la vérification ; les compilations suivantes gardent
+**un cœur / priorité basse / seuil mémoire 6 Gio, plafond 12 Gio**. Ne pas
+relancer de build parallèle ni reprendre les limites temporaires 800 % /
+12–20 Gio utilisées pour son build précédent.
+
+Vérification après la nouvelle demande de jouer : aucun Cargo/rustc, test
+GPUI ou serveur Xvfb de nos essais encore actif, aucun scope de build/test
+restant. Le lanceur conserve un seul job, `nice 15`, CPU à 100 % d’un cœur,
+`MemoryHigh=6G`, `MemoryMax=12G`, et un poids d’E/S bas. Pendant la partie,
+privilégier les retouches de code et reporter les compilations release et
+les parcours graphiques longs. Les prochains essais graphiques restent sur
+l’affichage isolé ; ne pas prendre le focus ni déplacer la souris du bureau.

@@ -9,13 +9,19 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         self.emoji_picker = None;
-        if matches!(kind, FormKind::CueUrl) {
+        if matches!(kind, FormKind::CueUrl)
+            || self
+                .overlay
+                .as_ref()
+                .is_some_and(|o| matches!(&o.kind,OverlayKind::Page(page) if page.account_panel()))
+        {
             self.previous_overlay = self.overlay.take();
         }
         if let Some(image) = self.login_qr.take() {
             let _ = window.drop_image(image);
         }
         let title = match kind {
+            FormKind::DeleteAccount => t("account.deleteSection"),
             FormKind::CueUrl => t("soundboard.importLinkTitle"),
             FormKind::LoginQr => t("gpui.ui.connect_a_phone_with_a_qr_code"),
             FormKind::ImportSound => t("gpui.ui.import_and_trim_a_sound"),
@@ -125,6 +131,16 @@ impl SionApp {
             });
         };
         match kind {
+            FormKind::DeleteAccount => {
+                add(
+                    "password",
+                    t("account.deletePassword"),
+                    String::new(),
+                    true,
+                    true,
+                    false,
+                );
+            }
             FormKind::CueUrl => {
                 add("url", "URL", String::new(), true, false, false);
                 add(
@@ -498,6 +514,9 @@ impl SionApp {
                 .push(cx.subscribe(&field.input, |_, _, _: &InputEvent, cx| cx.notify()));
         }
         let mut flags = BTreeMap::new();
+        if matches!(kind, FormKind::DeleteAccount) {
+            flags.insert("erase", false);
+        }
         if matches!(kind, FormKind::CreateRoom) {
             flags.insert("voice", false);
             flags.insert("public", false);
@@ -576,7 +595,23 @@ impl SionApp {
         } else {
             self.preferences.active_room.clone().unwrap_or_default()
         };
-        let fields = if page == Page::People {
+        self.account_subscription = None;
+        let fields = if page == Page::Profile {
+            let value = self
+                .profile_name
+                .clone()
+                .unwrap_or_else(|| self.user_id().into());
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+            self.account_subscription =
+                Some(cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify()));
+            vec![Field {
+                key: "name",
+                label: t("settings.displayName"),
+                input,
+                required: true,
+                secret: false,
+            }]
+        } else if page == Page::People {
             vec![Field {
                 key: "term",
                 label: t("gpui.ui.name_or_matrix_id"),
@@ -601,6 +636,7 @@ impl SionApp {
             success: None,
         });
         let query = match page {
+            Page::Profile => Some(Query::Account),
             Page::Devices => Some(Query::Devices),
             Page::Security => Some(Query::Security),
             Page::Discover => Some(Query::Discover),
@@ -612,7 +648,18 @@ impl SionApp {
             _ => None,
         };
         if let Some(query) = query {
-            self.overlay_query(query, String::new());
+            if self.preview_mode && page.account_panel() {
+                if let Some(o) = &mut self.overlay {
+                    o.data = match page {
+                        Page::Profile => json!({"ignored_count":2,"server_admin":false}),
+                        Page::Security => json!({"verified":true}),
+                        Page::Devices => json!([]),
+                        _ => json!([]),
+                    };
+                }
+            } else {
+                self.overlay_query(query, String::new());
+            }
         }
         #[cfg(feature = "native-voice")]
         if !self.preview_mode && matches!(page, Page::Audio | Page::Camera) {
@@ -790,6 +837,7 @@ impl SionApp {
             return;
         }
         let mutation = match kind {
+            FormKind::DeleteAccount => Mutation::DeleteAccount,
             FormKind::CreateRoom => Mutation::CreateRoom,
             FormKind::CreateSpace => Mutation::CreateSpace,
             FormKind::JoinRoom => Mutation::Join,
@@ -1088,6 +1136,7 @@ impl SionApp {
         }
         for (key, value) in &overlay.flags {
             let label = match *key {
+                "erase" => t("account.deleteErase"),
                 "voice" => t("spaces.voice"),
                 "public" => t("gpui.ui.publicly_accessible"),
                 "encrypted" => t("gpui.ui.end_to_end_encryption"),
@@ -1110,6 +1159,7 @@ impl SionApp {
         }
         if let OverlayKind::Form(kind) = &overlay.kind {
             let description = match kind {
+                FormKind::DeleteAccount => Some(t("account.deleteWarning")),
                 FormKind::AdminAccount(action) => Some(match *action {
                     "approve" => t(
                         "gpui.ui.the_account_will_be_reactivated_and_admitted_to_the_selected_space_and",

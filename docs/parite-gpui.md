@@ -51,13 +51,24 @@ une parité complète ni les appareils audio réels. Détail actuel :
 | Sons | Dix lignes dans Canal, source fichier/URL audio directe, préécoute locale et remise à zéro. Fichier converti en PCM mono 48 kHz, limité aux cinq premières secondes. | Reprendre le véritable éditeur de découpe/gain de Tauri, dont le gain après choix d’un fichier, et l’import YouTube/yt-dlp. Vérifier le son réel et l’export des fichiers du profil. |
 | Édition son/mème | Grille emoji couleur, catégorie libre ou existante, gain conservé et bouton Tester local présents ; cinq scénarios de gestes réussis avec les sélecteurs. | Comparaison finale des états et des médias réels ; aucune mutation ni lecture audio réelle lors des fixtures. |
 | Ajout d’un média | Le bouton utilise `BoardUpload` (fichier brut après sondage). Le parcours de découpe de `imports.rs` n’est ouvert que dans les aperçus de développement ; ses limites 15 s / 32 Mio ne protègent pas le parcours réel. | Raccorder aperçu/découpe et validation avant envoi ; pour les mèmes, reprendre la préparation Tauri 10 s / 3 Mio et ses vignettes. |
-| Raccourcis | Carte à deux commandes micro/sourdine comme Tauri ; capture vérifiée. Extensions maintien/raccourcis globaux accessibles dans Disposition depuis le compte. Aucun raccourci par média. | Tester conflits et portail du bureau réel ; poursuivre les raccourcis par média. |
-| Avancé et compte | Cartes de chemins FFmpeg/yt-dlp avec sélection/remise à zéro et détection bornée, modèles TTS/résumé et export de diagnostic local présents. Pages de compte conservées. | Mise à jour automatique/expérimentale, installation/version distante yt-dlp, diagnostic verbeux/journaux/crashs complet, purge des caches et formulaires du compte restent à porter. |
+| Raccourcis | Carte à deux commandes micro/sourdine comme Tauri ; capture vérifiée. Extensions maintien/raccourcis globaux dans Compte → Disposition. Activation globale par défaut migrée ; identifiants du portail liés à la combinaison. Le maintien se ferme aussi au relâchement d'un modificateur requis, vérifié par gestes. | Tester conflits et portail du bureau réel ; poursuivre les raccourcis par média. |
+| Avancé | Cartes de chemins FFmpeg/yt-dlp avec sélection/remise à zéro et détection bornée, modèles TTS/résumé et export de diagnostic local présents. Actifs ASR/résumé/TTS de Tauri détectés en lecture ; nouveaux téléchargements et suppressions limités au profil GPUI. | Mise à jour automatique/expérimentale, installation/version distante yt-dlp, diagnostic verbeux/journaux/crashs complet et purge des caches. |
+| Compte | Panneau ancré au profil ; nom/avatar, bannière 3:1, sécurité, appareils, ignorés et suppression. Options retirées d'Avancé. Défilement, nom/bannière simulés, retours et annulation vérifiés. | Recadrage de l'avatar et formulaires intégrés au panneau encore différents de Tauri ; mutations et permissions à confirmer sur le compte réel. |
 
 Comparer ces parcours sur profils fictifs équivalents avant de qualifier
 un onglet de terminé. Les nouvelles captures de gestes se trouvent dans
 `sion-gpui/artifacts/settings-nov8`, les sélecteurs dans `artifacts/emoji`.
 Les anciennes captures `artifacts/settings-final` restent celles de `0bbc909`.
+
+Retours du 8 novembre : les cartes de fonds contiennent leurs réglages actifs,
+les libellés des onglets tiennent dans leur cadre et les boutons Télécharger
+gardent une largeur lisible. Le rail conserve le logo du salon au-dessus des
+avatars et le même ordre qu'en classique ; AFK/casque en rouge, sans micro
+redondant. L'animation vocale reste dans une boîte 16×16 et ne déplace pas
+les membres ; le fond animé continue lorsque la fenêtre visible perd le focus.
+Ces régressions passent sur affichage privé avec rendu logiciel ; il reste
+à comparer les conditions réelles de l'utilisateur. Bilan du lot : 61 tests
+GPUI et 22 tests IA réussis, 3 ignorés au total, 716 clés FR/EN vérifiées.
 
 ## Ce qui peut être conservé
 

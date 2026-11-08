@@ -22,6 +22,15 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
     environment.pop("WAYLAND_DISPLAY", None)
     arguments = [] if profile else [f"--preview={scenario}"]
     if profile:
+        # A release-login fixture must not request real desktop shortcuts.
+        # Only accept the empty temporary profile owned by this harness.
+        selected_profile = Path(profile)
+        if not selected_profile.name.startswith("sion-gpui-ui-"):
+            raise ValueError("Le contrôle release exige son propre profil temporaire")
+        preferences = selected_profile / "preferences.json"
+        if preferences.exists():
+            raise ValueError("Le profil de contrôle release doit être vide")
+        preferences.write_text(json.dumps({"global_shortcuts": False, "shortcuts_revision": 1}))
         environment["SION_GPUI_DATA_DIR"] = profile
     with (destination / f"{scenario}.log").open("w") as log:
         process = subprocess.Popen(
@@ -47,6 +56,8 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 time.sleep(0.2)
             if not window:
                 raise RuntimeError(f"Fenêtre absente : {scenario} ; consulter son journal")
+            if environment.get("SION_GPUI_HEADLESS")=="1":
+                subprocess.run(["xdotool","windowfocus","--sync",window],check=True,capture_output=True,timeout=5)
             screenshot = destination / f"{scenario}.png"
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
@@ -79,9 +90,14 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                     if separator and key in {"Rss", "Pss", "Swap", "Private_Clean", "Private_Dirty"}:
                         memory[key + "_kib"] = int(value.split()[0])
                 (destination / f"{scenario}.memory.json").write_text(json.dumps({"scenario": scenario, "build": "release" if profile else "development", "account": "isolated_empty_profile" if profile else "isolated_preview", **memory}, indent=2) + "\n")
-            # WM_DELETE_WINDOW works even when the compositor has declined
-            # activation. Synthetic keyboard shortcuts depend on focus.
-            subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True)
+            if environment.get("SION_GPUI_HEADLESS") == "1":
+                # Xvfb has no window manager to deliver WM_DELETE_WINDOW.
+                # Focus and quit only our fixture on its private display.
+                subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, capture_output=True, timeout=5)
+                subprocess.run(["xdotool", "key", "--window", window, "--clearmodifiers", "ctrl+q"], check=True, capture_output=True, timeout=5)
+            else:
+                # WM_DELETE_WINDOW does not depend on compositor activation.
+                subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True, timeout=5)
             process.wait(timeout=10)
             if process.returncode != 0:
                 raise RuntimeError(f"Échec du processus : {scenario} ({process.returncode})")
@@ -89,6 +105,10 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
             if "panicked at" in (destination / f"{scenario}.log").read_text():
                 raise RuntimeError(f"Panique dans un thread : {scenario} ; consulter son journal")
             print(f"OK {scenario} : {screenshot}", flush=True)
+        except BaseException:
+            if window and process.poll() is None:
+                subprocess.run(["import","-window",window,str(destination/f"{scenario}-failed.png")],check=False,timeout=10)
+            raise
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -119,6 +139,7 @@ def main():
     allowed.add("parity-voice-roster")
     allowed.add("parity-member-menu-admin")
     allowed.update({"parity-members-band-top", "parity-members-band-bottom", "parity-members-band-large"})
+    allowed.update({"parity-background-focus","parity-wave"})
     allowed.add("parity-image-load")
     allowed.update({"parity-emoji-composer","parity-emoji-reaction","parity-emoji-edges"})
     allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})

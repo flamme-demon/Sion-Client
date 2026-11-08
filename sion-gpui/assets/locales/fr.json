@@ -413,7 +413,8 @@
       "suspension_unavailable": "suspension indisponible",
       "global_shortcuts_in_this_version_use_the_linux_portal_window_shortcuts": "Les raccourcis globaux de cette version utilisent le portail Linux. Les raccourcis de la fenêtre restent disponibles.",
       "user_folder_unavailable": "Dossier utilisateur indisponible",
-      "new_voice": "+ Nouvelle voix"
+      "new_voice": "+ Nouvelle voix",
+      "back_to_account": "Retour au compte"
     },
     "requiredField": "Le champ « {{field}} » est obligatoire.",
     "retentionCurrent": "Conservation actuelle : {{duration}}",
@@ -470,6 +471,7 @@
       "ytdlpHint": "Pour importer des sons et vidéos depuis un lien. Laisser vide pour la détection automatique.",
       "toolMissing": "Exécutable introuvable ou non utilisable.",
       "diagnosticHint": "Exporter les versions du client, du système et des outils locaux. Aucun identifiant de connexion ni message ne figure dans ce fichier."
-    }
+    },
+    "shortcutsNotAssigned": "Le bureau n’a pas attribué ce raccourci. Vérifie les conflits et autorise Sion dans la demande du bureau."
   }
 }

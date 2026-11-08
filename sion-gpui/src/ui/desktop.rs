@@ -16,7 +16,8 @@ impl SionApp {
         items: Vec<(String, UiAction)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let audio_device = id.starts_with("audio-device-") || id == "ui-language" || id.starts_with("settings-");
+        let audio_device =
+            id.starts_with("audio-device-") || id == "ui-language" || id.starts_with("settings-");
         let view = cx.entity().downgrade();
         Button::new(SharedString::from(id))
             .label(label)
@@ -25,7 +26,7 @@ impl SionApp {
             .h(px(if audio_device { 36. } else { 28. }))
             .w(px(if audio_device { 212. } else { 126. }))
             .rounded(px(if audio_device { 12. } else { 8. }))
-            .border(px(if audio_device{2.}else{1.}))
+            .border(px(if audio_device { 2. } else { 1. }))
             .border_color(self.palette.outline_variant)
             .bg(self.palette.high)
             .text_size(px(if audio_device { 12. } else { 11. }))
@@ -444,23 +445,7 @@ impl SionApp {
             .as_ref()
             .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
             .cloned();
-        let rooms: Vec<_> = self
-            .rooms
-            .iter()
-            .filter(|r| {
-                !r.is_space
-                    && !r.is_soundboard
-                    && if dm {
-                        r.is_dm
-                    } else {
-                        !r.is_dm
-                            && space
-                                .as_ref()
-                                .is_none_or(|s| s.space_children.contains(&r.id))
-                    }
-            })
-            .cloned()
-            .collect();
+        let rooms = self.sidebar_rooms();
         let mut list = div()
             .id("compact-channel-list")
             .flex_1()
@@ -483,34 +468,28 @@ impl SionApp {
             );
         }
         for room in rooms {
-            let icon = if room.has_voice && !room.voice_users.is_empty() {
-                let mut people = div().flex().items_center();
-                for (index, person) in room.voice_users.iter().take(3).enumerate() {
-                    let avatar =
-                        self.avatar_tile(person.avatar_url.as_deref(), &person.name, 20., true);
+            let mut icon = div().flex().flex_col().items_center().gap(px(4.)).child(
+                div()
+                    .relative()
+                    .size(px(20.))
+                    .child(self.channel_icon(&room, true))
+                    .child(self.record_bounds(&format!("compact-icon-{}", room.id))),
+            );
+            let occupants = self.voice_people(&room);
+            if room.has_voice && !occupants.is_empty() {
+                let mut people = div().relative().flex().items_center().justify_center();
+                for (index, person) in occupants.iter().take(3).enumerate() {
                     people = people.child(
                         div()
                             .size(px(20.))
                             .when(index > 0, |d| d.ml(px(-7.)))
-                            .child(avatar),
+                            .child(self.voice_avatar(person, 20.)),
                     );
                 }
-                if room.voice_users.len() > 3 {
-                    people = people.child(
-                        div()
-                            .ml(px(-6.))
-                            .min_w(px(16.))
-                            .px(px(2.))
-                            .rounded_full()
-                            .bg(p.highest)
-                            .text_size(px(9.))
-                            .child(format!("+{}", room.voice_users.len() - 3)),
-                    );
-                }
-                people.into_any_element()
-            } else {
-                self.channel_icon(&room, true)
-            };
+                icon = icon.child(
+                    people.child(self.record_bounds(&format!("compact-people-{}", room.id))),
+                );
+            }
             list = list.child(
                 self.control(
                     SharedString::from(format!("compact-{}", room.id)),

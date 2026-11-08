@@ -1,3 +1,4 @@
+mod account;
 mod advanced_settings;
 mod appearance;
 mod backgrounds;
@@ -99,6 +100,12 @@ enum Page {
     Summary,
 }
 impl Page {
+    fn account_panel(&self) -> bool {
+        matches!(
+            self,
+            Self::Profile | Self::Security | Self::Devices | Self::Ignored
+        )
+    }
     fn settings_panel(&self) -> bool {
         matches!(
             self,
@@ -109,9 +116,6 @@ impl Page {
                 | Self::About
                 | Self::Camera
                 | Self::Models
-                | Self::Security
-                | Self::Devices
-                | Self::Ignored
                 | Self::Notifications
         )
     }
@@ -119,6 +123,7 @@ impl Page {
 
 #[derive(Clone, Debug)]
 enum FormKind {
+    DeleteAccount,
     CueUrl,
     CreateRoom,
     CreateSpace,
@@ -194,6 +199,8 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    SaveAccountName,
+    ProfileBanner(bool),
     Noop,
     Room(String),
     ChannelRoom(String),
@@ -311,6 +318,8 @@ struct PendingMessage {
 pub struct SionApp {
     #[cfg(debug_assertions)]
     preview_render_count: u64,
+    #[cfg(debug_assertions)]
+    preview_background_ticks: u64,
     accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
     background_players: HashMap<String, Arc<crate::media::Player>>,
     background_frames: HashMap<String, Arc<RenderImage>>,
@@ -328,6 +337,7 @@ pub struct SionApp {
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
     recording_shortcut: Option<&'static str>,
+    account_subscription: Option<Subscription>,
     module_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drop_target: Option<desktop::DropTarget>,
     backend: Arc<Backend>,
@@ -405,6 +415,7 @@ pub struct SionApp {
     board_voice_tab: bool,
     board_can_upload: bool,
     shortcuts_active: bool,
+    push_shortcut_held: bool,
     connected_at: i64,
     profile_name: Option<String>,
     profile_avatar: Option<String>,
@@ -644,9 +655,6 @@ impl SionApp {
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                for player in this.background_players.values() {
-                    player.set_paused(!window.is_window_active());
-                }
                 if !window.is_window_active() {
                     this.hover_epoch += 1;
                     this.hovered_voice = None;
@@ -698,6 +706,8 @@ impl SionApp {
         let mut app = Self {
             #[cfg(debug_assertions)]
             preview_render_count: 0,
+            #[cfg(debug_assertions)]
+            preview_background_ticks: 0,
             accent_picker,
             background_players: HashMap::new(),
             background_frames: HashMap::new(),
@@ -717,6 +727,7 @@ impl SionApp {
             hover_closing: false,
             hover_pointer: point(px(0.), px(0.)),
             recording_shortcut: None,
+            account_subscription: None,
             module_bounds: Rc::default(),
             drop_target: None,
             backend: backend.clone(),
@@ -794,6 +805,7 @@ impl SionApp {
             board_voice_tab: false,
             board_can_upload: false,
             shortcuts_active: false,
+            push_shortcut_held: false,
             connected_at: chrono::Utc::now().timestamp_millis(),
             profile_name: None,
             profile_avatar: None,
@@ -835,6 +847,13 @@ impl SionApp {
             return;
         }
         match event {
+            Event::AccountBanner(banner) => {
+                if let Some(overlay) = &mut self.overlay {
+                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                        overlay.data["banner"] = json!(banner);
+                    }
+                }
+            }
             Event::HistoryLoaded { room, error } => {
                 if self.history_loading.as_ref() == Some(&room) {
                     self.history_loading = None;
@@ -920,7 +939,9 @@ impl SionApp {
                         }
                     }
                     if let Some(player) = player {
-                        player.set_paused(!window.is_window_active());
+                        // A visible window keeps animating even when another app
+                        // has keyboard focus. Visibility is independent of focus.
+                        player.set_paused(false);
                         self.background_players.insert(key, player);
                     }
                 } else if let Some(player) = player {
@@ -1540,6 +1561,10 @@ impl SionApp {
                 for (key, player) in &self.background_players {
                     if player.id == id {
                         if let Some(image) = player.take_frame() {
+                            #[cfg(debug_assertions)]
+                            {
+                                self.preview_background_ticks += 1;
+                            }
                             if let Some(old) = self.background_frames.insert(key.clone(), image) {
                                 let _ = window.drop_image(old);
                             }
@@ -1866,6 +1891,40 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::SaveAccountName => {
+                let name = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
+                    .map(|f| f.input.read(cx).value().to_string())
+                    .unwrap_or_default();
+                if !name.trim().is_empty() && self.profile_name.as_deref() != Some(name.as_str()) {
+                    if self.preview_mode {
+                        self.profile_name = Some(name);
+                        self.preview_settings_action("account-name", "");
+                    } else {
+                        self.act(
+                            UiAction::Mutate(
+                                Mutation::ProfileName,
+                                String::new(),
+                                json!({"name":name}),
+                            ),
+                            window,
+                            cx,
+                        );
+                    }
+                }
+            }
+            UiAction::ProfileBanner(clear) => {
+                if self.preview_mode {
+                    self.preview_settings_action(
+                        "account-banner",
+                        if clear { "remove" } else { "pick" },
+                    );
+                } else {
+                    self.backend.dispatch(Action::ProfileBanner(clear));
+                }
+            }
             UiAction::Noop => {}
             UiAction::Language(language) => {
                 self.preferences.language = language.into();
@@ -2216,6 +2275,14 @@ impl SionApp {
                     .update(cx, |input, cx| input.focus(window, cx));
             }
             UiAction::Submit => {
+                if self.preview_mode
+                    && self.overlay.as_ref().is_some_and(|o| {
+                        matches!(o.kind, OverlayKind::Form(FormKind::DeleteAccount))
+                    })
+                {
+                    self.preview_settings_action("account-delete", "");
+                    return;
+                }
                 #[cfg(debug_assertions)]
                 if self.preview_mode
                     && self.overlay.as_ref().is_some_and(|o| {
@@ -2540,7 +2607,11 @@ impl SionApp {
                 self.backend.dispatch(Action::Logout);
             }
             UiAction::Avatar => {
-                self.backend.dispatch(Action::ProfileAvatar);
+                if self.preview_mode {
+                    self.preview_settings_action("account-avatar", "");
+                } else {
+                    self.backend.dispatch(Action::ProfileAvatar);
+                }
             }
             UiAction::PickTranscriptionModel => {
                 self.backend.dispatch(Action::PickTranscriptionModel)
@@ -2860,6 +2931,9 @@ impl SionApp {
     }
 
     fn voice_action(&mut self, action: UiAction, _window: &mut Window, _cx: &mut Context<Self>) {
+        if let UiAction::Push(pressed) = &action {
+            self.push_shortcut_held = self.preferences.push_to_talk && *pressed;
+        }
         #[cfg(all(debug_assertions, feature = "native-voice"))]
         if self.preview_mode {
             // Layout fixtures exercise the call controls without opening
@@ -3193,12 +3267,26 @@ impl Render for SionApp {
             }))
             .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
                 if !this.shortcuts_active
+                    && this.push_shortcut_held
                     && Keystroke::parse(&this.preferences.push_shortcut)
                         .is_ok_and(|key| key.key.eq_ignore_ascii_case(&event.keystroke.key))
                 {
                     this.act(UiAction::Push(false), window, cx);
                 }
             }))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    if !this.shortcuts_active
+                        && this.push_shortcut_held
+                        && !crate::shortcuts::required_modifiers_held(
+                            event.modifiers,
+                            &this.preferences.push_shortcut,
+                        )
+                    {
+                        this.act(UiAction::Push(false), window, cx);
+                    }
+                }),
+            )
             .child(content);
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -3212,7 +3300,15 @@ impl Render for SionApp {
                     }),
                 );
         }
-        if self.overlay.as_ref().is_some_and(
+        if let Some(page) = self.overlay.as_ref().and_then(|o| {
+            if let OverlayKind::Page(page) = &o.kind {
+                page.account_panel().then(|| page.clone())
+            } else {
+                None
+            }
+        }) {
+            root = root.child(self.render_account_popup(page, window, cx));
+        } else if self.overlay.as_ref().is_some_and(
             |overlay| !matches!(&overlay.kind, OverlayKind::Page(page) if page.settings_panel()),
         ) {
             root = root.child(self.render_overlay(window, cx));
@@ -3289,6 +3385,7 @@ impl Render for SionApp {
                 "muted":muted,"deafened":deafened,
                 "composer":self.composer.read(cx).value().to_string(),
                 "audio_settings_active":self.audio_settings_active,
+                "background_ticks":self.preview_background_ticks,"window_active":window.is_window_active(),
                 "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
                 "picker":self.emoji_picker.as_ref().map(|p| json!({
                     "target":match &p.target { EmojiTarget::Composer=>"composer",EmojiTarget::BoardField=>"board",_=>"reaction" },
