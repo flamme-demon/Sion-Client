@@ -242,7 +242,7 @@ impl Diagnostic {
         Ok(destination.into())
     }
     pub fn install(self: &Arc<Self>) -> Result<()> {
-        let stderr = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,sion_gpui=debug,sion_matrix=debug,sion_inference=debug,sion_asr=debug,sion_native_audio=debug")).build();
+        let stderr = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,sion_gpui=debug,sion_matrix=debug,sion_inference=debug,sion_asr=debug,sion_native_audio=debug")).build();
         log::set_boxed_logger(Box::new(Logger {
             diagnostic: self.clone(),
             stderr,
@@ -273,8 +273,11 @@ struct Logger {
 }
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Info
-            || (self.diagnostic.expiry(now()) != 0 && sion_target(metadata.target()))
+        metadata.level() <= log::Level::Warn
+            || (sion_target(metadata.target())
+                && (metadata.level() <= log::Level::Info
+                    || (metadata.level() <= log::Level::Debug
+                        && self.diagnostic.expiry(now()) != 0)))
     }
     fn log(&self, record: &log::Record<'_>) {
         if !self.enabled(record.metadata()) {
@@ -305,6 +308,32 @@ impl log::Log for Logger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gpu_texture_traces_stay_quiet_while_sion_diagnostics_can_be_enabled() {
+        use log::Log;
+        let directory = tempfile::tempdir().unwrap();
+        let diagnostic = Arc::new(Diagnostic::new(directory.path()).unwrap());
+        let logger = Logger {
+            diagnostic: diagnostic.clone(),
+            stderr: env_logger::Builder::new().build(),
+        };
+        let metadata = |target, level| log::Metadata::builder().target(target).level(level).build();
+        for enabled in [false, true] {
+            diagnostic.configure(enabled).unwrap();
+            assert!(!logger.enabled(&metadata("blade_graphics::hal::resource", log::Level::Info)));
+            assert!(!logger.enabled(&metadata(
+                "blade_graphics::hal::resource",
+                log::Level::Debug
+            )));
+            assert!(logger.enabled(&metadata("blade_graphics::hal::resource", log::Level::Warn)));
+            assert!(logger.enabled(&metadata("sion_gpui::voice", log::Level::Info)));
+            assert_eq!(
+                logger.enabled(&metadata("sion_gpui::voice", log::Level::Debug)),
+                enabled
+            );
+            assert!(!logger.enabled(&metadata("sion_gpui::voice", log::Level::Trace)));
+        }
+    }
     #[test]
     fn verbose_mode_persists_for_one_hour_and_expires_without_a_timer() {
         let folder = tempfile::tempdir().unwrap();

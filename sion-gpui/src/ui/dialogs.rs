@@ -609,6 +609,8 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening_media = None;
+        self.stop_player(window);
         self.emoji_picker = None;
         let title = match page {
             Page::Discover => t("gpui.ui.discover_channels"),
@@ -644,6 +646,24 @@ impl SionApp {
                 required: true,
                 secret: false,
             }]
+        } else if page == Page::About {
+            [
+                ("ffmpeg", self.preferences.ffmpeg_path.clone()),
+                ("yt-dlp", self.preferences.ytdlp_path.clone()),
+            ]
+            .into_iter()
+            .map(|(key, value)| Field {
+                key,
+                label: "",
+                input: cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(value)
+                        .placeholder(t("gpui.advanced.automaticPath"))
+                }),
+                required: false,
+                secret: false,
+            })
+            .collect()
         } else if page == Page::People {
             vec![Field {
                 key: "term",
@@ -656,6 +676,30 @@ impl SionApp {
         } else {
             vec![]
         };
+        self.form_subscriptions.clear();
+        if page == Page::About {
+            for field in &fields {
+                let tool = field.key;
+                self.form_subscriptions.push(cx.subscribe_in(
+                    &field.input,
+                    window,
+                    move |this, input, event, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                            let path = input.read(cx).value().to_string();
+                            this.act(
+                                UiAction::Native(
+                                    "settings-tool-set",
+                                    json!({"tool":tool,"path":path}),
+                                ),
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    },
+                ));
+            }
+        }
         self.overlay = Some(Overlay {
             kind: OverlayKind::Page(page.clone()),
             title: title.into(),

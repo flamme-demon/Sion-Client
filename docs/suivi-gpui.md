@@ -2,6 +2,11 @@
 
 Mis à jour le 8 novembre 2026. Branche : `feat/gpui-interface`.
 
+**Consigne de ressources actuelle : 4 cœurs maximum, 4 tâches Cargo**,
+à la demande explicite de l'utilisateur après le redémarrage. Priorité
+`nice 15`, mémoire `MemoryHigh=6G` / `MemoryMax=12G`, E/S `IOWeight=10`
+conservées. Cette consigne remplace la limite d'un cœur des points historiques.
+
 ## Objectif demandé
 
 Retrouver **le même design et la même modularité que le client Tauri** dans
@@ -15,15 +20,19 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
-**Point de reprise avant redémarrage demandé : lot Avancé en cours.** Cartes
-réordonnées depuis Tauri, logo Sion et état explicite du canal GPUI non publié ;
-journaux locaux bornés avec diagnostic temporaire et export ZIP,
-versions/installation yt-dlp, vérification llama et purge du seul cache de
-lecture raccordés. **Build natif de développement réussi ; 65 tests GPUI
-réussis, 2 ignorés ; 745 clés FR/EN vérifiées.** Les gestes graphiques ne sont
-pas validés : premier essai arrêté sur une attente manquante du relevé des
-rectangles, garde d'attente ajoutée au script, à rejouer après redémarrage.
-Ce travail n'est pas dans la release `eff3842`.
+**Lot Avancé vérifié après redémarrage.** Cartes dans l'ordre Tauri, diagnostic
+local temporaire/export ZIP, chemins éditables (bouton/Entrée), versions des
+outils, installation yt-dlp et purge du cache de lecture raccordés. **69 tests
+GPUI réussis, 2 ignorés ; 745 clés FR/EN vérifiées.** Gestes Avancé/Paramètres
+et fond animé sans focus réussis sur affichage isolé ; compilation minimale
+et contrôle de la bibliothèque Tauri réussis.
+
+Le flot de traces graphiques signalé par capture est corrigé dans les sources
+et le binaire de développement : le diagnostic garde les détails des modules
+Sion et exclut INFO/DEBUG des bibliothèques graphiques. **Ces derniers
+correctifs ne sont pas encore dans une nouvelle archive release.** Le build
+release lancé par l'utilisateur après le reboot est terminé ; il précède les
+corrections de cette reprise. L'archive `dist/gpui` vérifiée reste `eff3842`.
 
 **Retour utilisateur après relance : la parité avec Tauri n'est pas atteinte.
 Une part importante du portage de l'interface reste à faire.**
@@ -46,10 +55,11 @@ nettoyage contrôlés. 61 tests GPUI et 27 tests du moteur partagé réussis,
 conversion audio réelle et deux parcours graphiques isolés réussis.
 Compilation sans moteurs optionnels et adaptateur Tauri vérifiés.
 
-**Release `eff3842` prête.** Compilation optimisée réussie en 39 min 20 s,
+**Dernière archive vérifiée : `eff3842`.** Compilation optimisée réussie en 39 min 20 s,
 avec les limites du mode jeu. Archive extraite et vérifiée : empreinte,
 bibliothèques relocalisées, absence de moteur web et connexion sur profil vide.
-Le binaire courant et `dist/gpui` contiennent ce lot. Copie de l'archive dans
+`dist/gpui` contient ce lot ; le binaire release peut avoir été reconstruit
+par l’utilisateur depuis. Copie de l'archive dans
 `sion-gpui/artifacts/releases/eff3842`, avec rapport et empreinte.
 Le binaire du lot précédent reste dans `artifacts/releases/e990ab0/sion-gpui`.
 
@@ -1531,3 +1541,75 @@ Reprise exacte après redémarrage :
 Aucun build release relancé. Garder un cœur, `nice 15`, `MemoryHigh=6G`,
 `MemoryMax=12G`, `IOWeight=10` à la reprise. Ne pas toucher au bureau ni à
 l'instance release de l'utilisateur pour terminer les tests.
+
+### Reprise après reboot — Avancé vérifié, bruit de console corrigé
+
+- Ressources demandées : quatre cœurs / quatre tâches Cargo, priorité basse,
+  mémoire 6–12 Gio, E/S 10. Valeurs par défaut du lanceur et configuration
+  Cargo GPUI mises à jour. Le build release utilisateur déjà actif a reçu
+  le quota 400 % sans interruption ; pendant une vérification, répartition
+  temporaire 3 + 1 cœurs, puis restauration. Ce build est terminé et précède
+  les derniers correctifs ci-dessous. Ne pas lui attribuer ces sources.
+- Contrôles graphiques Avancé réussis : ordre des cartes, diagnostic
+  activé/désactivé, choix des rapports, export/versions/erreur et nouvel essai
+  simulés, chemins saisis/enregistrés avec bouton ou Entrée et remis à zéro,
+  maintien du chemin personnalisé pendant l'installation, confirmation et
+  annulation de purge. Purge réellement exécutée sur profil jetable : session,
+  modèles, fonds, sons, imports et préférences préservés. Fenêtre 950×650
+  parcourue sans débordement. Case à cocher des rapports reprise.
+- Cinq onglets de Paramètres rejoués avec succès. Fond animé : lecture
+  continue vérifiée lorsque sa fenêtre visible perd le focus, sur Xvfb.
+  Captures : `artifacts/advanced-nov8`, `settings-nov8`, `feedback-nov8`.
+- Ajout d'identifiants aux chargements/erreurs de médias : les réponses d'un
+  aperçu abandonné sont ignorées après fermeture, ouverture des Paramètres
+  ou purge. Test du backend pour identité de requête et attente des lecteurs
+  de cache avant purge réussi.
+- Installeur testé sur serveur local : téléchargement partiel/trop grand,
+  exécutable invalide et version différente gardent l'ancien outil intact
+  et nettoient le temporaire. Cas valide installé, permissions 0700, progrès
+  final 100 %. Le test a trouvé `ETXTBSY` : fermeture du descripteur original
+  de `NamedTempFile` ajoutée avant de lancer le candidat. Priorité chemin
+  explicite → outil géré → PATH vérifiée. Aucun téléchargement GitHub réel.
+- Capture utilisateur `Capture d'écran_20261108_200806.png` : INFO
+  `blade_graphics::hal::resource` création/destruction d'atlas. Le nouveau
+  diagnostic était trop large. Filtre corrigé : WARN/ERROR externes conservés,
+  INFO Sion conservés, DEBUG Sion temporaire ; INFO/DEBUG externes rejetés
+  même en mode détaillé, pour la console comme les fichiers. Test dédié réussi.
+  Pour le binaire release antérieur : `RUST_LOG=warn` calme sa console à la
+  prochaine ouverture ; cela n'applique pas le correctif du journal fichier.
+- **69 tests GPUI réussis, 2 ignorés**, compilation native réussie (dernier
+  contrôle : 7,46 s), contrôle minimal sans moteurs optionnels réussi et
+  `cargo check --lib` Tauri réussi (43,51 s). **745 clés FR/EN** vérifiées.
+  Ne pas annoncer toute la suite de tests Tauri ni un essai vocal réel.
+- Le contrôle minimal a utilisé par erreur un dossier cible neuf (2 min 02 s)
+  depuis la racine ; succès obtenu, sans continuer cette reconstruction.
+  Pour les prochains contrôles, se placer dans `sion-gpui` ou `src-tauri`
+  pour reprendre leurs configurations et le cache partagé.
+- Harnais : attentes de réponse et de persistance ajoutées avant assertions
+  de chemins. Sur Xvfb seul, un premier rendu vide déclenche une nouvelle
+  configuration de notre fenêtre privée, sans toucher au bureau. Les outils
+  Xvfb/Lavapipe ont été restaurés dans `artifacts/headless-tools` (ignoré par
+  Git) pour survivre au reboot ; le lanceur isolé les détecte. Pas
+  d'installation système ni d'accès au compte réel, au micro ou aux sons.
+
+Question utilisateur sur le fond animé : FFmpeg lit/décode en boucle, le
+lecteur Rust cadence et GPUI affiche des images BGRA (12 images/s, sans son,
+décodage logiciel). Le processus reste actif tant que le fond est utilisé,
+y compris sans focus. GPUI 0.2.2 ne fournit pas de lecteur MP4/WebM ; son
+API publique `paint_surface` est réservée à macOS dans cette version.
+
+**Prochain travail de performance vidéo** : mesurer le décodage et le
+renouvellement des textures avant de choisir une intégration directe ou
+matérielle. Le chemin courant appelle `drop_image` à chaque remplacement ;
+`BladeAtlas::remove` de GPUI 0.2.2 détruit un atlas devenu vide. Cela explique
+le cycle observé sans prouver à lui seul une fuite ou la cause de toutes les
+saccades. Étudier une mise à jour de texture réutilisable avec mémoire bornée,
+garder l'animation d'une fenêtre visible sans focus, vérifier la suspension
+lorsqu'elle est réellement masquée. Aucun de ces changements de moteur
+vidéo n'est encore implémenté dans ce lot.
+
+Autres suites : mise à jour GPUI/capture Windows, découpeur à poignées,
+éditeur des sons et profils Tauri, puis albums/lecteurs, sondages/épinglés,
+transcription et comparaison des captures. Le prochain paquet optimisé doit
+être reconstruit depuis le nouveau commit et vérifié ; `dist/gpui` reste
+l'archive des imports `eff3842` tant que ce paquetage n'a pas été fait.

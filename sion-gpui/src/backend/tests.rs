@@ -1,6 +1,92 @@
 use super::*;
 use std::time::Duration;
 
+#[test]
+fn media_requests_keep_their_identity_and_purge_waits_for_cache_users() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        global_shortcuts: false,
+        ..Default::default()
+    };
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        // Unsupported media fails locally, with the same request as the click.
+        backend.dispatch(Action::OpenMedia {
+            request: 41,
+            url: "fixture:invalid".into(),
+            name: "test.png".into(),
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Event::MediaFailed { request, .. } = events.recv().await.unwrap() {
+                    assert_eq!(request, 41);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let url = "http://127.0.0.1:1/already-cached";
+        let mut hash = DefaultHasher::new();
+        url.hash(&mut hash);
+        let path = directory
+            .path()
+            .join(format!("cache/media/{:016x}-test.png", hash.finish()));
+        crate::config::private_write(&path, b"cached image").unwrap();
+        backend
+            .execute(Action::OpenMedia {
+                request: 42,
+                url: url.into(),
+                name: "test.png".into(),
+            })
+            .await
+            .unwrap();
+        loop {
+            if let Event::OpenFile {
+                request,
+                path: received,
+                name,
+            } = events.recv().await.unwrap()
+            {
+                assert_eq!(request, 42);
+                assert_eq!(received, path);
+                assert_eq!(name, "test.png");
+                break;
+            }
+        }
+        let reading = backend.media_cache.read().await;
+        let worker = backend.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let mut purge = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            worker
+                .local_setting(43, "settings-cache-purge", serde_json::Value::Null)
+                .await
+        });
+        started_rx.await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut purge)
+                .await
+                .is_err()
+        );
+        assert!(path.exists());
+        drop(reading);
+        tokio::time::timeout(Duration::from_secs(3), purge)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(!path.exists());
+        backend.events.close();
+    });
+}
+
 #[cfg(feature = "native-voice")]
 #[test]
 fn releasing_push_closes_capture_while_connect_is_queued() {

@@ -60,6 +60,7 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 subprocess.run(["xdotool","windowfocus","--sync",window],check=True,capture_output=True,timeout=5)
             screenshot = destination / f"{scenario}.png"
             deadline = time.monotonic() + 15
+            refreshed = False
             while time.monotonic() < deadline:
                 time.sleep(0.5)
                 if process.poll() is not None:
@@ -69,6 +70,16 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 subprocess.run(["import", "-window", window, str(screenshot)], check=True, timeout=10)
                 if screenshot.stat().st_size >= 4096:
                     break
+                if environment.get("SION_GPUI_HEADLESS") == "1" and not refreshed:
+                    # With no window manager, the first expose can arrive while
+                    # the software Vulkan pipelines are still initializing.
+                    # Ask only this private window for a fresh configure/expose.
+                    values = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window], text=True, timeout=5)
+                    geometry = dict(line.split("=", 1) for line in values.splitlines() if "=" in line)
+                    width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+                    subprocess.run(["xdotool", "windowsize", "--sync", window, str(width+1), str(height+1)], check=True, capture_output=True, timeout=5)
+                    subprocess.run(["xdotool", "windowsize", "--sync", window, str(width), str(height)], check=True, capture_output=True, timeout=5)
+                    refreshed = True
             else:
                 raise RuntimeError(f"Capture vide après 15 secondes : {scenario}")
             if not profile:

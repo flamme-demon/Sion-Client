@@ -34,7 +34,7 @@ impl Backend {
     ) -> Result<()> {
         let mut data = serde_json::json!({"settings_patch":true});
         match command {
-            "settings-tool-pick" | "settings-tool-reset" => {
+            "settings-tool-pick" | "settings-tool-reset" | "settings-tool-set" => {
                 let tool = fields["tool"].as_str().unwrap_or_default();
                 anyhow::ensure!(matches!(tool, "ffmpeg" | "yt-dlp"), "invalid tool");
                 let path = if command == "settings-tool-pick" {
@@ -52,6 +52,13 @@ impl Backend {
                         return Ok(());
                     };
                     file.path().to_string_lossy().to_string()
+                } else if command == "settings-tool-set" {
+                    let path = fields["path"].as_str().unwrap_or_default();
+                    anyhow::ensure!(
+                        path.len() <= 4096 && !path.contains('\0'),
+                        "Invalid tool path"
+                    );
+                    path.to_owned()
                 } else {
                     String::new()
                 };

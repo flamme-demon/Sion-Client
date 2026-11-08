@@ -91,7 +91,6 @@ pub async fn install_ytdlp(
     directory: &std::path::Path,
     progress: impl Fn(u64),
 ) -> anyhow::Result<()> {
-    use tokio::io::AsyncWriteExt;
     static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = INSTALL.lock().await;
     let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
@@ -112,6 +111,19 @@ pub async fn install_ytdlp(
         url.starts_with("https://github.com/yt-dlp/yt-dlp/releases/download/"),
         "Unexpected yt-dlp release URL"
     );
+    let version = release["tag_name"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Missing yt-dlp version"))?;
+    install_download(directory, url, version, progress).await
+}
+
+async fn install_download(
+    directory: &std::path::Path,
+    url: &str,
+    version: &str,
+    progress: impl Fn(u64),
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
     let folder = directory.join("bin");
     tokio::fs::create_dir_all(&folder).await?;
     let temporary = tempfile::NamedTempFile::new_in(&folder)?;
@@ -125,6 +137,10 @@ pub async fn install_ytdlp(
         .await?
         .error_for_status()?;
     let total = response.content_length();
+    anyhow::ensure!(
+        total.unwrap_or(0) <= 100 * 1024 * 1024,
+        "yt-dlp download too large"
+    );
     let mut written = 0u64;
     let mut last = 0;
     progress(0);
@@ -144,12 +160,16 @@ pub async fn install_ytdlp(
     anyhow::ensure!(written > 0, "Empty yt-dlp download");
     file.sync_all().await?;
     drop(file);
+    // Close NamedTempFile's original writable handle before executing the
+    // candidate: Linux rejects exec while any writable descriptor is open.
+    let temporary = temporary.into_temp_path();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(temporary.path(), std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o700))?;
     }
-    let candidate = temporary.path().to_path_buf();
+    let candidate = temporary.to_path_buf();
+    let expected_version = version.to_owned();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         let output = sion_inference::decode_media(
             &mut crate::hidden_command(&candidate).arg("--version"),
@@ -158,7 +178,8 @@ pub async fn install_ytdlp(
         )
         .map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
-            output.status.success() && !output.stdout.is_empty(),
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).trim() == expected_version,
             "Downloaded yt-dlp did not run"
         );
         Ok(())
@@ -186,4 +207,109 @@ pub async fn status() -> anyhow::Result<serde_json::Value> {
         }
         serde_json::Value::Object(result)
     }).await.map_err(Into::into)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn serve(
+        body: &'static [u8],
+        declared_length: Option<usize>,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/yt-dlp", listener.local_addr().unwrap());
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = [0; 4096];
+            stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                declared_length.unwrap_or(body.len())
+            )
+            .unwrap();
+            let _ = stream.write_all(body);
+        });
+        (url, thread)
+    }
+
+    #[tokio::test]
+    async fn installation_is_atomic_checks_the_version_and_cleans_up_failed_downloads() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join("bin")).unwrap();
+        let destination = directory.path().join("bin/yt-dlp");
+        let original = b"old managed executable";
+        std::fs::write(&destination, original).unwrap();
+        for (body, length) in [
+            (b"#!/bin/sh\necho wrong\n".as_slice(), None),
+            (b"#!/bin/sh\nexit 3\n".as_slice(), None),
+            (b"partial".as_slice(), Some(1000)),
+            (b"".as_slice(), Some(100 * 1024 * 1024 + 1)),
+        ] {
+            let (url, server) = serve(body, length);
+            assert!(
+                install_download(directory.path(), &url, "2026.02.01", |_| {})
+                    .await
+                    .is_err()
+            );
+            server.join().unwrap();
+            assert_eq!(std::fs::read(&destination).unwrap(), original);
+            assert_eq!(
+                std::fs::read_dir(directory.path().join("bin"))
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
+        let script = b"#!/bin/sh\necho 2026.02.01\n";
+        let (url, server) = serve(script, None);
+        let progress = std::sync::Mutex::new(vec![]);
+        install_download(directory.path(), &url, "2026.02.01", |p| {
+            progress.lock().unwrap().push(p)
+        })
+        .await
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), script);
+        assert_eq!(*progress.lock().unwrap().last().unwrap(), 100);
+        assert_eq!(
+            std::fs::read_dir(directory.path().join("bin"))
+                .unwrap()
+                .count(),
+            1
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(destination).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+
+    #[test]
+    fn managed_tool_and_explicit_override_have_the_expected_priority() {
+        let directory = tempfile::tempdir().unwrap();
+        let previous_directory = DIRECTORY.get().map(|d| d.read().unwrap().clone());
+        let previous_paths = paths().read().unwrap().clone();
+        configure_directory(directory.path());
+        set("yt-dlp", String::new());
+        assert_eq!(resolve("yt-dlp"), "yt-dlp");
+        std::fs::create_dir(directory.path().join("bin")).unwrap();
+        let installed = directory.path().join("bin/yt-dlp");
+        std::fs::write(&installed, b"managed").unwrap();
+        assert_eq!(resolve("yt-dlp"), installed.to_string_lossy());
+        set("yt-dlp", "/custom/yt-dlp".into());
+        assert_eq!(resolve("yt-dlp"), "/custom/yt-dlp");
+        set("yt-dlp", String::new());
+        assert_eq!(resolve("yt-dlp"), installed.to_string_lossy());
+        *paths().write().unwrap() = previous_paths;
+        if let Some(previous) = previous_directory {
+            configure_directory(&previous);
+        }
+    }
 }

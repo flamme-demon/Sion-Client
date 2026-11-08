@@ -1320,6 +1320,15 @@ impl SionApp {
                 }
             }
             Event::ToolPath { tool, path } => {
+                if let Some(field) = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == tool))
+                {
+                    field
+                        .input
+                        .update(cx, |input, cx| input.set_value(path.clone(), window, cx));
+                }
                 if tool == "ffmpeg" {
                     self.preferences.ffmpeg_path = path;
                 } else if tool == "yt-dlp" {
@@ -1586,9 +1595,23 @@ impl SionApp {
                     }
                 }
             }
-            Event::OpenFile(path, name) => {
+            Event::OpenFile {
+                request,
+                path,
+                name,
+            } => {
+                if self.opening_media != Some(request) {
+                    return;
+                }
                 // Preserve the original filename rather than showing a cache key.
                 self.open_file(path, Some(name), window, cx);
+            }
+            Event::MediaFailed { request, message } => {
+                if self.opening_media != Some(request) {
+                    return;
+                }
+                self.opening_media = None;
+                self.error = Some(message);
             }
             Event::PlayerOpened { request, player } => {
                 if self.opening_media != Some(request) {
@@ -2767,10 +2790,11 @@ impl SionApp {
                 }
                 self.persist();
             }
-            UiAction::Preview(url, name) => self.backend.dispatch(Action::OpenMedia { url, name }),
+            UiAction::Preview(url, name) => self.request_media(url, name, window),
             UiAction::Save(url, name) => self.backend.dispatch(Action::SaveMedia { url, name }),
             UiAction::OpenImage(url, name) => {
                 if let Some(image) = self.images.get(&url).filter(|_| self.preview_mode).cloned() {
+                    self.opening_media = None;
                     self.overlay = Some(Overlay {
                         kind: OverlayKind::Image {
                             image,
@@ -2787,7 +2811,7 @@ impl SionApp {
                         success: None,
                     });
                 } else {
-                    self.backend.dispatch(Action::OpenMedia { url, name });
+                    self.request_media(url, name, window);
                 }
             }
             UiAction::ImageZoom => {
@@ -2924,6 +2948,14 @@ impl SionApp {
         cx.notify();
     }
 
+    fn request_media(&mut self, url: String, name: String, window: &mut Window) {
+        self.stop_player(window);
+        let request = self.next_request();
+        self.opening_media = Some(request);
+        self.backend
+            .dispatch(Action::OpenMedia { request, url, name });
+    }
+
     fn open_file(
         &mut self,
         path: PathBuf,
@@ -2963,8 +2995,8 @@ impl SionApp {
                         path,
                     })
                 })();
-                let _ = tx.send_blocking(result.unwrap_or_else(|error| Event::Failed {
-                    id: None,
+                let _ = tx.send_blocking(result.unwrap_or_else(|error| Event::MediaFailed {
+                    request,
                     message: error.to_string(),
                 }));
             });
@@ -2992,8 +3024,8 @@ impl SionApp {
         self.backend.runtime.spawn_blocking(move || {
             let event = match crate::media::Player::open(path, offset, tx.clone()) {
                 Ok(player) => Event::PlayerOpened { request, player },
-                Err(error) => Event::Failed {
-                    id: None,
+                Err(error) => Event::MediaFailed {
+                    request,
                     message: error.to_string(),
                 },
             };

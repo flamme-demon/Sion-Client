@@ -1,5 +1,5 @@
 [build]
-jobs = 1
+jobs = 4
 target-dir = "../src-tauri/target"
 
 [env]

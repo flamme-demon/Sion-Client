@@ -185,6 +185,7 @@ pub enum Action {
         name: String,
     },
     OpenMedia {
+        request: u64,
         url: String,
         name: String,
     },
@@ -309,7 +310,15 @@ pub enum Event {
         operation: String,
         percent: u64,
     },
-    OpenFile(PathBuf, String),
+    OpenFile {
+        request: u64,
+        path: PathBuf,
+        name: String,
+    },
+    MediaFailed {
+        request: u64,
+        message: String,
+    },
     PlayerOpened {
         request: u64,
         player: Arc<crate::media::Player>,
@@ -537,6 +546,10 @@ impl Backend {
         let backend = self.clone();
         self.runtime.spawn(async move {
             let _request = request;
+            let media_request = match &action {
+                Action::OpenMedia { request, .. } => Some(*request),
+                _ => None,
+            };
             let id = match &action {
                 Action::CueUrl { id, .. }
                 | Action::Query { id, .. }
@@ -550,9 +563,16 @@ impl Backend {
             if let Err(error) = backend.execute(action).await {
                 let _ = backend
                     .events
-                    .send(Event::Failed {
-                        id,
-                        message: error.to_string(),
+                    .send(if let Some(request) = media_request {
+                        Event::MediaFailed {
+                            request,
+                            message: error.to_string(),
+                        }
+                    } else {
+                        Event::Failed {
+                            id,
+                            message: error.to_string(),
+                        }
                     })
                     .await;
             }
@@ -981,9 +1001,15 @@ impl Backend {
                     self.notice(t("gpui.ui.file_saved")).await;
                 }
             }
-            Action::OpenMedia { url, name } => {
+            Action::OpenMedia { request, url, name } => {
                 let path = self.cached_media(&url, &name).await?;
-                self.events.send(Event::OpenFile(path, name)).await?;
+                self.events
+                    .send(Event::OpenFile {
+                        request,
+                        path,
+                        name,
+                    })
+                    .await?;
             }
         }
         Ok(())

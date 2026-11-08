@@ -43,11 +43,11 @@ Reconstruire puis lancer :
 bash build-scripts/run-gpui.sh
 ```
 
-Le lanceur utilise un seul travail Cargo et une priorité réduite. Sous Linux
+Le lanceur utilise quatre tâches Cargo et une priorité réduite. Sous Linux
 avec une session systemd, toute la compilation est limitée à l'équivalent
-d'un cœur, avec un seuil mémoire de 6 Gio et une limite de 12 Gio. Cela
+d'au maximum quatre cœurs, avec un seuil mémoire de 6 Gio et une limite de 12 Gio. Cela
 inclut les compilateurs C++ et LLVM. Les variables `SION_BUILD_CPU_QUOTA`,
-`SION_BUILD_MEMORY_HIGH` et `SION_BUILD_MEMORY_MAX` ajustent ces limites.
+`SION_BUILD_JOBS`, `SION_BUILD_MEMORY_HIGH` et `SION_BUILD_MEMORY_MAX` ajustent ces limites.
 
 Reconstruire la version optimisée ou fabriquer l'archive :
 

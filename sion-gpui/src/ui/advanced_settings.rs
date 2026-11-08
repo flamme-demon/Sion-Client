@@ -18,6 +18,12 @@ impl SionApp {
     }
 
     pub(super) fn local_advanced_response(&self, event: &Event) -> bool {
+        if matches!(event, Event::ToolPath { .. }) {
+            return self
+                .overlay
+                .as_ref()
+                .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::About)));
+        }
         let id = match event {
             Event::Completed { id, data } if data["settings_patch"] == true => Some(*id),
             Event::Failed { id: Some(id), .. } | Event::Progress { id, .. } => Some(*id),
@@ -45,6 +51,21 @@ impl SionApp {
             {
                 return;
             }
+            if matches!(command, "settings-tool-set" | "settings-tool-reset") {
+                let path = if command == "settings-tool-reset" {
+                    String::new()
+                } else {
+                    fields["path"].as_str().unwrap_or_default().into()
+                };
+                self.receive(
+                    Event::ToolPath {
+                        tool: fields["tool"].as_str().unwrap_or_default().into(),
+                        path,
+                    },
+                    _window,
+                    _cx,
+                );
+            }
             let id = self.next_request();
             let mut data = json!({"settings_patch":true});
             let mut failure = false;
@@ -52,6 +73,9 @@ impl SionApp {
                 return;
             };
             match command {
+                "settings-tool-set" | "settings-tool-reset" => {
+                    data["tools"] = overlay.data["tools"].clone();
+                }
                 "settings-diagnostic-mode" => {
                     data["diagnostic"] = overlay.data["diagnostic"].clone();
                     data["diagnostic"]["actif"] = fields["active"].clone();
@@ -501,14 +525,45 @@ impl SionApp {
                     ],
                 )))
                 .child(
-                    self.advanced_button(
+                    self.control(
                         "advanced-diagnostic-reports",
-                        "diagnostic.includeReports",
-                        UiAction::Check("diagnostic-reports"),
-                        blocked,
+                        if blocked {
+                            UiAction::Noop
+                        } else {
+                            UiAction::Check("diagnostic-reports")
+                        },
                         cx,
                     )
-                    .when(include, |d| d.bg(p.secondary_container)),
+                    .relative()
+                    .w_full()
+                    .justify_start()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .when(blocked, |d| d.opacity(0.5))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(16.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(if include { p.accent } else { p.outline })
+                            .when(include, |d| {
+                                d.bg(p.accent).child(
+                                    Icon::new(gpui_component::IconName::Check)
+                                        .size(px(14.))
+                                        .text_color(p.on_accent),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .line_height(relative(1.4))
+                            .child(t("diagnostic.includeReports")),
+                    )
+                    .child(self.record_bounds("advanced-diagnostic-reports")),
                 );
             if include {
                 card = card.child(self.caption(t("diagnostic.memoryPrivacy")));
@@ -560,27 +615,27 @@ impl SionApp {
         };
         let status = &data["tools"][tool];
         let p = self.palette;
+        let field = self
+            .overlay
+            .as_ref()
+            .and_then(|o| o.fields.iter().find(|f| f.key == tool));
+        let value = field
+            .map(|f| f.input.read(cx).value().to_string())
+            .unwrap_or_else(|| path.clone());
+        let path_input = div()
+            .relative()
+            .h(px(36.))
+            .w_full()
+            .child(self.record_bounds(&format!("advanced-path-{tool}")))
+            .when_some(field, |d, f| {
+                d.child(Input::new(&f.input).disabled(busy).w_full())
+            });
         let mut card = self
             .settings_card()
             .gap(px(8.))
             .child(self.record_bounds(&format!("advanced-{tool}-card")))
             .child(div().text_size(px(13.)).child(t(title)))
-            .child(
-                div()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(p.outline_variant)
-                    .bg(p.high)
-                    .text_size(px(12.))
-                    .text_ellipsis()
-                    .child(if path.is_empty() {
-                        t("gpui.advanced.automaticPath").to_owned()
-                    } else {
-                        path.clone()
-                    }),
-            )
+            .child(path_input)
             .child(self.settings_small_button(
                 SharedString::from(format!("settings-pick-{tool}")),
                 t("tts.settings.browse"),
@@ -592,6 +647,18 @@ impl SionApp {
                 cx,
             ))
             .child(self.caption(t(hint)));
+        if value != *path {
+            card = card.child(self.settings_small_button(
+                SharedString::from(format!("settings-apply-{tool}")),
+                t("common.save"),
+                if busy {
+                    UiAction::Noop
+                } else {
+                    UiAction::Native("settings-tool-set", json!({"tool":tool,"path":value}))
+                },
+                cx,
+            ));
+        }
         if !path.is_empty() {
             card = card.child(self.settings_small_button(
                 SharedString::from(format!("settings-reset-{tool}")),

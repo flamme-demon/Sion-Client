@@ -21,8 +21,9 @@ def main():
     command=sys.argv[1:]
     if command[:1]==["--"]:command=command[1:]
     if not command:raise SystemExit("Commande de contrôle manquante")
-    xvfb=os.environ.get("SION_GPUI_XVFB") or shutil.which("Xvfb")
-    vulkan=os.environ.get("SION_GPUI_TEST_VULKAN")
+    cached=ROOT/"sion-gpui/artifacts/headless-tools"
+    xvfb=os.environ.get("SION_GPUI_XVFB") or shutil.which("Xvfb") or (str(cached/"usr/bin/Xvfb") if (cached/"usr/bin/Xvfb").is_file() else None)
+    vulkan=os.environ.get("SION_GPUI_TEST_VULKAN") or (str(cached/"lvp.json") if (cached/"lvp.json").is_file() else None)
     if not xvfb or not vulkan:raise SystemExit("Fournir Xvfb et un ICD Vulkan logiciel pour isoler les contrôles")
     with tempfile.TemporaryDirectory(prefix="sion-gpui-display-") as temporary:
         directory=Path(temporary);(directory/"bin").mkdir()

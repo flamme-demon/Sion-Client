@@ -33,8 +33,12 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Contrôle inaccessible : {name}")
 
     def click(name):
+        response = f.profile/"preview-advanced-action.json"
+        before = response.stat().st_mtime_ns if response.exists() else 0
         show(name)
         f.click(name)
+        if name in {"advanced-diagnostic-mode", "advanced-diagnostic", "settings-reset-ffmpeg", "settings-apply-yt-dlp", "advanced-ytdlp-versions", "advanced-ytdlp-install", "advanced-llama-versions"}:
+            f.wait(lambda: response.exists() and response.stat().st_mtime_ns > before, "Réponse de l’action non reçue")
 
     def completed():
         f.wait(lambda: not advanced()["busy"], "Opération restée occupée")
@@ -66,6 +70,27 @@ def exercise(window, process, log, destination):
     assert not advanced()["data"]["diagnostic"]["actif"], "Diagnostic non désactivé"
     click("settings-pick-ffmpeg")
     assert f.load("preview-settings-action.json") == {"action":"settings-tool-pick", "key":"ffmpeg"}
+    click("advanced-path-ffmpeg")
+    f.key("ctrl+a")
+    f.xdo("type", "--window", window, "--clearmodifiers", "/fixture/custom ffmpeg")
+    f.wait(lambda: f.status()["fields"]["ffmpeg"] == "/fixture/custom ffmpeg", "Saisie du chemin incomplète")
+    f.key("Return")
+    f.wait(lambda: f.load("preferences.json")["ffmpeg_path"] == "/fixture/custom ffmpeg", "Chemin saisi non mémorisé")
+    completed()
+    assert f.load("preferences.json")["ffmpeg_path"] == "/fixture/custom ffmpeg", "Chemin saisi non mémorisé"
+    click("settings-reset-ffmpeg")
+    completed()
+    f.wait(lambda: f.load("preferences.json")["ffmpeg_path"] == "" and f.status()["fields"]["ffmpeg"] == "", "Chemin non réinitialisé")
+    assert f.load("preferences.json")["ffmpeg_path"] == "" and f.status()["fields"]["ffmpeg"] == "", "Chemin non réinitialisé"
+
+    click("advanced-path-yt-dlp")
+    f.key("ctrl+a")
+    f.xdo("type", "--window", window, "--clearmodifiers", "/fixture/yt-dlp")
+    f.wait(lambda: f.status()["fields"]["yt-dlp"] == "/fixture/yt-dlp", "Saisie yt-dlp incomplète")
+    click("settings-apply-yt-dlp")
+    f.wait(lambda: f.load("preferences.json")["ytdlp_path"] == "/fixture/yt-dlp", "Chemin non enregistré par le bouton")
+    completed()
+    assert f.load("preferences.json")["ytdlp_path"] == "/fixture/yt-dlp", "Chemin non enregistré par le bouton"
 
     click("advanced-ytdlp-versions")
     completed()
@@ -79,6 +104,7 @@ def exercise(window, process, log, destination):
     completed()
     assert advanced()["error"] is None, "Erreur non effacée après nouvel essai"
     assert advanced()["data"]["settings_message"], "Succès absent"
+    assert f.load("preferences.json")["ytdlp_path"] == "/fixture/yt-dlp", "Installation modifie le chemin choisi"
     assert advanced()["data"]["diagnostic"]["rapports"] == 1, "Installation efface le diagnostic"
     show("advanced-feedback-yt-dlp")
     f.capture("advanced-installed")
@@ -106,8 +132,15 @@ def exercise(window, process, log, destination):
     assert not advanced()["flags"]["purge-confirm"], "Confirmation restée ouverte"
     show("advanced-feedback-purge")
     f.capture("advanced-purged")
+    f.xdo("windowsize", window, 950, 650)
+    f.wait(lambda: f.bounds("settings-panel")[3] < 650, "La fenêtre étroite n’a pas été rendue")
+    for name in ["advanced-diagnostic-mode", "advanced-diagnostic", "advanced-path-ffmpeg", "advanced-ytdlp-install", "advanced-purge"]:
+        show(name)
+        b, p = f.bounds(name), f.bounds("settings-panel")
+        assert p[0] <= b[0] and b[0]+b[2] <= p[0]+p[2]+1, f"Contrôle débordant en fenêtre étroite : {name}"
+    f.capture("advanced-narrow")
     assert "could not find asset" not in log.read_text(), "Asset manquant"
-    print("OK Avancé : ordre Sion, diagnostic/rapports, versions, erreur et nouvel essai simulés ; purge réelle isolée et données préservées", flush=True)
+    print("OK Avancé : ordre Sion, diagnostic/rapports, chemins saisis/bouton/Entrée et remise à zéro, versions, erreur et nouvel essai simulés ; purge réelle isolée, données préservées et fenêtre étroite", flush=True)
 
 
 if __name__ == "__main__":
