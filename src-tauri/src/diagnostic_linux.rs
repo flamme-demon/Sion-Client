@@ -3,7 +3,6 @@
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Rapport {
@@ -32,18 +31,12 @@ fn commande(arguments: &[&str]) -> Option<std::process::Command> {
         .args(["--no-pager", "--since=-14days"])
         .args(arguments)
         .arg(format!("COREDUMP_UID={uid}"))
-        .arg("COREDUMP_COMM=sion-client");
+        .arg(format!("COREDUMP_COMM={}", env!("CARGO_PKG_NAME")));
     Some(cmd)
 }
 
 fn sortie(cmd: &mut std::process::Command, delai: u64) -> Result<std::process::Output, String> {
-    crate::process_output::output_with_limits(
-        cmd,
-        Duration::from_secs(delai),
-        &AtomicBool::new(false),
-        1024 * 1024,
-        4096,
-    )
+    sion_inference::decode_media(cmd, Duration::from_secs(delai), 1024 * 1024)
 }
 
 pub fn lister() -> RapportsSysteme {
@@ -128,7 +121,7 @@ pub fn extraire() -> Result<Copies, String> {
         .map_err(|e| e.to_string())?;
     let copies = Copies(path);
     for rapport in rapports.rapports {
-        let fichier = copies.0.join(format!("sion-client-{}.core", rapport.pid));
+        let fichier = copies.0.join(format!("{}-{}.core", env!("CARGO_PKG_NAME"), rapport.pid));
         let Some(mut cmd) = commande(&["dump"]) else {
             return Err("coredumpctl n'est plus disponible.".into());
         };

@@ -479,6 +479,21 @@
     "importPreparing": "Preparing…",
     "importPrepare": "Prepare clip",
     "importInvalidVolume": "Volume must be between 0 and 300%.",
-    "importOutsideSource": "The clip must stay within the source duration."
+    "importOutsideSource": "The clip must stay within the source duration.",
+    "advanced": {
+      "updateUnavailable": "The GPUI update channel is not available yet.",
+      "cacheHint": "Remove media downloaded for playback. Working imports, your session, models, backgrounds and custom sounds are kept.",
+      "cachePurged": "Media cache cleared.",
+      "automaticPath": "Automatic detection",
+      "latestVersion": "Latest version: {{version}}",
+      "localVersion": "Installed version: {{version}}",
+      "latestUnavailable": "Latest version unavailable. Try again when connected.",
+      "checkVersions": "Check versions",
+      "installYtdlp": "Install / update yt-dlp",
+      "overrideKept": "Installation stays in the Sion profile. Your custom path keeps priority.",
+      "unsupportedTool": "No yt-dlp executable is available for this platform.",
+      "toolInstalled": "Tool installed in the Sion profile.",
+      "installing": "Installing…"
+    }
   }
 }

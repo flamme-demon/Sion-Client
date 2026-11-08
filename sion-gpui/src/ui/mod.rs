@@ -858,6 +858,7 @@ impl SionApp {
         });
         if self.preview_mode
             && !local_import_response
+            && !self.local_advanced_response(&event)
             && !matches!(
                 &event,
                 Event::BackgroundLoaded { .. }
@@ -1347,6 +1348,15 @@ impl SionApp {
                 }
             }
             Event::Completed { id, data } => {
+                if data["media_cache_purged"] == true {
+                    self.opening_media = None;
+                    self.stop_player(window);
+                    for (_, image) in self.images.drain() {
+                        let _ = window.drop_image(image);
+                    }
+                    self.image_requests.clear();
+                    self.image_budget = Default::default();
+                }
                 if let Some(file) = data["import_preview"]["file"].as_str() {
                     if self.overlay.as_ref().and_then(|o| o.request) != Some(id) {
                         self.backend.dispatch(Action::DiscardImport(file.into()));
@@ -1426,12 +1436,20 @@ impl SionApp {
                             }
                         } else if data.is_null() {
                             overlay.success = Some(t("gpui.ui.changes_saved").into());
-                        } else if matches!(overlay.kind, OverlayKind::Page(Page::Admin))
+                        } else if (matches!(
+                            overlay.kind,
+                            OverlayKind::Page(
+                                Page::Admin | Page::About | Page::Models | Page::ChatSettings
+                            )
+                        ) || data["settings_patch"] == true)
                             && overlay.data.is_object()
                             && data.is_object()
                         {
                             for (key, value) in data.as_object().unwrap() {
                                 overlay.data[key] = value.clone();
+                            }
+                            if data["media_cache_purged"] == true {
+                                overlay.flags.insert("purge-confirm", false);
                             }
                         } else if data.get("import_cancelled").is_none() {
                             overlay.data = data;
@@ -1537,7 +1555,12 @@ impl SionApp {
             } => {
                 if let Some(overlay) = &mut self.overlay {
                     if overlay.request == Some(id) {
-                        overlay.success = Some(format!("{operation} : {percent} %"));
+                        overlay.success =
+                            Some(if matches!(overlay.kind, OverlayKind::Page(Page::About)) {
+                                format!("{} {percent} %", t("gpui.advanced.installing"))
+                            } else {
+                                format!("{operation} : {percent} %")
+                            });
                     }
                 }
             }
@@ -2801,6 +2824,7 @@ impl SionApp {
                         command,
                         fields["tool"].as_str().unwrap_or_default(),
                     );
+                    self.preview_advanced_action(command, &fields, window, cx);
                     return;
                 }
                 let id = self.next_request();
@@ -2808,6 +2832,23 @@ impl SionApp {
                     overlay.request = Some(id);
                     overlay.error = None;
                     overlay.success = None;
+                    if matches!(overlay.kind, OverlayKind::Page(Page::About))
+                        && overlay.data.is_object()
+                    {
+                        overlay.data["settings_section"] =
+                            Self::advanced_section(command, &fields).into();
+                    }
+                    if overlay.data.is_object() {
+                        overlay
+                            .data
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("settings_message");
+                    }
+                }
+                if command == "settings-cache-purge" {
+                    self.opening_media = None;
+                    self.stop_player(window);
                 }
                 self.backend.dispatch(Action::Native {
                     id,
@@ -3435,6 +3476,7 @@ impl Render for SionApp {
                 "muted":muted,"deafened":deafened,
                 "composer":self.composer.read(cx).value().to_string(),
                 "audio_settings_active":self.audio_settings_active,
+                "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
                 "background_ticks":self.preview_background_ticks,"window_active":window.is_window_active(),
                 "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
                 "picker":self.emoji_picker.as_ref().map(|p| json!({

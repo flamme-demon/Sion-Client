@@ -29,8 +29,8 @@ keys = set()
 roots = "|".join(sorted({key.split(".")[0] for key in catalogs["fr"]}))
 for path in (ROOT/"sion-gpui/src").rglob("*.rs"):
     keys.update(re.findall(r'"((?:'+roots+r')\.[A-Za-z0-9_.]+)"', path.read_text()))
-# This is the profile lock filename, not a localized label.
-keys.discard("profile.lock")
+# Filenames that share a root with translation keys.
+keys.difference_update({"profile.lock", "diagnostic.json"})
 for key in sorted(keys):
     variants = [key] if key in catalogs["fr"] else [key+"_one", key+"_other"]
     for variant in variants:

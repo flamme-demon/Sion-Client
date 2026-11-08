@@ -8676,6 +8676,7 @@ dependencies = [
  "windows-core 0.62.2",
  "x11rb 0.14.0",
  "zbus",
+ "zip",
 ]
 
 [[package]]

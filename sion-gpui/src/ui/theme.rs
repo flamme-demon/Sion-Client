@@ -21,6 +21,7 @@ pub(super) struct Palette {
     pub secondary_container: Hsla,
     pub green: Hsla,
     pub error: Hsla,
+    pub error_container: Hsla,
 }
 
 pub(super) fn tokens(preferences: &Preferences) -> BTreeMap<String, String> {
@@ -136,6 +137,7 @@ impl Palette {
             secondary_container: get("secondary-container"),
             green: get("green"),
             error: get("error"),
+            error_container: get("error-container"),
         }
     }
 }

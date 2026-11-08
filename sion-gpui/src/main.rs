@@ -5,6 +5,7 @@ mod assets;
 mod audio_controls;
 mod backend;
 mod backgrounds;
+mod cache;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/camera_capture.rs"]
 mod camera_capture;
@@ -13,6 +14,10 @@ mod camera_effects;
 mod config;
 #[cfg(feature = "native-voice")]
 mod cues;
+mod diagnostic;
+#[cfg(target_os = "linux")]
+#[path = "../../src-tauri/src/diagnostic_linux.rs"]
+mod diagnostic_linux;
 mod emoji_image;
 mod gifs;
 mod i18n;
@@ -61,9 +66,10 @@ mod voice_native {
     }
 }
 
-pub fn hidden_command(program: &str) -> std::process::Command {
+pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
-    let mut command = std::process::Command::new(tools::resolve(program));
+    let mut command =
+        std::process::Command::new(tools::resolve(&program.as_ref().to_string_lossy()));
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -91,7 +97,6 @@ fn main() {
         std::env::set_var("DISABLE_LSFGVK", "1");
     }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     #[cfg(all(debug_assertions, feature = "native-voice"))]
     if memes::check_preview() {
         return;
@@ -137,6 +142,7 @@ fn main() {
     }
     let (backend, receiver) =
         backend::Backend::new(directory, &preferences).expect("services de Sion");
+    backend.diagnostic.install().expect("journaux locaux Sion");
     Application::new()
         .with_assets(assets::Assets)
         .run(move |cx| {

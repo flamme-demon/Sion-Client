@@ -681,7 +681,12 @@ impl SionApp {
             _ => None,
         };
         if let Some(query) = query {
-            if self.preview_mode && page.account_panel() {
+            if self.preview_mode && matches!(page, Page::About | Page::Models | Page::ChatSettings)
+            {
+                if let Some(o) = &mut self.overlay {
+                    o.data = json!({"tools":{"ffmpeg":{"available":true,"version":"ffmpeg version fixture","path":"ffmpeg"},"yt-dlp":{"available":true,"version":"2026.01.01","path":"yt-dlp"}},"diagnostic":{"actif":false,"expire_a":0,"plateforme":"linux","capture_disponible":true,"rapports":1,"taille_rapports":1048576},"tts":[],"asr":[],"summary":{}});
+                }
+            } else if self.preview_mode && page.account_panel() {
                 if let Some(o) = &mut self.overlay {
                     o.data = match page {
                         Page::Profile => json!({"ignored_count":2,"server_admin":false}),

@@ -10,12 +10,29 @@ use anyhow::Result;
 use std::{path::PathBuf, time::Duration};
 
 impl Backend {
+    pub async fn local_settings_status(&self) -> Result<serde_json::Value> {
+        let diagnostic = self.diagnostic.clone();
+        let (tools, diagnostic) = tokio::try_join!(crate::tools::status(), async move {
+            tokio::task::spawn_blocking(move || diagnostic.state()).await?
+        })?;
+        let mut data = serde_json::json!({"tools":tools,"diagnostic":diagnostic});
+        #[cfg(feature = "local-inference")]
+        {
+            let models = self.inference_status().await?;
+            for (key, value) in models.as_object().into_iter().flatten() {
+                data[key] = value.clone();
+            }
+        }
+        Ok(data)
+    }
+
     pub async fn local_setting(
         &self,
         id: u64,
         command: &str,
         fields: serde_json::Value,
     ) -> Result<()> {
+        let mut data = serde_json::json!({"settings_patch":true});
         match command {
             "settings-tool-pick" | "settings-tool-reset" => {
                 let tool = fields["tool"].as_str().unwrap_or_default();
@@ -45,29 +62,94 @@ impl Backend {
                         path,
                     })
                     .await?;
+                data["tools"] = crate::tools::status().await?;
+            }
+            "settings-ytdlp-install" => {
+                let events = self.events.clone();
+                crate::tools::install_ytdlp(&self.directory, move |percent| {
+                    let _ = events.try_send(Event::Progress {
+                        id,
+                        operation: "yt-dlp".into(),
+                        percent,
+                    });
+                })
+                .await?;
+                data["tools"] = crate::tools::status().await?;
+                data["settings_message"] = t("gpui.advanced.toolInstalled").into();
+            }
+            "settings-tool-versions" => match fields["tool"].as_str() {
+                Some("yt-dlp") => {
+                    data["tools"] = crate::tools::status().await?;
+                    let release = crate::tools::latest_ytdlp().await.ok();
+                    data["tools"]["yt-dlp"]["latest"] =
+                        release.as_ref().and_then(|r| r["tag_name"].as_str()).into();
+                    data["tools"]["yt-dlp"]["checked"] = true.into();
+                }
+                #[cfg(feature = "local-inference")]
+                Some("llama") => {
+                    let context = crate::model_storage::context(self.directory.clone(), |_, _| {});
+                    let versions = tokio::task::spawn_blocking(move || {
+                        tokio::runtime::Handle::current()
+                            .block_on(sion_inference::summarize::llama_versions(context))
+                    })
+                    .await?
+                    .map_err(anyhow::Error::msg)?;
+                    data["llama_versions"] = serde_json::from_str(&versions)?;
+                    data["llama_versions"]["checked"] = true.into();
+                }
+                _ => anyhow::bail!(t("gpui.ui.local_tools_are_not_included_in_this_build")),
+            },
+            "settings-diagnostic-mode" => {
+                let diagnostic = self.diagnostic.clone();
+                let enabled = fields["active"].as_bool().unwrap_or(false);
+                data["diagnostic"] = tokio::task::spawn_blocking(move || {
+                    diagnostic.configure(enabled)?;
+                    diagnostic.state()
+                })
+                .await??;
+            }
+            "settings-diagnostic-folder" => {
+                open::that_detached(self.diagnostic.logs_directory())?;
             }
             "settings-diagnostic-export" => {
-                let tools = crate::tools::status().await?;
                 if let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_file_name("sion-diagnostic.json")
+                    .set_file_name(format!(
+                        "sion-gpui-diagnostic-{}.zip",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    ))
+                    .add_filter("ZIP", &["zip"])
                     .save_file()
                     .await
                 {
-                    file.write(&serde_json::to_vec_pretty(&serde_json::json!({"format":1,"client":"Sion GPUI","version":env!("CARGO_PKG_VERSION"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"native_voice":cfg!(feature="native-voice"),"local_inference":cfg!(feature="local-inference"),"tools":tools}))?).await?;
+                    let tools = crate::tools::status().await?;
+                    let mut path = file.path().to_path_buf();
+                    if !path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+                    {
+                        path.set_extension("zip");
+                    }
+                    let diagnostic = self.diagnostic.clone();
+                    let include_reports = fields["reports"].as_bool().unwrap_or(false);
+                    let path = tokio::task::spawn_blocking(move || diagnostic.export(&path, include_reports,
+                        serde_json::json!({"native_voice":cfg!(feature="native-voice"),"local_inference":cfg!(feature="local-inference"),"tools":tools}))).await??;
+                    data["settings_message"] = crate::i18n::args(
+                        "diagnostic.exported",
+                        &[("path", path.to_string_lossy().into())],
+                    )
+                    .into();
                 }
+            }
+            "settings-cache-purge" => {
+                let _cache = self.media_cache.write().await;
+                let directory = self.directory.clone();
+                tokio::task::spawn_blocking(move || crate::cache::purge_media(&directory))
+                    .await??;
+                data["media_cache_purged"] = true.into();
+                data["settings_message"] = t("gpui.advanced.cachePurged").into();
             }
             _ => anyhow::bail!("invalid local setting"),
         }
-        let data = serde_json::json!({"tools":crate::tools::status().await?});
-        #[cfg(feature = "local-inference")]
-        let data = {
-            let mut data = data;
-            let models = self.inference_status().await?;
-            for (key, value) in models.as_object().into_iter().flatten() {
-                data[key] = value.clone();
-            }
-            data
-        };
         self.events.send(Event::Completed { id, data }).await?;
         Ok(())
     }

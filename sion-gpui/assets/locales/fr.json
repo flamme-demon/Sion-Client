@@ -479,6 +479,21 @@
     "importPreparing": "Préparation…",
     "importPrepare": "Préparer l’extrait",
     "importInvalidVolume": "Le volume doit être compris entre 0 et 300 %.",
-    "importOutsideSource": "L’extrait doit rester dans la durée du fichier."
+    "importOutsideSource": "L’extrait doit rester dans la durée du fichier.",
+    "advanced": {
+      "updateUnavailable": "Le canal de mise à jour GPUI n’est pas encore disponible.",
+      "cacheHint": "Supprime les médias téléchargés pour la lecture. Les imports en cours, la session, les modèles, les fonds et les sons personnalisés sont conservés.",
+      "cachePurged": "Cache des médias vidé.",
+      "automaticPath": "Détection automatique",
+      "latestVersion": "Dernière version : {{version}}",
+      "localVersion": "Version installée : {{version}}",
+      "latestUnavailable": "Dernière version indisponible. Réessayer lorsque la connexion est disponible.",
+      "checkVersions": "Vérifier les versions",
+      "installYtdlp": "Installer / mettre à jour yt-dlp",
+      "overrideKept": "L’installation reste dans le profil Sion. Ton chemin personnalisé reste prioritaire.",
+      "unsupportedTool": "Aucun exécutable yt-dlp disponible pour cette plateforme.",
+      "toolInstalled": "Outil installé dans le profil Sion.",
+      "installing": "Installation…"
+    }
   }
 }

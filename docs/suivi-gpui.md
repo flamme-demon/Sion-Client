@@ -15,6 +15,16 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Point de reprise avant redémarrage demandé : lot Avancé en cours.** Cartes
+réordonnées depuis Tauri, logo Sion et état explicite du canal GPUI non publié ;
+journaux locaux bornés avec diagnostic temporaire et export ZIP,
+versions/installation yt-dlp, vérification llama et purge du seul cache de
+lecture raccordés. **Build natif de développement réussi ; 65 tests GPUI
+réussis, 2 ignorés ; 745 clés FR/EN vérifiées.** Les gestes graphiques ne sont
+pas validés : premier essai arrêté sur une attente manquante du relevé des
+rectangles, garde d'attente ajoutée au script, à rejouer après redémarrage.
+Ce travail n'est pas dans la release `eff3842`.
+
 **Retour utilisateur après relance : la parité avec Tauri n'est pas atteinte.
 Une part importante du portage de l'interface reste à faire.**
 
@@ -1464,3 +1474,60 @@ restant. Le lanceur conserve un seul job, `nice 15`, CPU à 100 % d’un cœur,
 privilégier les retouches de code et reporter les compilations release et
 les parcours graphiques longs. Les prochains essais graphiques restent sur
 l’affichage isolé ; ne pas prendre le focus ni déplacer la souris du bureau.
+
+### Sauvegarde avant redémarrage — lot Avancé, 8 novembre
+
+Arrêt à la demande de l'utilisateur qui souhaite redémarrer. Travail en
+source sur `feat/gpui-interface` ; aucune nouvelle release de ce lot.
+
+- Cartes Avancé : mise à jour/logo Sion, diagnostic, FFmpeg, TTS, yt-dlp,
+  résumé, purge. Le canal GPUI non publié est indiqué sans proposer un
+  installateur Tauri. Les états de progression/erreur/succès sont dans la
+  carte concernée ; fusion des réponses locales pour garder les autres cartes.
+- Nouveau `diagnostic.rs` : journaux privés tournants (3 × 2 Mio), détails
+  des modules Sion activables pour une heure et mémorisés, hook de panique,
+  export ZIP atomique avec choix des rapports. Exclusion des données de
+  session, modèles et préférences ; liens symboliques exclus du relevé.
+  `diagnostic_linux.rs` partagé identifie le processus avec le nom du paquet
+  (`sion-gpui` / `sion-client`) et garde les sous-processus bornés. La
+  configuration Windows WER n'est pas portée dans ce lot.
+- Outils : détection locale et consultation explicite des versions distantes
+  yt-dlp/llama ; installeur yt-dlp dans `bin` du profil GPUI, téléchargement
+  temporaire borné, vérification de démarrage avant remplacement. Un chemin
+  utilisateur reste prioritaire. Ce téléchargement réel n'a pas été essayé.
+- Purge : confirmation/annulation dans la carte, suppression limitée à
+  `cache/media`, sérialisation avec les téléchargements de lecture, libération
+  des images. `cache/imports`, Matrix/chiffrement, préférences, modèles, fonds
+  et sons personnalisés conservés. Tests temporaires de conservation et de
+  refus d'un dossier de cache redirigé réussis.
+- Contrôles : build natif de développement réussi (dernier : 20,34 s),
+  **65 tests GPUI réussis, 2 ignorés**, dont rotation/export des journaux et
+  expiration du diagnostic. **745 clés FR/EN** et syntaxe Python vérifiées.
+  Une dépendance directe ZIP déjà présente transitivement a été ajoutée.
+- Premier contrôle graphique isolé arrêté sur `KeyError:
+  advanced-update-card` : le script lisait le relevé de rectangles avant sa
+  mise à jour. Attente ajoutée ; **parcours pas encore validé**, aucune
+  capture de ce lot annoncée comme preuve de parité. Pas de compte ni audio.
+  Journaux copiés hors de `/tmp` dans `sion-gpui/artifacts/advanced-nov8`.
+
+Reprise exacte après redémarrage :
+
+1. Lire cette section et le statut Git ; préserver les modifications
+   utilisateur 2.0.3/Android hors des commits GPUI. La release courante reste
+   `eff3842` et la branche reste `feat/gpui-interface`.
+2. Rejouer `check-gpui-advanced.py` via `run-gpui-headless.py`, avec Xvfb et
+   Lavapipe disponibles. Corriger les écarts des cartes, cadres et défilement,
+   puis rejouer le contrôle Paramètres existant pour les régressions.
+3. Refaire le contrôle sans fonctionnalités optionnelles (le premier avait
+   trouvé deux erreurs, corrigées et couvertes par le build natif depuis),
+   puis `cargo check --lib` Tauri pour l'adaptation de diagnostic Linux.
+4. Vérifier les courses purge/ouverture tardive d'un lecteur et les chemins
+   gérés d'outils ; compléter les tests d'installation sans réseau réel.
+   Tester séparément le téléchargement réel et l'export choisi par dialogue.
+5. Mettre à jour la liste de parité après ces validations. Ne pas annoncer
+   Avancé complet : mise à jour GPUI non publiée et capture Windows absente.
+   Ensuite reprendre les autres lots de `parite-gpui.md`.
+
+Aucun build release relancé. Garder un cœur, `nice 15`, `MemoryHigh=6G`,
+`MemoryMax=12G`, `IOWeight=10` à la reprise. Ne pas toucher au bureau ni à
+l'instance release de l'utilisateur pour terminer les tests.

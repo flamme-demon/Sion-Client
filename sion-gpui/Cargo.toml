@@ -46,6 +46,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tempfile = "3"
 tiny-skia = "0.12"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 
 [features]
 default = ["native-voice", "local-inference"]

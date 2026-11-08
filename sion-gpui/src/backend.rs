@@ -333,6 +333,8 @@ pub struct Backend {
     pub core: Arc<CoeurMatrix>,
     pub runtime: Arc<crate::runtime::Runtime>,
     pub directory: PathBuf,
+    pub diagnostic: Arc<crate::diagnostic::Diagnostic>,
+    pub(crate) media_cache: tokio::sync::RwLock<()>,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
     room_requests: crate::room_requests::RoomRequests,
@@ -359,6 +361,7 @@ impl Backend {
         vault: Arc<dyn sion_matrix::Coffre>,
     ) -> Result<(Arc<Self>, async_channel::Receiver<Event>)> {
         crate::tools::configure(preferences);
+        crate::tools::configure_directory(&directory);
         let runtime = Arc::new(crate::runtime::Runtime::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -383,6 +386,8 @@ impl Backend {
             ),
             core,
             runtime,
+            diagnostic: Arc::new(crate::diagnostic::Diagnostic::new(&directory)?),
+            media_cache: Default::default(),
             directory,
             events,
             authentication: Arc::new(tokio::sync::Mutex::new(())),
@@ -1092,19 +1097,7 @@ impl Backend {
                     "server_admin":me.as_ref().is_some_and(|me| admins.unwrap_or_default().contains(me)),
                 })
             }
-            Query::Models => {
-                let tools = crate::tools::status().await?;
-                #[cfg(feature = "local-inference")]
-                {
-                    let mut data = self.inference_status().await?;
-                    data["tools"] = tools;
-                    data
-                }
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    json!({"tools":tools})
-                }
-            }
+            Query::Models => self.local_settings_status().await?,
             Query::Conservation => {
                 json!({ "conservation": self.conservation(json!({ "action": "read", "scopeId": room })).await? })
             }
@@ -1426,6 +1419,7 @@ impl Backend {
     }
 
     pub async fn cached_media(&self, url: &str, name: &str) -> Result<PathBuf> {
+        let _cache = self.media_cache.read().await;
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         url.hash(&mut hasher);
