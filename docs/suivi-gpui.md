@@ -1580,6 +1580,9 @@ l'instance release de l'utilisateur pour terminer les tests.
 - **69 tests GPUI réussis, 2 ignorés**, compilation native réussie (dernier
   contrôle : 7,46 s), contrôle minimal sans moteurs optionnels réussi et
   `cargo check --lib` Tauri réussi (43,51 s). **745 clés FR/EN** vérifiées.
+  Le contrôle minimal final, depuis le dossier GPUI et son cache partagé,
+  est aussi réussi après le correctif de console (4,41 s). Code sauvegardé
+  dans `ccced63` ; captures et journaux du lot conservés dans les artefacts.
   Ne pas annoncer toute la suite de tests Tauri ni un essai vocal réel.
 - Le contrôle minimal a utilisé par erreur un dossier cible neuf (2 min 02 s)
   depuis la racine ; succès obtenu, sans continuer cette reconstruction.
