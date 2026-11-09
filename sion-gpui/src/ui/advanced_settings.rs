@@ -213,20 +213,13 @@ impl SionApp {
                         .flex_1(),
                     )
                     .child(
-                        self.settings_small_button(
-                            "advanced-tts-engine",
-                            t("gpui.ui.install_audio_cpp"),
-                            UiAction::Native("tts-engine", Value::Null),
-                            cx,
-                        )
-                        .flex_1(),
+                        self.asset_control("advanced-tts-engine", "tts-engine", "", cx)
+                            .flex_1(),
                     ),
             );
         if let Some(models) = data["tts"].as_array() {
             for model in models {
                 let id = model["id"].as_str().unwrap_or_default();
-                let installed = model["installed"].as_bool() == Some(true);
-                let shared = installed && !self.owns_model(model["path"].as_str());
                 tts = tts.child(
                     div()
                         .flex()
@@ -240,25 +233,10 @@ impl SionApp {
                                 .child(id.to_owned()),
                         )
                         .child(
-                            self.settings_small_button(
+                            self.asset_control(
                                 SharedString::from(format!("advanced-tts-{id}")),
-                                t(if installed {
-                                    if shared {
-                                        "settings.assetDownloaded"
-                                    } else {
-                                        "tts.settings.delete"
-                                    }
-                                } else {
-                                    "update.download"
-                                }),
-                                if shared {
-                                    UiAction::Noop
-                                } else {
-                                    UiAction::Native(
-                                        if installed { "tts-delete" } else { "tts-model" },
-                                        json!({"model":id}),
-                                    )
-                                },
+                                "tts",
+                                id,
                                 cx,
                             )
                             .flex_none(),
@@ -277,30 +255,8 @@ impl SionApp {
                 .child(self.caption(t(
                     "gpui.ui.the_summary_model_uses_about_2_5_gb_generation_runs_on_this_computer",
                 )))
-                .child(self.settings_small_button(
-                    "advanced-summary-engine",
-                    t(if data["summary"]["llama"].is_string() {
-                        "gpui.ui.llama_cpp_engine_installed_update"
-                    } else {
-                        "gpui.ui.install_llama_cpp"
-                    }),
-                    UiAction::Native("summary-engine", Value::Null),
-                    cx,
-                ))
-                .child(self.settings_small_button(
-                    "advanced-summary-model",
-                    t(if data["summary"]["model"].is_string() {
-                        "gpui.ui.model_installed"
-                    } else {
-                        "gpui.ui.download_the_summary_model"
-                    }),
-                    if data["summary"]["model"].is_string() {
-                        UiAction::Noop
-                    } else {
-                        UiAction::Native("summary-model", Value::Null)
-                    },
-                    cx,
-                ))
+                .child(self.asset_control("advanced-summary-engine", "summary-engine", "", cx))
+                .child(self.asset_control("advanced-summary-model", "summary-model", "", cx))
                 .child(self.settings_small_button(
                     "advanced-models",
                     t("gpui.ui.manage_models"),

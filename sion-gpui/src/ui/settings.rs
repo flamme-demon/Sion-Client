@@ -119,6 +119,7 @@ impl SionApp {
                     ),
             )
             .child(tabs)
+            .child(self.model_delete_confirmation(cx))
             .child(
                 div()
                     .id("settings-scroll")
@@ -146,126 +147,7 @@ impl SionApp {
             Page::Audio => return self.render_audio_settings(cx),
             Page::ChatSettings => return self.render_chat_settings(cx),
             Page::Layout => return self.layout_controls(cx).into_any_element(),
-            Page::Models => {
-                let data = self
-                    .overlay
-                    .as_ref()
-                    .map(|overlay| overlay.data.clone())
-                    .unwrap_or_default();
-                body = body
-                    .child(self.heading(t("gpui.ui.local_transcription_62865a")))
-                    .child(self.caption(t(
-                        "gpui.ui.models_are_downloaded_on_demand_to_this_clients_folder",
-                    )));
-                if let Some(models) = data["asr"].as_array() {
-                    for model in models {
-                        let id = model["id"].as_str().unwrap_or_default();
-                        let installed = model["path"].as_str().is_some();
-                        body = body.child(
-                            div()
-                                .p_3()
-                                .rounded_lg()
-                                .bg(self.palette.card)
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(div().flex_1().child(id.to_owned()))
-                                .child(self.button(
-                                    SharedString::from(format!("asr-install-{id}")),
-                                    if installed {
-                                        t("cropper.confirm")
-                                    } else {
-                                        t("update.download")
-                                    },
-                                    UiAction::Native(
-                                        if installed { "asr-select" } else { "asr-model" },
-                                        json!({ "model": id }),
-                                    ),
-                                    cx,
-                                ))
-                                .when(
-                                    installed && self.owns_model(model["path"].as_str()),
-                                    |row| {
-                                        row.child(
-                                            self.button(
-                                                SharedString::from(format!("asr-delete-{id}")),
-                                                t("soundboard.deleteHint"),
-                                                UiAction::Native(
-                                                    "asr-delete",
-                                                    json!({ "model": id }),
-                                                ),
-                                                cx,
-                                            )
-                                            .ghost(),
-                                        )
-                                    },
-                                ),
-                        );
-                    }
-                }
-                body = body.child(self.heading(t("gpui.ui.summaries")))
-                    .child(self.caption(t("gpui.ui.the_summary_model_uses_about_2_5_gb_generation_runs_on_this_computer")))
-                    .child(self.button("install-summary-engine", if data["summary"]["llama"].is_string() { t("gpui.ui.llama_cpp_engine_installed_update") } else { t("gpui.ui.install_llama_cpp") }, UiAction::Native("summary-engine", Value::Null), cx))
-                    .child(self.button("install-summary-model", if data["summary"]["model"].is_string() { t("gpui.ui.model_installed") } else { t("gpui.ui.download_the_summary_model") }, UiAction::Native("summary-model", Value::Null), cx).disabled(data["summary"]["model"].is_string()))
-                    .child(self.button("delete-summary", t("gpui.ui.delete_the_engine_and_model"), UiAction::Native("summary-delete", Value::Null), cx).ghost().disabled(!self.owns_model(data["summary"]["llama"].as_str()) && !self.owns_model(data["summary"]["model"].as_str())))
-                    .child(self.heading(t("tts.settings.title")))
-                    .child(self.caption(self.preferences.tts_engine.clone().or_else(|| data["tts_engine"].as_str().map(str::to_owned)).unwrap_or_else(|| t("gpui.ui.no_audio_cpp_engine_selected").into())))
-                    .child(div().flex().flex_wrap().gap_3()
-                        .child(self.button("install-tts-engine", t("gpui.ui.install_audio_cpp"), UiAction::Native("tts-engine", Value::Null), cx))
-                        .child(self.button("pick-tts-engine", t("gpui.ui.choose_the_engine"), UiAction::Native("tts-pick-engine", Value::Null), cx)));
-                if let Some(models) = data["tts"].as_array() {
-                    for model in models {
-                        let id = model["id"].as_str().unwrap_or_default();
-                        let installed = model["installed"].as_bool() == Some(true);
-                        let shared = installed && !self.owns_model(model["path"].as_str());
-                        body = body.child(
-                            div()
-                                .p_3()
-                                .rounded_lg()
-                                .bg(self.palette.card)
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    div().flex_1().child(t_args(
-                                        "gpui.modelSize",
-                                        &[
-                                            ("name", id.into()),
-                                            (
-                                                "size",
-                                                model["size_mb"]
-                                                    .as_u64()
-                                                    .unwrap_or_default()
-                                                    .to_string(),
-                                            ),
-                                        ],
-                                    )),
-                                )
-                                .child(self.button(
-                                    SharedString::from(format!("tts-model-{id}")),
-                                    if installed {
-                                        t(if shared {
-                                            "settings.assetDownloaded"
-                                        } else {
-                                            "soundboard.deleteHint"
-                                        })
-                                    } else {
-                                        t("update.download")
-                                    },
-                                    if shared {
-                                        UiAction::Noop
-                                    } else {
-                                        UiAction::Native(
-                                            if installed { "tts-delete" } else { "tts-model" },
-                                            json!({ "model": id }),
-                                        )
-                                    },
-                                    cx,
-                                )),
-                        );
-                    }
-                }
-            }
+            Page::Models => return self.render_models(cx),
             Page::Camera => {
                 body = body
                     .child(self.heading(t("camera.device")))

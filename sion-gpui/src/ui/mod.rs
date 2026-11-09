@@ -17,6 +17,7 @@ mod language;
 mod layout_settings;
 mod link_preview;
 mod member_menu;
+mod models;
 mod navigation;
 mod panels;
 mod popout;
@@ -198,6 +199,10 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    ReviewModelDelete(&'static str, String),
+    ConfirmModelDelete,
+    CancelModelDelete,
+    ToggleAdmin,
     SaveAccountName,
     ProfileBanner(bool),
     Noop,
@@ -348,6 +353,7 @@ pub struct SionApp {
     palette: Palette,
     connection: EtatConnexion,
     rooms: Vec<Salon>,
+    server_navigation: Option<sion_matrix::NavigationAdministration>,
     timelines: HashMap<String, FilSalon>,
     details: HashMap<String, Arc<DetailsSalon>>,
     selecting_rooms: HashSet<String>,
@@ -740,6 +746,7 @@ impl SionApp {
             palette,
             connection: EtatConnexion::Deconnecte,
             rooms: vec![],
+            server_navigation: None,
             timelines: HashMap::new(),
             details: HashMap::new(),
             selecting_rooms: HashSet::new(),
@@ -876,6 +883,15 @@ impl SionApp {
             return;
         }
         match event {
+            Event::ServerNavigation(navigation) => {
+                if navigation.as_ref().is_none_or(|n|matches!(&self.connection, EtatConnexion::Connecte {utilisateur,appareil} if utilisateur == &n.utilisateur && appareil == &n.appareil)) {
+                    self.server_navigation = navigation;
+                    if !self.server_admin() && self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin)|OverlayKind::Form(FormKind::AdminAccount(_)|FormKind::AdminCommand))) {
+                        self.overlay = None;
+                        self.previous_overlay = None;
+                    }
+                }
+            }
             Event::AccountBanner(banner) => {
                 if let Some(overlay) = &mut self.overlay {
                     if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
@@ -1051,6 +1067,7 @@ impl SionApp {
                     self.profile_avatar = None;
                     self.history_loading = None;
                     self.rooms.clear();
+                    self.server_navigation = None;
                     self.timelines.clear();
                     self.message_documents.clear();
                     self.expanded_voice_rooms.clear();
@@ -1991,6 +2008,28 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::ReviewModelDelete(kind, model) => {
+                self.review_model_delete(kind, model, window, cx)
+            }
+            UiAction::ConfirmModelDelete => self.confirm_model_delete(window, cx),
+            UiAction::CancelModelDelete => {
+                if let Some(o) = &mut self.overlay {
+                    o.data["model_delete"] = Value::Null;
+                }
+            }
+            UiAction::ToggleAdmin => {
+                if self.server_admin() {
+                    if self
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)))
+                    {
+                        self.act(UiAction::Close, window, cx);
+                    } else {
+                        self.open_page(Page::Admin, window, cx);
+                    }
+                }
+            }
             UiAction::SaveAccountName => {
                 let name = self
                     .overlay
@@ -2189,7 +2228,16 @@ impl SionApp {
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
-            UiAction::Room(room) => self.select_room(room, window, cx),
+            UiAction::Room(room) => {
+                if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)))
+                {
+                    self.act(UiAction::Close, window, cx);
+                }
+                self.select_room(room, window, cx);
+            }
             UiAction::ChannelRoom(room) => {
                 if !self.expanded_voice_rooms.remove(&room) {
                     self.expanded_voice_rooms.insert(room.clone());
@@ -2856,8 +2904,10 @@ impl SionApp {
                 }
                 if matches!(command, "asr-select" | "asr-model") {
                     if let Some(preset) = fields["model"].as_str() {
+                        if self.preferences.transcription_preset != preset {
+                            self.preferences.transcription_model = None;
+                        }
                         self.preferences.transcription_preset = preset.into();
-                        self.preferences.transcription_model = None;
                         self.persist();
                     }
                 }
@@ -2866,6 +2916,9 @@ impl SionApp {
                         command,
                         fields["tool"].as_str().unwrap_or_default(),
                     );
+                    if self.preview_model_action(command, &fields) {
+                        return;
+                    }
                     self.preview_advanced_action(command, &fields, window, cx);
                     return;
                 }
@@ -3528,6 +3581,9 @@ impl Render for SionApp {
                 "audio_settings_active":self.audio_settings_active,
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
+                "server_admin":self.server_admin(),"admin_room":self.admin_room(),
+                "admin_open":self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin))),
+                "model_delete":self.overlay.as_ref().map(|o|o.data["model_delete"].clone()),
                 "native_video":self.background_players.values().any(|p|p.native_decoding()),"window_active":window.is_window_active(),
                 "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
                 "picker":self.emoji_picker.as_ref().map(|p| json!({

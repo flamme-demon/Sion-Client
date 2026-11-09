@@ -494,6 +494,14 @@
       "unsupportedTool": "Aucun exécutable yt-dlp disponible pour cette plateforme.",
       "toolInstalled": "Outil installé dans le profil Sion.",
       "installing": "Installation…"
+    },
+    "models": {
+      "checking": "Vérification…",
+      "working": "En cours…",
+      "unavailable": "Indisponible",
+      "externalDelete": "Cet élément est utilisé depuis un autre dossier. Le supprimer peut aussi affecter Sion Tauri ou une autre installation. Confirmer la suppression ?",
+      "engine": "Moteur",
+      "model": "Modèle"
     }
   }
 }

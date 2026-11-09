@@ -728,7 +728,17 @@ impl SionApp {
             if self.preview_mode && matches!(page, Page::About | Page::Models | Page::ChatSettings)
             {
                 if let Some(o) = &mut self.overlay {
-                    o.data = json!({"tools":{"ffmpeg":{"available":true,"version":"ffmpeg version fixture","path":"ffmpeg"},"yt-dlp":{"available":true,"version":"2026.01.01","path":"yt-dlp"}},"diagnostic":{"actif":false,"expire_a":0,"plateforme":"linux","capture_disponible":true,"rapports":1,"taille_rapports":1048576},"tts":[],"asr":[],"summary":{}});
+                    o.data = std::fs::read(self.backend.directory.join("preview-model-inventory.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_else(||json!({"tools":{"ffmpeg":{"available":true,"version":"ffmpeg version fixture","path":"ffmpeg"},"yt-dlp":{"available":true,"version":"2026.01.01","path":"yt-dlp"}},"diagnostic":{"actif":false,"expire_a":0,"plateforme":"linux","capture_disponible":true,"rapports":1,"taille_rapports":1048576},"tts":[],"asr":[],"summary":{}}));
+                }
+            } else if self.preview_mode && page == Page::Admin {
+                let admins: Vec<_> = self
+                    .server_navigation
+                    .as_ref()
+                    .filter(|n| n.administrateur)
+                    .map(|n| vec![n.utilisateur.clone()])
+                    .unwrap_or_default();
+                if let Some(o) = &mut self.overlay {
+                    o.data = json!({"admins":admins,"admin_room":self.server_navigation.as_ref().and_then(|n|n.salon.clone())});
                 }
             } else if self.preview_mode && page.account_panel() {
                 if let Some(o) = &mut self.overlay {
@@ -1783,6 +1793,7 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap_4()
+            .child(self.record_bounds("admin-panel"))
             .child(self.heading(t("gpui.ui.server_administration")));
         if authorized {
             body = body.child(
@@ -1795,12 +1806,17 @@ impl SionApp {
                 .primary(),
             );
             if let Some(room) = data["admin_room"].as_str() {
-                body = body.child(self.button(
-                    "open-admin-room",
-                    t("gpui.ui.open_the_administration_room"),
-                    UiAction::Room(room.into()),
-                    cx,
-                ));
+                body = body.child(
+                    div()
+                        .relative()
+                        .child(self.button(
+                            "open-admin-room",
+                            t("gpui.ui.open_the_administration_room"),
+                            UiAction::Room(room.into()),
+                            cx,
+                        ))
+                        .child(self.record_bounds("open-admin-room")),
+                );
             }
             body = body
                 .child(self.button(

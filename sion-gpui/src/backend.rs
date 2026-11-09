@@ -197,6 +197,7 @@ pub enum Action {
 }
 
 pub enum Event {
+    ServerNavigation(Option<sion_matrix::NavigationAdministration>),
     AccountBanner(Option<String>),
     AsrInstalled {
         preset: String,
@@ -356,6 +357,13 @@ pub struct Backend {
 }
 
 impl Backend {
+    pub(crate) fn preferences_snapshot(&self) -> Preferences {
+        self.preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .clone()
+    }
     pub fn new(
         directory: PathBuf,
         preferences: &Preferences,
@@ -421,12 +429,52 @@ impl Backend {
     fn watch(self: &Arc<Self>) {
         let mut connection = self.core.etat();
         let tx = self.events.clone();
+        let core = self.core.clone();
         self.runtime.spawn(async move {
+            let mut navigation: Option<tokio::task::JoinHandle<()>> = None;
+            let mut session = None;
             loop {
-                let event = Event::Connection(connection.borrow_and_update().clone());
-                if tx.send(event).await.is_err() || connection.changed().await.is_err() {
+                let state = connection.borrow_and_update().clone();
+                let next = match &state {
+                    EtatConnexion::Connecte {
+                        utilisateur,
+                        appareil,
+                    } => Some((utilisateur.clone(), appareil.clone())),
+                    EtatConnexion::Deconnecte => None,
+                    _ => session.clone(),
+                };
+                if tx.send(Event::Connection(state)).await.is_err() {
                     break;
                 }
+                if next != session {
+                    if let Some(task) = navigation.take() {
+                        task.abort();
+                    }
+                    session = next;
+                    if session.is_some() {
+                        let core = core.clone();
+                        let events = tx.clone();
+                        navigation = Some(tokio::spawn(async move {
+                            let Ok(mut status) = core.observer_administration().await else {
+                                return;
+                            };
+                            loop {
+                                let value = status.borrow_and_update().clone();
+                                if events.send(Event::ServerNavigation(value)).await.is_err()
+                                    || status.changed().await.is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }));
+                    }
+                }
+                if connection.changed().await.is_err() {
+                    break;
+                }
+            }
+            if let Some(task) = navigation {
+                task.abort();
             }
         });
         let mut rooms = self.core.salons();

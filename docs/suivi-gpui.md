@@ -1,6 +1,6 @@
 # Suivi du portage GPUI
 
-Mis à jour le 8 novembre 2026. Branche : `feat/gpui-interface`.
+Mis à jour le 9 novembre 2026. Branche : `feat/gpui-interface`.
 
 **Consigne de ressources actuelle : 4 cœurs maximum, 4 tâches Cargo**,
 à la demande explicite de l'utilisateur après le redémarrage. Priorité
@@ -19,6 +19,38 @@ conversation. Une fonction écrite est distinguée d'une fonction compilée,
 testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
+
+**Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
+l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
+sur les événements pertinents ; salon admin gardé hors de l'espace courant,
+y compris quand classé comme MP avec le robot. Les profils des autres membres
+ne relisent pas l'administration, et l'abonnement est arrêté/attendu avant la
+libération des magasins SDK. **171 tests Matrix réussis.**
+
+La carte des sept fonds actifs conserve ses grilles 3×3 et sa hauteur réelle,
+sans compresser les lignes. Les vues Canal/Avancé/Modèles partagent les états
+Vérification/En cours/Télécharger/Supprimer. Les chemins ASR et audio.cpp
+personnalisés sont pris en compte ; la sélection du même preset ne les efface
+plus. Suppression des actifs effectivement détectés ; confirmation explicite
+du chemin partagé ou extérieur, et protection des cibles de liens symboliques.
+Les moteurs et le modèle de résumé peuvent être supprimés séparément.
+
+**72 tests GPUI réussis, 2 ignorés ; 740 clés référencées FR/EN vérifiées.**
+Cinq parcours graphiques isolés réussis : admin/non-admin, changement d'espace
+et réduit, sept fonds actifs (1440×900 et 950×650), modèles en attente et
+installés, confirmation/annulation et commandes simulées. La suppression réelle
+est testée seulement sur les fichiers temporaires des tests natifs, jamais sur
+les modèles de l'utilisateur. Captures dans `artifacts/remainder-nov9`.
+Le rendu du panneau d'administration complet reste à rapprocher de Tauri ;
+ces contrôles valident ses accès, pas tous ses formulaires ni les droits sur
+le serveur réel. Les tâches lourdes sont restées limitées à quatre cœurs.
+
+**Précision confirmée sur le lot vidéo `962239a` :** le moteur intégré dessert
+les fonds et le lecteur flottant existant. Le lecteur directement dans le
+message reste à raccorder, et l'overlay des mèmes utilise encore le moteur
+partagé Tauri avec FFmpeg externe. Ces deux raccordements font partie de la
+suite immédiate ; ne pas présenter le lot moteur comme leur livraison. Les imports
+yt-dlp, collage/dépôt et autres parcours de la liste restent également ouverts.
 
 **Lecture vidéo intégrée raccordée et vérifiée en développement.** Le conflit FFmpeg/LiveKit est reproduit
 dans le vrai binaire (avformat/avcodec 62 contre SDK 63, avutil 60 contre 61,

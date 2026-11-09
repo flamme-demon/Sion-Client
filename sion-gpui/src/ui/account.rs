@@ -345,7 +345,7 @@ impl SionApp {
                 UiAction::Page(Page::Layout),
                 cx,
             ));
-        if data["server_admin"].as_bool() == Some(true) {
+        if self.server_admin() {
             extra = extra.child(self.settings_small_button(
                 "account-admin",
                 t("gpui.ui.server_administration"),

@@ -36,6 +36,7 @@ mod synchro;
 mod voix;
 
 pub use appels::UtilisateurVocal;
+pub use gestion::NavigationAdministration;
 pub use coeur::{CoeurMatrix, EtatConnexion};
 pub use coffre::{Coffre, CoffreMemoire};
 pub use confiance::{EmojiSas, EtatVerification};

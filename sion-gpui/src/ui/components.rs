@@ -127,6 +127,12 @@ impl SionApp {
         tile.into_any_element()
     }
     pub(super) fn channel_icon(&mut self, room: &Salon, compact: bool) -> AnyElement {
+        if self.admin_room() == Some(room.id.as_str()) {
+            return Icon::new(IconName::Shield)
+                .size(px(if compact { 20. } else { 16. }))
+                .text_color(self.palette.accent)
+                .into_any_element();
+        }
         if room.icon.is_some() || compact || room.is_dm {
             self.avatar_tile(
                 room.icon.as_deref(),

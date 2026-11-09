@@ -20,6 +20,7 @@ use matrix_sdk::ruma::{Int, OwnedDeviceId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Client, Room, RoomMemberships};
 use serde::Serialize;
 use serde_json::{json, Value};
+use tokio::sync::watch;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::administration::{self, CandidatAdmin};
@@ -210,6 +211,140 @@ async fn candidats(client: &Client) -> Vec<(String, String, String, Vec<String>)
 
 fn vue(liste: &[(String, String, String, Vec<String>)]) -> Vec<CandidatAdmin<'_>> {
     liste.iter().map(|(id, nom, alias, membres)| CandidatAdmin { id, nom, alias, membres }).collect()
+}
+
+/// Navigation d'administration, distincte des droits d'un espace/salon.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NavigationAdministration {
+    pub utilisateur: String,
+    pub appareil: String,
+    pub salon: Option<String>,
+    pub administrateur: bool,
+}
+
+async fn navigation_administration(client: &Client) -> Resultat<NavigationAdministration> {
+    let utilisateur = client.user_id().ok_or(Erreur::PasDeSession)?;
+    let serveur = utilisateur.server_name().as_str();
+    let liste = candidats(client).await;
+    let candidats = vue(&liste);
+    let salon = administration::salon_admin(&candidats, serveur).map(str::to_owned);
+    let niveaux =
+        if let Some(id) = administration::salon_admin_pour_les_niveaux(&candidats, serveur) {
+            match client.get_room(
+                RoomId::parse(id)
+                    .map_err(|e| Erreur::Autre(e.to_string()))?
+                    .as_ref(),
+            ) {
+                Some(room) => contenu_etat(&room, StateEventType::RoomPowerLevels)
+                    .await
+                    .unwrap_or(Value::Null),
+                None => Value::Null,
+            }
+        } else {
+            Value::Null
+        };
+    Ok(NavigationAdministration {
+        utilisateur: utilisateur.to_string(),
+        appareil: client
+            .device_id()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        salon,
+        administrateur: administration::admins_du_serveur(&niveaux, serveur)
+            .iter()
+            .any(|id| id == utilisateur.as_str()),
+    })
+}
+
+struct AbonnementAdministration {
+    client: Client,
+    handler: Option<matrix_sdk::event_handler::EventHandlerHandle>,
+}
+
+fn actualise_navigation_admin(
+    event: &matrix_sdk::ruma::events::AnySyncStateEvent,
+    utilisateur: &str,
+    robot: &str,
+) -> bool {
+    use matrix_sdk::ruma::events::AnySyncStateEvent;
+    match event {
+        AnySyncStateEvent::RoomMember(membre) => {
+            membre.state_key().as_str() == utilisateur || membre.state_key().as_str() == robot
+        }
+        AnySyncStateEvent::RoomPowerLevels(_)
+        | AnySyncStateEvent::RoomName(_)
+        | AnySyncStateEvent::RoomCanonicalAlias(_) => true,
+        _ => false,
+    }
+}
+impl Drop for AbonnementAdministration {
+    fn drop(&mut self) {
+        if let Some(handler) = self.handler.take() {
+            self.client.remove_event_handler(handler);
+        }
+    }
+}
+
+impl CoeurMatrix {
+    /// État initial puis événements pertinents, sans lecture des membres à
+    /// chaque message, variation vocale ou rendu. Abonnement libéré à la fermeture.
+    pub async fn observer_administration(
+        &self,
+    ) -> Resultat<watch::Receiver<Option<NavigationAdministration>>> {
+        use matrix_sdk::ruma::events::AnySyncStateEvent;
+        let client = self.client_actif().await?;
+        let mut observateurs = self.observateurs.lock().unwrap();
+        let observateurs = observateurs.as_mut().ok_or(Erreur::PasDeSession)?;
+        let (signal, mut changements) = watch::channel(());
+        let utilisateur = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
+        let robot = administration::robot(
+            client
+                .user_id()
+                .ok_or(Erreur::PasDeSession)?
+                .server_name()
+                .as_str(),
+        );
+        let handler = client.add_event_handler(move |event: AnySyncStateEvent| {
+            let signal = signal.clone();
+            let utilisateur = utilisateur.clone();
+            let robot = robot.clone();
+            async move {
+                if actualise_navigation_admin(&event, &utilisateur, &robot) {
+                    signal.send_replace(());
+                }
+            }
+        });
+        let abonnement = AbonnementAdministration {
+            client: client.clone(),
+            handler: Some(handler),
+        };
+        let (publication, reception) = watch::channel(None);
+        let tache = tokio::spawn(async move {
+            let _abonnement = abonnement;
+            loop {
+                let prochaine = navigation_administration(&client).await.ok();
+                publication.send_if_modified(|precedente| {
+                    if *precedente == prochaine {
+                        false
+                    } else {
+                        *precedente = prochaine;
+                        true
+                    }
+                });
+                tokio::select! {
+                    _ = publication.closed() => break,
+                    change = changements.changed() => {
+                        if change.is_err() { break; }
+                        tokio::time::sleep(Duration::from_millis(180)).await;
+                        changements.borrow_and_update();
+                    },
+                }
+            }
+        });
+        observateurs.retain(|tache| !tache.is_finished());
+        observateurs.push(tache);
+        Ok(reception)
+    }
 }
 
 /// Aucun statut implicite pour un événement absent, invalide ou inconnu.
@@ -966,6 +1101,19 @@ fn administration_etapes(r: ReponseServeur) -> EtapesInscription {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn les_profils_des_autres_membres_ne_relisent_pas_toute_l_administration() {
+        let membre = |user: &str| serde_json::from_value::<matrix_sdk::ruma::events::AnySyncStateEvent>(json!({
+            "type":"m.room.member","event_id":"$fixture","sender":"@a:hs","origin_server_ts":1,"state_key":user,"content":{"membership":"join"}
+        })).unwrap();
+        assert!(actualise_navigation_admin(&membre("@moi:hs"),"@moi:hs","@conduit:hs"));
+        assert!(actualise_navigation_admin(&membre("@conduit:hs"),"@moi:hs","@conduit:hs"));
+        assert!(!actualise_navigation_admin(&membre("@autre:hs"),"@moi:hs","@conduit:hs"));
+        let niveaux = serde_json::from_value::<matrix_sdk::ruma::events::AnySyncStateEvent>(json!({
+            "type":"m.room.power_levels","event_id":"$powers","sender":"@a:hs","origin_server_ts":1,"state_key":"","content":{"users":{"@moi:hs":100}}
+        })).unwrap();
+        assert!(actualise_navigation_admin(&niveaux,"@moi:hs","@conduit:hs"));
+    }
     use super::*;
 
     #[tokio::test]

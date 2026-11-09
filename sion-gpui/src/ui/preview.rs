@@ -72,6 +72,24 @@ impl SionApp {
         };
         rooms.push(space);
         self.rooms = rooms;
+        if scenario.starts_with("parity-admin-") {
+            let mut admin = self.rooms[0].clone();
+            admin.id = "!preview-admin:sion.test".into();
+            admin.name = "Administration Continuwuity".into();
+            admin.is_dm = true;
+            self.rooms.push(admin);
+            let mut other_space = self.rooms.iter().find(|r| r.is_space).unwrap().clone();
+            other_space.id = "!preview-secondary:sion.test".into();
+            other_space.name = "Autre espace".into();
+            other_space.space_children.clear();
+            self.rooms.push(other_space);
+            self.server_navigation = Some(sion_matrix::NavigationAdministration {
+                utilisateur: "@apercu:sion.test".into(),
+                appareil: "APERCU".into(),
+                salon: Some("!preview-admin:sion.test".into()),
+                administrateur: scenario == "parity-admin-authorized",
+            });
+        }
         self.preferences.active_room = Some(room.clone());
         self.preferences.active_space = Some("!preview-space:sion.test".into());
         let timestamp = 1793952000000i64;
@@ -304,6 +322,7 @@ impl SionApp {
             "background"
             | "parity-background-focus"
             | "parity-video-performance"
+            | "parity-backgrounds-all"
             | "parity-settings" => {
                 let file = self.backend.directory.join("background-preview.png");
                 image::RgbaImage::from_fn(240, 160, |x, y| {
@@ -353,6 +372,22 @@ impl SionApp {
                         ..Default::default()
                     },
                 );
+                if scenario == "parity-backgrounds-all" {
+                    let background = self.preferences.layout.backgrounds["chat"].clone();
+                    for scope in [
+                        "channels",
+                        "members",
+                        "soundboard",
+                        "memeboard",
+                        "transcription",
+                        "pins",
+                    ] {
+                        self.preferences
+                            .layout
+                            .backgrounds
+                            .insert(scope.into(), background.clone());
+                    }
+                }
             }
             #[cfg(feature = "native-voice")]
             "share" | "share-floating" => {
@@ -390,6 +425,39 @@ impl SionApp {
                     }),
                 );
                 self.open_page(Page::Appearance, window, cx);
+            }
+            "parity-backgrounds-all" => {
+                self.preferences.panels.clear();
+                self.open_page(Page::Appearance, window, cx);
+            }
+            "parity-models-installed" | "parity-models-loading" => {
+                self.preferences.panels.clear();
+                let inventory = if scenario.ends_with("loading") {
+                    Value::Null
+                } else {
+                    let own = self
+                        .backend
+                        .directory
+                        .join("models/whisper-base-Q5_K_M.gguf");
+                    let shared = self.backend.directory.with_extension("shared-models");
+                    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+                    std::fs::create_dir_all(&shared).unwrap();
+                    std::fs::write(&own, b"fixture own model").unwrap();
+                    let custom = shared.join("parakeet-tdt-0.6b-v3-Q5_K_M.gguf");
+                    std::fs::write(&custom, b"fixture shared model").unwrap();
+                    let tts = shared.join("chatterbox");
+                    std::fs::create_dir_all(&tts).unwrap();
+                    std::fs::write(tts.join("model.bin"), b"fixture TTS").unwrap();
+                    self.preferences.transcription_model = Some(custom.display().to_string());
+                    self.preferences.transcription_preset = "parakeet-v3".into();
+                    json!({"models_ready":true,"models_supported":true,"asr":[{"id":"whisper-base","path":own},{"id":"whisper-small","path":null},{"id":"whisper-medium","path":null},{"id":"parakeet-v3","path":custom}],"tts":[{"id":"chatterbox","installed":true,"path":tts},{"id":"qwen3_tts","installed":false,"path":null}],"summary":{"llama":null,"model":own},"tts_engine":null})
+                };
+                std::fs::write(
+                    self.backend.directory.join("preview-model-inventory.json"),
+                    inventory.to_string(),
+                )
+                .unwrap();
+                self.open_page(Page::ChatSettings, window, cx);
             }
             "parity-audio" => {
                 self.preferences.panels.clear();

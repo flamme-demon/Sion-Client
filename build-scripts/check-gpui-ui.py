@@ -105,7 +105,9 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 # Xvfb has no window manager to deliver WM_DELETE_WINDOW.
                 # Focus and quit only our fixture on its private display.
                 subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, capture_output=True, timeout=5)
-                subprocess.run(["xdotool", "key", "--window", window, "--clearmodifiers", "ctrl+q"], check=True, capture_output=True, timeout=5)
+                # Ctrl+Q can destroy the window before xdotool sends key-up.
+                # Its process exit below is authoritative, even on BadWindow.
+                subprocess.run(["xdotool", "key", "--window", window, "--clearmodifiers", "ctrl+q"], check=False, capture_output=True, timeout=5)
             else:
                 # WM_DELETE_WINDOW does not depend on compositor activation.
                 subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True, timeout=5)

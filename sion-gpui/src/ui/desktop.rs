@@ -555,7 +555,8 @@ impl SionApp {
         let horizontal = layout::horizontal(zone);
         let p = self.palette;
         let hidden = self.preferences.layout.sidebar_mode == SidebarMode::Hidden;
-        let tools_width = if hidden { 157. } else { 70. };
+        let tools_width =
+            (if hidden { 157. } else { 70. }) + if self.server_admin() { 52. } else { 0. };
         let drag = div()
             .id("move-spaces")
             .w(px(18.))
@@ -643,6 +644,7 @@ impl SionApp {
                 )
                 .relative()
                 .size(px(40.))
+                .child(self.record_bounds(&format!("space-{}", space.id)))
                 .rounded_full()
                 .child(image)
                 .when(selected, |d| {
@@ -703,6 +705,8 @@ impl SionApp {
             )
             .child(
                 self.control("sidebar-toggle", UiAction::Sidebar, cx)
+                    .relative()
+                    .child(self.record_bounds("sidebar-toggle"))
                     .size(px(40.))
                     .rounded_full()
                     .child(Icon::new(IconName::ExpandSidebar).size(px(24.))),
@@ -727,6 +731,9 @@ impl SionApp {
                         .rounded_full()
                         .child(Icon::new(IconName::Settings).size(px(24.))),
                 );
+        }
+        if self.server_admin() {
+            tools = tools.child(self.admin_control("rail-admin", 40., cx));
         }
         div()
             .id("spaces-navigation")

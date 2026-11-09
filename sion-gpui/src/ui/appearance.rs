@@ -282,9 +282,17 @@ impl SionApp {
             let cfg = self.preferences.layout.backgrounds.get(scope);
             let mut header = div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .gap(px(4.))
-                .child(div().flex_1().text_size(px(13.)).child(t(label)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .when(cfg.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(t(label)),
+                )
                 .child(
                     self.icon_control(
                         SharedString::from(format!("bg-pick-{scope}")),
@@ -307,12 +315,27 @@ impl SionApp {
                     .p(px(5.)),
                 );
             }
-            let mut controls = div().flex().flex_col().py(px(5.)).child(header);
+            let mut controls = div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .py(px(5.))
+                .when(cfg.is_some(), |d| {
+                    d.my(px(4.))
+                        .mb(px(8.))
+                        .p(px(10.))
+                        .border_1()
+                        .border_color(p.border)
+                        .rounded(px(12.))
+                        .bg(p.high)
+                })
+                .child(header);
             if let Some(cfg) = cfg {
                 let mode = if cfg.mode == "blur" { "veil" } else { "blur" };
                 controls = controls.child(
                     div()
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .gap(px(8.))
                         .pt(px(6.))
@@ -323,6 +346,8 @@ impl SionApp {
                                 cx,
                             )
                             .px(px(8.))
+                            .relative()
+                            .child(self.record_bounds(&format!("bg-mode-{scope}")))
                             .py(px(5.))
                             .rounded(px(8.))
                             .bg(p.high)
@@ -349,7 +374,15 @@ impl SionApp {
                                 .child(Slider::new(&self.background_sliders[i])),
                         ),
                 );
-                let mut grid = div().flex().flex_wrap().w(px(60.)).gap(px(2.));
+                let mut grid = div()
+                    .relative()
+                    .flex()
+                    .flex_wrap()
+                    .w(px(60.))
+                    .h(px(60.))
+                    .flex_shrink_0()
+                    .gap(px(3.))
+                    .child(self.record_bounds(&format!("settings-background-grid-{scope}")));
                 for (anchor, label) in [
                     ("tl", "↖"),
                     ("tc", "↑"),
@@ -368,6 +401,9 @@ impl SionApp {
                             cx,
                         )
                         .size(px(18.))
+                        .relative()
+                        .child(self.record_bounds(&format!("bg-{scope}-{anchor}")))
+                        .flex_shrink_0()
                         .rounded(px(4.))
                         .text_size(px(11.))
                         .when(cfg.anchor == anchor, |d| {
@@ -379,6 +415,7 @@ impl SionApp {
                 controls = controls.child(
                     div()
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .gap(px(12.))
                         .pt(px(6.))

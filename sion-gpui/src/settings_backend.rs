@@ -15,7 +15,7 @@ impl Backend {
         let (tools, diagnostic) = tokio::try_join!(crate::tools::status(), async move {
             tokio::task::spawn_blocking(move || diagnostic.state()).await?
         })?;
-        let mut data = serde_json::json!({"tools":tools,"diagnostic":diagnostic});
+        let mut data = serde_json::json!({"tools":tools,"diagnostic":diagnostic,"models_supported":cfg!(feature="local-inference")});
         #[cfg(feature = "local-inference")]
         {
             let models = self.inference_status().await?;

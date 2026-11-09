@@ -52,6 +52,9 @@ pub struct CoeurMatrix {
     /// Boucle de synchro : elle tient les magasins SQLite ouverts, elle doit
     /// donc s'arrêter AVANT tout effacement ou nouvelle connexion.
     synchro: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Ces tâches peuvent tenir un clone SDK et doivent libérer ses magasins
+    /// avant la déconnexion/fermeture, au même titre que la synchro.
+    pub(crate) observateurs: std::sync::Mutex<Option<Vec<tokio::task::JoinHandle<()>>>>,
 }
 
 /// Comment se connecter : mot de passe, ou jeton donné par un autre appareil.
@@ -119,6 +122,7 @@ impl CoeurMatrix {
             sion: Sion::nouveau(),
             voix: Voix::nouvelle(),
             synchro: std::sync::Mutex::new(None),
+            observateurs: std::sync::Mutex::new(None),
         }
     }
 
@@ -243,6 +247,9 @@ impl CoeurMatrix {
 
     /// Arrête la boucle de synchro et attend qu'elle ait lâché le client.
     async fn arreter_synchro(&self) {
+        let observateurs = self.observateurs.lock().unwrap().take().unwrap_or_default();
+        for observateur in &observateurs { observateur.abort(); }
+        for observateur in observateurs { let _ = observateur.await; }
         let tache = self.synchro.lock().unwrap().take();
         if let Some(tache) = tache {
             tache.abort();
@@ -292,6 +299,7 @@ impl CoeurMatrix {
     }
 
     fn publier_connecte(&self, client: &Client) {
+        self.observateurs.lock().unwrap().get_or_insert_with(Vec::new);
         self.etat.send_replace(EtatConnexion::Connecte {
             utilisateur: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
             appareil: client.device_id().map(|d| d.to_string()).unwrap_or_default(),
@@ -553,6 +561,9 @@ impl CoeurMatrix {
 
 impl Drop for CoeurMatrix {
     fn drop(&mut self) {
+        if let Some(taches) = self.observateurs.get_mut().ok().and_then(Option::take) {
+            for tache in taches { tache.abort(); }
+        }
         if let Some(tache) = self.synchro.get_mut().ok().and_then(Option::take) {
             tache.abort();
         }
@@ -561,6 +572,27 @@ impl Drop for CoeurMatrix {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn la_fermeture_attend_la_liberation_des_observateurs_du_sdk() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Garde(std::sync::Arc<AtomicBool>);
+        impl Drop for Garde { fn drop(&mut self) {self.0.store(true, Ordering::Release);} }
+        let dossier = tempfile::tempdir().unwrap();
+        let coeur = CoeurMatrix::nouveau(dossier.path().into(), "fixture", std::sync::Arc::new(CoffreMemoire::default()));
+        let libere = std::sync::Arc::new(AtomicBool::new(false));
+        let drapeau = libere.clone();
+        let (pret, attente) = tokio::sync::oneshot::channel();
+        let tache = tokio::spawn(async move {
+            let _garde = Garde(drapeau);
+            let _ = pret.send(());
+            std::future::pending::<()>().await;
+        });
+        attente.await.unwrap();
+        *coeur.observateurs.lock().unwrap() = Some(vec![tache]);
+        coeur.fermer().await;
+        assert!(libere.load(Ordering::Acquire));
+        assert!(coeur.observateurs.lock().unwrap().is_none());
+    }
     use super::*;
     use crate::CoffreMemoire;
 

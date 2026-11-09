@@ -10,6 +10,40 @@ pub(super) struct VoicePerson {
 }
 
 impl SionApp {
+    pub(super) fn server_admin(&self) -> bool {
+        self.server_navigation
+            .as_ref()
+            .is_some_and(|n| n.administrateur)
+    }
+    pub(super) fn admin_room(&self) -> Option<&str> {
+        self.server_navigation
+            .as_ref()
+            .filter(|n| n.administrateur)
+            .and_then(|n| n.salon.as_deref())
+    }
+    pub(super) fn admin_control(
+        &self,
+        id: &'static str,
+        size: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)));
+        self.icon_control(id, IconName::Server, UiAction::ToggleAdmin, cx)
+            .relative()
+            .size(px(size))
+            .rounded(px(12.))
+            .when(selected, |d| {
+                d.bg(self.palette.secondary_container)
+                    .text_color(self.palette.text)
+            })
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(t("admin.title")).build(window, cx)
+            })
+            .child(self.record_bounds(id))
+    }
     pub(super) fn sidebar_rooms(&self) -> Vec<Salon> {
         let dm = self.preferences.active_space.as_deref() == Some("@dm");
         let space = self
@@ -20,13 +54,14 @@ impl SionApp {
             .rooms
             .iter()
             .filter(|r| {
-                !r.is_space
-                    && !r.is_soundboard
-                    && if dm {
-                        r.is_dm
-                    } else {
-                        !r.is_dm && space.is_none_or(|s| s.space_children.contains(&r.id))
-                    }
+                (self.admin_room() == Some(r.id.as_str()) && !dm && r.membership == "join")
+                    || (!r.is_space
+                        && !r.is_soundboard
+                        && if dm {
+                            r.is_dm
+                        } else {
+                            !r.is_dm && space.is_none_or(|s| s.space_children.contains(&r.id))
+                        })
             })
             .cloned()
             .collect();
@@ -423,7 +458,11 @@ impl SionApp {
         } else {
             t("server.online").into()
         };
-        let header = self
+        let logo = space
+            .as_ref()
+            .and_then(|s| s.icon.as_deref())
+            .map(|url| self.avatar_tile(Some(url), &title, 40., false));
+        let branding = self
             .control(
                 "channels-header",
                 UiAction::Page(if space.is_some() {
@@ -433,25 +472,73 @@ impl SionApp {
                 }),
                 cx,
             )
-            .w_full()
-            .flex_col()
-            .items_start()
+            .flex_1()
+            .min_w_0()
+            .p_0()
             .justify_start()
-            .px(px(18.))
-            .py(px(20.))
+            .gap(px(12.))
             .rounded_none()
-            .border_b_1()
-            .border_color(p.border)
             .child(
                 div()
-                    .font_family("Sion Heading")
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(p.text)
-                    .text_ellipsis()
-                    .child(title),
+                    .size(px(40.))
+                    .flex_shrink_0()
+                    .rounded(px(14.))
+                    .bg(p.secondary_container)
+                    .text_color(p.on_accent_container)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(logo.unwrap_or_else(|| {
+                        div()
+                            .child(
+                                space
+                                    .as_ref()
+                                    .map(|s| {
+                                        s.name.chars().take(2).collect::<String>().to_uppercase()
+                                    })
+                                    .unwrap_or("S".into()),
+                            )
+                            .into_any_element()
+                    })),
             )
-            .child(div().mt(px(4.)).text_size(px(11.)).child(subtitle))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_family("Sion Heading")
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .text_ellipsis()
+                            .text_ellipsis()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(11.))
+                            .text_color(p.green)
+                            .text_ellipsis()
+                            .child(subtitle),
+                    ),
+            );
+        let header = div()
+            .relative()
+            .h(px(82.))
+            .flex_shrink_0()
+            .px(px(16.))
+            .py(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(p.border)
+            .child(branding)
+            .when(self.server_admin(), |d| {
+                d.child(self.admin_control("header-admin", 32., cx))
+            })
             .child(self.record_bounds("channels-header"));
         let mut list = div()
             .id("channel-list")

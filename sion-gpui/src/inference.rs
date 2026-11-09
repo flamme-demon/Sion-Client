@@ -18,15 +18,16 @@ impl Backend {
 
     pub async fn inference_status(&self) -> Result<Value> {
         let context = self.inference_context(0);
+        let preferences = self.preferences_snapshot();
         let summary = summarize::detect_summary_assets(context.clone())
             .await
             .map_err(anyhow::Error::msg)?;
         let asr = ["whisper-base", "whisper-small", "whisper-medium", "parakeet-v3"].map(|id| {
-            json!({ "id": id, "path": asr_assets::detect_asr_model(context.clone(), id.into()) })
+            json!({ "id": id, "path": crate::model_storage::asr_path(&context, &preferences, id) })
         });
-        let engine = tts::detect_tts_engine(context.clone(), None).await;
+        let engine = tts::detect_tts_engine(context.clone(), preferences.tts_engine).await;
         Ok(
-            json!({ "summary": summary, "tts": tts::list_tts_models(context), "tts_engine":engine,"asr": asr }),
+            json!({"models_ready":true,"models_supported":true,"summary": summary, "tts": tts::list_tts_models(context), "tts_engine":engine,"asr": asr }),
         )
     }
 
@@ -164,7 +165,26 @@ impl Backend {
                             .map_err(anyhow::Error::msg)?;
                     }
                     "summary-delete" => {
-                        summarize::delete_summary_assets(context).map_err(anyhow::Error::msg)?
+                        crate::model_storage::remove(
+                            &context,
+                            &self.inference_status().await?,
+                            "summary",
+                            "",
+                            fields["confirmed_external"] == true,
+                        )?;
+                    }
+                    "summary-model-delete" | "summary-engine-delete" | "tts-engine-delete" => {
+                        let kind = command.trim_end_matches("-delete");
+                        crate::model_storage::remove(
+                            &context,
+                            &self.inference_status().await?,
+                            kind,
+                            "",
+                            fields["confirmed_external"] == true,
+                        )?;
+                        if kind == "tts-engine" {
+                            self.events.send(Event::TtsEngine(String::new())).await?;
+                        }
                     }
                     "tts-engine" => {
                         let path = tts::download_tts_engine(context)
@@ -178,12 +198,26 @@ impl Backend {
                             .map_err(anyhow::Error::msg)?;
                     }
                     "tts-delete" => {
-                        tts::delete_tts_model(context, text("model")).map_err(anyhow::Error::msg)?
+                        crate::model_storage::remove(
+                            &context,
+                            &self.inference_status().await?,
+                            "tts",
+                            &text("model"),
+                            fields["confirmed_external"] == true,
+                        )?;
                     }
                     "asr-model" => {
-                        let path = asr_assets::download_asr_model(context, text("model"))
-                            .await
-                            .map_err(anyhow::Error::msg)?;
+                        let path = if let Some(path) = crate::model_storage::asr_path(
+                            &context,
+                            &self.preferences_snapshot(),
+                            &text("model"),
+                        ) {
+                            path
+                        } else {
+                            asr_assets::download_asr_model(context, text("model"))
+                                .await
+                                .map_err(anyhow::Error::msg)?
+                        };
                         self.events
                             .send(Event::AsrInstalled {
                                 preset: text("model"),
@@ -192,8 +226,12 @@ impl Backend {
                             .await?;
                     }
                     "asr-select" => {
-                        let path = asr_assets::detect_asr_model(context, text("model"))
-                            .context(t("gpui.ui.model_not_installed"))?;
+                        let path = crate::model_storage::asr_path(
+                            &context,
+                            &self.preferences_snapshot(),
+                            &text("model"),
+                        )
+                        .context(t("gpui.ui.model_not_installed"))?;
                         self.events
                             .send(Event::AsrInstalled {
                                 preset: text("model"),
@@ -202,12 +240,21 @@ impl Backend {
                             .await?;
                     }
                     "asr-delete" => {
-                        asr_assets::delete_asr_model(context.clone(), text("model"))
-                            .map_err(anyhow::Error::msg)?;
+                        crate::model_storage::remove(
+                            &context,
+                            &self.inference_status().await?,
+                            "asr",
+                            &text("model"),
+                            fields["confirmed_external"] == true,
+                        )?;
                         self.events
                             .send(Event::AsrInstalled {
                                 preset: text("model"),
-                                path: asr_assets::detect_asr_model(context, text("model")),
+                                path: crate::model_storage::asr_path(
+                                    &context,
+                                    &self.preferences_snapshot(),
+                                    &text("model"),
+                                ),
                             })
                             .await?;
                     }
