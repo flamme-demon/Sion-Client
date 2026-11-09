@@ -214,3 +214,24 @@ l’alignement des préférences de thème, fonds, favoris et volumes.
 Les autres points des 16 captures restent ouverts. Ces corrections sont
 en source sur `feat/gpui-interface` ; le paquet optimisé précédent reste
 celui de `0bbc909` tant qu’une nouvelle construction n’a pas été livrée.
+
+### Mise à jour du 9 novembre — images et menus
+
+- **183630, 184007 — images seules :** grande carte de fichier et métadonnées
+  permanentes retirées, vignette directe bornée à 300×200 avec les arrondis
+  16 px Tauri. Petits originaux non agrandis, dimensions réservées avant
+  décodage ; légendes sous le média. Ouverture de l'image depuis le clic droit
+  raccordée à la visionneuse. Cinq formats/métadonnées à deux tailles de
+  fenêtre et arrivée différée sans changement de hauteur passent sur fixtures.
+- **183630 — menu, partiellement repris :** largeur native, icônes,
+  séparateurs et suppression colorée pour les commandes déjà disponibles.
+  Le menu sur image garde la bonne pièce jointe et son événement sans popup
+  supplémentaire derrière. La sélection multiple et le signalement restent
+  ouverts ; ce contrôle ne valide donc pas l'ensemble du menu Tauri.
+- **184033 — mosaïque :** toujours ouverte. Les images seules compactes ne
+  regroupent pas encore les événements Matrix envoyés ensemble.
+
+Preuves : `sion-gpui/artifacts/chat-images-nov9` et contrôles de régression
+du chat. Le rendu complet sur le vrai compte/thème reste à comparer. Le
+paquet release actuel est celui de `d6198e5`, reconstruit le 9 novembre
+après-midi ; ces nouvelles modifications du chat sont en dev optimisé.

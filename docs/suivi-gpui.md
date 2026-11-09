@@ -20,6 +20,47 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Lot images et menus du chat repris le 9 novembre après l'administration.**
+Les images quittent les grandes cartes de fichier : vignettes directes bornées
+à 300×200, petits originaux non agrandis, proportions déclarées conservées,
+boîte stable si les dimensions Matrix manquent ou sont invalides. Arrondis
+16 px et légendes sous le média. Le clic droit garde un seul menu, l'identité
+du message et la pièce jointe exacte ; ouvrir/enregistrer l'image restent
+accessibles. Les commandes existantes ont leurs icônes, séparateurs et une
+suppression teintée d'erreur. Sélection multiple et signalement restent à
+porter ; aucune entrée factice ne les remplace. Les albums de plusieurs
+événements et la navigation de galerie restent ouverts.
+
+Compilation dev optimisée réussie (42,40 s pour la fixture ajoutée). Parcours
+graphique privé réussi pour cinq cas (paysage, portrait, petit original,
+dimensions absentes et invalides) à 1440×900 et 950×650 : dimensions,
+non-chevauchement, légende et ouverture depuis le vrai menu contrôlés.
+Régressions réussies : arrivée différée des images sans changement de hauteur,
+défilement et entrée vocale simulée, fichiers/Markdown/réaction couleur,
+ancrage d'historique et vidéo intégrée. Pour 100 mises à jour d'un autre salon,
+0 rendu principal observé. 775 clés FR/EN vérifiées. Ce sont des profils
+fictifs sous Xvfb/Vulkan logiciel, sans compte serveur ni audio réel.
+Captures : `sion-gpui/artifacts/chat-images-nov9`. Contrôle reproductible :
+`bash build-scripts/verify-gpui-chat-appearance.sh` ; variante `--images-only`
+pour les seuls détails de rendu. Dernier ajustement des arrondis recompilé et
+revérifié, captures du menu après son premier dessin et du rendu inspectées ;
+pas de nouvelle release pour ce lot.
+
+**Point de reprise :** administration enregistrée dans `2912944` sur
+`feat/gpui-interface`. Le lot images/menus est compilé, vérifié et présent dans
+l'arbre de travail, pas encore commité. Ses fichiers : `ui/chat.rs`,
+`ui/icons.rs`, `ui/preview.rs`, `check-gpui-chat-images.py`,
+`verify-gpui-chat-appearance.sh`, adaptation de `check-gpui-large-room.py` et
+les trois documents suivi/parité/audit. Les modifications Tauri/Android et
+les brouillons d'autres travaux ne doivent pas entrer dans son commit.
+Aucun build ni contrôle graphique ne tourne à la fin de cette étape ;
+le binaire dev `src-tauri/target/debug/sion-gpui` est à jour pour les deux lots.
+Suite conservée : albums/mosaïques, sélection/signalement, épinglés (dates,
+aperçus lisibles, vignettes, accès aux anciens messages), puis composition
+des pièces jointes/collage/dépôt/yt-dlp. Les références des épinglés et
+`plainPreview` Tauri ont été relues, aucune modification de ce panneau dans
+ce lot. Les autres points de la liste restent ouverts.
+
 **Lot administration vérifié le 9 novembre après reprise.** Le panneau natif
 de 280 px reprend les trois actions, les admissions et les cartes de statistiques
 Tauri. Boutons gris alignés à gauche, groupes de salons dans l'ordre Tauri,

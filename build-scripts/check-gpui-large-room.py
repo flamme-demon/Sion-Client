@@ -116,7 +116,8 @@ def exercise(window, process, log, destination):
             owner = rows.get(key.replace("attachment-attachmentcase-", "message-attachmentcase-"))
             if owner is None:
                 continue
-            assert abs(rect[3] - 240) < 1, f"{label}: hauteur d’image instable"
+            assert rect[2] <= 300.5 and rect[3] <= 200.5, f"{label}: vignette trop grande"
+            assert abs(rect[2]/rect[3] - 1280/720) < .02, f"{label}: proportions de la vignette incorrectes"
             assert rect[1] >= owner[1] and rect[1] + rect[3] <= owner[1] + owner[3] + 1, f"{label}: image hors de son message"
         ordered = sorted(rows.values(), key=lambda r: r[1])
         for previous, current in zip(ordered, ordered[1:]):

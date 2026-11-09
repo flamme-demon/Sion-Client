@@ -939,6 +939,68 @@ impl SionApp {
                 })
                 .collect();
         }
+        if scenario == "parity-chat-images" {
+            self.notice = None;
+            self.preferences.panels.clear();
+            let template = self.timelines[&room].messages[0].clone();
+            let mut messages = vec![];
+            for (index, (width, height, metadata)) in [
+                (1200, 300, Some((1200, 300))),
+                (300, 1200, Some((300, 1200))),
+                (120, 60, Some((120, 60))),
+                (400, 400, None),
+                (400, 400, Some((0, -2))),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let url = format!("mxc://sion.test/compact-{index}");
+                let bitmap = image::RgbaImage::from_fn(width, height, |x, y| {
+                    image::Rgba([
+                        (70 + (x / 8) % 120) as u8,
+                        (95 + (y / 8) % 100) as u8,
+                        165,
+                        255,
+                    ])
+                });
+                self.images.insert(
+                    url.clone(),
+                    Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
+                );
+                let mut message = template.clone();
+                message.id = format!("compact-{index}");
+                message.event_id = format!("$compact-{index}");
+                message.ts += index as i64 * 360_000;
+                message.sender_id = if index % 2 == 0 {
+                    "@apercu:sion.test"
+                } else {
+                    "@camille:sion.test"
+                }
+                .into();
+                message.user = if index % 2 == 0 { "Aperçu" } else { "Camille" }.into();
+                message.text = if index == 2 {
+                    "Une légende **sous** l'image."
+                } else {
+                    ""
+                }
+                .into();
+                message.reactions = None;
+                message.reply_to = None;
+                message.poll = None;
+                message.attachments = Some(vec![sion_matrix::PieceJointe {
+                    id: format!("compact-image-{index}"),
+                    name: format!("photo-{index}.png"),
+                    size: 30_000,
+                    mime_type: "image/png".into(),
+                    url,
+                    thumbnail_url: None,
+                    width: metadata.map(|(w, _)| w),
+                    height: metadata.map(|(_, h)| h),
+                }]);
+                messages.push(message);
+            }
+            self.timelines.get_mut(&room).unwrap().messages = messages;
+        }
         if matches!(scenario, "parity-chat-documents" | "parity-history-scroll") {
             self.notice = None;
             self.preferences.panels.clear();
@@ -1005,6 +1067,7 @@ impl SionApp {
         if matches!(
             scenario,
             "parity-chat-attachments"
+                | "parity-chat-images"
                 | "parity-empty-history"
                 | "parity-chat-documents"
                 | "parity-history-scroll"

@@ -18,6 +18,13 @@ d'un salon, chargements indépendants et annulation des lectures périmées.
 1 512 comptes pour 9 lignes rendues. Captures : `artifacts/admin-nov9`.
 Cela ne valide ni les mutations du serveur réel ni la parité complète du client.
 
+Suite du chat en dev : images compactes 300×200 maximum, proportions/petits
+originaux, légendes sous le média et menu avec icônes/séparateurs/suppression
+colorée. Cinq formats, deux tailles de fenêtre, clic droit sur la bonne image
+et visionneuse vérifiés sur profils fictifs. Arrivée différée, historique,
+Markdown et vidéo intégrée passent leurs régressions. Albums de plusieurs
+événements, galerie, sélection multiple et signalement restent ouverts.
+
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
 Le bilan précédent présentait trop largement l'avancement des vues.
@@ -89,7 +96,7 @@ fonction implémentée ou validée.
 | --- | --- | --- |
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
 | 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. Occupants vocaux Matrix rétablis avec liste dépliable et double-clic pour rejoindre ; carte de survol du rail rétablie. | Non-lus, invitations détaillées, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
-| 3. Conversation et médias | En-tête, saisie, bulles, actions SVG et menu contextuel repris ; historique automatique. Blocs Markdown séparés pour éviter la superposition. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple, albums, galerie et lecteurs intégrés. |
+| 3. Conversation et médias | En-tête, saisie, bulles et historique automatique. Blocs Markdown séparés pour éviter la superposition. Lecteur vidéo intégré ; vignettes d'images compactes avec dimensions réservées, légendes sous le média, menu avec icônes et action destructrice colorée. Formats et régressions du défilement vérifiés sur profils fictifs. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple et signalement, albums et navigation de galerie. Comparaison finale sur le vrai thème et les médias usuels. |
 | 4. Soundboard, memeboard et voix générées | Cartes, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Éditeurs compacts mème/son et imports réels raccordés à la préparation commune Tauri. Overlay natif partagé avec Tauri, contrôlé localement sous Wayland/X11. | Reproduire le découpeur visuel à poignées, finir le parcours Voix, aperçus animés et raccourcis par média ; vérifier les panneaux très bas, téléchargements et déclenchements vocaux réels. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; détection locale RMS pour son propre anneau, sons Sion standards et raccourcis micro/sourdine/maintien configurables raccordés. Affichage commun « Partage et caméras », limité à quatre flux. Carte flottante et fenêtres détachées présentes. | Mesurer la réactivité et écouter les sons en appel réel ; vérifier le portail global. Reproduire les vues et commandes de l'appel, la bande caméra et la présentation du partage ; émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Réglages latéraux 280 px à cinq onglets, cartes et interrupteurs Sion ; éditeurs compacts dédiés. Membres recherchables par groupes, avatars 36 px et rendu virtualisé. | Finir les contrôles avancés audio et les sons personnalisés ; comparer les vues horizontales/étroites, actualisation de présence, menus de compte et autres formulaires génériques ; réunions/transcriptions. |

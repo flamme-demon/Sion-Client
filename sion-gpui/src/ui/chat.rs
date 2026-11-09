@@ -1,6 +1,21 @@
 use super::*;
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
+/// Reserve the Tauri thumbnail box before requesting any pixels. The decoded
+/// image must never change a cached virtual row's height (including bad or
+/// missing Matrix metadata). Small originals are not enlarged.
+fn thumbnail_size(attachment: &sion_matrix::PieceJointe, available: f32) -> (f32, f32) {
+    let max_width = available.clamp(1., 300.);
+    match (attachment.width, attachment.height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => {
+            let (w, h) = (w as f32, h as f32);
+            let scale = (max_width / w).min(200. / h).min(1.);
+            ((w * scale).round().max(1.), (h * scale).round().max(1.))
+        }
+        _ => (max_width, (max_width * 2. / 3.).round().max(1.)),
+    }
+}
+
 /// Include the first unchanged following message: its author/date grouping
 /// depends on the preceding message. Keep every other cached row measurement.
 pub(super) fn changed_rows<T: PartialEq>(
@@ -386,6 +401,9 @@ impl SionApp {
             return div().into_any_element();
         };
         let mine = message.sender_id == self.user_id();
+        // One popup owns the whole message. The image only supplies its media
+        // target, so right-clicking it cannot also open a second menu behind it.
+        let image_menu = Rc::new(RefCell::new(None::<sion_matrix::PieceJointe>));
         let time = chrono::DateTime::from_timestamp_millis(message.ts)
             .map(|date| {
                 date.with_timezone(&chrono::Local)
@@ -480,7 +498,8 @@ impl SionApp {
                             ))),
                 );
         }
-        if !message.text.is_empty() {
+        let has_attachments = message.attachments.as_ref().is_some_and(|a| !a.is_empty());
+        if !has_attachments && !message.text.is_empty() {
             bubble = bubble.child(self.message_markdown(
                 &format!("message-content-{}", message.id),
                 &message.text,
@@ -493,6 +512,24 @@ impl SionApp {
         }
         if let Some(attachments) = &message.attachments {
             for attachment in attachments {
+                let available = if self.chat_width > 0. {
+                    self.chat_width
+                } else {
+                    f32::from(window.viewport_size().width) - 300.
+                };
+                let width = ((available - 54.) * 0.7 - 58.).max(1.).min(480.);
+                if attachment.mime_type.starts_with("image/") {
+                    let (width, height) = thumbnail_size(attachment, width);
+                    bubble = bubble.child(self.render_chat_image(
+                        &message,
+                        attachment,
+                        width,
+                        height,
+                        image_menu.clone(),
+                        cx,
+                    ));
+                    continue;
+                }
                 let mut file = div()
                     .relative()
                     .flex_shrink_0()
@@ -504,14 +541,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2();
-                let is_image = attachment.mime_type.starts_with("image/");
                 let is_video = attachment.mime_type.starts_with("video/");
-                let available = if self.chat_width > 0. {
-                    self.chat_width
-                } else {
-                    f32::from(window.viewport_size().width) - 300.
-                };
-                let width = ((available - 54.) * 0.7 - 58.).clamp(160., 480.);
                 let video_height = inline_player::video_height(width, attachment);
                 let video_active = is_video
                     && self.inline_matches(
@@ -526,13 +556,9 @@ impl SionApp {
                     url: attachment.url.clone(),
                     name: attachment.name.clone(),
                 };
-                file = file.w(px(width + 26.)).h(px(if is_image {
-                    314.
-                } else if is_video {
-                    video_height + 74.
-                } else {
-                    66.
-                }));
+                file =
+                    file.w(px(width + 26.))
+                        .h(px(if is_video { video_height + 74. } else { 66. }));
                 if is_video {
                     if self.inline_matches(
                         self.preferences.active_room.as_deref().unwrap_or_default(),
@@ -589,45 +615,6 @@ impl SionApp {
                         file = file.child(preview);
                     }
                 }
-                if is_image {
-                    let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
-                    // The preview and two-line footer have a known height.
-                    // Do not let an intrinsic flex measurement stretch this
-                    // card after the virtual list has positioned its siblings.
-                    file = file.w(px(width + 26.)).h(px(314.));
-                    // Reserve the preview before decoding, so an arriving
-                    // image never changes a virtual message's cached height.
-                    let action =
-                        UiAction::OpenImage(attachment.url.clone(), attachment.name.clone());
-                    let mut preview = div()
-                        .id(SharedString::from(format!("image-{}", attachment.id)))
-                        .relative()
-                        .w(px(width))
-                        .h(px(240.))
-                        .flex_shrink_0()
-                        .overflow_hidden()
-                        .rounded(px(8.))
-                        .bg(p.high)
-                        .child(self.watch_image(source, 1024))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.act(action.clone(), window, cx)
-                        }));
-                    if self.preview_mode {
-                        preview = preview
-                            .child(self.record_bounds(&format!("attachment-{}", message.id)));
-                    }
-                    if let Some(image) = self.images.get(source).cloned() {
-                        preview = preview.child(
-                            img(image)
-                                .w(px(width))
-                                .h(px(240.))
-                                .object_fit(ObjectFit::Contain)
-                                .rounded(px(8.)),
-                        );
-                    }
-                    file = file.child(preview);
-                }
                 file = file.child(
                     div()
                         .w_full()
@@ -653,9 +640,7 @@ impl SionApp {
                         .children((!is_video || !video_active).then(|| {
                             self.button(
                                 SharedString::from(format!("open-{}", attachment.id)),
-                                if is_image {
-                                    t("download.open")
-                                } else if attachment.mime_type.starts_with("video/")
+                                if attachment.mime_type.starts_with("video/")
                                     || attachment.mime_type.starts_with("audio/")
                                 {
                                     t("chat.play")
@@ -684,6 +669,17 @@ impl SionApp {
                     file = file.child(self.record_bounds(&format!("file-{}", message.id)));
                 }
                 bubble = bubble.child(file);
+            }
+        }
+        if has_attachments && !message.text.trim().is_empty() {
+            bubble = bubble.child(self.message_markdown(
+                &format!("message-content-{}", message.id),
+                &message.text,
+                window,
+                cx,
+            ));
+            if let Some(preview) = self.render_link_preview(&message.text, cx) {
+                bubble = bubble.child(preview);
             }
         }
         if let Some(poll) = &message.poll {
@@ -812,7 +808,7 @@ impl SionApp {
         }
         if mine {
             items.push((
-                t("memeboard.edit").into(),
+                t("chat.editMessage").into(),
                 UiAction::Edit(message.event_id.clone()),
             ));
         }
@@ -825,7 +821,7 @@ impl SionApp {
                 .is_some_and(|d| d.moi >= d.niveau_suppression)
         {
             items.push((
-                t("soundboard.deleteHint").into(),
+                t("chat.deleteMessage").into(),
                 UiAction::Delete(message.event_id.clone()),
             ));
         }
@@ -950,6 +946,8 @@ impl SionApp {
                     }),
             )
             .context_menu(move |mut menu, _, cx| {
+                menu = menu.min_w(px(230.)).max_w(px(340.));
+                let image = image_menu.borrow_mut().take();
                 #[cfg(debug_assertions)]
                 let _ = view.update(cx, |this, _| {
                     if this.preview_mode {
@@ -957,12 +955,46 @@ impl SionApp {
                             this.backend.directory.join("preview-chat-menu-opened"),
                             "message",
                         );
+                        let _ = std::fs::write(
+                            this.backend.directory.join("preview-message-menu.json"),
+                            json!({"event":message.event_id,"image":image.as_ref().map(|i| &i.id),"labels":items.iter().map(|(label,_)| label).collect::<Vec<_>>(),"delete_color":p.error}).to_string(),
+                        );
                     }
                 });
+                if let Some(image) = image {
+                    for (label, icon, action) in [
+                        (t("download.open"), IconName::Image, UiAction::OpenImage(image.url.clone(), image.name.clone())),
+                        (t("chat.saveImage"), IconName::Download, UiAction::Save(image.url, image.name)),
+                    ] {
+                        let owner = view.clone();
+                        menu = menu.item(PopupMenuItem::new(label).icon(icon).on_click(move |_,window,cx| {
+                            let _ = owner.update(cx,|this,cx|this.act(action.clone(),window,cx));
+                        }));
+                    }
+                    menu = menu.separator();
+                }
                 for (label, action) in &items {
                     let view = view.clone();
                     let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                    let icon = match &action {
+                        UiAction::Reply(_) => IconName::Reply,
+                        UiAction::EmojiPicker(_) => IconName::Emoji,
+                        UiAction::Copy(_) => IconName::Copy,
+                        UiAction::Pin(_) => IconName::Pin,
+                        UiAction::Edit(_) => IconName::Pencil,
+                        _ => IconName::Trash,
+                    };
+                    if matches!(action,UiAction::Pin(_) | UiAction::Delete(_)) {
+                        menu = menu.separator();
+                    }
+                    let item = if matches!(action,UiAction::Delete(_)) {
+                        let label = label.clone();
+                        PopupMenuItem::element(move |_,_|div().text_color(p.error).child(label.clone()))
+                            .icon(Icon::new(icon).text_color(p.error))
+                    } else {
+                        PopupMenuItem::new(label.clone()).icon(icon)
+                    };
+                    menu = menu.item(item.on_click(
                         move |_, window, cx| {
                             let _ =
                                 view.update(cx, |this, cx| this.act(action.clone(), window, cx));
@@ -971,6 +1003,47 @@ impl SionApp {
                 }
                 menu
             })
+            .into_any_element()
+    }
+
+    fn render_chat_image(
+        &self,
+        message: &Message,
+        attachment: &sion_matrix::PieceJointe,
+        width: f32,
+        height: f32,
+        menu_target: Rc<RefCell<Option<sion_matrix::PieceJointe>>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
+        let action = UiAction::OpenImage(attachment.url.clone(), attachment.name.clone());
+        let target = attachment.clone();
+        div()
+            .id(SharedString::from(format!("image-{}", attachment.id)))
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded(px(16.))
+            .bg(self.palette.high)
+            .cursor_pointer()
+            .child(self.watch_image(source, 600))
+            .children(self.images.get(source).cloned().map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(16.))
+            }))
+            .when(self.preview_mode, |d| {
+                d.child(self.record_bounds(&format!("attachment-{}", message.id)))
+            })
+            .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                *menu_target.borrow_mut() = Some(target.clone());
+            })
+            .on_click(cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)))
             .into_any_element()
     }
 
