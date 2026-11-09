@@ -446,7 +446,7 @@ impl SionApp {
             .into_any_element()
     }
 
-    pub(super) fn listen_import(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+    pub(super) fn listen_import(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
         let Some(overlay) = &self.overlay else { return };
         let Some(file) = overlay.data["import_preview"]["file"]
             .as_str()
@@ -468,6 +468,7 @@ impl SionApp {
             return;
         }
         self.previous_overlay = self.overlay.take();
+        self.stop_inline(window);
         self.start_player_gain(file, 0, gain);
     }
 

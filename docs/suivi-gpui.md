@@ -20,6 +20,44 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Suite du 9 novembre : lecteur directement dans le message vérifié en développement.**
+Vidéo réservée dans la bulle avant téléchargement, texture réutilisée, session
+indépendante du popup, annulation du chargement et arrêt au changement de salon
+ou retrait du fichier. Pause, déplacement validé à la fin du glissement,
+aperçu silencieux au survol, volume/sourdine persistants, plein écran et
+mini-lecteur 320×280 raccordés. Commandes compactes reprises sur la géométrie
+du lecteur natif Tauri ; espaces et lettres restent disponibles dans la saisie.
+
+Deux parcours Xvfb/Lavapipe passent, moteur intégré et repli externe : images
+animées, hauteur fixe, absence de chevauchement, recherche en pause jusqu'à
+la dernière image, fin/relecture, aperçu, volume, plein écran/Échap, petite
+fenêtre/panneau étroit, mini et arrêt. Erreurs de chargement/décodage et réponses
+tardives après fermeture vérifiées. Un lecteur périmé reste initialement
+en pause et est libéré ; le volume initial est appliqué avant toute sortie.
+**75 tests GPUI réussis, 2 ignorés**, et compilation sans fonctionnalités par
+défaut réussie. Course entre annulation et réveil du cache corrigée en donnant
+priorité à l'annulation. Comparaisons codecs/PCM conservées ; deux contrôles
+supplémentaires couvrent la dernière milliseconde H.264 et une vidéo à 1 image/s.
+Rapports/captures : `artifacts/inline-video-nov9` et `artifacts/video-native`.
+Régressions après le changement de largeur du chat : documents/code/réactions,
+ancre d'historique, messages longs aux trois tailles et participants du vocal
+réussis. Le test de redimensionnement attend maintenant une mesure complète
+et stable, plutôt qu'une pause fixe qui pouvait lire le prépaint intermédiaire.
+L'atlas reste borné après trois nouvelles séries de 2 000 images : un transfert
+de 3,52 Mio, puis zéro après suppression.
+**Pas encore reconstruit en release** : la release applicative `006e599`
+reste celle préparée pour l'utilisateur. Son réel en appel et plein écran
+Wayland/KDE restent à essayer. Les pièces jointes préparées et l'import
+yt-dlp restent les lots suivants.
+
+**Coédition admin :** à la demande de l'utilisateur, `navigation.rs` est réparé
+après l'intégration partielle d'un autre agent. Les appels `AdminMenu` cassés
+sont retirés ; le contrôle admin existant est restauré et la compilation passe.
+Le brouillon `admin_menu.rs` de cet agent est préservé, sans raccordement :
+il emploie encore des API absentes de GPUI 0.2.2 (`ViewContext`, `h3`, etc.).
+Cela ne constitue pas la livraison du nouveau menu ; l'autre agent poursuit
+ce périmètre, et le présent lot reste consacré à la vidéo.
+
 **Incident prioritaire du 9 novembre, 9 h 45 locale :** après presque douze
 heures de release, Sion signale une perte du périphérique Vulkan ; le noyau
 AMD indique un manque de mémoire pour soumettre des commandes et KWin perd
@@ -53,10 +91,11 @@ et GIF lent (600/800 ms), cadre et clics traversants, animation/fondus/fermeture
 Même série réussie en repli externe. Redimensionnement natif fait une seule fois,
 cadence originale, file d'une image, annulation et limite de trois conservées.
 Bibliothèque Tauri compilée avec le cadre partagé. Aucun essai de son réel ni
-de Wayland sur le bureau utilisateur. Le lecteur dans le canal, yt-dlp,
-collage/dépôt et le reste de l'inventaire restent ouverts.
+de Wayland sur le bureau utilisateur. À l'issue de ce lot mèmes, le lecteur
+dans le canal restait ouvert ; ses contrôles suivants sont décrits en tête.
+yt-dlp, collage/dépôt et le reste de l'inventaire restent ouverts.
 
-**Reprise suivante : lecteur dans le message.** Référence relue sur le tag
+**Point de départ du lot lecteur, réalisé en développement ci-dessus.** Référence relue sur le tag
 `v2.0.2`, sans modifier le composant React 2.0.3 de l'utilisateur. Prévoir la
 vignette et sa place avant téléchargement (hauteur stable de la liste virtuelle),
 un propriétaire de lecture distinct du popup avec annulation des requêtes
@@ -65,7 +104,8 @@ audio. Reprendre les commandes pause/temps/déplacement/volume, aperçu de posit
 plein écran et mini-lecteur 320×280 quand le message quitte la vue. La texture
 doit utiliser l'atlas corrigé. Tester les gestes et la géométrie sur fixture
 isolée avant de qualifier le parcours de livré. **Ce lecteur n'est pas encore
-implémenté** ; les travaux médias ci-dessus ne ferment pas cette entrée.
+validé en release** ; les contrôles de développement sont décrits en tête, et les
+travaux du lot précédent ne ferment pas cette entrée.
 
 **Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
 l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
@@ -93,9 +133,10 @@ ces contrôles valident ses accès, pas tous ses formulaires ni les droits sur
 le serveur réel. Les tâches lourdes sont restées limitées à quatre cœurs.
 
 **Périmètre du lot vidéo initial `962239a` :** fonds et lecteur flottant
-existant uniquement. L'overlay des mèmes est raccordé le 9 novembre, avec
-contrôles isolés détaillés ci-dessus. Le lecteur directement dans le message
-reste à raccorder ; ne pas présenter le lot moteur comme sa livraison.
+existant uniquement. L'overlay des mèmes et le lecteur du message sont raccordés
+le 9 novembre, avec contrôles isolés détaillés ci-dessus. Le lecteur du message
+n'est pas encore reconstruit en release ; ne pas présenter le lot moteur
+initial comme sa livraison.
 Les imports yt-dlp, collage/dépôt et autres parcours restent également ouverts.
 
 **Lecture vidéo intégrée raccordée et vérifiée en développement.** Le conflit FFmpeg/LiveKit est reproduit

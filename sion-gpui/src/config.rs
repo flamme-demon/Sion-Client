@@ -116,6 +116,7 @@ pub struct Preferences {
     pub noise_suppression: bool,
     pub sound_volume: f32,
     pub meme_volume: f32,
+    pub video_volume: f32,
     pub soundboard_enabled: bool,
     pub memeboard_enabled: bool,
     pub push_to_talk: bool,
@@ -189,6 +190,7 @@ impl Default for Preferences {
             noise_suppression: true,
             sound_volume: 0.2,
             meme_volume: 0.5,
+            video_volume: 1.,
             soundboard_enabled: true,
             memeboard_enabled: true,
             push_to_talk: false,
@@ -343,6 +345,7 @@ impl Preferences {
         self.panel_width = bound(self.panel_width, 280., 520., 340.);
         self.sound_volume = bound(self.sound_volume, 0., 1., 0.2);
         self.meme_volume = bound(self.meme_volume, 0., 1., 0.5);
+        self.video_volume = bound(self.video_volume, 0., 1.5, 1.);
         self.participant_volumes.retain(|user, volume| {
             volume.volume = bound(volume.volume, 0., 2., 1.);
             !user.is_empty()

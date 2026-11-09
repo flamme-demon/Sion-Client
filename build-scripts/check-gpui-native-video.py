@@ -71,6 +71,17 @@ def main():
         compare(codec, path)
     path = args.output / "fixture-h264.mp4"
     compare("seek-500ms", path, offset=500)
+    tail=inspect(path,"--video-offset-ms=999")
+    assert len(tail["frames"])==1 and tail["frames"][0]["hash"]==report["h264"]["frames"][-1]["hash"],tail
+    report["seek-last-millisecond"]=tail
+    print("OK recherche à la dernière milliseconde : dernière image conservée",flush=True)
+    slow=args.output / "fixture-slow-tail.mkv"
+    run(*ffmpeg,"-f","lavfi","-i","testsrc2=size=160x96:rate=1","-t","2","-c:v","ffv1","-threads","1","-y",slow)
+    slow_full=inspect(slow)
+    slow_tail=inspect(slow,"--video-offset-ms=1999")
+    assert len(slow_tail["frames"])==1 and slow_tail["frames"][0]["hash"]==slow_full["frames"][-1]["hash"],slow_tail
+    report["slow-video-last-millisecond"]=slow_tail
+    print("OK vidéo à 1 image/s : dernière image conservée après recherche",flush=True)
     compare("blur", path, blur=True)
     compare("original-cadence", path, fps=0)
     assert len(report["original-cadence"]["frames"]) == 24

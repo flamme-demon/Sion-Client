@@ -1,6 +1,6 @@
 # Lecture vidéo intégrée GPUI
 
-Branche `feat/gpui-interface`, chantier du 8 novembre 2026.
+Branche `feat/gpui-interface`, mise à jour du 9 novembre 2026.
 
 ## Choix et compatibilité
 
@@ -20,8 +20,9 @@ Les preuves de liaison directe et isolée sont conservées dans
 
 Le démarrage et le son de notification utilisent encore leurs parcours
 existants. Le module concerne les lecteurs de médias, fonds de panneaux et,
-depuis le 9 novembre, l'overlay des mèmes GPUI. Le lecteur directement dans
-le message reste un parcours distinct encore à réaliser.
+depuis le 9 novembre, l'overlay des mèmes GPUI et le lecteur dans le message.
+Ce dernier est vérifié en développement ; la release applicative `006e599`
+préparée précédemment ne l'inclut pas encore.
 FFmpeg externe reste utile aux conversions, imports, captures et autres
 fonctions : ce chantier ne supprime pas cet outil de Sion.
 
@@ -86,6 +87,41 @@ compté, jamais joué. Rapports/captures : `artifacts/memes` et
 `artifacts/memes-process-nov9`. Compilation de la bibliothèque Tauri réussie.
 Le son en appel et l'overlay Wayland réel restent à essayer sur le compte utilisateur.
 
+## Lecteur dans le message, 9 novembre
+
+La vignette et sa hauteur sont réservées avant téléchargement dans la liste
+virtuelle. Une seule session de lecture possède le décodeur, indépendamment du
+popup de préécoute. Les changements de taille réelle du chat invalident les
+mesures des lignes en conservant l'ancre ; les images vidéo ne les invalident
+pas à chaque frame. La texture passe par l'atlas corrigé et est supprimée
+à la fermeture.
+
+Pause, recherche à la fin du glissement, aperçu silencieux à 224×126 maximum,
+volume/sourdine persistants, plein écran et mini-lecteur 320×280 sont raccordés.
+Le survol est différé de 150 ms, quantifié par demi-seconde, limité à un
+décodage simultané et une vignette conservée. Les commandes reprennent les
+dimensions/réductions du lecteur natif Tauri, avec boutons et jauge adaptés à
+la largeur disponible. Espace/flèches/M/F s'appliquent quand la vidéo a le
+focus ; la saisie du message conserve ses touches normales.
+
+Les lecteurs démarrent initialement en pause, avec le volume déjà appliqué,
+puis sont acceptés par numéro de requête. Fermeture, changement de salon,
+déconnexion et retrait de la pièce jointe annulent la session. Les réponses
+tardives sont écartées et leur lecteur arrêté. Erreurs de téléchargement et
+de décodage restent visibles dans le message, avec reprise possible. Le seek
+en pause fournit une première image ; la dernière milliseconde sélectionne
+la dernière image de la grille de cadence, y compris sur une source à 1 image/s.
+L'horloge de notification s'arrête en fin de lecture.
+
+`build-scripts/check-gpui-inline-video.py --backend native|process`, exécuté
+avec `run-gpui-headless.py`, vérifie les deux parcours sur une vidéo locale
+muette : pixels, dimensions sans chevauchement, pause/recherche/fin/relecture,
+aperçu, volume, plein écran/Échap, petite fenêtre/panneau étroit, mini, clavier,
+fermeture/changement de salon, erreurs et résultats périmés. Rapports et
+captures dans `artifacts/inline-video-nov9/{native,process}`. Aucun compte ni
+périphérique audio n'est utilisé ; le son en appel et les transitions plein
+écran sur le bureau Wayland réel restent à confirmer.
+
 ## Construction et repli
 
 `bash build-scripts/run-gpui.sh --release` construit et installe d'abord le
@@ -117,7 +153,11 @@ Le PCM converti est comparé échantillon par échantillon à la référence FFm
 Les gestes GPUI sont vérifiés sur Xvfb/Lavapipe isolés : les pixels changent
 pendant la réutilisation des textures, et la fenêtre visible continue d'animer
 son fond lorsqu'elle perd le focus. Le test de lecteur vérifie pause/reprise,
-boucles et libération du thread. Dernière suite : **73 tests GPUI réussis, 2 ignorés.**
+boucles et libération du thread. Dernière suite : **75 tests GPUI réussis, 2 ignorés**,
+dont l'annulation d'un téléchargement bloqué et l'image initiale d'un seek en
+pause avec sourdine déjà appliquée. Compilation sans fonctionnalités par défaut
+également réussie. Les comparaisons codec couvrent maintenant la dernière
+milliseconde d'une source H.264 et d'une vidéo à 1 image/s.
 
 Comparaison contrôlée finale (`measure-gpui-video.py`, `performance.json`) :
 source H.264 1920×1080 à 30 images/s, fond 1024×576 à 12 images/s, sans audio,

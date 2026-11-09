@@ -199,6 +199,8 @@ pub struct Player {
     clock: Arc<Mutex<Clock>>,
     frame: Arc<Mutex<Option<Arc<RenderImage>>>>,
     notification: Arc<AtomicBool>,
+    video_done: Arc<AtomicBool>,
+    failure: Arc<Mutex<Option<String>>>,
     children: Mutex<Vec<Arc<Mutex<Child>>>>,
 }
 
@@ -207,19 +209,21 @@ impl Player {
     pub fn native_decoding(&self) -> bool {
         self.decoder.is_some()
     }
-    pub fn open(
+    pub fn open_with_state(
         path: PathBuf,
         offset_ms: u64,
+        gain: f32,
+        paused: bool,
         events: async_channel::Sender<Event>,
     ) -> Result<Arc<Self>> {
-        Self::open_options(path, offset_ms, events, false, false)
+        Self::open_options(path, offset_ms, events, false, false, gain, paused)
     }
     pub fn open_background(
         path: PathBuf,
         events: async_channel::Sender<Event>,
         blur: bool,
     ) -> Result<Arc<Self>> {
-        Self::open_options(path, 0, events, true, blur)
+        Self::open_options(path, 0, events, true, blur, 0., false)
     }
     fn open_options(
         path: PathBuf,
@@ -227,6 +231,8 @@ impl Player {
         events: async_channel::Sender<Event>,
         background: bool,
         blur: bool,
+        gain: f32,
+        paused: bool,
     ) -> Result<Arc<Self>> {
         let mut decoder = crate::video_loader::available();
         let mut info = if let Some(native) = &decoder {
@@ -251,6 +257,13 @@ impl Player {
         if background {
             info.audio = false;
         }
+        anyhow::ensure!(
+            info.audio || (info.width > 0 && info.height > 0),
+            t("gpui.ui.cannot_play_this_file")
+        );
+        let audio = Stream::new(gain.clamp(0., 3.));
+        audio.paused.store(paused, Ordering::Release);
+        let start = Instant::now();
         let player = Arc::new(Self {
             decoder,
             background,
@@ -259,16 +272,18 @@ impl Player {
             path,
             info,
             offset_ms,
-            audio: Stream::new(0.8),
+            audio,
             stopped: Arc::new(AtomicBool::new(false)),
-            paused: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(paused)),
             clock: Arc::new(Mutex::new(Clock {
-                start: Instant::now(),
-                paused: None,
+                start,
+                paused: paused.then_some(start),
                 stopped_for: Duration::ZERO,
             })),
             frame: Arc::new(Mutex::new(None)),
             notification: Arc::new(AtomicBool::new(false)),
+            video_done: Arc::new(AtomicBool::new(false)),
+            failure: Arc::new(Mutex::new(None)),
             children: Mutex::new(vec![]),
         });
         if player.info.audio {
@@ -282,12 +297,20 @@ impl Player {
         }
         let stopped = player.stopped.clone();
         let id = player.id;
+        let weak = Arc::downgrade(&player);
         std::thread::Builder::new()
             .name("sion-player-clock".into())
             .spawn(move || {
                 while !stopped.load(Ordering::Acquire) {
                     std::thread::sleep(Duration::from_millis(250));
+                    let Some(player) = weak.upgrade() else { break };
+                    if player.paused() {
+                        continue;
+                    }
                     if events.try_send(Event::PlayerTick(id)).is_err() && events.is_closed() {
+                        break;
+                    }
+                    if player.ended() {
                         break;
                     }
                 }
@@ -296,6 +319,28 @@ impl Player {
     }
 
     pub fn position_ms(&self) -> u64 {
+        let position = self.raw_position_ms();
+        if !self.background && self.info.duration_ms > 0 {
+            position.min(self.info.duration_ms)
+        } else {
+            position
+        }
+    }
+    pub fn error(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub fn ended(&self) -> bool {
+        !self.background
+            && ((self.info.duration_ms > 0 && self.raw_position_ms() >= self.info.duration_ms)
+                || (self.info.audio && self.audio.status().2)
+                || (self.info.duration_ms == 0
+                    && !self.info.audio
+                    && self.video_done.load(Ordering::Acquire)))
+    }
+    fn raw_position_ms(&self) -> u64 {
         if self.info.audio {
             self.offset_ms + self.audio.status().0
         } else {
@@ -354,12 +399,21 @@ impl Player {
         self.frame.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
-    fn command(&self) -> std::process::Command {
+    fn command(&self, video: bool) -> std::process::Command {
         let mut command = crate::hidden_command("ffmpeg");
         command.args(["-threads", "1", "-filter_threads", "1"]);
         if self.background {
             command.args(["-stream_loop", "-1"]);
         }
+        if video {
+            command.arg("-noaccurate_seek");
+        }
+        let offset = if video {
+            let fps = if self.background { 12 } else { 30 };
+            (self.offset_ms * fps / 1000) as f64 / fps as f64
+        } else {
+            self.offset_ms as f64 / 1000.
+        };
         command
             .args([
                 "-hide_banner",
@@ -367,7 +421,7 @@ impl Player {
                 "error",
                 "-nostdin",
                 "-ss",
-                &format!("{:.3}", self.offset_ms as f64 / 1000.),
+                &format!("{offset:.6}"),
                 "-i",
             ])
             .arg(&self.path)
@@ -384,6 +438,8 @@ impl Player {
             let stream = self.audio.clone();
             let stopped = self.stopped.clone();
             let failures = events.clone();
+            let id = self.id;
+            let failure = self.failure.clone();
             std::thread::Builder::new()
                 .name("sion-audio-native".into())
                 .spawn(move || {
@@ -405,8 +461,10 @@ impl Player {
                     });
                     if let Err(error) = result {
                         log::warn!("Décodage audio intégré : {error:#}");
-                        let _ = failures.try_send(Event::Failed {
-                            id: None,
+                        *failure.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(t("gpui.ui.cannot_play_this_file").into());
+                        let _ = failures.try_send(Event::PlayerFailed {
+                            id,
                             message: t("gpui.ui.cannot_play_this_file").to_string(),
                         });
                     }
@@ -414,7 +472,7 @@ impl Player {
                 })?;
             return self.start_audio_output(events);
         }
-        let mut command = self.command();
+        let mut command = self.command(false);
         command.args(["-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]);
         let mut child = command
             .spawn()
@@ -460,14 +518,17 @@ impl Player {
     }
 
     fn start_audio_output(self: &Arc<Self>, events: async_channel::Sender<Event>) -> Result<()> {
+        let id = self.id;
+        let failure = self.failure.clone();
         let stream = self.audio.clone();
         let stopped = self.stopped.clone();
         std::thread::Builder::new()
             .name("sion-audio-output".into())
             .spawn(move || {
                 if let Err(error) = output(stream, || !stopped.load(Ordering::Acquire)) {
-                    let _ = events.try_send(Event::Failed {
-                        id: None,
+                    *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error.to_string());
+                    let _ = events.try_send(Event::PlayerFailed {
+                        id,
                         message: error.to_string(),
                     });
                 }
@@ -488,22 +549,27 @@ impl Player {
             let path = self.path.clone();
             let stopped = self.stopped.clone();
             let weak = Arc::downgrade(self);
+            let done = self.video_done.clone();
+            let id = self.id;
+            let failure = self.failure.clone();
             std::thread::Builder::new()
                 .name("sion-video-native".into())
                 .spawn(move || {
+                    let mut first = true;
                     let result = decoder.video(&path, options, &stopped, |frame| {
                         let Some(player) = weak.upgrade() else {
                             return false;
                         };
                         while !stopped.load(Ordering::Acquire)
-                            && (player.paused() || player.position_ms() < frame.timestamp_ms)
+                            && !(first && player.paused())
+                            && (player.paused() || player.raw_position_ms() < frame.timestamp_ms)
                         {
                             std::thread::sleep(Duration::from_millis(5));
                         }
                         if stopped.load(Ordering::Acquire) {
                             return false;
                         }
-                        if player.position_ms() > frame.timestamp_ms + 150 {
+                        if !player.paused() && player.raw_position_ms() > frame.timestamp_ms + 150 {
                             return true;
                         }
                         let mut bytes =
@@ -515,6 +581,7 @@ impl Player {
                             .expect("native BGRA dimensions");
                         *player.frame.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
+                        first = false;
                         if !player.notification.swap(true, Ordering::AcqRel)
                             && events.try_send(Event::PlayerTick(player.id)).is_err()
                         {
@@ -522,10 +589,13 @@ impl Player {
                         }
                         true
                     });
+                    done.store(true, Ordering::Release);
                     if let Err(error) = result {
                         log::warn!("Décodage vidéo intégré : {error:#}");
-                        let _ = events.try_send(Event::Failed {
-                            id: None,
+                        *failure.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(t("gpui.ui.cannot_play_this_file").into());
+                        let _ = events.try_send(Event::PlayerFailed {
+                            id,
                             message: t("gpui.ui.cannot_play_this_file").to_string(),
                         });
                     }
@@ -537,13 +607,13 @@ impl Player {
             .min(1.);
         let width = ((self.info.width as f32 * scale) as u32 / 2 * 2).max(2);
         let height = ((self.info.height as f32 * scale) as u32 / 2 * 2).max(2);
-        let mut command = self.command();
+        let mut command = self.command(true);
         let fps = if self.background { 12 } else { 30 };
         command.args([
             "-an",
             "-vf",
             &format!(
-                "fps={fps},scale={width}:{height}{}",
+                "fps=fps={fps}:start_time=0,scale={width}:{height}{}",
                 if self.blur { ",gblur=sigma=12" } else { "" }
             ),
             "-pix_fmt",
@@ -565,6 +635,7 @@ impl Player {
             .push(Arc::new(Mutex::new(child)));
         let player = Arc::downgrade(self);
         let stopped = self.stopped.clone();
+        let done = self.video_done.clone();
         std::thread::Builder::new()
             .name("sion-video-decode".into())
             .spawn(move || {
@@ -577,14 +648,15 @@ impl Player {
                     let timestamp = player.offset_ms + index * 1000 / fps;
                     index += 1;
                     while !stopped.load(Ordering::Acquire)
-                        && (player.paused() || player.position_ms() < timestamp)
+                        && !(index == 1 && player.paused())
+                        && (player.paused() || player.raw_position_ms() < timestamp)
                     {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     if stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    if player.position_ms() > timestamp + 150 {
+                    if !player.paused() && player.raw_position_ms() > timestamp + 150 {
                         continue;
                     }
                     let image = image::RgbaImage::from_raw(width, height, bytes.clone())
@@ -597,6 +669,7 @@ impl Player {
                         }
                     }
                 }
+                done.store(true, Ordering::Release);
             })?;
         Ok(())
     }
@@ -608,9 +681,154 @@ impl Drop for Player {
     }
 }
 
+/// One silent, bounded hover thumbnail. No playback stream or audio device.
+pub fn preview_frame(
+    path: &Path,
+    info: &MediaInfo,
+    offset: u64,
+    stopped: &AtomicBool,
+) -> Result<Arc<RenderImage>> {
+    anyhow::ensure!(!stopped.load(Ordering::Acquire), "Cancelled preview");
+    let mut bytes = Vec::new();
+    let (mut width, mut height) = (0, 0);
+    if let Some(decoder) = crate::video_loader::available() {
+        decoder.video(
+            path,
+            crate::video_loader::abi::Options {
+                offset_ms: offset,
+                max_width: 224,
+                max_height: 126,
+                fps: 30,
+                blur: 0,
+                looping: 0,
+            },
+            stopped,
+            |frame| {
+                width = frame.width;
+                height = frame.height;
+                for row in frame.bytes.chunks(frame.stride).take(height as usize) {
+                    bytes.extend_from_slice(&row[..width as usize * 4]);
+                }
+                false
+            },
+        )?;
+    } else {
+        let scale = (224. / info.width.max(1) as f32)
+            .min(126. / info.height.max(1) as f32)
+            .min(1.);
+        width = (info.width as f32 * scale) as u32 / 2 * 2;
+        height = (info.height as f32 * scale) as u32 / 2 * 2;
+        anyhow::ensure!(width > 0 && height > 0, "Invalid video dimensions");
+        let output = crate::hidden_command("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-noaccurate_seek",
+                "-ss",
+                &format!("{:.6}", (offset * 30 / 1000) as f64 / 30.),
+                "-i",
+            ])
+            .arg(path)
+            .args([
+                "-an",
+                "-frames:v",
+                "1",
+                "-vf",
+                &format!("fps=30:start_time=0,scale={width}:{height}"),
+                "-pix_fmt",
+                "bgra",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .output()?;
+        anyhow::ensure!(output.status.success(), "Preview decoding failed");
+        bytes = output.stdout;
+    }
+    anyhow::ensure!(!stopped.load(Ordering::Acquire), "Cancelled preview");
+    let image = image::RgbaImage::from_raw(width, height, bytes).context("No preview image")?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+}
+
 #[cfg(test)]
 mod background_tests {
     use super::*;
+    #[test]
+    fn paused_seek_delivers_a_frame_with_initial_mute_and_stops_clock_ticks_at_eof() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("seek.mkv");
+        let created = crate::hidden_command("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=32x24:rate=12",
+                "-t",
+                "0.5",
+                "-an",
+                "-c:v",
+                "ffv1",
+                "-threads",
+                "1",
+                "-y",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(created.status.success());
+        let (events, receiver) = async_channel::bounded(64);
+        let player = Player::open_with_state(path, 167, 0., true, events).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut frame = false;
+        while Instant::now() < deadline {
+            if player.take_frame().is_some() {
+                frame = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frame, "A paused seek must deliver its first frame");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(player.position_ms(), 167);
+        assert!(player.audio.paused.load(Ordering::Acquire));
+        player.audio.push(&[20000, 20000], 2, false).unwrap();
+        player.set_paused(false);
+        let mut muted = [1., 1.];
+        player.audio.output(&mut muted, 48000, 2);
+        assert_eq!(
+            muted,
+            [0., 0.],
+            "The first rendered audio must already honor mute"
+        );
+        player.audio.set_gain(0.5).unwrap();
+        player.audio.push(&[20000, 20000], 2, false).unwrap();
+        player.audio.output(&mut muted, 48000, 2);
+        assert!(muted[0] > 0.2);
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(player.ended());
+        assert_eq!(player.position_ms(), 500);
+        while receiver.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(350));
+        assert!(
+            receiver.try_recv().is_err(),
+            "No perpetual UI ticks after playback ended"
+        );
+        player.stop();
+    }
     #[test]
     fn animated_background_loops_silently_pauses_and_releases_its_decoder() {
         let directory =

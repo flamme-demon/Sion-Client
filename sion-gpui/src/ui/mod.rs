@@ -13,6 +13,7 @@ mod emoji;
 mod hover;
 mod icons;
 mod image_viewer;
+mod inline_player;
 mod language;
 mod layout_settings;
 mod link_preview;
@@ -199,6 +200,19 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    InlinePlay {
+        room: String,
+        event: String,
+        attachment: String,
+        url: String,
+        name: String,
+    },
+    InlinePause,
+    InlineClose,
+    InlineFullscreen,
+    InlineMute,
+    InlineVolume(f32),
+    InlineSeek(u64),
     ReviewModelDelete(&'static str, String),
     ConfirmModelDelete,
     CancelModelDelete,
@@ -415,6 +429,9 @@ pub struct SionApp {
     opening_media: Option<u64>,
     player_gain: f32,
     player_image: Option<Arc<RenderImage>>,
+    inline: Option<inline_player::InlinePlayer>,
+    inline_drag: Option<inline_player::SeekDrag>,
+    chat_width: f32,
     previous_overlay: Option<Overlay>,
     image_viewer_scroll: ScrollHandle,
     preview_mode: bool,
@@ -808,6 +825,9 @@ impl SionApp {
             opening_media: None,
             player_gain: 0.7,
             player_image: None,
+            inline: None,
+            inline_drag: None,
+            chat_width: 0.,
             previous_overlay: None,
             image_viewer_scroll: ScrollHandle::new(),
             preview_mode: false,
@@ -867,7 +887,25 @@ impl SionApp {
                     )
             })
         });
+        let local_player_response = match &event {
+            Event::OpenFile { request, .. }
+            | Event::PlayerOpened { request, .. }
+            | Event::MediaFailed { request, .. } => self
+                .inline
+                .as_ref()
+                .is_some_and(|p| p.request == Some(*request)),
+            Event::InlinePreview { session, .. } => {
+                self.inline.as_ref().is_some_and(|p| p.id == *session)
+            }
+            Event::PlayerFailed { id, .. } => self
+                .inline
+                .as_ref()
+                .and_then(|p| p.player.as_ref())
+                .is_some_and(|p| p.id == *id),
+            _ => false,
+        };
         if self.preview_mode
+            && !local_player_response
             && !local_import_response
             && !self.local_advanced_response(&event)
             && !matches!(
@@ -880,9 +918,26 @@ impl SionApp {
                     | Event::PlayerTick(_)
             )
         {
+            if let Event::PlayerOpened { player, .. } = &event {
+                player.stop();
+            }
             return;
         }
         match event {
+            Event::PlayerFailed {id,message} => {
+                if let Some(p) = self.inline.as_mut().filter(|p|p.player.as_ref().is_some_and(|p|p.id==id)) {
+                    if let Some(player) = p.player.take() {player.stop();}
+                    p.error = Some(message);
+                } else if self.overlay.as_ref().is_some_and(|o|matches!(&o.kind,OverlayKind::Player(p) if p.id==id)) {
+                    self.stop_player(window);
+                    self.overlay = self.previous_overlay.take();
+                    self.error = Some(message);
+                } else if let Some(player) = self.background_players.values().find(|p|p.id==id) {
+                    player.stop();
+                    self.error = Some(message);
+                }
+            },
+            Event::InlinePreview {session,request,position,image} => self.inline_preview(session,request,position,image,window),
             Event::ServerNavigation(navigation) => {
                 if navigation.as_ref().is_none_or(|n|matches!(&self.connection, EtatConnexion::Connecte {utilisateur,appareil} if utilisateur == &n.utilisateur && appareil == &n.appareil)) {
                     self.server_navigation = navigation;
@@ -1057,6 +1112,8 @@ impl SionApp {
                     self.error = None;
                 }
                 if matches!(state, EtatConnexion::Deconnecte) {
+                    self.stop_inline(window);
+                    self.stop_player(window);
                     for image in [self.login_qr.take(), self.verification_qr.take()]
                         .into_iter()
                         .flatten()
@@ -1145,6 +1202,9 @@ impl SionApp {
                 }
             }
             Event::Timeline(timeline) => {
+                if self.inline.as_ref().is_some_and(|p|p.room == timeline.salon && !timeline.messages.iter().any(|m|m.event_id == p.event && m.attachments.as_ref().is_some_and(|a|a.iter().any(|a|a.id == p.attachment)))) {
+                    self.stop_inline(window);
+                }
                 self.notify_new_message(&timeline, window);
                 #[cfg(feature = "native-voice")]
                 if !self.preview_mode
@@ -1621,6 +1681,7 @@ impl SionApp {
                 path,
                 name,
             } => {
+                if self.inline_file(request,path.clone()) { cx.notify();return }
                 if self.opening_media != Some(request) {
                     return;
                 }
@@ -1628,6 +1689,7 @@ impl SionApp {
                 self.open_file(path, Some(name), window, cx);
             }
             Event::MediaFailed { request, message } => {
+                if self.inline_failed(request,message.clone()) { cx.notify();return }
                 if self.opening_media != Some(request) {
                     return;
                 }
@@ -1635,12 +1697,15 @@ impl SionApp {
                 self.error = Some(message);
             }
             Event::PlayerOpened { request, player } => {
+                if self.inline_opened(request,player.clone()) {self.inline_tick(player.id,window);cx.notify();return }
                 if self.opening_media != Some(request) {
                     player.stop();
                     return;
                 }
                 self.opening_media = None;
+                if let Some(error) = player.error() {player.stop();self.error=Some(error);cx.notify();return;}
                 let _ = player.audio.set_gain(self.player_gain);
+                player.set_paused(false);
                 self.stop_player(window);
                 self.overlay = Some(Overlay {
                     title: player
@@ -1661,6 +1726,7 @@ impl SionApp {
                 });
             }
             Event::PlayerTick(id) => {
+                self.inline_tick(id,window);
                 for (key, player) in &self.background_players {
                     if player.id == id {
                         if let Some(mut image) = player.take_frame() {
@@ -1890,6 +1956,9 @@ impl SionApp {
     }
 
     fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline.as_ref().is_some_and(|p| p.room != room) {
+            self.stop_inline(window);
+        }
         let needs_history = self
             .timelines
             .get(&room)
@@ -2008,6 +2077,23 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::InlinePlay {
+                room,
+                event,
+                attachment,
+                url,
+                name,
+            } => self.open_inline(room, event, attachment, url, name, window, cx),
+            UiAction::InlinePause => self.pause_inline(),
+            UiAction::InlineClose => {
+                self.stop_inline(window);
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::InlineFullscreen => self.fullscreen_inline(window),
+            UiAction::InlineMute => self.mute_inline(),
+            UiAction::InlineVolume(gain) => self.volume_inline(gain),
+            UiAction::InlineSeek(position) => self.seek_inline(position),
             UiAction::ReviewModelDelete(kind, model) => {
                 self.review_model_delete(kind, model, window, cx)
             }
@@ -2245,6 +2331,9 @@ impl SionApp {
                 self.select_room(room, window, cx);
             }
             UiAction::Space(space) => {
+                if self.preferences.active_space != space {
+                    self.stop_inline(window);
+                }
                 if self.preferences.active_space.as_deref() != Some("@dm") {
                     self.last_space = self.preferences.active_space.clone();
                 }
@@ -2406,6 +2495,11 @@ impl SionApp {
             UiAction::Page(page) => self.open_page(page, window, cx),
             UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
             UiAction::Close => {
+                if self.inline.as_ref().is_some_and(|p| p.fullscreen) {
+                    self.fullscreen_inline(window);
+                    cx.notify();
+                    return;
+                }
                 if self.emoji_picker.is_some() {
                     self.close_emoji_picker(window, cx);
                     cx.notify();
@@ -2429,7 +2523,9 @@ impl SionApp {
                 if let Some(id) = self.overlay.as_ref().and_then(|overlay| overlay.request) {
                     self.backend.dispatch(Action::CancelOperation(id));
                 }
-                self.opening_media = None;
+                if let Some(request) = self.opening_media.take() {
+                    self.backend.dispatch(Action::CancelMedia(request));
+                }
                 self.stop_player(window);
                 self.overlay = self.previous_overlay.take();
                 self.error = None;
@@ -2766,6 +2862,8 @@ impl SionApp {
                     ));
             }
             UiAction::Logout => {
+                self.stop_inline(window);
+                self.stop_player(window);
                 self.backend.dispatch(Action::Logout);
             }
             UiAction::Avatar => {
@@ -2942,6 +3040,7 @@ impl SionApp {
                     }
                 }
                 if command == "settings-cache-purge" {
+                    self.stop_inline(window);
                     self.opening_media = None;
                     self.stop_player(window);
                 }
@@ -3020,6 +3119,10 @@ impl SionApp {
     }
 
     fn request_media(&mut self, url: String, name: String, window: &mut Window) {
+        self.stop_inline(window);
+        if let Some(request) = self.opening_media.take() {
+            self.backend.dispatch(Action::CancelMedia(request));
+        }
         self.stop_player(window);
         let request = self.next_request();
         self.opening_media = Some(request);
@@ -3034,6 +3137,7 @@ impl SionApp {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        self.stop_inline(window);
         self.stop_player(window);
         let mut mime = mime_guess::from_path(&path)
             .first_or_octet_stream()
@@ -3093,13 +3197,14 @@ impl SionApp {
         self.notice = Some((t("gpui.ui.loading_media").into(), Instant::now()));
         let tx = self.backend.events.clone();
         self.backend.runtime.spawn_blocking(move || {
-            let event = match crate::media::Player::open(path, offset, tx.clone()) {
-                Ok(player) => Event::PlayerOpened { request, player },
-                Err(error) => Event::MediaFailed {
-                    request,
-                    message: error.to_string(),
-                },
-            };
+            let event =
+                match crate::media::Player::open_with_state(path, offset, gain, true, tx.clone()) {
+                    Ok(player) => Event::PlayerOpened { request, player },
+                    Err(error) => Event::MediaFailed {
+                        request,
+                        message: error.to_string(),
+                    },
+                };
             let _ = tx.send_blocking(event);
         });
     }
@@ -3283,6 +3388,7 @@ impl SionApp {
 
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_inline_frame(window, cx);
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.preview_render_count += 1;
@@ -3323,13 +3429,15 @@ impl Render for SionApp {
             .key_context("Sion")
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.inline_pointer(event.position, window, cx);
                 this.update_hover_pointer(event.position, cx);
                 this.resize_move(event, window, cx);
                 this.move_share(event, window, cx)
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
+                cx.listener(|this, _, window, cx| {
+                    this.inline_release(window, cx);
                     if this.resizing.take().is_some() || this.share_gesture.take().is_some() {
                         this.persist();
                     }
@@ -3337,7 +3445,8 @@ impl Render for SionApp {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
+                cx.listener(|this, _, window, cx| {
+                    this.inline_release(window, cx);
                     if this.resizing.take().is_some() || this.share_gesture.take().is_some() {
                         this.persist();
                     }
@@ -3446,6 +3555,37 @@ impl Render for SionApp {
                 if event.is_held {
                     return;
                 }
+                if this.inline.is_some()
+                    && this.focus.is_focused(window)
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                {
+                    let action = match key.key.as_str() {
+                        "space" | " " => Some(UiAction::InlinePause),
+                        "f" => Some(UiAction::InlineFullscreen),
+                        "m" => Some(UiAction::InlineMute),
+                        "up" => Some(UiAction::InlineVolume(this.preferences.video_volume + 0.1)),
+                        "down" => Some(UiAction::InlineVolume(this.preferences.video_volume - 0.1)),
+                        "left" | "right" => this
+                            .inline
+                            .as_ref()
+                            .and_then(|p| p.player.as_ref())
+                            .map(|p| {
+                                UiAction::InlineSeek(if key.key == "left" {
+                                    p.position_ms().saturating_sub(5000)
+                                } else {
+                                    p.position_ms().saturating_add(5000)
+                                })
+                            }),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        this.act(action, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if !this.shortcuts_active {
                     if crate::shortcuts::matches(key, &this.preferences.mute_shortcut) {
                         this.act(UiAction::Mute, window, cx);
@@ -3508,6 +3648,7 @@ impl Render for SionApp {
             root = root.child(self.render_overlay(window, cx));
         }
         root = root.child(self.render_voice_hover(window, cx));
+        root = root.child(self.render_inline_floating(window, cx));
         root = root.child(self.render_member_menu(window, cx));
         root = root.child(self.render_emoji_picker(window, cx));
         if self.preview_mode && self.preview_label {
@@ -3582,6 +3723,7 @@ impl Render for SionApp {
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
                 "background_frames":self.background_frames.len(),
+                "inline":self.inline_status(),
                 "server_admin":self.server_admin(),"admin_room":self.admin_room(),
                 "admin_open":self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin))),
                 "model_delete":self.overlay.as_ref().map(|o|o.data["model_delete"].clone()),
@@ -3617,6 +3759,17 @@ pub fn initialize(cx: &mut App) {
 
 impl Drop for SionApp {
     fn drop(&mut self) {
+        if let Some(p) = &self.inline {
+            if let Some(request) = p.request {
+                self.backend.dispatch(Action::CancelMedia(request));
+            }
+            if let Some(cancel) = &p.preview_cancel {
+                cancel.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if let Some(player) = &p.player {
+                player.stop();
+            }
+        }
         for player in self.background_players.values() {
             player.stop();
         }

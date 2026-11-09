@@ -29,6 +29,131 @@ impl SionApp {
             })
             .detach();
         }
+        if scenario == "parity-inline-video" {
+            let command = self.backend.directory.join("preview-inline-command.json");
+            cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    if !command.exists() {
+                        continue;
+                    }
+                    let value: Value =
+                        serde_json::from_slice(&std::fs::read(&command).unwrap()).unwrap();
+                    let _ = std::fs::remove_file(&command);
+                    if view
+                        .update_in(cx, |this, window, cx| {
+                            match value["action"].as_str().unwrap_or_default() {
+                                "wide-sidebar" => this.preferences.layout.sidebar_width = 420.,
+                                "restore-sidebar" => this.preferences.layout.sidebar_width = 260.,
+                                "error" | "pending" => {
+                                    let url = if value["action"] == "error" {
+                                        "mxc://sion.test/inline-failure"
+                                    } else {
+                                        "mxc://sion.test/inline-pending"
+                                    };
+                                    this.act(
+                                        UiAction::InlinePlay {
+                                            room: "!preview-0:sion.test".into(),
+                                            event: "$inline-48".into(),
+                                            attachment: "inline-file".into(),
+                                            url: url.into(),
+                                            name: "fixture.mkv".into(),
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                    if let Some(p) = &this.inline {
+                                        std::fs::write(
+                                            this.backend
+                                                .directory
+                                                .join("preview-inline-request.json"),
+                                            json!({"request":p.request}).to_string(),
+                                        )
+                                        .unwrap();
+                                    }
+                                }
+                                "late-player" => {
+                                    let path = this.backend.directory.join("inline-fixture.mkv");
+                                    let report =
+                                        this.backend.directory.join("preview-inline-stale.json");
+                                    let request = value["request"].as_u64().unwrap();
+                                    let tx = this.backend.events.clone();
+                                    this.backend.runtime.spawn_blocking(move || {
+                                        let player = crate::media::Player::open_with_state(
+                                            path,
+                                            0,
+                                            1.,
+                                            true,
+                                            tx.clone(),
+                                        )
+                                        .unwrap();
+                                        let weak = Arc::downgrade(&player);
+                                        tx.send_blocking(Event::PlayerOpened { request, player })
+                                            .unwrap();
+                                        let deadline = Instant::now() + Duration::from_secs(2);
+                                        while weak.upgrade().is_some() && Instant::now() < deadline
+                                        {
+                                            std::thread::sleep(Duration::from_millis(10));
+                                        }
+                                        std::fs::write(
+                                            report,
+                                            json!({"released":weak.upgrade().is_none()})
+                                                .to_string(),
+                                        )
+                                        .unwrap();
+                                    });
+                                }
+                                "late" => this.receive(
+                                    Event::OpenFile {
+                                        request: value["request"].as_u64().unwrap(),
+                                        path: this.backend.directory.join("inline-fixture.mkv"),
+                                        name: "late.mkv".into(),
+                                    },
+                                    window,
+                                    cx,
+                                ),
+                                "decode-error" => {
+                                    if let Some(id) = this
+                                        .inline
+                                        .as_ref()
+                                        .and_then(|p| p.player.as_ref())
+                                        .map(|p| p.id)
+                                    {
+                                        this.receive(
+                                            Event::PlayerFailed {
+                                                id,
+                                                message: t("chat.videoPlayFailed").into(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
+                                "redact" => {
+                                    let mut timeline =
+                                        this.timelines["!preview-0:sion.test"].clone();
+                                    timeline
+                                        .messages
+                                        .iter_mut()
+                                        .find(|m| m.event_id == "$inline-48")
+                                        .unwrap()
+                                        .attachments = None;
+                                    this.receive(Event::Timeline(timeline), window, cx);
+                                }
+                                _ => panic!("unknown local inline fixture command"),
+                            }
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         eprintln!("sion-preview-profile: {}", self.backend.directory.display());
         if scenario == "login" {
             self.restoring = false;
@@ -885,6 +1010,39 @@ impl SionApp {
                 }
                 .into(),
             ];
+        }
+        if scenario == "parity-inline-video" {
+            let path = PathBuf::from(
+                std::env::var_os("SION_GPUI_PREVIEW_VIDEO").expect("local video fixture"),
+            );
+            assert!(path.is_file() && std::fs::metadata(&path).unwrap().len() < 100 * 1024 * 1024);
+            std::fs::copy(path, self.backend.directory.join("inline-fixture.mkv")).unwrap();
+            let timeline = self.timelines.get_mut(&room).unwrap();
+            let base = timeline.messages[0].clone();
+            timeline.messages = (0..50)
+                .map(|i| {
+                    let mut message = base.clone();
+                    message.id = format!("inline-{i}");
+                    message.event_id = format!("$inline-{i}");
+                    message.text = format!("Message de contrôle {i} après la vidéo.");
+                    message.ts += i * 60000;
+                    if i == 48 {
+                        message.text = "Une vidéo lue dans le message.".into();
+                        message.attachments = Some(vec![sion_matrix::PieceJointe {
+                            id: "inline-file".into(),
+                            name: "Vidéo locale de contrôle.mkv".into(),
+                            mime_type: "video/x-matroska".into(),
+                            size: 123456,
+                            url: "mxc://sion.test/inline-video".into(),
+                            thumbnail_url: None,
+                            width: Some(320),
+                            height: Some(180),
+                        }]);
+                    }
+                    message
+                })
+                .collect();
+            self.list = ListState::new(timeline.messages.len(), ListAlignment::Bottom, px(600.));
         }
         self.persist();
         cx.notify();

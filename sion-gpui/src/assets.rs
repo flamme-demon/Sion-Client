@@ -50,6 +50,11 @@ impl AssetSource for Assets {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         let shape = match path {
+            "sion/play.svg" => "<path d='m8 5 11 7-11 7z' fill='black' stroke='none'/>",
+            "sion/pause.svg" => "<path d='M8 4v16M16 4v16'/>",
+            "sion/maximize.svg" => "<path d='M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'/>",
+            "sion/minimize.svg" => "<path d='M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5'/>",
+            "sion/volume-off.svg" => "<path d='M11 5 6 9H3v6h3l5 4zm6 4 5 6m0-6-5 6'/>",
             "sion/smartphone.svg" => {
                 "<rect x='6' y='2' width='12' height='20' rx='2'/><path d='M11 18h2'/>"
             }

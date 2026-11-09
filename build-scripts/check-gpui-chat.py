@@ -39,9 +39,25 @@ def exercise(window, process, log, destination):
 
     checks = []
 
-    def verify(label):
-        time.sleep(0.7)
-        bounds = geometry()
+    def verify(label, expected_size=None):
+        # Bounds are recorded during prepaint. Resizing on software Vulkan
+        # can expose an intermediate snapshot with the row map just cleared.
+        # Wait for a complete, stable snapshot instead of a fixed sleep.
+        deadline = time.monotonic() + 8
+        previous = None
+        while time.monotonic() < deadline:
+            bounds = geometry()
+            ready = (
+                (expected_size is None or bounds.get("workspace", [])[2:] == list(expected_size))
+                and any(key.startswith("message-overflow-") for key in bounds)
+                and any(key.startswith("markdown-message-content-overflow-") for key in bounds)
+            )
+            if ready and bounds == previous:
+                break
+            previous = bounds
+            time.sleep(0.15)
+        else:
+            raise AssertionError(f"{label}: géométrie complète et stable absente")
         rows = {key: rect for key, rect in bounds.items() if key.startswith("message-overflow-")}
         blocks = 0
         for key, rect in bounds.items():
@@ -65,8 +81,8 @@ def exercise(window, process, log, destination):
     assert subprocess.check_output(["xdotool", "getwindowfocus"], text=True).strip() == window
     verify("wide")
     for width, height in [(900, 650), (1100, 740), (1440, 900)]:
-        xdo("windowsize", window, width, height)
-        verify(f"{width}x{height}")
+        xdo("windowsize", "--sync", window, width, height)
+        verify(f"{width}x{height}", (float(width), float(height)))
         bounds = geometry()["chat"]
         xdo("mousemove", "--window", window, round(bounds[0] + bounds[2] / 2), round(bounds[1] + 180))
         for index in range(3):

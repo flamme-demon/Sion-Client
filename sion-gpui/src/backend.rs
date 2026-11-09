@@ -83,6 +83,7 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    CancelMedia(u64),
     LinkPreview(String),
     CueSource(String),
     CueUrl {
@@ -197,6 +198,16 @@ pub enum Action {
 }
 
 pub enum Event {
+    PlayerFailed {
+        id: u64,
+        message: String,
+    },
+    InlinePreview {
+        session: u64,
+        request: u64,
+        position: u64,
+        image: Option<Arc<gpui::RenderImage>>,
+    },
     ServerNavigation(Option<sion_matrix::NavigationAdministration>),
     AccountBanner(Option<String>),
     AsrInstalled {
@@ -345,6 +356,8 @@ pub struct Backend {
     pub directory: PathBuf,
     pub diagnostic: Arc<crate::diagnostic::Diagnostic>,
     pub(crate) media_cache: tokio::sync::RwLock<()>,
+    media_cancellations:
+        std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
     room_requests: crate::room_requests::RoomRequests,
@@ -405,6 +418,7 @@ impl Backend {
             runtime,
             diagnostic: Arc::new(crate::diagnostic::Diagnostic::new(&directory)?),
             media_cache: Default::default(),
+            media_cancellations: Default::default(),
             directory,
             events,
             authentication: Arc::new(tokio::sync::Mutex::new(())),
@@ -577,6 +591,33 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        if let Action::CancelMedia(id) = &action {
+            if let Some(cancel) = self
+                .media_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id)
+            {
+                let _ = cancel.send(());
+            }
+            return;
+        }
+        if matches!(&action, Action::Logout) {
+            self.media_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        let cancellation = if let Action::OpenMedia { request, .. } = &action {
+            let (cancel, receive) = tokio::sync::oneshot::channel();
+            self.media_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(*request, cancel);
+            Some(receive)
+        } else {
+            None
+        };
         let request = match &action {
             Action::Select(room) | Action::More(room) => {
                 let kind = if matches!(&action, Action::More(_)) {
@@ -608,7 +649,25 @@ impl Backend {
                 | Action::Native { id, .. } => Some(*id),
                 _ => None,
             };
-            if let Err(error) = backend.execute(action).await {
+            let result = if let Some(mut cancel) = cancellation {
+                // If a cache/network wait and cancellation become ready together,
+                // cancellation must win before execute can publish a late file.
+                tokio::select! {
+                    biased;
+                    _ = &mut cancel => Ok(()),
+                    result = backend.execute(action) => result,
+                }
+            } else {
+                backend.execute(action).await
+            };
+            if let Some(request) = media_request {
+                backend
+                    .media_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&request);
+            }
+            if let Err(error) = result {
                 let _ = backend
                     .events
                     .send(if let Some(request) = media_request {
@@ -629,6 +688,7 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::CancelMedia(_) => {}
             Action::LinkPreview(url) => {
                 static FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
                 let _permit = FETCHES.acquire().await?;

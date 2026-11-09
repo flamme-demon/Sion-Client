@@ -12,8 +12,10 @@ des modèles repris ; mèmes raccordés au décodeur intégré. Une accumulation
 transferts GPU lorsque la fenêtre cesse de dessiner est corrigée et reproduite
 sur rendu logiciel isolé ; voir le rapport
 [d'incident](incident-gpu-gpui-2026-11-09.md). Le prochain essai nocturne réel reste
-nécessaire. Le lecteur directement dans le message, yt-dlp du chat et collage/
-dépôt de fichiers restent à terminer.
+nécessaire. Le lecteur directement dans le message est maintenant vérifié en
+développement (moteur intégré et repli externe), avec pause/recherche/aperçu,
+volume, plein écran et mini ; il n'est pas encore reconstruit dans cette release.
+yt-dlp du chat et collage/dépôt de fichiers restent à terminer.
 
 ## Lancement
 

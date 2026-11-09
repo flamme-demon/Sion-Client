@@ -276,7 +276,40 @@ impl SionApp {
         .flex_1()
         .min_h_0()
         .py(px(20.));
-        conversation = conversation.child(message_list);
+        let owner = cx.entity().downgrade();
+        let previous_width = self.chat_width;
+        conversation = conversation.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.record_bounds("chat-message-list"))
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            let width = f32::from(bounds.size.width);
+                            if (width - previous_width).abs() > 0.5 {
+                                cx.defer(move |cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        if (this.chat_width - width).abs() > 0.5 {
+                                            let scroll = this.list.logical_scroll_top();
+                                            this.chat_width = width;
+                                            this.refresh_list();
+                                            this.list.scroll_to(scroll);
+                                            cx.notify();
+                                        }
+                                    });
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(message_list),
+        );
         if self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
             conversation = conversation.child(
                 div()
@@ -472,16 +505,90 @@ impl SionApp {
                     .flex_col()
                     .gap_2();
                 let is_image = attachment.mime_type.starts_with("image/");
-                let available = self
-                    .module_bounds
-                    .borrow()
-                    .get("chat")
-                    .map(|bounds| f32::from(bounds.size.width))
-                    .unwrap_or(f32::from(window.viewport_size().width) - 300.);
+                let is_video = attachment.mime_type.starts_with("video/");
+                let available = if self.chat_width > 0. {
+                    self.chat_width
+                } else {
+                    f32::from(window.viewport_size().width) - 300.
+                };
                 let width = ((available - 54.) * 0.7 - 58.).clamp(160., 480.);
-                file = file
-                    .w(px(width + 26.))
-                    .h(px(if is_image { 314. } else { 66. }));
+                let video_height = inline_player::video_height(width, attachment);
+                let video_active = is_video
+                    && self.inline_matches(
+                        self.preferences.active_room.as_deref().unwrap_or_default(),
+                        &message.event_id,
+                        &attachment.id,
+                    );
+                let inline_action = UiAction::InlinePlay {
+                    room: self.preferences.active_room.clone().unwrap_or_default(),
+                    event: message.event_id.clone(),
+                    attachment: attachment.id.clone(),
+                    url: attachment.url.clone(),
+                    name: attachment.name.clone(),
+                };
+                file = file.w(px(width + 26.)).h(px(if is_image {
+                    314.
+                } else if is_video {
+                    video_height + 74.
+                } else {
+                    66.
+                }));
+                if is_video {
+                    if self.inline_matches(
+                        self.preferences.active_room.as_deref().unwrap_or_default(),
+                        &message.event_id,
+                        &attachment.id,
+                    ) {
+                        file =
+                            file.child(self.render_inline_surface(width, video_height, "row", cx));
+                    } else {
+                        let action = inline_action.clone();
+                        let mut preview = div()
+                            .id(SharedString::from(format!("video-{}", attachment.id)))
+                            .relative()
+                            .w(px(width))
+                            .h(px(video_height))
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .rounded(px(8.))
+                            .bg(rgb(0x000000))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.act(action.clone(), window, cx)
+                            }));
+                        if let Some(source) = &attachment.thumbnail_url {
+                            preview = preview.child(self.watch_image(source, 1024));
+                            if let Some(image) = self.images.get(source).cloned() {
+                                preview = preview
+                                    .child(img(image).size_full().object_fit(ObjectFit::Contain));
+                            }
+                        }
+                        preview = preview.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .size(px(48.))
+                                        .rounded_full()
+                                        .bg(rgba(0x000000aa))
+                                        .text_color(rgb(0xffffff))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(Icon::new(IconName::Play).size(px(24.))),
+                                ),
+                        );
+                        if self.preview_mode {
+                            preview = preview
+                                .child(self.record_bounds(&format!("video-{}", attachment.id)));
+                        }
+                        file = file.child(preview);
+                    }
+                }
                 if is_image {
                     let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
                     // The preview and two-line footer have a known height.
@@ -543,20 +650,29 @@ impl SionApp {
                                     .text_ellipsis(),
                                 ),
                         )
-                        .child(self.button(
-                            SharedString::from(format!("open-{}", attachment.id)),
-                            if is_image {
-                                t("download.open")
-                            } else if attachment.mime_type.starts_with("video/")
-                                || attachment.mime_type.starts_with("audio/")
-                            {
-                                t("chat.play")
-                            } else {
-                                t("download.open")
-                            },
-                            UiAction::Preview(attachment.url.clone(), attachment.name.clone()),
-                            cx,
-                        ))
+                        .children((!is_video || !video_active).then(|| {
+                            self.button(
+                                SharedString::from(format!("open-{}", attachment.id)),
+                                if is_image {
+                                    t("download.open")
+                                } else if attachment.mime_type.starts_with("video/")
+                                    || attachment.mime_type.starts_with("audio/")
+                                {
+                                    t("chat.play")
+                                } else {
+                                    t("download.open")
+                                },
+                                if is_video {
+                                    inline_action
+                                } else {
+                                    UiAction::Preview(
+                                        attachment.url.clone(),
+                                        attachment.name.clone(),
+                                    )
+                                },
+                                cx,
+                            )
+                        }))
                         .child(self.icon_button(
                             SharedString::from(format!("save-{}", attachment.id)),
                             IconName::Download,

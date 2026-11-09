@@ -2,6 +2,52 @@ use super::*;
 use std::time::Duration;
 
 #[test]
+fn cancelling_media_while_waiting_for_cache_never_publishes_a_late_file_or_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        global_shortcuts: false,
+        ..Default::default()
+    };
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        let cache = backend.media_cache.write().await;
+        for request in [900, 901] {
+            backend.dispatch(Action::OpenMedia {
+                request,
+                url: "fixture:must-not-be-read".into(),
+                name: "video.mkv".into(),
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        backend.dispatch(Action::CancelMedia(900));
+        backend.dispatch(Action::CancelMedia(901));
+        drop(cache);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(backend.media_cancellations.lock().unwrap().is_empty());
+        while let Ok(event) = events.try_recv() {
+            assert!(
+                !matches!(
+                    event,
+                    Event::OpenFile {
+                        request: 900 | 901,
+                        ..
+                    } | Event::MediaFailed {
+                        request: 900 | 901,
+                        ..
+                    }
+                ),
+                "A cancelled media request published a result"
+            );
+        }
+    });
+}
+
+#[test]
 fn media_requests_keep_their_identity_and_purge_waits_for_cache_users() {
     let directory = tempfile::tempdir().unwrap();
     let preferences = Preferences {

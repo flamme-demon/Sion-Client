@@ -205,17 +205,17 @@ fn graph(
                 time_base.denominator()
             );
             let cadence = if options.fps == 0 {
-                String::new()
+                format!("trim=start={},", options.offset_ms as f64 / 1000.)
             } else {
+                let start_frame = options.offset_ms.saturating_mul(u64::from(options.fps)) / 1000;
                 format!(
                     "fps=fps={}:start_time={},",
                     options.fps,
-                    options.offset_ms as f64 / 1000.
+                    start_frame as f64 / f64::from(options.fps)
                 )
             };
             let spec = format!(
-                "setpts=PTS-({start})/TB,trim=start={},{cadence}{}scale={width}:{height}{},format=bgra",
-                options.offset_ms as f64 / 1000.,
+                "setpts=PTS-({start})/TB,{cadence}{}scale={width}:{height}{},format=bgra",
                 if transform.is_empty() {
                     String::new()
                 } else {
