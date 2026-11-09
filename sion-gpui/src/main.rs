@@ -20,6 +20,8 @@ mod diagnostic;
 mod diagnostic_linux;
 mod emoji_image;
 mod gifs;
+#[cfg(target_os = "linux")]
+mod gpu_memory;
 mod i18n;
 mod image_cache;
 mod imports;

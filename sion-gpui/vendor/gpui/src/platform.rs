@@ -759,7 +759,25 @@ impl From<RenderImageParams> for AtlasKey {
     }
 }
 
+/// Local renderer counters for the isolated streaming regression probe.
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug)]
+pub struct AtlasUploadDiagnostics {
+    /// Transfers retained until the next draw.
+    pub pending_uploads: usize,
+    /// Bytes retained by those transfers.
+    pub pending_bytes: usize,
+    /// Image and glyph keys still present in the atlas.
+    pub live_keys: usize,
+    /// Texture allocations still owned by the atlas.
+    pub live_textures: usize,
+}
+
 pub(crate) trait PlatformAtlas: Send + Sync {
+    #[cfg(debug_assertions)]
+    fn upload_diagnostics(&self) -> Option<AtlasUploadDiagnostics> {
+        None
+    }
     fn get_or_insert_with<'a>(
         &self,
         key: &AtlasKey,

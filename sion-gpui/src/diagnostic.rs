@@ -250,6 +250,11 @@ impl Diagnostic {
         log::set_max_level(log::LevelFilter::Debug);
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            #[cfg(target_os = "linux")]
+            log::error!(
+                "[resources at panic] {}",
+                serde_json::to_string(&crate::gpu_memory::sample()).unwrap_or_default()
+            );
             log::error!(
                 "[panic] {info}\n{}",
                 std::backtrace::Backtrace::force_capture()
@@ -264,6 +269,29 @@ impl Diagnostic {
             std::env::consts::ARCH,
             std::process::id()
         );
+        #[cfg(target_os = "linux")]
+        {
+            let diagnostic = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name("sion-resource-watch".into())
+                .spawn(move || {
+                    loop {
+                        let Some(diagnostic) = diagnostic.upgrade() else {
+                            break;
+                        };
+                        // Keep one bounded numeric sample per minute in the private
+                        // rotating file, without adding a stream of console messages.
+                        let record = format!(
+                            "{} INFO [resources] {}\n",
+                            chrono::Local::now().to_rfc3339(),
+                            serde_json::to_string(&crate::gpu_memory::sample()).unwrap_or_default()
+                        );
+                        let _ = diagnostic.write(record.as_bytes());
+                        drop(diagnostic);
+                        std::thread::sleep(std::time::Duration::from_secs(60));
+                    }
+                })?;
+        }
         Ok(())
     }
 }

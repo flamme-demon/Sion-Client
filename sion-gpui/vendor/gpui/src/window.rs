@@ -3210,6 +3210,12 @@ impl Window {
         Ok(())
     }
 
+    /// Inspect pending atlas transfers without submitting graphics commands.
+    #[cfg(debug_assertions)]
+    pub fn image_upload_diagnostics(&self) -> Option<crate::AtlasUploadDiagnostics> {
+        self.sprite_atlas.upload_diagnostics()
+    }
+
     /// Update a single-frame image's existing GPU allocation. On success `next`
     /// takes the previous image's identity; do not drop the previous atlas key.
     /// Returns false on resize, before the first paint, or on an unsupported

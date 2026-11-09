@@ -46,6 +46,15 @@ jusqu'à la fermeture du lecteur. Premier affichage, redimensionnement ou moteur
 non pris en charge : parcours habituel de remplacement. Les trois fichiers
 modifiés sont décrits dans `sion-gpui/vendor/gpui/SION-PATCHES.md`.
 
+**Correction du 9 novembre après incident nocturne :** les pixels en attente
+sont désormais regroupés par tuile en CPU, et le staging GPU n'est réservé
+qu'au prochain dessin. L'ancienne extension accumulait les transferts lorsqu'une
+fenêtre cessait de dessiner : 225 Mio sur 64 images dans la reproduction isolée,
+contre une image/3,52 Mio sur 2 000 mises à jour après correction. Suppression,
+reprise et pixels vérifiés sur trois séquences. Voir
+[le rapport d'incident](incident-gpu-gpui-2026-11-09.md) pour les limites du test
+et le relevé mémoire destiné à la prochaine nuit de fonctionnement.
+
 Le décodage actuel reste logiciel, avec pixels BGRA transmis au GPU. Il ne
 s'agit pas de décodage matériel ni de zéro copie. Les gains mesurés ci-dessous
 ne démontrent pas encore le coût sur la carte graphique du bureau réel.

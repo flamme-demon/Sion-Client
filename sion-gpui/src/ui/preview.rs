@@ -6,6 +6,29 @@ impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.preview_mode = true;
         self.preview_label = !scenario.starts_with("parity-");
+        if scenario == "parity-atlas-stall" {
+            let trigger = self.backend.directory.join("preview-atlas-trigger");
+            cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    let trigger = trigger.clone();
+                    if view
+                        .update_in(cx, |this, window, cx| {
+                            if trigger.exists() {
+                                let _ = std::fs::remove_file(trigger);
+                                this.preview_atlas_stall(window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         eprintln!("sion-preview-profile: {}", self.backend.directory.display());
         if scenario == "login" {
             self.restoring = false;
@@ -322,11 +345,17 @@ impl SionApp {
             "background"
             | "parity-background-focus"
             | "parity-video-performance"
+            | "parity-atlas-stall"
             | "parity-backgrounds-all"
             | "parity-settings" => {
                 let file = self.backend.directory.join("background-preview.png");
-                image::RgbaImage::from_fn(240, 160, |x, y| {
-                    image::Rgba([(x * 255 / 240) as u8, (y * 255 / 160) as u8, 100, 255])
+                let (width, height) = if scenario == "parity-atlas-stall" {
+                    (1024, 576)
+                } else {
+                    (240, 160)
+                };
+                image::RgbaImage::from_fn(width, height, |x, y| {
+                    image::Rgba([(x * 255 / width) as u8, (y * 255 / height) as u8, 100, 255])
                 })
                 .save(&file)
                 .unwrap();
@@ -913,5 +942,61 @@ impl SionApp {
             let _ = std::fs::write(report, "100");
         })
         .detach();
+    }
+
+    // Reproduce an occluded window: many decoded images arrive while no draw
+    // can flush atlas transfers. Limited to 64 images before the fix so that
+    // the regression can be demonstrated safely on the software ICD.
+    pub(super) fn preview_atlas_stall(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((key, previous)) = self.background_frames.iter().next() else {
+            std::fs::write(
+                self.backend.directory.join("preview-atlas-stall.json"),
+                "{\"error\":\"no background frame\"}",
+            )
+            .unwrap();
+            return;
+        };
+        let key = key.clone();
+        let mut previous = previous.clone();
+        let dimensions = previous.size(0);
+        let before = window.image_upload_diagnostics().unwrap();
+        let count = std::env::var("SION_GPUI_ATLAS_STALL_FRAMES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(64)
+            .clamp(1, 10_000);
+        let mut reused = 0;
+        for index in 0..count {
+            let pixel: [u8; 4] = if index % 2 == 0 {
+                [240, 50, 10, 255]
+            } else {
+                [10, 50, 240, 255]
+            };
+            let bitmap = image::RgbaImage::from_raw(
+                dimensions.width.into(),
+                dimensions.height.into(),
+                pixel.repeat(usize::from(dimensions.width) * usize::from(dimensions.height)),
+            )
+            .unwrap();
+            let mut next = RenderImage::new(vec![image::Frame::new(bitmap)]);
+            if !window.reuse_image(&previous, &mut next) {
+                break;
+            }
+            previous = Arc::new(next);
+            reused += 1;
+        }
+        let queued = window.image_upload_diagnostics().unwrap();
+        if std::env::var_os("SION_GPUI_ATLAS_STALL_DROP").is_some() {
+            window.drop_image(previous.clone()).unwrap();
+        }
+        let after_drop = window.image_upload_diagnostics().unwrap();
+        self.background_frames.insert(key, previous);
+        let stats = |s: AtlasUploadDiagnostics| json!({"pending_uploads":s.pending_uploads,"pending_bytes":s.pending_bytes,"live_keys":s.live_keys,"live_textures":s.live_textures});
+        std::fs::write(self.backend.directory.join("preview-atlas-stall.json"), json!({
+            "iterations":count,"reused":reused,"frame_bytes":usize::from(dimensions.width)*usize::from(dimensions.height)*4,
+            "before":stats(before),"queued":stats(queued),"after_drop":stats(after_drop),
+            "memory":std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default(),
+        }).to_string()).unwrap();
+        cx.notify();
     }
 }

@@ -3581,6 +3581,7 @@ impl Render for SionApp {
                 "audio_settings_active":self.audio_settings_active,
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
+                "background_frames":self.background_frames.len(),
                 "server_admin":self.server_admin(),"admin_room":self.admin_room(),
                 "admin_open":self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin))),
                 "model_delete":self.overlay.as_ref().map(|o|o.data["model_delete"].clone()),

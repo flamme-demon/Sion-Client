@@ -30,6 +30,14 @@ elles ne constituent pas un test de parité visuelle avec Tauri.
 
 ## Lots à terminer, dans l'ordre
 
+**Priorité du 9 novembre : stabilité GPU après incident nocturne.** Une
+accumulation réelle de staging dans notre extension GPUI est reproduite puis
+corrigée : 64 images/225 Mio en attente auparavant, une image/3,52 Mio après
+2 000 mises à jour sans dessin. Trois séquences, derniers pixels et libération
+vérifiés sur rendu logiciel privé. Essai nocturne AMD réel encore à confirmer.
+Voir [le rapport](incident-gpu-gpui-2026-11-09.md). Le reste de la migration
+ci-dessous reste à poursuivre ; ce lot ne le remplace pas.
+
 ### Compléments et réouvertures signalés le 8 novembre
 
 Les lots ci-dessous ne couvrent pas encore exhaustivement les parcours Tauri.

@@ -20,6 +20,29 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Incident prioritaire du 9 novembre, 9 h 45 locale :** après presque douze
+heures de release, Sion signale une perte du périphérique Vulkan ; le noyau
+AMD indique un manque de mémoire pour soumettre des commandes et KWin perd
+également son contexte graphique. Les avertissements Cargo ne sont pas la
+cause. Un défaut d'accumulation des transferts vidéo est identifié dans notre
+extension d'atlas : chaque mise à jour réserve du staging GPU immédiatement,
+même si aucun dessin ne vient vider la file (fenêtre masquée/minimisée).
+**Défaut reproduit, correction graphique vérifiée sur Xvfb/Vulkan logiciel :**
+ancien atlas, 64 images sans dessin → 64 tampons / **225 Mio** ; corrigé,
+trois séquences de 2 000 images → **un tampon / 3,52 Mio** chacune, puis zéro
+transfert en attente après suppression. Nombre de textures et de clés constant,
+derniers pixels affichés et reprise/fermeture normales contrôlés. Aucun client
+réel relancé ni réglage KDE modifié. Le lien causal exclusif avec l'incident
+nocturne n'est pas établi faute de mesures mémoire avant la panne, mais Sion
+reste le suspect principal et cette accumulation est bien un bug de Sion.
+Relevé RSS et compteurs DRM propres au processus ajouté chaque minute au fichier
+privé rotatif, sans flot de console ; valeurs globales des cartes séparées.
+**73 tests GPUI réussis, 2 ignorés**, dont l'analyse des compteurs mémoire.
+La reconstruction optimisée et l'essai nocturne AMD restent à terminer.
+Voir [le rapport d'incident](incident-gpu-gpui-2026-11-09.md).
+Le raccordement natif des mèmes est écrit/compilé, encore non validé ; il reste
+non commité. Le lecteur dans le canal et le reste de l'inventaire restent ouverts.
+
 **Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
 l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
 sur les événements pertinents ; salon admin gardé hors de l'espace courant,

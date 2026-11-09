@@ -15,7 +15,7 @@ pub(crate) struct BladeAtlas(Mutex<BladeAtlasState>);
 struct PendingUpload {
     id: AtlasTextureId,
     bounds: Bounds<DevicePixels>,
-    data: gpu::BufferPiece,
+    bytes: Vec<u8>,
 }
 
 struct BladeAtlasState {
@@ -81,6 +81,24 @@ impl BladeAtlas {
 }
 
 impl PlatformAtlas for BladeAtlas {
+    #[cfg(debug_assertions)]
+    fn upload_diagnostics(&self) -> Option<crate::AtlasUploadDiagnostics> {
+        let state = self.0.lock();
+        Some(crate::AtlasUploadDiagnostics {
+            pending_uploads: state.uploads.len(),
+            pending_bytes: state.uploads.iter().map(|u| u.bytes.len()).sum(),
+            live_keys: state.tiles_by_key.len(),
+            live_textures: state
+                .storage
+                .monochrome_textures
+                .textures
+                .iter()
+                .chain(&state.storage.polychrome_textures.textures)
+                .flatten()
+                .count(),
+        })
+    }
+
     fn update(&self, key: &AtlasKey, size: Size<DevicePixels>, bytes: &[u8]) -> bool {
         if !matches!(key, AtlasKey::Image(_)) {
             return false;
@@ -123,9 +141,12 @@ impl PlatformAtlas for BladeAtlas {
     fn remove(&self, key: &AtlasKey) {
         let mut lock = self.0.lock();
 
-        let Some(id) = lock.tiles_by_key.remove(key).map(|tile| tile.texture_id) else {
+        let Some(tile) = lock.tiles_by_key.remove(key) else {
             return;
         };
+        let id = tile.texture_id;
+        lock.uploads
+            .retain(|upload| upload.id != id || upload.bounds != tile.bounds);
 
         let Some(texture_slot) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
             return;
@@ -134,6 +155,7 @@ impl PlatformAtlas for BladeAtlas {
         if let Some(mut texture) = texture_slot.take() {
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
+                lock.initializations.retain(|pending| *pending != id);
                 lock.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
@@ -239,8 +261,23 @@ impl BladeAtlasState {
     }
 
     fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
-        let data = self.upload_belt.alloc_bytes(bytes, &self.gpu);
-        self.uploads.push(PendingUpload { id, bounds, data });
+        // Wayland can stop drawing while decoded video keeps arriving. Retain
+        // only the newest pixels per tile in CPU memory; allocate GPU staging
+        // only when a draw can actually submit and retire the transfer.
+        if let Some(pending) = self
+            .uploads
+            .iter_mut()
+            .find(|u| u.id == id && u.bounds == bounds)
+        {
+            pending.bytes.clear();
+            pending.bytes.extend_from_slice(bytes);
+        } else {
+            self.uploads.push(PendingUpload {
+                id,
+                bounds,
+                bytes: bytes.to_vec(),
+            });
+        }
     }
 
     fn flush_initializations(&mut self, encoder: &mut gpu::CommandEncoder) {
@@ -256,8 +293,9 @@ impl BladeAtlasState {
         let mut transfers = encoder.transfer("atlas");
         for upload in self.uploads.drain(..) {
             let texture = &self.storage[upload.id];
+            let data = self.upload_belt.alloc_bytes(&upload.bytes, &self.gpu);
             transfers.copy_buffer_to_texture(
-                upload.data,
+                data,
                 upload.bounds.size.width.to_bytes(texture.bytes_per_pixel()),
                 gpu::TexturePiece {
                     texture: texture.raw,
