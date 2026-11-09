@@ -11,6 +11,13 @@ vérifiés en rendu isolé. Le profil dev optimisé est construit : première pa
 parcours graphiques du lecteur réussis. Fluidité réelle à confirmer.
 Le point de reprise et les preuves se trouvent dans [suivi-gpui.md](suivi-gpui.md).
 
+Suite en dev : panneau admin 280 px et dialogues repris sur Tauri, avec
+recherches/listes virtualisées, création, permissions, confirmation de blocage
+d'un salon, chargements indépendants et annulation des lectures périmées.
+79 tests réussis, 2 ignorés ; deux parcours graphiques privés réussis, dont
+1 512 comptes pour 9 lignes rendues. Captures : `artifacts/admin-nov9`.
+Cela ne valide ni les mutations du serveur réel ni la parité complète du client.
+
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
 Le bilan précédent présentait trop largement l'avancement des vues.
@@ -52,7 +59,7 @@ accessible à l'utilisateur. Reprendre les références Tauri avant de cocher.
 | Parcours à traiter | Constat actuel / référence | Résultat attendu |
 | --- | --- | --- |
 | Salon d'administration | Repris le 9 novembre : état observé dès la connexion ; salon admin conservé hors de l’espace, même classé MP avec le robot. Accès et changement d’espace/réduit testés sur fixture. | Accès au vrai salon admin selon les droits, après connexion et changement d'espace ; messages et sélection fonctionnels. Vérifier les cas admin/non-admin. |
-| Bouton dédié de gestion du serveur | Boutons conditionnels dans l’en-tête et le rail raccordés le 9 novembre ; Compte conservé comme accès supplémentaire. Autorisation actualisée sur événements d’état, fermeture des observateurs contrôlée. Le panneau complet reste à restyler. | Reproduire les boutons et leur position dans l'en-tête et le rail, l'état ouvert, les droits et les indicateurs utiles ; séparer gestion d'espace et administration serveur. |
+| Bouton dédié de gestion du serveur | Accès conditionnels en-tête/rail/Compte et panneau latéral 280 px repris le 9 novembre. Trois actions, admissions, cartes de statistiques et dialogues Sion ; groupes espaces/salons/MP/bibliothèques, recherche et listes virtualisées. Gestes admin/non-admin et réponses périmées réussis sur profils fictifs. | Vérifier droits et actions sur le serveur réel, métadonnées des salons inconnus et détails visuels sur le vrai thème. Gestion d'espace distincte ; l'égalité de toutes les autres vues avec Tauri reste ouverte. |
 | Carte « Fonds des panneaux » — réouverte | Sept fonds actifs repris et testés le 9 novembre, avec grilles 3×3 de taille explicite et lignes non compressibles. Contenance de la carte et accès aux commandes vérifiés à 1440×900 et 950×650 ; comparaison sur le vrai profil encore nécessaire. | Carte contenant l'ensemble des commandes pour sept fonds configurés, flou/voile, opacité et position ; aucune ligne comprimée ni débordement, mêmes dimensions/rythme que Tauri, fenêtre étroite incluse. |
 | Modèles déjà téléchargés / Supprimer | États communs Canal/Avancé/Modèles le 9 novembre ; aucun téléchargement tant que la vérification est inconnue. Chemins ASR/audio.cpp personnalisés pris en compte. Les actifs détectés ont un vrai Supprimer ; confirmation du chemin extérieur/partagé. Gestes simulés et suppressions réelles sur fichiers temporaires passent. Essai réel des actifs de l’utilisateur encore nécessaire. | Distinguer vérification, absent, installé, téléchargement et erreur ; état installé fiable pour chemins GPUI, Tauri et personnalisés. Bouton Supprimer cohérent pour les éléments installés, périmètre de suppression explicite pour les actifs partagés ; aucun retéléchargement induit par un état de chargement. Tester ASR, TTS, moteur et modèle de résumé dans chaque vue. |
 | Lecteur vidéo du chat | Raccordé et vérifié en développement le 9 novembre : vignette/hauteur réservées, lecture dans le message, pause, temps, volume/sourdine, déplacement/aperçu, plein écran et mini 320×280. Deux parcours isolés passent, moteur intégré et externe, avec redimensionnement, clavier, dernière image/relecture, erreurs, annulation et réponses périmées. Référence `v2.0.2` relue sans modifier le React 2.0.3 utilisateur. Inclus dans la release `d6198e5` reconstruite et empaquetée l'après-midi. | Confirmer son synchronisé en appel et plein écran sur Wayland réel ; comparer les médias habituels et le style final à Tauri. Le paquet optimisé démarre sur profil vide ; ses gestes ne sont pas testés sur le compte réel. |

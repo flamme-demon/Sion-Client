@@ -20,6 +20,48 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Lot administration vérifié le 9 novembre après reprise.** Le panneau natif
+de 280 px reprend les trois actions, les admissions et les cartes de statistiques
+Tauri. Boutons gris alignés à gauche, groupes de salons dans l'ordre Tauri,
+couleurs des actions destructrices et formulaires ajustés au contenu. Les choix
+texte/vocal, public/invitation et clair/chiffré sont explicites et contrastés ;
+le panneau reste sous les dialogues. Les réponses d'administration sont des
+textes/statistiques lisibles et les chargements restent indépendants.
+
+**79 tests GPUI réussis, 2 ignorés ; 774 clés FR/EN vérifiées.** Deux parcours
+graphiques privés passent : 8 comptes et **1 512 comptes avec 9 lignes rendues**.
+Création serveur (sans hériter du salon/espace), permission, recherche, MP
+protégés, confirmation/annulation de blocage, redimensionnement, échec/reprise,
+réponse périmée d'un espace et révocation des droits contrôlés. Régressions des
+accès admin/non-admin, mode réduit et lecteur vidéo intégrés réussies aussi.
+Captures et rapports : `sion-gpui/artifacts/admin-nov9`. Script commun :
+`bash build-scripts/verify-gpui-admin.sh`, avec les mêmes limites de ressources.
+Seuls des profils fictifs et du Vulkan logiciel sont utilisés ; aucun compte
+réel ni mutation du serveur n'est employé pour ces contrôles. Les droits,
+comptes/statistiques et actions du serveur réel restent à essayer.
+**Disponible en dev optimisé, pas encore reconstruit en release pour ce lot.**
+
+**Liste de l'utilisateur conservée :** le lot admin ne ferme pas le reste de
+`parite-gpui.md` et des 16 comparaisons. Suite : présentation des médias et
+menus du chat, composition des pièces jointes puis collage/dépôt et yt-dlp ;
+édition/découpe des sons et mèmes, raccourcis individuels, sondages, épinglés,
+choix des salons, modularité et essais réels vocal/performance restent ouverts.
+
+**Reprise du 9 novembre après validation du dev : administration et suite de la migration.**
+L'utilisateur indique que l'autre agent n'intervient plus sur l'administration ;
+je reprends ce périmètre. Référence relue : `AdminPanel`, `AdminActions`,
+`PendingUsers`, `AdminStats`, `GestionSalonsServeur` et leurs traductions Tauri.
+Objectif du lot : panneau latéral 280 px, trois actions Sion, admissions et
+statistiques lisibles ; dialogues création/permissions/gestion des salons,
+recherche et listes virtualisées. Chargements indépendants, annulation des
+lectures périmées et actualisation du bon espace. Le brouillon incompatible
+est copié dans `/tmp/sion-admin-menu-other-agent-draft.rs` avant réécriture.
+Le lot a depuis été vérifié en dev optimisé, voir le bilan en tête. Il n'est
+pas reconstruit en release. Voir aussi le point de reprise détaillé dans
+[reprise-admin-gpui-2026-11-09.md](reprise-admin-gpui-2026-11-09.md).
+Pièces jointes,
+collage/dépôt, yt-dlp et les autres écarts du tableau restent ensuite ouverts.
+
 **Release demandée le 9 novembre vers 15 h 35 locale : reconstruite et vérifiée.**
 Le lot applicatif `d6198e5` était compilé en développement, mais le binaire
 optimisé et l'archive du dossier indiqué à l'utilisateur dataient encore de
@@ -89,8 +131,8 @@ après l'intégration partielle d'un autre agent. Les appels `AdminMenu` cassés
 sont retirés ; le contrôle admin existant est restauré et la compilation passe.
 Le brouillon `admin_menu.rs` de cet agent est préservé, sans raccordement :
 il emploie encore des API absentes de GPUI 0.2.2 (`ViewContext`, `h3`, etc.).
-Cela ne constitue pas la livraison du nouveau menu ; l'autre agent poursuit
-ce périmètre, et le présent lot reste consacré à la vidéo.
+Cela ne constituait pas la livraison du nouveau menu. L'utilisateur a depuis
+retiré ce périmètre à l'autre agent ; la reprise est décrite en tête.
 
 **Incident prioritaire du 9 novembre, 9 h 45 locale :** après presque douze
 heures de release, Sion signale une perte du périphérique Vulkan ; le noyau

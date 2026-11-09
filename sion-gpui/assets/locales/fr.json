@@ -502,6 +502,12 @@
       "externalDelete": "Cet élément est utilisé depuis un autre dossier. Le supprimer peut aussi affecter Sion Tauri ou une autre installation. Confirmer la suppression ?",
       "engine": "Moteur",
       "model": "Modèle"
-    }
+    },
+    "adminPartialLeave": "Le salon est bloqué, mais certains membres n’ont pas pu être retirés.",
+    "adminStatsPartial": "Certaines statistiques sont indisponibles.",
+    "adminUnencrypted": "Clair",
+    "adminConfirmAccount": "Confirmer cette modification du compte ?",
+    "adminEncrypted": "Chiffré",
+    "adminEncryptionHint": "Dans un salon chiffré, les nouveaux membres ou appareils peuvent ne pas lire les anciens messages. Ce choix est définitif."
   }
 }

@@ -328,6 +328,9 @@ impl SionApp {
         {
             row = row.child(self.render_settings_panel(page, window, cx));
         }
+        if self.admin.open && width >= 700. {
+            row = row.child(self.render_admin_panel(window, cx));
+        }
         #[cfg(feature = "native-voice")]
         if !self.videos.is_empty() && self.preferences.layout.share_floating {
             row = row.child(self.floating_share(window, cx));

@@ -609,6 +609,11 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if page == Page::Admin {
+            self.open_admin(window, cx);
+            return;
+        }
+        self.close_admin();
         self.opening_media = None;
         self.stop_player(window);
         self.emoji_picker = None;
@@ -964,6 +969,32 @@ impl SionApp {
             overlay.request = Some(id);
             overlay.error = None;
         }
+        #[cfg(debug_assertions)]
+        if self.preview_mode
+            && self.admin.open
+            && matches!(
+                kind,
+                FormKind::CreateRoom | FormKind::AdminAccount(_) | FormKind::AdminCommand
+            )
+        {
+            self.preview_admin_action(
+                match kind {
+                    FormKind::CreateRoom => "create-room",
+                    FormKind::AdminAccount(action) => action,
+                    _ => "command",
+                },
+                &target,
+                &room,
+                Value::Object(fields),
+            );
+            let data = if matches!(kind, FormKind::CreateRoom) {
+                json!({"room":"!created:sion.test"})
+            } else {
+                json!({"reply":"OK","partial_failures":[]})
+            };
+            self.receive(Event::Completed { id, data }, _window, cx);
+            return;
+        }
         self.backend.dispatch(Action::Mutate {
             id,
             kind: mutation,
@@ -978,6 +1009,18 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.admin.open
+            && self.overlay.as_ref().is_some_and(|o| {
+                matches!(
+                    o.kind,
+                    OverlayKind::Form(
+                        FormKind::CreateRoom | FormKind::AdminAccount(_) | FormKind::AdminCommand
+                    )
+                )
+            })
+        {
+            return self.render_admin_form(window, cx);
+        }
         if self.overlay.as_ref().is_some_and(|o| {
             matches!(
                 o.kind,
@@ -1432,7 +1475,7 @@ impl SionApp {
             | Page::About => self.render_settings(page, window, cx),
             Page::Room | Page::Space => self.render_room_management(page == Page::Space, cx),
             Page::Discover | Page::People => self.render_directory(page == Page::People, cx),
-            Page::Admin => self.render_admin(cx),
+            Page::Admin => self.render_admin_panel(window, cx),
             Page::Summary => {
                 let summary = self
                     .overlay
@@ -1773,210 +1816,6 @@ impl SionApp {
                     )));
                 }
             }
-        }
-        body.into_any_element()
-    }
-
-    fn render_admin(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let data = self
-            .overlay
-            .as_ref()
-            .map(|overlay| overlay.data.clone())
-            .unwrap_or_default();
-        let admins = data["admins"].as_array();
-        let authorized = admins.is_some_and(|admins| {
-            admins
-                .iter()
-                .any(|admin| admin.as_str() == Some(self.user_id()))
-        });
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.record_bounds("admin-panel"))
-            .child(self.heading(t("gpui.ui.server_administration")));
-        if authorized {
-            body = body.child(
-                self.button(
-                    "admin-command",
-                    t("gpui.ui.run_an_administration_command"),
-                    UiAction::Form(FormKind::AdminCommand, String::new()),
-                    cx,
-                )
-                .primary(),
-            );
-            if let Some(room) = data["admin_room"].as_str() {
-                body = body.child(
-                    div()
-                        .relative()
-                        .child(self.button(
-                            "open-admin-room",
-                            t("gpui.ui.open_the_administration_room"),
-                            UiAction::Room(room.into()),
-                            cx,
-                        ))
-                        .child(self.record_bounds("open-admin-room")),
-                );
-            }
-            body = body
-                .child(self.button(
-                    "admin-accounts",
-                    t("gpui.ui.accounts_and_admissions"),
-                    UiAction::Query(Query::AdminAccounts, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "admin-stats",
-                    t("gpui.ui.server_statistics"),
-                    UiAction::Query(Query::AdminStats, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "admin-tokens",
-                    t("gpui.ui.list_registration_tokens"),
-                    UiAction::Mutate(
-                        Mutation::AdminCommand,
-                        String::new(),
-                        json!({ "command": "!admin token list" }),
-                    ),
-                    cx,
-                ))
-                .child(self.button(
-                    "admin-users",
-                    t("gpui.ui.list_accounts"),
-                    UiAction::Mutate(
-                        Mutation::AdminCommand,
-                        String::new(),
-                        json!({ "command": "!admin users list-users" }),
-                    ),
-                    cx,
-                ));
-            if let Some(reply) = data["reply"].as_str() {
-                body = body.child(
-                    div()
-                        .p_4()
-                        .rounded_lg()
-                        .bg(self.palette.card)
-                        .child(reply.to_owned()),
-                );
-            }
-            if let Some(error) = data["admission_error"].as_str() {
-                body = body.child(self.caption(error.to_owned()));
-            }
-            if let Some(accounts) = data["accounts"].as_array() {
-                let scope = self
-                    .preferences
-                    .active_space
-                    .as_ref()
-                    .and_then(|id| self.rooms.iter().find(|room| &room.id == id))
-                    .map(|room| room.name.as_str())
-                    .unwrap_or(t("gpui.noSpaceSelected"));
-                body = body.child(self.heading(t_args(
-                    "gpui.accountsInScope",
-                    &[("scope", scope.to_owned())],
-                )));
-                for account in accounts {
-                    let user = account["id"].as_str().unwrap_or_default();
-                    let own = user == self.user_id();
-                    let inactive = account["inactive"] == true;
-                    let status = if inactive {
-                        t("gpui.ui.deactivated")
-                    } else if account["suspended"] == true {
-                        t("admin.pending.badgeSuspended")
-                    } else if account["isolated"] == true {
-                        t("gpui.ui.awaiting_admission_to_this_space")
-                    } else if account["admin"] == true {
-                        t("gpui.ui.server_administrator")
-                    } else {
-                        t("gpui.ui.active_account")
-                    };
-                    let mut controls = div().flex().flex_wrap().gap_2();
-                    if !own && !inactive {
-                        let actions = [
-                            ("approve", t("gpui.ui.admit")),
-                            (
-                                if account["suspended"] == true {
-                                    "resume"
-                                } else {
-                                    "suspend"
-                                },
-                                if account["suspended"] == true {
-                                    t("gpui.ui.reactivate")
-                                } else {
-                                    t("gpui.ui.suspend")
-                                },
-                            ),
-                            (
-                                if account["admin"] == true {
-                                    "demote"
-                                } else {
-                                    "promote"
-                                },
-                                if account["admin"] == true {
-                                    t("gpui.ui.remove_permissions")
-                                } else {
-                                    t("spaces.admin")
-                                },
-                            ),
-                            ("deactivate", t("gpui.ui.deactivate")),
-                        ];
-                        for (action, label) in actions {
-                            controls = controls.child(
-                                self.button(
-                                    SharedString::from(format!("account-{user}-{action}")),
-                                    label,
-                                    UiAction::Form(FormKind::AdminAccount(action), user.into()),
-                                    cx,
-                                )
-                                .ghost(),
-                            );
-                        }
-                    }
-                    body = body.child(
-                        div()
-                            .p_3()
-                            .rounded_lg()
-                            .bg(self.palette.card)
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(user.to_owned())
-                            .child(self.caption(status))
-                            .child(controls),
-                    );
-                }
-                body = body.child(self.button(
-                    "account-manual",
-                    t("gpui.ui.other_account"),
-                    UiAction::Form(FormKind::AdminAccount("approve"), String::new()),
-                    cx,
-                ));
-            }
-            if data["version"].is_object() {
-                body = body.child(
-                    self.caption(t_args(
-                        "gpui.localAccounts",
-                        &[
-                            (
-                                "name",
-                                data["version"]["name"].as_str().unwrap_or_default().into(),
-                            ),
-                            (
-                                "version",
-                                data["version"]["version"]
-                                    .as_str()
-                                    .unwrap_or_default()
-                                    .into(),
-                            ),
-                            ("count", data["users"]["count"].to_string()),
-                        ],
-                    )),
-                );
-            }
-        } else {
-            body = body.child(self.caption(t(
-                "gpui.ui.access_to_administration_depends_on_your_accounts_permissions_on_the_s",
-            )));
         }
         body.into_any_element()
     }

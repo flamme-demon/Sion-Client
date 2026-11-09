@@ -502,6 +502,12 @@
       "externalDelete": "This asset is used from another folder. Deleting it may also affect Sion Tauri or another installation. Confirm deletion?",
       "engine": "Engine",
       "model": "Model"
-    }
+    },
+    "adminPartialLeave": "The room is blocked, but some members could not be removed.",
+    "adminStatsPartial": "Some statistics are unavailable.",
+    "adminUnencrypted": "Plain",
+    "adminConfirmAccount": "Confirm this account change?",
+    "adminEncrypted": "Encrypted",
+    "adminEncryptionHint": "In an encrypted room, new members or devices may not be able to read earlier messages. This choice is permanent."
   }
 }

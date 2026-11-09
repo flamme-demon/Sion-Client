@@ -6,6 +6,33 @@ impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.preview_mode = true;
         self.preview_label = !scenario.starts_with("parity-");
+        if scenario.starts_with("parity-admin-") {
+            let command = self.backend.directory.join("preview-admin-command.json");
+            cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    let Ok(bytes) = std::fs::read(&command) else {
+                        continue;
+                    };
+                    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+                        continue;
+                    };
+                    let _ = std::fs::remove_file(&command);
+                    if view
+                        .update_in(cx, |this, window, cx| {
+                            this.preview_admin_command(value, window, cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         if scenario == "parity-atlas-stall" {
             let trigger = self.backend.directory.join("preview-atlas-trigger");
             cx.spawn_in(window, async move |view, cx| {
@@ -235,8 +262,15 @@ impl SionApp {
                 utilisateur: "@apercu:sion.test".into(),
                 appareil: "APERCU".into(),
                 salon: Some("!preview-admin:sion.test".into()),
-                administrateur: scenario == "parity-admin-authorized",
+                administrateur: scenario != "parity-admin-member",
             });
+            self.admin.preview_count = if scenario.contains("large") { 1512 } else { 8 };
+            let mut dm = self.rooms[1].clone();
+            dm.id = "!preview-dm:sion.test".into();
+            dm.name = "Conversation privée".into();
+            dm.is_dm = true;
+            dm.has_voice = false;
+            self.rooms.push(dm);
         }
         self.preferences.active_room = Some(room.clone());
         self.preferences.active_space = Some("!preview-space:sion.test".into());

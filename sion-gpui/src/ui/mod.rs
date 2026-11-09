@@ -1,4 +1,5 @@
 mod account;
+mod admin_menu;
 mod advanced_settings;
 mod appearance;
 mod backgrounds;
@@ -200,6 +201,14 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    AdminDialog(admin_menu::AdminDialog),
+    AdminForm(FormKind, String),
+    AdminRefresh,
+    AdminRoomFilter(String),
+    AdminRoomReview(Option<String>),
+    AdminDeleteRoom(String),
+    AdminManageSpace(String),
+    AdminChoice(&'static str, bool),
     InlinePlay {
         room: String,
         event: String,
@@ -336,6 +345,7 @@ struct PendingMessage {
 }
 
 pub struct SionApp {
+    admin: admin_menu::AdminState,
     #[cfg(debug_assertions)]
     preview_render_count: u64,
     #[cfg(debug_assertions)]
@@ -730,6 +740,7 @@ impl SionApp {
             ));
         }
         let mut app = Self {
+            admin: admin_menu::AdminState::default(),
             #[cfg(debug_assertions)]
             preview_render_count: 0,
             #[cfg(debug_assertions)]
@@ -863,6 +874,30 @@ impl SionApp {
     }
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.admin_event(&event) {
+            cx.notify();
+            return;
+        }
+        let admin_form_response = self.admin.open
+            && match &event {
+                Event::Completed { id, .. } | Event::Failed { id: Some(id), .. } => {
+                    self.overlay.as_ref().is_some_and(|o| {
+                        o.request == Some(*id)
+                            && matches!(
+                                o.kind,
+                                OverlayKind::Form(
+                                    FormKind::AdminAccount(_)
+                                        | FormKind::CreateRoom
+                                        | FormKind::AdminCommand
+                                )
+                            )
+                    })
+                }
+                _ => false,
+            };
+        if admin_form_response && matches!(&event, Event::Completed { .. }) {
+            self.admin_refresh();
+        }
         // Fixtures never open a Matrix session. Only local appearance/media
         // events are accepted so background decoding can be exercised too.
         // Import fixtures also feed their local, request-matched responses
@@ -905,6 +940,8 @@ impl SionApp {
             _ => false,
         };
         if self.preview_mode
+            && !self.admin_fixture_navigation()
+            && !admin_form_response
             && !local_player_response
             && !local_import_response
             && !self.local_advanced_response(&event)
@@ -941,6 +978,7 @@ impl SionApp {
             Event::ServerNavigation(navigation) => {
                 if navigation.as_ref().is_none_or(|n|matches!(&self.connection, EtatConnexion::Connecte {utilisateur,appareil} if utilisateur == &n.utilisateur && appareil == &n.appareil)) {
                     self.server_navigation = navigation;
+                    if !self.server_admin() { self.reset_admin(); }
                     if !self.server_admin() && self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin)|OverlayKind::Form(FormKind::AdminAccount(_)|FormKind::AdminCommand))) {
                         self.overlay = None;
                         self.previous_overlay = None;
@@ -1112,6 +1150,7 @@ impl SionApp {
                     self.error = None;
                 }
                 if matches!(state, EtatConnexion::Deconnecte) {
+                    self.reset_admin();
                     self.stop_inline(window);
                     self.stop_player(window);
                     for image in [self.login_qr.take(), self.verification_qr.take()]
@@ -2077,6 +2116,24 @@ impl SionApp {
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
+            UiAction::AdminDialog(d) => self.open_admin_dialog(d, window, cx),
+            UiAction::AdminForm(k, target) => self.open_admin_form(k, target, window, cx),
+            UiAction::AdminRefresh => self.admin_refresh(),
+            UiAction::AdminRoomFilter(k) => self.admin_set_filter(k),
+            UiAction::AdminRoomReview(room) => self.admin_review_room(room),
+            UiAction::AdminDeleteRoom(room) => self.confirm_admin_room(room),
+            UiAction::AdminManageSpace(room) => {
+                self.close_admin();
+                self.act(UiAction::Space(Some(room)), window, cx);
+                self.open_page(Page::Space, window, cx);
+            }
+            UiAction::AdminChoice(k, v) => {
+                if let Some(o) = &mut self.overlay {
+                    if o.request.is_none() {
+                        o.flags.insert(k, v);
+                    }
+                }
+            }
             UiAction::InlinePlay {
                 room,
                 event,
@@ -2105,14 +2162,10 @@ impl SionApp {
             }
             UiAction::ToggleAdmin => {
                 if self.server_admin() {
-                    if self
-                        .overlay
-                        .as_ref()
-                        .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)))
-                    {
-                        self.act(UiAction::Close, window, cx);
+                    if self.admin.open {
+                        self.close_admin();
                     } else {
-                        self.open_page(Page::Admin, window, cx);
+                        self.open_admin(window, cx);
                     }
                 }
             }
@@ -2315,6 +2368,7 @@ impl SionApp {
                 }
             }
             UiAction::Room(room) => {
+                self.close_admin();
                 if self
                     .overlay
                     .as_ref()
@@ -2338,6 +2392,7 @@ impl SionApp {
                     self.last_space = self.preferences.active_space.clone();
                 }
                 self.preferences.active_space = space;
+                self.sync_admin_scope();
                 self.member_request = None;
                 self.member_search
                     .update(cx, |input, cx| input.set_value("", window, cx));
@@ -2497,6 +2552,10 @@ impl SionApp {
             UiAction::Close => {
                 if self.inline.as_ref().is_some_and(|p| p.fullscreen) {
                     self.fullscreen_inline(window);
+                    cx.notify();
+                    return;
+                }
+                if self.admin_close_level() {
                     cx.notify();
                     return;
                 }
@@ -2862,6 +2921,7 @@ impl SionApp {
                     ));
             }
             UiAction::Logout => {
+                self.reset_admin();
                 self.stop_inline(window);
                 self.stop_player(window);
                 self.backend.dispatch(Action::Logout);
@@ -3388,6 +3448,16 @@ impl SionApp {
 
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            self.module_bounds.borrow_mut().retain(|k, _| {
+                !k.starts_with("admin-account-")
+                    && !k.starts_with("admin-server-room-")
+                    && !k.starts_with("admin-delete-")
+                    && !k.starts_with("admin-promote-")
+                    && !k.starts_with("admin-demote-")
+            });
+        }
         self.prepare_inline_frame(window, cx);
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -3428,6 +3498,12 @@ impl Render for SionApp {
             .id("sion")
             .key_context("Sion")
             .track_focus(&self.focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.admin_outside(event.position, cx)
+                }),
+            )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.inline_pointer(event.position, window, cx);
                 this.update_hover_pointer(event.position, cx);
@@ -3622,6 +3698,14 @@ impl Render for SionApp {
                 }),
             )
             .child(content);
+        if self.admin.open && f32::from(window.viewport_size().width) < 700. {
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.render_admin_panel(window, cx)),
+            );
+        }
         #[cfg(debug_assertions)]
         if self.preview_mode {
             root = root
@@ -3648,6 +3732,9 @@ impl Render for SionApp {
             root = root.child(self.render_overlay(window, cx));
         }
         root = root.child(self.render_voice_hover(window, cx));
+        if self.admin.dialog.is_some() && self.overlay.is_none() {
+            root = root.child(self.render_admin_dialog(window, cx));
+        }
         root = root.child(self.render_inline_floating(window, cx));
         root = root.child(self.render_member_menu(window, cx));
         root = root.child(self.render_emoji_picker(window, cx));
@@ -3725,7 +3812,7 @@ impl Render for SionApp {
                 "background_frames":self.background_frames.len(),
                 "inline":self.inline_status(),
                 "server_admin":self.server_admin(),"admin_room":self.admin_room(),
-                "admin_open":self.overlay.as_ref().is_some_and(|o|matches!(o.kind,OverlayKind::Page(Page::Admin))),
+                "admin_open":self.admin.open,"admin_state":self.admin_status(),
                 "model_delete":self.overlay.as_ref().map(|o|o.data["model_delete"].clone()),
                 "native_video":self.background_players.values().any(|p|p.native_decoding()),"window_active":window.is_window_active(),
                 "emoji_decodes":self.emoji_decode_count,"emoji_cache_count":self.emoji_images.len(),"emoji_cache_bytes":self.emoji_budget.bytes(),
@@ -3759,6 +3846,7 @@ pub fn initialize(cx: &mut App) {
 
 impl Drop for SionApp {
     fn drop(&mut self) {
+        self.close_admin();
         if let Some(p) = &self.inline {
             if let Some(request) = p.request {
                 self.backend.dispatch(Action::CancelMedia(request));

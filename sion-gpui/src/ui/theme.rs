@@ -21,6 +21,7 @@ pub(super) struct Palette {
     pub secondary_container: Hsla,
     pub green: Hsla,
     pub error: Hsla,
+    pub on_error: Hsla,
     pub error_container: Hsla,
 }
 
@@ -137,6 +138,7 @@ impl Palette {
             secondary_container: get("secondary-container"),
             green: get("green"),
             error: get("error"),
+            on_error: get("on-error"),
             error_container: get("error-container"),
         }
     }

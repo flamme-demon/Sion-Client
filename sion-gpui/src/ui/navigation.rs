@@ -27,10 +27,7 @@ impl SionApp {
         size: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let selected = self
-            .overlay
-            .as_ref()
-            .is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)));
+        let selected = self.admin.open;
         self.icon_control(id, IconName::Server, UiAction::ToggleAdmin, cx)
             .relative()
             .size(px(size))

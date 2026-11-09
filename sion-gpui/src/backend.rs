@@ -25,6 +25,8 @@ pub enum Query {
     Discover,
     Admin,
     AdminStats,
+    AdminHealth,
+    AdminRooms,
     AdminAccounts,
     SpaceHierarchy,
     Ignored,
@@ -72,6 +74,7 @@ pub enum Mutation {
     EndPoll,
     AdminCommand,
     AdminAccount,
+    AdminDeleteRoom,
     BoardInitialize,
     EditSound,
     EditMeme,
@@ -83,6 +86,7 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    CancelAdmin(u64),
     CancelMedia(u64),
     LinkPreview(String),
     CueSource(String),
@@ -358,6 +362,8 @@ pub struct Backend {
     pub(crate) media_cache: tokio::sync::RwLock<()>,
     media_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
+    admin_cancellations:
+        std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pub events: async_channel::Sender<Event>,
     authentication: Arc<tokio::sync::Mutex<()>>,
     room_requests: crate::room_requests::RoomRequests,
@@ -419,6 +425,7 @@ impl Backend {
             diagnostic: Arc::new(crate::diagnostic::Diagnostic::new(&directory)?),
             media_cache: Default::default(),
             media_cancellations: Default::default(),
+            admin_cancellations: Default::default(),
             directory,
             events,
             authentication: Arc::new(tokio::sync::Mutex::new(())),
@@ -591,6 +598,17 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        if let Action::CancelAdmin(id) = &action {
+            if let Some(cancel) = self
+                .admin_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id)
+            {
+                let _ = cancel.send(());
+            }
+            return;
+        }
         if let Action::CancelMedia(id) = &action {
             if let Some(cancel) = self
                 .media_cancellations
@@ -603,12 +621,32 @@ impl Backend {
             return;
         }
         if matches!(&action, Action::Logout) {
+            self.admin_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             self.media_cancellations
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
         }
-        let cancellation = if let Action::OpenMedia { request, .. } = &action {
+        let admin_request = match &action {
+            Action::Query {
+                id,
+                kind:
+                    Query::AdminAccounts | Query::AdminStats | Query::AdminHealth | Query::AdminRooms,
+                ..
+            } => Some(*id),
+            _ => None,
+        };
+        let cancellation = if let Some(id) = admin_request {
+            let (cancel, receive) = tokio::sync::oneshot::channel();
+            self.admin_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, cancel);
+            Some(receive)
+        } else if let Action::OpenMedia { request, .. } = &action {
             let (cancel, receive) = tokio::sync::oneshot::channel();
             self.media_cancellations
                 .lock()
@@ -667,6 +705,13 @@ impl Backend {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&request);
             }
+            if let Some(id) = admin_request {
+                backend
+                    .admin_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
+            }
             if let Err(error) = result {
                 let _ = backend
                     .events
@@ -688,6 +733,7 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::CancelAdmin(_) => {}
             Action::CancelMedia(_) => {}
             Action::LinkPreview(url) => {
                 static FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
@@ -1191,17 +1237,9 @@ impl Backend {
                 json!({ "admins": self.core.admins_serveur().await?, "admin_room": self.core.salon_admin().await? })
             }
             Query::AdminAccounts => self.admin_accounts(room).await?,
-            Query::AdminStats => {
-                let version = self
-                    .core
-                    .requete_admin("GET", "/_continuwuity/server_version", None, false)
-                    .await?;
-                let users = self
-                    .core
-                    .requete_admin("GET", "/_continuwuity/local_user_count", None, false)
-                    .await?;
-                json!({ "version": version.corps, "users": users.corps })
-            }
+            Query::AdminStats => self.admin_stats().await?,
+            Query::AdminHealth => self.admin_health().await?,
+            Query::AdminRooms => self.admin_rooms().await?,
             Query::Ignored => serde_json::to_value(self.core.ignores().await?)?,
             Query::Versions => serde_json::to_value(self.core.versions_salon(room).await?)?,
             Query::Participant => {
@@ -1250,6 +1288,10 @@ impl Backend {
         let board = (!room.is_empty()).then_some(room);
         let mut result = Value::Null;
         match kind {
+            Mutation::AdminDeleteRoom => {
+                anyhow::ensure!(flag("confirmed"), t("admin.actions.confirmDelete"));
+                result = self.admin_delete_room(target).await?;
+            }
             Mutation::AdminAccount => {
                 result = self
                     .admin_account_action(target, text("action"), room)
