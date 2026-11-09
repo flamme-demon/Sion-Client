@@ -269,6 +269,8 @@ impl Diagnostic {
             std::env::consts::ARCH,
             std::process::id()
         );
+        #[cfg(debug_assertions)]
+        log::info!("[build] mode développement");
         #[cfg(target_os = "linux")]
         {
             let diagnostic = Arc::downgrade(self);

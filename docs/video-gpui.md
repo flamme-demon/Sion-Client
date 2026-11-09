@@ -21,8 +21,9 @@ Les preuves de liaison directe et isolée sont conservées dans
 Le démarrage et le son de notification utilisent encore leurs parcours
 existants. Le module concerne les lecteurs de médias, fonds de panneaux et,
 depuis le 9 novembre, l'overlay des mèmes GPUI et le lecteur dans le message.
-Ce dernier est vérifié en développement ; la release applicative `006e599`
-préparée précédemment ne l'inclut pas encore.
+Ce dernier est vérifié en développement et inclus dans la release applicative
+`d6198e5` reconstruite le 9 novembre après-midi. La release `006e599` préparée
+le matin ne l'incluait pas.
 FFmpeg externe reste utile aux conversions, imports, captures et autres
 fonctions : ce chantier ne supprime pas cet outil de Sion.
 
@@ -141,6 +142,7 @@ déjà présent au lancement).
 L'archive du lot applicatif `006e599`, préparée le 9 novembre, inclut le module
 optimisé, le correctif de transferts et les mèmes intégrés. Déplacement,
 dépendances, ABI et connexion sur profil vide vérifiés en rendu logiciel isolé.
+La reconstruction de l'après-midi `d6198e5` ajoute le lecteur dans le message.
 
 ## Vérifications
 
@@ -181,6 +183,10 @@ bureau réel, les médias habituels et un appel vocal réel.
 
 Le module compilé en release passe la même batterie de pixels/PCM, y compris
 cadence originale et GIF variable, dans l'hôte GPUI/LiveKit de développement.
-L'application complète est reconstruite en release le 9 novembre (12 min 38),
+L'application complète est d'abord reconstruite en release le 9 novembre (12 min 38),
 avec démarrage/fermeture sur profil vide après déplacement du paquet vérifiés.
+La reconstruction de l'après-midi `d6198e5` prend 10 min 14 ; son nouveau
+module passe également ces comparaisons et son paquet déplacé s'ouvre sur
+profil vide. Les deux parcours graphiques du lecteur passent ensuite avec
+le nouveau profil dev optimisé, ainsi que les 75 tests GPUI (2 ignorés).
 Cela ne constitue pas une mesure CPU/GPU en appel sur le vrai bureau.

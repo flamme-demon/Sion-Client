@@ -7,14 +7,14 @@ indépendant, sans Tauri, WRY, WebKit ou moteur JavaScript. Il ne remplace
 pas le client installé en production. La parité complète et les essais
 vocaux à plusieurs restent à valider.
 
-Release applicative de test `006e599` : accès admin, carte des fonds et actions
+Release applicative de test `d6198e5` : accès admin, carte des fonds et actions
 des modèles repris ; mèmes raccordés au décodeur intégré. Une accumulation de
 transferts GPU lorsque la fenêtre cesse de dessiner est corrigée et reproduite
 sur rendu logiciel isolé ; voir le rapport
 [d'incident](incident-gpu-gpui-2026-11-09.md). Le prochain essai nocturne réel reste
 nécessaire. Le lecteur directement dans le message est maintenant vérifié en
 développement (moteur intégré et repli externe), avec pause/recherche/aperçu,
-volume, plein écran et mini ; il n'est pas encore reconstruit dans cette release.
+volume, plein écran et mini ; il est inclus dans cette nouvelle release.
 yt-dlp du chat et collage/dépôt de fichiers restent à terminer.
 
 ## Lancement
@@ -25,9 +25,21 @@ Pour essayer la fluidité, utiliser explicitement la compilation optimisée :
 bash build-scripts/run-gpui.sh --release
 ```
 
-La commande sans `--release` lance le profil de développement non optimisé,
-destiné aux modifications et aux scénarios d’interface. Fermer l’instance
-GPUI précédente avant de changer de binaire ; le profil Matrix est conservé.
+La commande sans `--release` lance le profil de développement adapté aux
+retours fonctionnels : Sion au niveau d'optimisation 1, dépendances au niveau 2,
+audio natif au niveau 3, compilation incrémentale et sans LTO. La première
+construction de ce profil doit recompiler les bibliothèques ; les petites
+modifications suivantes réutilisent ce cache. Sa fluidité et sa mémoire ne
+représentent pas exactement celles de la release.
+L'application peut rester ouverte pendant une compilation ; fermer puis
+relancer l'instance GPUI est nécessaire pour utiliser le nouveau binaire.
+Le profil Matrix est conservé.
+
+Le cache dev optimisé a été préparé le 9 novembre : première construction en
+17 min 41, puis **7,59 s** pour reconstruire après une petite modification du
+journal de démarrage. Ce n'est pas une garantie pour tous les changements.
+75 tests et les gestes du lecteur passent dans ce profil ; la fluidité sur
+le bureau réel reste à essayer. Le journal normal indique « mode développement ».
 
 Binaire optimisé compilé sur cette machine, prêt pour les essais :
 

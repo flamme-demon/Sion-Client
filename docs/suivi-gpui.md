@@ -20,6 +20,40 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Release demandée le 9 novembre vers 15 h 35 locale : reconstruite et vérifiée.**
+Le lot applicatif `d6198e5` était compilé en développement, mais le binaire
+optimisé et l'archive du dossier indiqué à l'utilisateur dataient encore de
+la matinée. Construction `--release --build-only` réussie en **10 min 14**
+sous quatre cœurs, sans ouvrir ni arrêter son application. Binaire mis à jour
+vers **15 h 45 locale** : `sion-gpui/target-release/release/sion-gpui`.
+Archive `dist/gpui/sion-gpui-linux-x86_64.tar.gz` régénérée vers **15 h 49** ;
+empreinte, dépendances, ABI et démarrage/fermeture sur profil vide déplacé
+réussis sous Xvfb/Vulkan logiciel. Même batterie codecs/pixels/PCM réussie
+avec le module optimisé, y compris recherches à la dernière milliseconde.
+Rapports dans `artifacts/release` et `artifacts/inline-video-nov9/release-module`.
+L'utilisateur peut tester immédiatement le binaire de développement à jour :
+`src-tauri/target/debug/sion-gpui`. Lui communiquer les deux chemins : le dev
+sert aux retours fonctionnels rapides, la release aux mesures de fluidité et
+mémoire. Aucune fermeture n'est nécessaire pendant la compilation ; fermer
+puis relancer est nécessaire pour basculer l'instance vers le nouveau binaire.
+
+**Mode dev utilisable demandé pendant cette compilation :** profil ajusté dans
+`sion-gpui/Cargo.toml` : Sion au niveau d'optimisation 1 avec compilation
+incrémentale, dépendances au niveau 2, audio natif conservé au niveau 3,
+LTO explicitement désactivée (`"off"`). Le lanceur et le chemin dev
+restent les mêmes. **Première construction réussie en 17 min 41**, après la
+release et ses contrôles pour ne pas cumuler deux tâches lourdes. **Petite
+reconstruction réelle réussie en 7,59 s** après ajout d'une ligne « mode
+développement » au journal de démarrage, uniquement dans ce profil. Ce temps
+couvre cette petite retouche, pas toutes les modifications possibles de
+l'interface. **75 tests réussis, 2 ignorés**, binaire de test construit en
+1 min 37 avec les dépendances en cache. Deux parcours graphiques isolés du
+lecteur réussis à nouveau, moteur intégré et repli externe, sur le binaire
+dev optimisé. Sa fluidité réelle sur le bureau de l'utilisateur reste à
+confirmer. Logs de construction/validation :
+`/tmp/sion-gpui-dev-optimized-build.log`, `/tmp/sion-gpui-dev-warm-build.log`,
+`/tmp/sion-gpui-dev-optimized-validation.log`.
+
 **Suite du 9 novembre : lecteur directement dans le message vérifié en développement.**
 Vidéo réservée dans la bulle avant téléchargement, texture réutilisée, session
 indépendante du popup, annulation du chargement et arrêt au changement de salon
@@ -45,8 +79,8 @@ réussis. Le test de redimensionnement attend maintenant une mesure complète
 et stable, plutôt qu'une pause fixe qui pouvait lire le prépaint intermédiaire.
 L'atlas reste borné après trois nouvelles séries de 2 000 images : un transfert
 de 3,52 Mio, puis zéro après suppression.
-**Pas encore reconstruit en release** : la release applicative `006e599`
-reste celle préparée pour l'utilisateur. Son réel en appel et plein écran
+**Reconstruit en release `d6198e5` après ces contrôles**, voir le point de
+reprise en tête. Son réel en appel et plein écran
 Wayland/KDE restent à essayer. Les pièces jointes préparées et l'import
 yt-dlp restent les lots suivants.
 
@@ -103,9 +137,9 @@ périmées/changement de salon, et volume initial appliqué avant toute sortie
 audio. Reprendre les commandes pause/temps/déplacement/volume, aperçu de position,
 plein écran et mini-lecteur 320×280 quand le message quitte la vue. La texture
 doit utiliser l'atlas corrigé. Tester les gestes et la géométrie sur fixture
-isolée avant de qualifier le parcours de livré. **Ce lecteur n'est pas encore
-validé en release** ; les contrôles de développement sont décrits en tête, et les
-travaux du lot précédent ne ferment pas cette entrée.
+isolée avant de qualifier le parcours de livré. **Ce lecteur est désormais
+compilé dans la release `d6198e5`** ; les gestes sont vérifiés en développement
+et le paquet optimisé démarre sur profil vide, sans validation du son en appel.
 
 **Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
 l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
@@ -135,8 +169,8 @@ le serveur réel. Les tâches lourdes sont restées limitées à quatre cœurs.
 **Périmètre du lot vidéo initial `962239a` :** fonds et lecteur flottant
 existant uniquement. L'overlay des mèmes et le lecteur du message sont raccordés
 le 9 novembre, avec contrôles isolés détaillés ci-dessus. Le lecteur du message
-n'est pas encore reconstruit en release ; ne pas présenter le lot moteur
-initial comme sa livraison.
+est inclus dans la release `d6198e5` reconstruite l'après-midi ; ne pas
+présenter le lot moteur initial comme sa livraison.
 Les imports yt-dlp, collage/dépôt et autres parcours restent également ouverts.
 
 **Lecture vidéo intégrée raccordée et vérifiée en développement.** Le conflit FFmpeg/LiveKit est reproduit

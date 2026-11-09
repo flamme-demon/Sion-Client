@@ -90,6 +90,16 @@ xattr = { path = "vendor/xattr" }
 
 [profile.dev]
 debug = 0
+# Keep the native interface usable during functional testing, while retaining
+# incremental compilation and skipping release LTO for frequent Sion edits.
+opt-level = 1
+incremental = true
+lto = "off"
+
+# Dependencies change less often than the UI. Pay this optimization cost once
+# so rendering, image decoding and Matrix don't run entirely unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.dev.package.sion-native-audio]
 opt-level = 3

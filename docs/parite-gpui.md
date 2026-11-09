@@ -3,9 +3,12 @@
 État au 9 novembre 2026, après reprise des accès admin, fonds, actifs et médias :
 **la fidélité demandée n'est pas atteinte**.
 
-Release de test disponible pour le code applicatif `006e599` : accès admin,
-fonds/actifs, correctif d'accumulation GPU et mèmes intégrés compilés ; module
-optimisé et archive déplacée/démarrage sur profil vide vérifiés en rendu isolé.
+Release de test disponible pour le code applicatif `d6198e5` : accès admin,
+fonds/actifs, correctif d'accumulation GPU, mèmes intégrés et lecteur du chat
+compilés ; module optimisé et archive déplacée/démarrage sur profil vide
+vérifiés en rendu isolé. Le profil dev optimisé est construit : première passe
+17 min 41, petite reconstruction mesurée à 7,59 s ; 75 tests et les deux
+parcours graphiques du lecteur réussis. Fluidité réelle à confirmer.
 Le point de reprise et les preuves se trouvent dans [suivi-gpui.md](suivi-gpui.md).
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
@@ -52,7 +55,7 @@ accessible à l'utilisateur. Reprendre les références Tauri avant de cocher.
 | Bouton dédié de gestion du serveur | Boutons conditionnels dans l’en-tête et le rail raccordés le 9 novembre ; Compte conservé comme accès supplémentaire. Autorisation actualisée sur événements d’état, fermeture des observateurs contrôlée. Le panneau complet reste à restyler. | Reproduire les boutons et leur position dans l'en-tête et le rail, l'état ouvert, les droits et les indicateurs utiles ; séparer gestion d'espace et administration serveur. |
 | Carte « Fonds des panneaux » — réouverte | Sept fonds actifs repris et testés le 9 novembre, avec grilles 3×3 de taille explicite et lignes non compressibles. Contenance de la carte et accès aux commandes vérifiés à 1440×900 et 950×650 ; comparaison sur le vrai profil encore nécessaire. | Carte contenant l'ensemble des commandes pour sept fonds configurés, flou/voile, opacité et position ; aucune ligne comprimée ni débordement, mêmes dimensions/rythme que Tauri, fenêtre étroite incluse. |
 | Modèles déjà téléchargés / Supprimer | États communs Canal/Avancé/Modèles le 9 novembre ; aucun téléchargement tant que la vérification est inconnue. Chemins ASR/audio.cpp personnalisés pris en compte. Les actifs détectés ont un vrai Supprimer ; confirmation du chemin extérieur/partagé. Gestes simulés et suppressions réelles sur fichiers temporaires passent. Essai réel des actifs de l’utilisateur encore nécessaire. | Distinguer vérification, absent, installé, téléchargement et erreur ; état installé fiable pour chemins GPUI, Tauri et personnalisés. Bouton Supprimer cohérent pour les éléments installés, périmètre de suppression explicite pour les actifs partagés ; aucun retéléchargement induit par un état de chargement. Tester ASR, TTS, moteur et modèle de résumé dans chaque vue. |
-| Lecteur vidéo du chat | Raccordé et vérifié en développement le 9 novembre : vignette/hauteur réservées, lecture dans le message, pause, temps, volume/sourdine, déplacement/aperçu, plein écran et mini 320×280. Deux parcours isolés passent, moteur intégré et externe, avec redimensionnement, clavier, dernière image/relecture, erreurs, annulation et réponses périmées. Référence `v2.0.2` relue sans modifier le React 2.0.3 utilisateur. | Reconstruire en release, confirmer son synchronisé en appel et plein écran sur Wayland réel ; comparer les médias habituels et le style final à Tauri. La release `006e599` préparée précédemment n'inclut pas ce nouveau parcours. |
+| Lecteur vidéo du chat | Raccordé et vérifié en développement le 9 novembre : vignette/hauteur réservées, lecture dans le message, pause, temps, volume/sourdine, déplacement/aperçu, plein écran et mini 320×280. Deux parcours isolés passent, moteur intégré et externe, avec redimensionnement, clavier, dernière image/relecture, erreurs, annulation et réponses périmées. Référence `v2.0.2` relue sans modifier le React 2.0.3 utilisateur. Inclus dans la release `d6198e5` reconstruite et empaquetée l'après-midi. | Confirmer son synchronisé en appel et plein écran sur Wayland réel ; comparer les médias habituels et le style final à Tauri. Le paquet optimisé démarre sur profil vide ; ses gestes ne sont pas testés sur le compte réel. |
 | Décodage intégré des mèmes | Raccordé le 9 novembre : images/PCM du module vers cadre partagé, cadence originale et agrandissement borné ; quatre cas graphiques privés passent sans processus FFmpeg/ffprobe, ainsi que le repli externe. Tauri compile avec le cadre partagé. | Confirmer le son en appel et les overlays Wayland/Windows réels ; garder la limite de trois, annulation et clics traversants. Le décodage des mèmes GPUI n'impose plus le processus externe quand le module compatible est présent. |
 | Vidéo externe via yt-dlp dans le chat | `attach-video` et `attach-file` déclenchent tous deux `UiAction::Upload` et le sélecteur local. L'import URL des boards est distinct (10 s / 20 s) et ne porte pas le parcours de `ExternalVideoImport.tsx`. | Analyse du lien, formats/résolutions/tailles, plage temporelle selon la durée, limite réelle du serveur, compression si nécessaire, progression, annulation, ajout à la saisie puis envoi. Ne pas appliquer les limites de mème au lecteur ou aux vidéos du chat. |
 | Copier/coller et dépôt de documents/images | La copie de texte est présente ; `Action::Upload` choisit des fichiers puis les envoie directement. Aucun raccordement d'images/fichiers du presse-papiers ou de dépôt externe au chat n'a été trouvé. Le déplacement interne de panneaux est un autre parcours. | Ctrl+V d'une capture/image, fichiers copiés depuis le gestionnaire et dépôt externe de documents/images/vidéos. Préparation et aperçu avant envoi, retrait/annulation, envois multiples et texte associé ; respecter le salon cible et les droits, préserver le collage de texte. Vérifier X11/Wayland et Windows séparément. |
@@ -62,6 +65,16 @@ Priorité de reprise issue de ces retours : accès admin, carte des fonds et
 états des modèles ; puis composition/envoi de pièces jointes, lecteur et
 import vidéo externe. Les autres lots (albums, menus, sondages, épinglés,
 transcription, vocal réel, profils et découpe visuelle) restent ouverts.
+
+Préparation du prochain lot pendant la construction du dev optimisé :
+`backend.rs::Action::Upload` envoie aujourd'hui immédiatement les fichiers
+choisis, avec une limite locale de 100 Mio et sans métadonnées média.
+Le moteur partagé fournit déjà `CoeurMatrix::taille_max_envoi` et `envoyer_fichier`
+avec `InfosMedia`. Reprendre une file de pièces jointes par brouillon/salon
+avant d'y raccorder presse-papiers, dépôt et sortie de l'import yt-dlp ;
+garder les fichiers non envoyés après erreur et éviter de renvoyer ceux déjà
+transmis. Cette préparation est une lecture de référence, pas une nouvelle
+fonction implémentée ou validée.
 
 ### Tableau des lots
 
