@@ -111,6 +111,35 @@ pub unsafe extern "C" fn sion_audio_play_v1(
     })
 }
 
+/// Original frame cadence, used for short overlays without duplicating a GIF's
+/// low-rate frames, with at most 2x upscale for the overlay's display box.
+/// Optional entry point so older modules fall back cleanly.
+/// # Safety
+/// Same synchronous borrowed-buffer contract as `sion_video_play_v1`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sion_video_play_vfr_v1(
+    path: *const c_char,
+    options: *const abi::Options,
+    callback: abi::VideoCallback,
+    cancel: abi::Cancel,
+    user: *mut std::ffi::c_void,
+    error: *mut u8,
+    capacity: usize,
+) -> i32 {
+    boundary(error, capacity, || {
+        anyhow::ensure!(!options.is_null(), "Missing output options");
+        let mut options = unsafe { *options };
+        options.fps = 0;
+        decode::video(
+            unsafe { local_path(path)? },
+            options,
+            callback,
+            cancel,
+            user,
+        )
+    })
+}
+
 /// Caller owns both buffers. No Rust object or allocation crosses the boundary.
 /// Returns the required byte count, or -1 for invalid arguments / internal panic.
 ///

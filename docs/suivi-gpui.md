@@ -40,8 +40,15 @@ privé rotatif, sans flot de console ; valeurs globales des cartes séparées.
 **73 tests GPUI réussis, 2 ignorés**, dont l'analyse des compteurs mémoire.
 La reconstruction optimisée et l'essai nocturne AMD restent à terminer.
 Voir [le rapport d'incident](incident-gpu-gpui-2026-11-09.md).
-Le raccordement natif des mèmes est écrit/compilé, encore non validé ; il reste
-non commité. Le lecteur dans le canal et le reste de l'inventaire restent ouverts.
+**Mèmes raccordés au moteur intégré et contrôlés en développement.** Quatre
+cas X11 privés passent : vidéo avec PCM compté, annulation à 1,2 s, GIF transparent
+et GIF lent (600/800 ms), cadre et clics traversants, animation/fondus/fermeture.
+`native: true` et aucun processus FFmpeg/ffprobe enfant pour ces quatre cas.
+Même série réussie en repli externe. Redimensionnement natif fait une seule fois,
+cadence originale, file d'une image, annulation et limite de trois conservées.
+Bibliothèque Tauri compilée avec le cadre partagé. Aucun essai de son réel ni
+de Wayland sur le bureau utilisateur. Le lecteur dans le canal, yt-dlp,
+collage/dépôt et le reste de l'inventaire restent ouverts.
 
 **Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
 l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
@@ -68,12 +75,11 @@ Le rendu du panneau d'administration complet reste à rapprocher de Tauri ;
 ces contrôles valident ses accès, pas tous ses formulaires ni les droits sur
 le serveur réel. Les tâches lourdes sont restées limitées à quatre cœurs.
 
-**Précision confirmée sur le lot vidéo `962239a` :** le moteur intégré dessert
-les fonds et le lecteur flottant existant. Le lecteur directement dans le
-message reste à raccorder, et l'overlay des mèmes utilise encore le moteur
-partagé Tauri avec FFmpeg externe. Ces deux raccordements font partie de la
-suite immédiate ; ne pas présenter le lot moteur comme leur livraison. Les imports
-yt-dlp, collage/dépôt et autres parcours de la liste restent également ouverts.
+**Périmètre du lot vidéo initial `962239a` :** fonds et lecteur flottant
+existant uniquement. L'overlay des mèmes est raccordé le 9 novembre, avec
+contrôles isolés détaillés ci-dessus. Le lecteur directement dans le message
+reste à raccorder ; ne pas présenter le lot moteur comme sa livraison.
+Les imports yt-dlp, collage/dépôt et autres parcours restent également ouverts.
 
 **Lecture vidéo intégrée raccordée et vérifiée en développement.** Le conflit FFmpeg/LiveKit est reproduit
 dans le vrai binaire (avformat/avcodec 62 contre SDK 63, avutil 60 contre 61,

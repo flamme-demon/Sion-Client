@@ -66,7 +66,7 @@ def window_for(pid):
     return result.stdout.splitlines()[0] if result.returncode == 0 else None
 
 
-def exercise(binary, source, destination, name, wayland, cancel=None, has_audio=True):
+def exercise(binary, source, destination, name, wayland, cancel=None, has_audio=True, require_native=False, slow=False):
     environment = dict(os.environ)
     environment["RUST_LOG"] = "sion_gpui::meme_overlay=info"
     environment.pop("DISPLAY" if wayland else "WAYLAND_DISPLAY", None)
@@ -74,6 +74,16 @@ def exercise(binary, source, destination, name, wayland, cancel=None, has_audio=
     if cancel is not None:
         arguments.append(f"--cancel-meme-after={cancel}")
     details = {}
+    observed_children = set()
+    def check_children(pid):
+        for path in Path(f"/proc/{pid}/task").glob("*/children"):
+            try:
+                for child in path.read_text().split():
+                    observed_children.add(Path(f"/proc/{child}/comm").read_text().strip())
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                pass
+        if require_native:
+            assert not observed_children & {"ffmpeg", "ffprobe"}, observed_children
     with (destination / f"{name}.log").open("w") as log:
         process = subprocess.Popen(arguments, env=environment, stdout=subprocess.PIPE,
                                    stderr=log, text=True)
@@ -82,6 +92,7 @@ def exercise(binary, source, destination, name, wayland, cancel=None, has_audio=
                 deadline = time.monotonic() + 5
                 window = None
                 while time.monotonic() < deadline and process.poll() is None:
+                    check_children(process.pid)
                     window = window_for(process.pid)
                     if window:
                         break
@@ -94,17 +105,29 @@ def exercise(binary, source, destination, name, wayland, cancel=None, has_audio=
                 picture = Image.open(capture).convert("RGB")
                 colors = picture.getcolors(picture.width * picture.height)
                 assert len(colors) > 40, f"{name}: aucune image/cadre décodé visible"
+                if slow:
+                    assert sum(count for count, (red, green, blue) in colors if red > 100 and red > green*1.4 and red > blue*1.4) > 80, "Première image lente invisible après le fondu"
                 details["capture_colors"] = len(colors)
-                time.sleep(0.17)
+                time.sleep(0.40 if slow else 0.17)
                 next_capture = destination / f"{name}-next.png"
                 subprocess.run(["import", "-window", window, str(next_capture)], check=True, timeout=5)
                 next_picture = Image.open(next_capture).convert("RGB")
                 assert ImageChops.difference(picture, next_picture).getbbox(), f"{name}: image figée"
                 details["animated"] = True
-            stdout, _ = process.communicate(timeout=12)
+            deadline = time.monotonic() + 12
+            while True:
+                check_children(process.pid)
+                try:
+                    stdout, _ = process.communicate(timeout=.05)
+                    break
+                except subprocess.TimeoutExpired:
+                    assert time.monotonic() < deadline, "Lecture trop longue"
             assert process.returncode == 0, f"{name}: code {process.returncode}"
             result = json.loads(stdout.strip().splitlines()[-1])
             assert result["ok"], f"{name}: {result['error']}"
+            if require_native:
+                assert result["native"], result
+            details["observed_children"] = sorted(observed_children)
             assert (result["audio_samples"] > 0) == has_audio, "Bande-son manquante ou inattendue"
             if cancel is None:
                 minimum = 2900 if has_audio else 650
@@ -126,8 +149,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "src-tauri/target/debug/sion-gpui")
     parser.add_argument("--wayland", action="store_true", help="Tester layer-shell sans repli X11")
+    parser.add_argument("--require-native", action="store_true")
+    parser.add_argument("--destination", type=Path, default=ROOT / "sion-gpui/artifacts/memes")
     args = parser.parse_args()
-    destination = ROOT / "sion-gpui/artifacts/memes"
+    destination = args.destination
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sion-meme-check-") as temporary:
         video = Path(temporary) / "source.mkv"
@@ -145,12 +170,15 @@ def main():
         frames[0].save(gif, save_all=True, append_images=frames[1:], duration=120,
                        loop=0, disposal=2)
         mode = "wayland" if args.wayland else "x11"
+        slow = Path(temporary) / "slow.gif"
+        frames[0].save(slow, save_all=True, append_images=[frames[-1]], duration=[600,800], loop=0, disposal=2)
         report = {}
         for name, source, cancel, audio in [("video", video, None, True),
                                              ("cancel", video, 1200, True),
-                                             ("gif", gif, None, False)]:
+                                             ("gif", gif, None, False),
+                                             ("slow", slow, None, False)]:
             report[name] = exercise(args.binary.resolve(), source, destination,
-                                    f"{mode}-{name}", args.wayland, cancel, audio)
+                                    f"{mode}-{name}", args.wayland, cancel, audio, args.require_native, name == "slow")
         (destination / f"{mode}.json").write_text(json.dumps(report, indent=2) + "\n")
 
 

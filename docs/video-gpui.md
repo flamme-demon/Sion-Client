@@ -19,7 +19,9 @@ Les preuves de liaison directe et isolée sont conservées dans
 `sion-gpui/artifacts/video-native`.
 
 Le démarrage et le son de notification utilisent encore leurs parcours
-existants. Le module concerne les lecteurs de médias et fonds de panneaux.
+existants. Le module concerne les lecteurs de médias, fonds de panneaux et,
+depuis le 9 novembre, l'overlay des mèmes GPUI. Le lecteur directement dans
+le message reste un parcours distinct encore à réaliser.
 FFmpeg externe reste utile aux conversions, imports, captures et autres
 fonctions : ce chantier ne supprime pas cet outil de Sion.
 
@@ -58,6 +60,31 @@ et le relevé mémoire destiné à la prochaine nuit de fonctionnement.
 Le décodage actuel reste logiciel, avec pixels BGRA transmis au GPU. Il ne
 s'agit pas de décodage matériel ni de zéro copie. Les gains mesurés ci-dessous
 ne démontrent pas encore le coût sur la carte graphique du bureau réel.
+
+## Mèmes intégrés le 9 novembre
+
+L'adaptateur GPUI fournit maintenant les images et la bande-son décodées par
+le module au cadre natif partagé avec Tauri. File d'une image, annulation par
+génération, réservation de trois mèmes avant téléchargement et durée maximale
+de dix secondes sont conservées. La cadence originale des GIF est gardée ;
+leur petit format est agrandi d'au plus deux fois dans le filtre FFmpeg avant
+présentation. Les fondus n'effectuent donc pas de nouveau redimensionnement.
+Un GIF peu cadencé devient visible pendant son fondu, sans attendre la deuxième
+image. Le PCM stéréo du module est converti en mono pour le mixeur existant.
+
+L'entrée ABI `sion_video_play_vfr_v1` est optionnelle : avec un ancien module,
+un module absent/incompatible ou `SION_GPUI_VIDEO_BACKEND=process`, le parcours
+externe reste disponible. Tauri garde ce parcours externe partagé. Aucun objet
+FFmpeg ne traverse la frontière ABI ni le rendu TinySkia.
+
+Quatre cas X11 isolés passent dans les deux modes : vidéo avec PCM, annulation
+à 1,2 s, GIF transparent, GIF à images de 600/800 ms. Vérification de la taille,
+des changements de pixels, de la première image après fondu, des clics traversants,
+de la fermeture et des durées. En mode intégré, les quatre rapports confirment
+`native: true` et aucun enfant FFmpeg/ffprobe observé ; l'audio est seulement
+compté, jamais joué. Rapports/captures : `artifacts/memes` et
+`artifacts/memes-process-nov9`. Compilation de la bibliothèque Tauri réussie.
+Le son en appel et l'overlay Wayland réel restent à essayer sur le compte utilisateur.
 
 ## Construction et repli
 

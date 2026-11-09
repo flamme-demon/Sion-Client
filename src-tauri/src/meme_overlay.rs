@@ -74,6 +74,22 @@ pub struct Requete {
 
 #[derive(Clone, Copy)]
 pub struct Jeton(u64);
+
+/// Une image possédée avec son horodatage, sans type de client graphique.
+pub struct ImageDecodee {
+    pub image: Pixmap,
+    pub temps: crate::video_timing::ImageTemps,
+}
+
+/// Un autre moteur peut fournir les pixels au même overlay natif. Le client
+/// conserve sa bibliothèque et son annulation dans la fermeture `suivante`.
+pub struct SourceDecodee {
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub duree: f64,
+    pub son: Vec<i16>,
+    pub suivante: Box<dyn FnMut(&dyn Fn() -> bool) -> Result<Option<ImageDecodee>, String> + Send>,
+}
 impl Jeton {
     pub fn annule(self) -> bool {
         GENERATION.load(Ordering::Acquire) != self.0
@@ -90,6 +106,17 @@ impl Requete {
     }
     pub fn jeton(&self) -> Jeton {
         self.jeton
+    }
+    pub fn lire_decodee(
+        self,
+        source: SourceDecodee,
+        emetteur: Option<&str>,
+        font: Option<&ab_glyph::FontRef<'_>>,
+        interrompu: impl Fn() -> bool,
+        jouer_son: impl FnOnce(Vec<i16>),
+    ) -> Result<(), String> {
+        let retire = || self.jeton.annule() || interrompu();
+        presenter_source(source, emetteur, font, retire, jouer_son)
     }
     pub fn lire(
         self,
@@ -135,7 +162,6 @@ fn lire(
         .ok_or_else(|| format!("meme illisible : {chemin}"))?;
     let (l, h) = taille_affichee(vl, vh);
     let son = decoder_son(ffmpeg, chemin);
-    let duree_son = Duration::from_secs_f64(son.len() as f64 / 48_000.0);
     if retire() {
         return Ok(());
     }
@@ -181,86 +207,147 @@ fn lire(
         crate::video_timing::horodatages(enfant.stderr.take().ok_or("horodatages indisponibles")?)
             .map_err(|e| format!("horodatage du meme : {e}"))?;
 
-    let resultat = (|| {
-        let cadre = Cadre::new(l, h, emetteur, font);
-        let (fl, fh) = (cadre.largeur(), cadre.hauteur());
-        let mut fenetre = Fenetre::ouvrir(fl, fh, |el, eh| position_aleatoire(el, eh, fl, fh))?;
-        let mut tampon = vec![0u8; l as usize * h as usize * 4];
-        let mut toile = Pixmap::new(fl, fh).ok_or("toile du meme")?;
-        let mut bgra = vec![0u8; fl as usize * fh as usize * 4];
-        let mut image: Option<Pixmap> = None;
-        let mut debut: Option<Instant> = None;
-        let mut son = Some((son, jouer_son));
-        let mut fin_image = Duration::ZERO;
-
-        while !retire() {
-            if sortie.read_exact(&mut tampon).is_err() {
-                break;
+    let mut tampon = vec![0u8; l as usize * h as usize * 4];
+    let source = SourceDecodee {
+        largeur: vl,
+        hauteur: vh,
+        duree,
+        son,
+        suivante: Box::new(move |retire| {
+            if retire() || sortie.read_exact(&mut tampon).is_err() {
+                return Ok(None);
             }
-            let Ok(temps) = horodatages.recv_timeout(Duration::from_secs(2)) else {
-                break;
-            };
-            let depart = *debut.get_or_insert_with(Instant::now);
-            while depart.elapsed() < temps.position && !retire() {
-                std::thread::sleep(
-                    (temps.position - depart.elapsed().min(temps.position))
-                        .min(Duration::from_millis(5)),
-                );
-            }
-            if retire() {
-                break;
-            }
-            image = image_depuis_rgba(&tampon, l, h);
-            fin_image = temps.position + temps.duree;
-            // Le son part avec la première image : ffmpeg met quelques
-            // dizaines de millisecondes à livrer l'image, et un son lancé
-            // avant se serait décalé d'autant.
-            let opacite = (depart.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.0);
-            if let Some(i) = image.as_ref() {
-                cadre.peindre(&mut toile, i, opacite);
-                vers_bgra(&toile, &mut bgra);
-                fenetre.presenter(&bgra)?;
-                if let Some((samples, jouer_son)) = son.take() {
-                    jouer_son(samples);
-                }
-            }
-        }
-
-        // Le tube peut être vide avant que la dernière image et les derniers
-        // échantillons aient été joués. Le fondu commence après leur durée.
-        let fin_media = Duration::from_secs_f64(duree.clamp(0.0, DUREE_MAX_S))
-            .max(duree_son)
-            .max(fin_image);
-        if let Some(debut) = debut {
-            while debut.elapsed() < fin_media && !retire() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-
-        // Fondu de sortie sur la dernière image : un meme qui disparaît d'un
-        // coup donne l'impression d'avoir planté.
-        if let Some(i) = image.as_ref() {
-            let fin = Instant::now();
-            loop {
-                if retire() {
-                    break;
-                }
-                let t = fin.elapsed().as_secs_f32() / FONDU_SORTIE.as_secs_f32();
-                if t >= 1.0 {
-                    break;
-                }
-                cadre.peindre(&mut toile, i, 1.0 - t);
-                vers_bgra(&toile, &mut bgra);
-                fenetre.presenter(&bgra)?;
-                std::thread::sleep(Duration::from_millis(1000 / IMAGES_PAR_SECONDE as u64));
-            }
-        }
-        Ok(())
-    })();
+            let temps = horodatages
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|e| format!("horodatage du mème : {e}"))?;
+            Ok(image_depuis_rgba(&tampon, l, h).map(|image| ImageDecodee { image, temps }))
+        }),
+    };
+    let resultat = presenter_source(source, emetteur, font, retire, jouer_son);
 
     let _ = enfant.kill();
     let _ = enfant.wait();
     resultat
+}
+
+/// Présentation commune : coins, ombre, émetteur, position, fondus et son.
+fn presenter_source(
+    mut source: SourceDecodee,
+    emetteur: Option<&str>,
+    font: Option<&ab_glyph::FontRef<'_>>,
+    retire: impl Fn() -> bool,
+    jouer_son: impl FnOnce(Vec<i16>),
+) -> Result<(), String> {
+    if retire() {
+        return Ok(());
+    }
+    let (l, h) = taille_affichee(source.largeur, source.hauteur);
+    let duree = source.duree;
+    let son = std::mem::take(&mut source.son);
+    let duree_son = Duration::from_secs_f64(son.len() as f64 / 48_000.0);
+    let cadre = Cadre::new(l, h, emetteur, font);
+    let (fl, fh) = (cadre.largeur(), cadre.hauteur());
+    let mut fenetre = Fenetre::ouvrir(fl, fh, |el, eh| position_aleatoire(el, eh, fl, fh))?;
+    let mut toile = Pixmap::new(fl, fh).ok_or("toile du meme")?;
+    let mut bgra = vec![0u8; fl as usize * fh as usize * 4];
+    let mut image: Option<Pixmap> = None;
+    let mut debut: Option<Instant> = None;
+    let mut son = Some((son, jouer_son));
+    let mut fin_image = Duration::ZERO;
+    let mut entree_finie = false;
+
+    while !retire() {
+        let Some(decodee) = (source.suivante)(&retire)? else {
+            break;
+        };
+        let temps = decodee.temps;
+        let depart = *debut.get_or_insert_with(Instant::now);
+        while depart.elapsed() < temps.position && !retire() {
+            // Les GIF peu cadencés ne doivent pas rester transparents jusqu'à
+            // leur deuxième image. Le fondu ne dépend pas du rythme du codec.
+            if !entree_finie {
+                if let Some(i) = image.as_ref() {
+                    let opacite =
+                        (depart.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.);
+                    cadre.peindre(&mut toile, i, opacite);
+                    vers_bgra(&toile, &mut bgra);
+                    fenetre.presenter(&bgra)?;
+                    entree_finie = opacite >= 1.;
+                }
+            }
+            std::thread::sleep((temps.position - depart.elapsed().min(temps.position)).min(
+                Duration::from_millis(if entree_finie {
+                    5
+                } else {
+                    1000 / IMAGES_PAR_SECONDE as u64
+                }),
+            ));
+        }
+        if retire() {
+            break;
+        }
+        image = Some(decodee.image);
+        fin_image = temps.position + temps.duree;
+        // Le son part avec la première image : ffmpeg met quelques
+        // dizaines de millisecondes à livrer l'image, et un son lancé
+        // avant se serait décalé d'autant.
+        let opacite = (depart.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.0);
+        entree_finie = opacite >= 1.;
+        if let Some(i) = image.as_ref() {
+            cadre.peindre(&mut toile, i, opacite);
+            vers_bgra(&toile, &mut bgra);
+            fenetre.presenter(&bgra)?;
+            if let Some((samples, jouer_son)) = son.take() {
+                jouer_son(samples);
+            }
+        }
+    }
+
+    // Le tube peut être vide avant que la dernière image et les derniers
+    // échantillons aient été joués. Le fondu commence après leur durée.
+    let fin_media = Duration::from_secs_f64(duree.clamp(0.0, DUREE_MAX_S))
+        .max(duree_son)
+        .max(fin_image)
+        .max(FONDU_ENTREE);
+    if let Some(debut) = debut {
+        while debut.elapsed() < fin_media && !retire() {
+            if !entree_finie {
+                if let Some(i) = image.as_ref() {
+                    let opacite =
+                        (debut.elapsed().as_secs_f32() / FONDU_ENTREE.as_secs_f32()).min(1.);
+                    cadre.peindre(&mut toile, i, opacite);
+                    vers_bgra(&toile, &mut bgra);
+                    fenetre.presenter(&bgra)?;
+                    entree_finie = opacite >= 1.;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if entree_finie {
+                5
+            } else {
+                1000 / IMAGES_PAR_SECONDE as u64
+            }));
+        }
+    }
+
+    // Fondu de sortie sur la dernière image : un meme qui disparaît d'un
+    // coup donne l'impression d'avoir planté.
+    if let Some(i) = image.as_ref() {
+        let fin = Instant::now();
+        loop {
+            if retire() {
+                break;
+            }
+            let t = fin.elapsed().as_secs_f32() / FONDU_SORTIE.as_secs_f32();
+            if t >= 1.0 {
+                break;
+            }
+            cadre.peindre(&mut toile, i, 1.0 - t);
+            vers_bgra(&toile, &mut bgra);
+            fenetre.presenter(&bgra)?;
+            std::thread::sleep(Duration::from_millis(1000 / IMAGES_PAR_SECONDE as u64));
+        }
+    }
+    Ok(())
 }
 
 /// Taille de la vidéo à l'écran : dans la boîte, proportions gardées,
@@ -464,7 +551,11 @@ impl Cadre {
             SpreadMode::Pad,
             FilterQuality::Nearest,
             opacite,
-            Transform::from_translate(m, m),
+            Transform::from_scale(
+                self.l as f32 / image.width() as f32,
+                self.h as f32 / image.height() as f32,
+            )
+            .post_translate(m, m),
         );
         toile.fill_path(
             &cadre,

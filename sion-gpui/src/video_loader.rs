@@ -34,6 +34,7 @@ pub struct Decoder {
     _library: libloading::Library,
     info_fn: abi::InfoFn,
     video_fn: abi::VideoFn,
+    video_vfr_fn: Option<abi::VideoFn>,
     audio_fn: abi::AudioFn,
 }
 
@@ -139,10 +140,17 @@ impl Decoder {
         };
         let mut error = [0; 2048];
         check(unsafe { check_fn(error.as_mut_ptr(), error.len()) }, &error)?;
+        let video_vfr_fn = unsafe {
+            library
+                .get::<abi::VideoFn>(b"sion_video_play_vfr_v1\0")
+                .ok()
+                .map(|symbol| *symbol)
+        };
         Ok(Self {
             _library: library,
             info_fn,
             video_fn,
+            video_vfr_fn,
             audio_fn,
         })
     }
@@ -163,6 +171,12 @@ impl Decoder {
         stopped: &AtomicBool,
         function: F,
     ) -> Result<()> {
+        let video_fn = if options.fps == 0 {
+            self.video_vfr_fn
+                .context("Native module does not support original cadence")?
+        } else {
+            self.video_fn
+        };
         let path = local_path(path)?;
         let mut context = Callback {
             stopped,
@@ -171,7 +185,7 @@ impl Decoder {
         };
         let mut error = [0; 2048];
         let result = unsafe {
-            (self.video_fn)(
+            video_fn(
                 path.as_ptr(),
                 &options,
                 video_callback::<F>,
@@ -217,6 +231,9 @@ impl Decoder {
             return Ok(());
         }
         check(result, &error)
+    }
+    pub fn supports_vfr(&self) -> bool {
+        self.video_vfr_fn.is_some()
     }
 }
 

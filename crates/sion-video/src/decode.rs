@@ -177,9 +177,19 @@ fn graph(
             };
             let scale = (options.max_width as f64 / source_width as f64)
                 .min(options.max_height as f64 / source_height as f64)
-                .min(1.);
-            let width = ((source_width as f64 * scale) as u32 / 2 * 2).max(2);
-            let height = ((source_height as f64 * scale) as u32 / 2 * 2).max(2);
+                .min(if options.fps == 0 { 2. } else { 1. });
+            // Overlay cadence uses the same bounded 2x upscale and nearest
+            // even dimensions as the shared meme frame. Scale once in FFmpeg,
+            // not again in TinySkia for every fade/presentation tick.
+            let even = |value: f64| {
+                if options.fps == 0 {
+                    ((value / 2.).round() as u32 * 2).max(2)
+                } else {
+                    (value as u32 / 2 * 2).max(2)
+                }
+            };
+            let width = even(source_width as f64 * scale);
+            let height = even(source_height as f64 * scale);
             let transform = match rotation {
                 90 => ",transpose=clock",
                 180 => ",hflip,vflip",
@@ -194,11 +204,23 @@ fn graph(
                 time_base.numerator(),
                 time_base.denominator()
             );
+            let cadence = if options.fps == 0 {
+                String::new()
+            } else {
+                format!(
+                    "fps=fps={}:start_time={},",
+                    options.fps,
+                    options.offset_ms as f64 / 1000.
+                )
+            };
             let spec = format!(
-                "setpts=PTS-({start})/TB,trim=start={},fps=fps={}:start_time={}{transform},scale={width}:{height}{},format=bgra",
+                "setpts=PTS-({start})/TB,trim=start={},{cadence}{}scale={width}:{height}{},format=bgra",
                 options.offset_ms as f64 / 1000.,
-                options.fps,
-                options.offset_ms as f64 / 1000.,
+                if transform.is_empty() {
+                    String::new()
+                } else {
+                    format!("{},", &transform[1..])
+                },
                 if options.blur != 0 {
                     ",gblur=sigma=12"
                 } else {
@@ -513,7 +535,7 @@ pub fn video(
     user: *mut c_void,
 ) -> Result<()> {
     anyhow::ensure!(
-        (1..=60).contains(&options.fps)
+        options.fps <= 60
             && (2..=4096).contains(&options.max_width)
             && (2..=4096).contains(&options.max_height),
         "Invalid output limits"

@@ -47,13 +47,13 @@ def main():
         assert result["native_voice_linked"], "Test must include the actual native voice engine"
         return result
 
-    def compare(name, path, *, offset=0, blur=False):
-        options = ([f"--video-offset-ms={offset}"] if offset else []) + (["--video-blur"] if blur else [])
+    def compare(name, path, *, offset=0, blur=False, fps=12):
+        options = [f"--video-fps={fps}"] + ([f"--video-offset-ms={offset}"] if offset else []) + (["--video-blur"] if blur else [])
         decoded = inspect(path, *options)
         assert decoded["frames"], f"{name}: no decoded image"
         width, height = decoded["frames"][0]["width"], decoded["frames"][0]["height"]
-        filters = f"fps=12,scale={width}:{height}" + (",gblur=sigma=12" if blur else "")
-        reference = run(*ffmpeg, *(["-ss", str(offset / 1000)] if offset else []), "-i", path, "-an", "-vf", filters, "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1")
+        filters = (f"fps={fps}," if fps else "") + f"scale={width}:{height}" + (",gblur=sigma=12" if blur else "")
+        reference = run(*ffmpeg, *(["-ss", str(offset / 1000)] if offset else []), "-i", path, "-an", "-vf", filters, "-fps_mode", "passthrough", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1")
         size = width * height * 4
         assert len(reference) % size == 0
         expected = [fnv(reference[i:i+size]) for i in range(0, len(reference), size)]
@@ -72,6 +72,18 @@ def main():
     path = args.output / "fixture-h264.mp4"
     compare("seek-500ms", path, offset=500)
     compare("blur", path, blur=True)
+    compare("original-cadence", path, fps=0)
+    assert len(report["original-cadence"]["frames"]) == 24
+    from PIL import Image, ImageDraw
+    gif = args.output / "fixture-transparent-vfr.gif"
+    images = []
+    for x in (5, 45, 85):
+        frame = Image.new("RGBA", (160, 96))
+        ImageDraw.Draw(frame).ellipse((x, 12, x+40, 65), fill=(230, 50, 120, 255))
+        images.append(frame)
+    images[0].save(gif, save_all=True, append_images=images[1:], duration=[120, 600, 200], loop=0, disposal=2)
+    compare("transparent-vfr-gif", gif, fps=0)
+    assert [f["pts"] for f in report["transparent-vfr-gif"]["frames"]] == [0, 120, 720]
     for rotation in (90, 180, 270):
         rotated = args.output / f"fixture-rotation-{rotation}.mp4"
         run(*ffmpeg, "-i", path, "-c", "copy", "-metadata:s:v:0", f"rotate={rotation}", "-y", rotated)
