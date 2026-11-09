@@ -761,6 +761,22 @@ pub fn preview_frame(
 mod background_tests {
     use super::*;
     #[test]
+    fn image_decode_keeps_small_originals_and_bounds_large_previews() {
+        for (width, height, limit, expected) in [
+            (450, 800, 4096, (450, 800)),
+            (120, 60, 600, (120, 60)),
+            (2000, 500, 600, (600, 150)),
+        ] {
+            let bitmap = image::RgbaImage::from_pixel(width, height, image::Rgba([180, 100, 50, 255]));
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            bitmap.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            let decoded = decode_image(bytes.into_inner(), limit).unwrap();
+            let size = decoded.size(0);
+            assert_eq!((u32::from(size.width), u32::from(size.height)), expected);
+        }
+    }
+
+    #[test]
     fn paused_seek_delivers_a_frame_with_initial_mute_and_stops_clock_ticks_at_eof() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("seek.mkv");
@@ -983,7 +999,16 @@ pub fn decode_image(
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let mut rgba = reader.decode()?.thumbnail(max_side, max_side).to_rgba8();
+    let decoded = reader.decode()?;
+    let max_side = max_side.max(1);
+    // DynamicImage::thumbnail also enlarges small originals. In a viewer
+    // capped at 4096 that turned a 450×800 photo into 2304×4096 pixels.
+    let decoded = if decoded.width() > max_side || decoded.height() > max_side {
+        decoded.thumbnail(max_side, max_side)
+    } else {
+        decoded
+    };
+    let mut rgba = decoded.into_rgba8();
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }

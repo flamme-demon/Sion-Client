@@ -64,7 +64,7 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
             while time.monotonic() < deadline:
                 time.sleep(0.5)
                 if process.poll() is not None:
-                    raise RuntimeError(f"Le processus s'est arrêté avant le rendu : {scenario}")
+                    raise RuntimeError(f"Le processus s'est arrêté avant le rendu : {scenario} ({process.returncode})")
                 if (destination / f"{scenario}.log").stat().st_size > 4 * 1024 * 1024:
                     raise RuntimeError(f"Journal graphique en boucle : {scenario} ; arrêt du test")
                 subprocess.run(["import", "-window", window, str(screenshot)], check=True, timeout=10)
@@ -112,6 +112,11 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 # WM_DELETE_WINDOW does not depend on compositor activation.
                 subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True, timeout=5)
             process.wait(timeout=10)
+            if environment.get("SION_GPUI_HEADLESS") == "1":
+                # BadWindow can interrupt xdotool's release events after
+                # Ctrl+Q. Reset those keys on the private Xvfb display so a
+                # held quit shortcut cannot reach the next fixture.
+                subprocess.run(["xdotool", "keyup", "Control_L", "Control_R", "q"], check=False, capture_output=True, timeout=5)
             if process.returncode != 0:
                 raise RuntimeError(f"Échec du processus : {scenario} ({process.returncode})")
             log.flush()

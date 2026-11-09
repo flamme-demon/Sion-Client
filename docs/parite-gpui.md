@@ -21,9 +21,17 @@ Cela ne valide ni les mutations du serveur réel ni la parité complète du clie
 Suite du chat en dev : images compactes 300×200 maximum, proportions/petits
 originaux, légendes sous le média et menu avec icônes/séparateurs/suppression
 colorée. Cinq formats, deux tailles de fenêtre, clic droit sur la bonne image
-et visionneuse vérifiés sur profils fictifs. Arrivée différée, historique,
-Markdown et vidéo intégrée passent leurs régressions. Albums de plusieurs
-événements, galerie, sélection multiple et signalement restent ouverts.
+et visionneuse vérifiés sur profils fictifs. Albums de plusieurs événements
+désormais regroupés selon les règles Tauri, en mosaïques avec légende et
+actions/réactions par image ; galerie boutons/flèches, zoom et annulation
+raccordés. Trois tailles de fenêtre, transformations du fil et chargement
+HTTP réel d'originaux passent les contrôles privés. Le décodage conserve la
+taille des petites images au lieu de les agrandir inutilement. Arrivée
+différée, historique, Markdown et vidéo intégrée passent leurs régressions.
+Sélection multiple et signalement restent ouverts, comme la comparaison sur
+le vrai thème et les médias usuels.
+Le contrôle complet du chat passe en fin de lot : 13 scénarios graphiques
+privés, 83 tests Rust réussis et 2 ignorés ; 777 clés FR/EN contrôlées.
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
@@ -77,7 +85,7 @@ accessible à l'utilisateur. Reprendre les références Tauri avant de cocher.
 
 Priorité de reprise issue de ces retours : accès admin, carte des fonds et
 états des modèles ; puis composition/envoi de pièces jointes, lecteur et
-import vidéo externe. Les autres lots (albums, menus, sondages, épinglés,
+import vidéo externe. Les autres lots (sélection/signalement, menus, sondages, épinglés,
 transcription, vocal réel, profils et découpe visuelle) restent ouverts.
 
 Préparation du prochain lot pendant la construction du dev optimisé :
@@ -96,7 +104,7 @@ fonction implémentée ou validée.
 | --- | --- | --- |
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
 | 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. Occupants vocaux Matrix rétablis avec liste dépliable et double-clic pour rejoindre ; carte de survol du rail rétablie. | Non-lus, invitations détaillées, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
-| 3. Conversation et médias | En-tête, saisie, bulles et historique automatique. Blocs Markdown séparés pour éviter la superposition. Lecteur vidéo intégré ; vignettes d'images compactes avec dimensions réservées, légendes sous le média, menu avec icônes et action destructrice colorée. Formats et régressions du défilement vérifiés sur profils fictifs. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple et signalement, albums et navigation de galerie. Comparaison finale sur le vrai thème et les médias usuels. |
+| 3. Conversation et médias | En-tête, saisie, bulles et historique automatique. Blocs Markdown séparés pour éviter la superposition. Lecteur vidéo intégré ; images compactes, légendes sous le média et menu avec icônes/action destructrice colorée. Mosaïques et galerie reprises : chaque événement, réaction et action reste distinct ; ancrage d'historique et annulations contrôlés. Petites images non agrandies au décodage. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple et signalement, aperçus complets et épinglés anciens. Comparaison finale sur le vrai thème et les médias usuels. |
 | 4. Soundboard, memeboard et voix générées | Cartes, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Éditeurs compacts mème/son et imports réels raccordés à la préparation commune Tauri. Overlay natif partagé avec Tauri, contrôlé localement sous Wayland/X11. | Reproduire le découpeur visuel à poignées, finir le parcours Voix, aperçus animés et raccourcis par média ; vérifier les panneaux très bas, téléchargements et déclenchements vocaux réels. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; détection locale RMS pour son propre anneau, sons Sion standards et raccourcis micro/sourdine/maintien configurables raccordés. Affichage commun « Partage et caméras », limité à quatre flux. Carte flottante et fenêtres détachées présentes. | Mesurer la réactivité et écouter les sons en appel réel ; vérifier le portail global. Reproduire les vues et commandes de l'appel, la bande caméra et la présentation du partage ; émission/réception, caméra, écran/son et reconnexion. |
 | 6. Membres, épinglés, transcription et réglages | Réglages latéraux 280 px à cinq onglets, cartes et interrupteurs Sion ; éditeurs compacts dédiés. Membres recherchables par groupes, avatars 36 px et rendu virtualisé. | Finir les contrôles avancés audio et les sons personnalisés ; comparer les vues horizontales/étroites, actualisation de présence, menus de compte et autres formulaires génériques ; réunions/transcriptions. |

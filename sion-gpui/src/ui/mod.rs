@@ -1,12 +1,14 @@
 mod account;
 mod admin_menu;
 mod advanced_settings;
+mod albums;
 mod appearance;
 mod backgrounds;
 mod board_editor;
 mod board_import;
 mod boards;
 mod chat;
+mod chat_albums;
 mod components;
 mod desktop;
 mod dialogs;
@@ -79,7 +81,17 @@ mod theme;
 use theme::{Palette, component_theme};
 
 #[cfg(debug_assertions)]
-actions!(sion, [PreviewHistory, PreviewBackgroundTraffic]);
+actions!(
+    sion,
+    [
+        PreviewHistory,
+        PreviewBackgroundTraffic,
+        PreviewAlbumAppend,
+        PreviewAlbumEdit,
+        PreviewAlbumRemove,
+        PreviewAlbumJump
+    ]
+);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Page {
@@ -297,6 +309,8 @@ enum UiAction {
     Preview(String, String),
     Save(String, String),
     OpenImage(String, String),
+    OpenChatImage(String, String),
+    ImageNavigate(i32),
     ImageZoom,
     Device(String, String),
     RefreshBoards,
@@ -413,6 +427,7 @@ pub struct SionApp {
     _subscriptions: Vec<Subscription>,
     form_subscriptions: Vec<Subscription>,
     list: ListState,
+    chat_rows: Vec<std::ops::Range<usize>>,
     overlay: Option<Overlay>,
     requests: u64,
     reply: Option<String>,
@@ -444,6 +459,7 @@ pub struct SionApp {
     chat_width: f32,
     previous_overlay: Option<Overlay>,
     image_viewer_scroll: ScrollHandle,
+    image_gallery: Option<image_viewer::Gallery>,
     preview_mode: bool,
     preview_label: bool,
     board_sliders: [Entity<SliderState>; 2],
@@ -810,6 +826,7 @@ impl SionApp {
             _subscriptions: subscriptions,
             form_subscriptions: Vec::new(),
             list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+            chat_rows: vec![],
             overlay: None,
             requests: 0,
             reply: None,
@@ -841,6 +858,7 @@ impl SionApp {
             chat_width: 0.,
             previous_overlay: None,
             image_viewer_scroll: ScrollHandle::new(),
+            image_gallery: None,
             preview_mode: false,
             preview_label: true,
             board_sliders,
@@ -925,10 +943,15 @@ impl SionApp {
         let local_player_response = match &event {
             Event::OpenFile { request, .. }
             | Event::PlayerOpened { request, .. }
-            | Event::MediaFailed { request, .. } => self
-                .inline
-                .as_ref()
-                .is_some_and(|p| p.request == Some(*request)),
+            | Event::MediaFailed { request, .. } => {
+                self.inline
+                    .as_ref()
+                    .is_some_and(|p| p.request == Some(*request))
+                    || (self.image_gallery.is_some() && self.opening_media == Some(*request))
+            }
+            Event::PreviewImage { request, .. } => {
+                self.image_gallery.is_some() && self.opening_media == Some(*request)
+            }
             Event::InlinePreview { session, .. } => {
                 self.inline.as_ref().is_some_and(|p| p.id == *session)
             }
@@ -1165,6 +1188,9 @@ impl SionApp {
                     self.rooms.clear();
                     self.server_navigation = None;
                     self.timelines.clear();
+                    self.chat_rows.clear();
+                    self.list.reset(0);
+                    self.image_gallery = None;
                     self.message_documents.clear();
                     self.expanded_voice_rooms.clear();
                     self.pending.clear();
@@ -1241,6 +1267,9 @@ impl SionApp {
                 }
             }
             Event::Timeline(timeline) => {
+                if self.image_gallery.as_ref().is_some_and(|g|g.room==timeline.salon && !g.current_exists(&timeline.messages)) {
+                    self.close_image_gallery(window);
+                }
                 if self.inline.as_ref().is_some_and(|p|p.room == timeline.salon && !timeline.messages.iter().any(|m|m.event_id == p.event && m.attachments.as_ref().is_some_and(|a|a.iter().any(|a|a.id == p.attachment)))) {
                     self.stop_inline(window);
                 }
@@ -1267,15 +1296,18 @@ impl SionApp {
                     .get(&timeline.salon)
                     .map(|t| t.messages.as_slice())
                     .unwrap_or(&[]);
-                let changed = active
-                    .then(|| chat::changed_rows(old, &timeline.messages))
-                    .flatten();
-                let had_pending_rows = self.list.item_count() != old.len();
+                let new_rows = active.then(|| albums::groups(&timeline.messages));
+                let changed = new_rows.as_ref().and_then(|rows| {
+                    let before: Vec<_> = self.chat_rows.iter().map(|r| &old[r.clone()]).collect();
+                    let after: Vec<_> = rows.iter().map(|r| &timeline.messages[r.clone()]).collect();
+                    chat::changed_rows(&before, &after)
+                });
+                let had_pending_rows = self.list.item_count() != self.chat_rows.len();
                 let scroll = self.list.logical_scroll_top();
                 let anchor = active
                     .then(|| {
-                        self.active_messages()
-                            .get(scroll.item_ix)
+                        self.chat_rows.get(scroll.item_ix)
+                            .and_then(|range| self.active_messages().get(range.start))
                             .map(|message| message.event_id.clone())
                     })
                     .flatten();
@@ -1290,6 +1322,9 @@ impl SionApp {
                 });
                 self.timelines.insert(timeline.salon.clone(), timeline);
                 if active {
+                    self.chat_rows = new_rows.unwrap();
+                    #[cfg(debug_assertions)]
+                    self.trace_chat_rows();
                     if had_pending_rows
                         || self
                             .pending
@@ -1304,7 +1339,7 @@ impl SionApp {
                         self.active_messages()
                             .iter()
                             .position(|message| message.event_id == anchor)
-                    }) {
+                    }).and_then(|index| albums::row_for_message(&self.chat_rows, index)) {
                         self.list.scroll_to(ListOffset {
                             item_ix: index,
                             offset_in_item: scroll.offset_in_item,
@@ -1434,7 +1469,9 @@ impl SionApp {
                 if self.preferences.link_previews {
                     for (i, message) in self.active_messages().iter().enumerate() {
                         if crate::links::first_url(&message.text).as_deref() == Some(url.as_str()) {
-                            self.list.splice(i..i + 1, 1);
+                            if let Some(row) = albums::row_for_message(&self.chat_rows, i) {
+                                self.list.splice(row..row + 1, 1);
+                            }
                         }
                     }
                 }
@@ -1979,9 +2016,12 @@ impl SionApp {
     fn persist(&self) {
         self.backend.save_preferences(&self.preferences);
     }
-    fn refresh_list(&self) {
+    fn refresh_list(&mut self) {
+        self.chat_rows = albums::groups(self.active_messages());
+        #[cfg(debug_assertions)]
+        self.trace_chat_rows();
         self.list.reset(
-            self.active_messages().len()
+            self.chat_rows.len()
                 + self
                     .pending
                     .iter()
@@ -1995,6 +2035,14 @@ impl SionApp {
     }
 
     fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.image_gallery.as_ref().is_some_and(|g| g.room != room) {
+            self.image_gallery = None;
+            if let Some(request) = self.opening_media.take() {
+                self.backend.dispatch(Action::CancelMedia(request));
+            }
+            self.stop_player(window);
+            self.overlay = None;
+        }
         if self.inline.as_ref().is_some_and(|p| p.room != room) {
             self.stop_inline(window);
         }
@@ -2034,11 +2082,8 @@ impl SionApp {
             input.set_value(draft, window, cx);
             input.set_placeholder(placeholder, window, cx);
         });
-        self.list = ListState::new(
-            self.active_messages().len(),
-            ListAlignment::Bottom,
-            px(600.),
-        );
+        self.chat_rows = albums::groups(self.active_messages());
+        self.list = ListState::new(self.chat_rows.len(), ListAlignment::Bottom, px(600.));
         if self.selecting_rooms.insert(room.clone()) {
             self.backend.dispatch(Action::Select(room.clone()));
         }
@@ -2587,6 +2632,7 @@ impl SionApp {
                 }
                 self.stop_player(window);
                 self.overlay = self.previous_overlay.take();
+                self.image_gallery = None;
                 self.error = None;
                 self.composer
                     .update(cx, |input, cx| input.focus(window, cx));
@@ -2732,7 +2778,9 @@ impl SionApp {
                     .iter()
                     .position(|message| message.event_id == event)
                 {
-                    self.list.scroll_to_reveal_item(index);
+                    if let Some(row) = albums::row_for_message(&self.chat_rows, index) {
+                        self.list.scroll_to_reveal_item(row);
+                    }
                 }
             }
             UiAction::React(event, emoji) => {
@@ -3014,30 +3062,17 @@ impl SionApp {
                 }
                 self.persist();
             }
-            UiAction::Preview(url, name) => self.request_media(url, name, window),
+            UiAction::Preview(url, name) => {
+                self.image_gallery = None;
+                self.request_media(url, name, window);
+            }
             UiAction::Save(url, name) => self.backend.dispatch(Action::SaveMedia { url, name }),
             UiAction::OpenImage(url, name) => {
-                if let Some(image) = self.images.get(&url).filter(|_| self.preview_mode).cloned() {
-                    self.opening_media = None;
-                    self.overlay = Some(Overlay {
-                        kind: OverlayKind::Image {
-                            image,
-                            name: name.clone(),
-                        },
-                        title: name,
-                        room: String::new(),
-                        target: url,
-                        fields: vec![],
-                        flags: BTreeMap::new(),
-                        data: Value::Null,
-                        request: None,
-                        error: None,
-                        success: None,
-                    });
-                } else {
-                    self.request_media(url, name, window);
-                }
+                self.image_gallery = None;
+                self.open_image_url(url, name, window);
             }
+            UiAction::OpenChatImage(event, image) => self.open_chat_image(&event, &image, window),
+            UiAction::ImageNavigate(direction) => self.navigate_image(direction, window),
             UiAction::ImageZoom => {
                 self.image_viewer_scroll.set_offset(point(px(0.), px(0.)));
                 if let Some(overlay) = &mut self.overlay {
@@ -3111,6 +3146,7 @@ impl SionApp {
                 });
             }
             UiAction::LocalPreview(path) => {
+                self.close_image_gallery(window);
                 self.previous_overlay = self.overlay.take();
                 self.open_file(path, None, window, cx);
             }
@@ -3631,6 +3667,28 @@ impl Render for SionApp {
                 if event.is_held {
                     return;
                 }
+                if this.image_gallery.is_some()
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                    && this
+                        .overlay
+                        .as_ref()
+                        .is_none_or(|o| matches!(o.kind, OverlayKind::Image { .. }))
+                    && this
+                        .overlay
+                        .as_ref()
+                        .is_none_or(|o| o.data["zoomed"] != true)
+                    && matches!(key.key.as_str(), "left" | "right")
+                {
+                    this.act(
+                        UiAction::ImageNavigate(if key.key == "left" { -1 } else { 1 }),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.inline.is_some()
                     && this.focus.is_focused(window)
                     && !key.modifiers.control
@@ -3716,7 +3774,19 @@ impl Render for SionApp {
                     cx.listener(|this, _: &PreviewBackgroundTraffic, window, cx| {
                         this.preview_background_traffic(window, cx)
                     }),
-                );
+                )
+                .on_action(cx.listener(|this, _: &PreviewAlbumAppend, window, cx| {
+                    this.preview_album_change("append", window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &PreviewAlbumEdit, window, cx| {
+                    this.preview_album_change("edit", window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &PreviewAlbumRemove, window, cx| {
+                    this.preview_album_change("remove", window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &PreviewAlbumJump, window, cx| {
+                    this.preview_album_change("jump", window, cx)
+                }));
         }
         if let Some(page) = self.overlay.as_ref().and_then(|o| {
             if let OverlayKind::Page(page) = &o.kind {
@@ -3811,6 +3881,11 @@ impl Render for SionApp {
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
                 "background_frames":self.background_frames.len(),
                 "inline":self.inline_status(),
+                "gallery":self.image_gallery.as_ref().map(|g|json!({"index":g.index,"count":g.images.len(),"room":g.room})),
+                "image_viewer":self.overlay.as_ref().and_then(|o|match &o.kind {
+                    OverlayKind::Image{image,name}=>Some(json!({"name":name,"target":o.target,"width":u32::from(image.size(0).width),"height":u32::from(image.size(0).height)})),
+                    _=>None,
+                }),
                 "server_admin":self.server_admin(),"admin_room":self.admin_room(),
                 "admin_open":self.admin.open,"admin_state":self.admin_status(),
                 "model_delete":self.overlay.as_ref().map(|o|o.data["model_delete"].clone()),

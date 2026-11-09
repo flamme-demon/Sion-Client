@@ -226,6 +226,7 @@ impl SionApp {
         if !self.server_admin() {
             return;
         }
+        self.close_image_gallery(window);
         self.close_admin();
         if self.admin.owner != self.user_id() {
             self.reset_admin();

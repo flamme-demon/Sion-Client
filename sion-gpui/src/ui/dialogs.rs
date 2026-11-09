@@ -8,6 +8,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_image_gallery(window);
         self.emoji_picker = None;
         if matches!(kind, FormKind::CueUrl)
             || self
@@ -609,6 +610,7 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_image_gallery(window);
         if page == Page::Admin {
             self.open_admin(window, cx);
             return;

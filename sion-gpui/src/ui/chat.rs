@@ -280,9 +280,18 @@ impl SionApp {
         });
         let entity = cx.entity();
         if self.preview_mode {
-            self.module_bounds
-                .borrow_mut()
-                .retain(|key, _| !key.starts_with("message-") && !key.starts_with("markdown-"));
+            self.module_bounds.borrow_mut().retain(|key, _| {
+                ![
+                    "message-",
+                    "markdown-",
+                    "album-",
+                    "attachment-",
+                    "bubble-",
+                    "file-",
+                ]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+            });
         }
         let message_list = list(self.list.clone(), move |index, window, cx| {
             entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
@@ -358,6 +367,21 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(range) = self
+            .chat_rows
+            .get(index)
+            .filter(|range| range.len() > 1)
+            .cloned()
+        {
+            return self.render_chat_album(range, window, cx);
+        }
+        let index = self
+            .chat_rows
+            .get(index)
+            .map(|r| r.start)
+            .unwrap_or_else(|| {
+                self.active_messages().len() + index.saturating_sub(self.chat_rows.len())
+            });
         let p = self.palette;
         let Some(message) = self.active_messages().get(index).cloned() else {
             let offset = index.saturating_sub(self.active_messages().len());
@@ -525,6 +549,7 @@ impl SionApp {
                         attachment,
                         width,
                         height,
+                        [16.; 4],
                         image_menu.clone(),
                         cx,
                     ));
@@ -748,111 +773,10 @@ impl SionApp {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
         body = body.child(bubble);
-        if let Some(reactions) = &message.reactions {
-            let mut row = div().flex().flex_wrap().gap_2();
-            for reaction in reactions {
-                let selected = reaction.user_ids.iter().any(|id| id == self.user_id());
-                let emoji = self.reaction_emoji(&reaction.emoji, window);
-                row = row.child(
-                    self.control(
-                        SharedString::from(format!("reaction-{}-{}", message.id, reaction.emoji)),
-                        UiAction::React(message.event_id.clone(), reaction.emoji.clone()),
-                        cx,
-                    )
-                    .relative()
-                    .gap(px(4.))
-                    .px(px(8.))
-                    .py(px(2.))
-                    .rounded(px(12.))
-                    .border(px(1.5))
-                    .border_color(if selected { p.accent } else { p.border })
-                    .bg(if selected { p.accent_container } else { p.high })
-                    .child(emoji)
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_weight(if selected {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if selected { p.accent } else { p.muted })
-                            .child(reaction.count.to_string()),
-                    )
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds(&format!("reaction-{}", message.id)))
-                    }),
-                );
-            }
-            body = body.child(row);
+        if let Some(reactions) = self.chat_reactions(&message, window, cx) {
+            body = body.child(reactions);
         }
-        let mut items: Vec<(String, UiAction)> = vec![
-            (
-                t("chat.reply").into(),
-                UiAction::Reply(message.event_id.clone()),
-            ),
-            (
-                t("chat.react").into(),
-                UiAction::EmojiPicker(message.event_id.clone()),
-            ),
-            (
-                t("gpui.ui.copy").into(),
-                UiAction::Copy(message.text.clone()),
-            ),
-        ];
-        if self.can_manage() {
-            items.push((
-                t("chat.pinMessage").into(),
-                UiAction::Pin(message.event_id.clone()),
-            ));
-        }
-        if mine {
-            items.push((
-                t("chat.editMessage").into(),
-                UiAction::Edit(message.event_id.clone()),
-            ));
-        }
-        if mine
-            || self
-                .preferences
-                .active_room
-                .as_ref()
-                .and_then(|id| self.details.get(id))
-                .is_some_and(|d| d.moi >= d.niveau_suppression)
-        {
-            items.push((
-                t("chat.deleteMessage").into(),
-                UiAction::Delete(message.event_id.clone()),
-            ));
-        }
-        let view = cx.entity().downgrade();
-        let actions = div()
-            .flex()
-            .gap(px(2.))
-            .p(px(1.))
-            .mt(px(2.))
-            .flex_shrink_0()
-            .child(
-                self.control(
-                    SharedString::from(format!("all-reactions-{}", message.id)),
-                    UiAction::EmojiPicker(message.event_id.clone()),
-                    cx,
-                )
-                .relative().p(px(3.)).rounded(px(8.))
-                .when(self.emoji_picker.as_ref().is_some_and(|p| matches!(&p.target, EmojiTarget::Reaction {event,..} if event == &message.event_id)), |d| d.bg(p.secondary_container))
-                .child(self.record_bounds(&format!("emoji-reaction-{}",message.event_id)))
-                .child(Icon::new(IconName::Emoji).size(px(14.))),
-            )
-            .child(
-                self.control(
-                    SharedString::from(format!("answer-{}", message.id)),
-                    UiAction::Reply(message.event_id.clone()),
-                    cx,
-                )
-                .p(px(3.))
-                .rounded(px(8.))
-                .child(Icon::new(IconName::Reply).size(px(14.))),
-            );
+        let actions = self.chat_message_actions(&message, cx);
         body = body.child(actions);
         if let Some(readers) = self
             .preferences
@@ -889,7 +813,7 @@ impl SionApp {
                 );
             }
         }
-        div()
+        let row = div()
             .id(SharedString::from(format!("message-{}", message.id)))
             .relative()
             .when(self.preview_mode, |d| {
@@ -944,7 +868,151 @@ impl SionApp {
                             true,
                         ))
                     }),
+            );
+        self.message_context_menu(row, message, image_menu, cx)
+    }
+
+    pub(super) fn chat_reactions(
+        &mut self,
+        message: &Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = self.palette;
+        if let Some(reactions) = &message.reactions {
+            let mut row = div().flex().flex_wrap().gap_2();
+            for reaction in reactions {
+                let selected = reaction.user_ids.iter().any(|id| id == self.user_id());
+                let emoji = self.reaction_emoji(&reaction.emoji, window);
+                row = row.child(
+                    self.control(
+                        SharedString::from(format!("reaction-{}-{}", message.id, reaction.emoji)),
+                        UiAction::React(message.event_id.clone(), reaction.emoji.clone()),
+                        cx,
+                    )
+                    .relative()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(2.))
+                    .rounded(px(12.))
+                    .border(px(1.5))
+                    .border_color(if selected { p.accent } else { p.border })
+                    .bg(if selected { p.accent_container } else { p.high })
+                    .child(emoji)
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if selected { p.accent } else { p.muted })
+                            .child(reaction.count.to_string()),
+                    )
+                    .when(self.preview_mode, |d| {
+                        d.child(self.record_bounds(&format!("reaction-{}", message.id)))
+                    }),
+                );
+            }
+            return Some(
+                row.id(SharedString::from(format!("reaction-strip-{}", message.id)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    pub(super) fn chat_message_actions(
+        &self,
+        message: &Message,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        div()
+            .id(SharedString::from(format!("message-actions-{}",message.id)))
+            .flex()
+            .gap(px(2.))
+            .p(px(1.))
+            .mt(px(2.))
+            .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left,|_,_,cx|cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left,|_,_,cx|cx.stop_propagation())
+            .child(
+                self.control(
+                    SharedString::from(format!("all-reactions-{}", message.id)),
+                    UiAction::EmojiPicker(message.event_id.clone()),
+                    cx,
+                )
+                .relative().p(px(3.)).rounded(px(8.))
+                .when(self.emoji_picker.as_ref().is_some_and(|p| matches!(&p.target, EmojiTarget::Reaction {event,..} if event == &message.event_id)), |d| d.bg(p.secondary_container))
+                .child(self.record_bounds(&format!("emoji-reaction-{}",message.event_id)))
+                .child(Icon::new(IconName::Emoji).size(px(14.))),
             )
+            .child(
+                self.control(
+                    SharedString::from(format!("answer-{}", message.id)),
+                    UiAction::Reply(message.event_id.clone()),
+                    cx,
+                )
+                .p(px(3.))
+                .rounded(px(8.))
+                .child(Icon::new(IconName::Reply).size(px(14.))),
+            )
+    }
+
+    pub(super) fn message_context_menu(
+        &self,
+        row: Stateful<Div>,
+        message: Message,
+        image_menu: Rc<RefCell<Option<sion_matrix::PieceJointe>>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let mine = message.sender_id == self.user_id();
+        let mut items: Vec<(String, UiAction)> = vec![
+            (
+                t("chat.reply").into(),
+                UiAction::Reply(message.event_id.clone()),
+            ),
+            (
+                t("chat.react").into(),
+                UiAction::EmojiPicker(message.event_id.clone()),
+            ),
+            (
+                t("gpui.ui.copy").into(),
+                UiAction::Copy(message.text.clone()),
+            ),
+        ];
+        if self.can_manage() {
+            items.push((
+                t("chat.pinMessage").into(),
+                UiAction::Pin(message.event_id.clone()),
+            ));
+        }
+        if mine {
+            items.push((
+                t("chat.editMessage").into(),
+                UiAction::Edit(message.event_id.clone()),
+            ));
+        }
+        if mine
+            || self
+                .preferences
+                .active_room
+                .as_ref()
+                .and_then(|id| self.details.get(id))
+                .is_some_and(|d| d.moi >= d.niveau_suppression)
+        {
+            items.push((
+                t("chat.deleteMessage").into(),
+                UiAction::Delete(message.event_id.clone()),
+            ));
+        }
+        let view = cx.entity().downgrade();
+        row
             .context_menu(move |mut menu, _, cx| {
                 menu = menu.min_w(px(230.)).max_w(px(340.));
                 let image = image_menu.borrow_mut().take();
@@ -963,7 +1031,7 @@ impl SionApp {
                 });
                 if let Some(image) = image {
                     for (label, icon, action) in [
-                        (t("download.open"), IconName::Image, UiAction::OpenImage(image.url.clone(), image.name.clone())),
+                        (t("download.open"), IconName::Image, UiAction::OpenChatImage(message.event_id.clone(), image.id.clone())),
                         (t("chat.saveImage"), IconName::Download, UiAction::Save(image.url, image.name)),
                     ] {
                         let owner = view.clone();
@@ -1006,17 +1074,18 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn render_chat_image(
+    pub(super) fn render_chat_image(
         &self,
         message: &Message,
         attachment: &sion_matrix::PieceJointe,
         width: f32,
         height: f32,
+        radius: [f32; 4],
         menu_target: Rc<RefCell<Option<sion_matrix::PieceJointe>>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let source = attachment.thumbnail_url.as_ref().unwrap_or(&attachment.url);
-        let action = UiAction::OpenImage(attachment.url.clone(), attachment.name.clone());
+        let action = UiAction::OpenChatImage(message.event_id.clone(), attachment.id.clone());
         let target = attachment.clone();
         div()
             .id(SharedString::from(format!("image-{}", attachment.id)))
@@ -1025,7 +1094,10 @@ impl SionApp {
             .h(px(height))
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(px(16.))
+            .rounded_tl(px(radius[0]))
+            .rounded_tr(px(radius[1]))
+            .rounded_br(px(radius[2]))
+            .rounded_bl(px(radius[3]))
             .bg(self.palette.high)
             .cursor_pointer()
             .child(self.watch_image(source, 600))
@@ -1035,7 +1107,10 @@ impl SionApp {
                     .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Cover)
-                    .rounded(px(16.))
+                    .rounded_tl(px(radius[0]))
+                    .rounded_tr(px(radius[1]))
+                    .rounded_br(px(radius[2]))
+                    .rounded_bl(px(radius[3]))
             }))
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("attachment-{}", message.id)))

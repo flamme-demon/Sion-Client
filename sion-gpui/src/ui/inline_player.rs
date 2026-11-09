@@ -132,6 +132,7 @@ impl SionApp {
         if self.preferences.active_room.as_deref() != Some(&room) {
             return;
         }
+        self.image_gallery = None;
         self.focus.focus(window);
         self.stop_inline(window);
         self.stop_player(window);

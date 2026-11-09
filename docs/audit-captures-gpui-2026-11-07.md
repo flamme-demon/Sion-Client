@@ -228,8 +228,22 @@ celui de `0bbc909` tant qu’une nouvelle construction n’a pas été livrée.
   Le menu sur image garde la bonne pièce jointe et son événement sans popup
   supplémentaire derrière. La sélection multiple et le signalement restent
   ouverts ; ce contrôle ne valide donc pas l'ensemble du menu Tauri.
-- **184033 — mosaïque :** toujours ouverte. Les images seules compactes ne
-  regroupent pas encore les événements Matrix envoyés ensemble.
+- **184033 — mosaïque, suite du 9 novembre :** événements proches du même
+  auteur regroupés selon les règles Tauri, par albums de dix au maximum.
+  Rangées jointives de une à trois images, légende unique, arrondis externes,
+  réactions/actions/lecteurs par image. Galerie ouverte à l'image cliquée,
+  boutons/flèches, limites, zoom et fermeture raccordés. Chaque ID Matrix
+  reste intact pour le menu, la réaction et l'accès depuis une réponse.
+  Trois tailles de fenêtre, ajout/édition/suppression et ancrage après
+  pagination vérifiés sur fixture ; la comparaison du vrai profil reste à faire.
+
+Les essais de ce lot ont aussi corrigé le clic traversant d'un bouton/réaction
+vers l'image placée dessous. Une galerie avec originaux HTTP locaux confirme
+l'annulation au changement/à la fermeture et l'absence de remplacement par
+une réponse périmée. Le décodage agrandissait les petits originaux jusqu'à la
+limite du visualiseur (450×800 → 2304×4096) ; il conserve maintenant leurs
+dimensions et ne réduit que les grandes images. Rapports et captures :
+`sion-gpui/artifacts/albums-nov9`.
 
 Preuves : `sion-gpui/artifacts/chat-images-nov9` et contrôles de régression
 du chat. Le rendu complet sur le vrai compte/thème reste à comparer. Le

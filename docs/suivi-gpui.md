@@ -20,6 +20,47 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Reprise après changement des permissions :** accès complet et politique
+`never` effectifs dans la nouvelle session ; les commandes ne nécessitent
+plus d'approbation manuelle. Le lot images/menus ci-dessous est enregistré
+dans `aeb783c`, toujours sur `feat/gpui-interface`.
+
+**Lot mosaïques et galerie vérifié en dev le 9 novembre.** Règles Tauri reprises : même auteur,
+écarts de temps bornés, séparation des légendes/réponses/éditions/jours et
+limite de dix images. Le fil garde chaque événement Matrix ; la liste native
+utilise des rangées d'albums avec accès à un événement intérieur et ancrage
+par identité. Disposition de une à trois images par rangée, actions/réactions
+par image, galerie boutons/flèches avec limites et zoom raccordés.
+Le contrôle commun complet réussit : **13 scénarios graphiques privés,
+83 tests Rust réussis, 2 ignorés, 777 clés FR/EN vérifiées**. Les trois tests
+de regroupement/disposition couvrent notamment 1 500 images. Les parcours
+réels de l'interface contrôlent 1440×900, 950×650 et 800×650, la bonne cible du
+menu/réaction, les limites et le zoom de la galerie, les ajouts/éditions/retraits,
+la fermeture d'une image supprimée et l'ancrage après pagination.
+Les essais ont corrigé un clic traversant des commandes de réaction vers
+l'image sans bloquer la molette. Le test des vrais originaux a révélé que `thumbnail`
+agrandissait une image 450×800 en 2304×4096 au décodage : correction dans
+`media::decode_image` pour conserver les petits originaux et réduire seulement
+les grandes images, avec un test PNG réussi. Dans ce cas le tampon de pixels
+passe d'environ 36 Mio à 1,37 Mio ; le gain global du client réel reste à mesurer.
+Un serveur HTTP local confirme le vrai décodage de l'original 450×800, le
+changement pendant le chargement, le refus d'une réponse périmée et la fermeture
+sans réouverture. Les originaux voisins ne sont pas préchargés par la galerie.
+Régressions réussies : images différées, fichiers/Markdown, historique
+(0 rendu pour 100 mises à jour d'un autre salon), vidéo intégrée, débordements,
+participants vocaux simulés, trois formats de visionneuse et réaction ancrée.
+
+Captures/rapports : `sion-gpui/artifacts/albums-nov9`. Commande de vérification :
+`bash build-scripts/verify-gpui-chat-appearance.sh` (inclut les tests Rust),
+ou `--albums-only` pour les deux parcours d'albums seuls. Une fermeture
+inattendue d'une fixture historique avant dessin n'a produit ni coredump ni
+dépassement de mémoire ; elle n'a pas été reproduite seule ou en série. Le
+harnais affiche désormais le code de sortie et relâche Ctrl+Q sur son seul
+Xvfb après fermeture ; la séquence complète finale passe. Cause initiale non
+confirmée. Limites quatre CPU et priorité réduite conservées. Tous ces essais
+utilisent un profil fictif et Vulkan logiciel, sans compte serveur réel ni
+audio réel. **Binaire dev à jour ; pas de nouvelle release pour ce lot.**
+
 **Lot images et menus du chat repris le 9 novembre après l'administration.**
 Les images quittent les grandes cartes de fichier : vignettes directes bornées
 à 300×200, petits originaux non agrandis, proportions déclarées conservées,
@@ -28,8 +69,8 @@ boîte stable si les dimensions Matrix manquent ou sont invalides. Arrondis
 du message et la pièce jointe exacte ; ouvrir/enregistrer l'image restent
 accessibles. Les commandes existantes ont leurs icônes, séparateurs et une
 suppression teintée d'erreur. Sélection multiple et signalement restent à
-porter ; aucune entrée factice ne les remplace. Les albums de plusieurs
-événements et la navigation de galerie restent ouverts.
+porter ; aucune entrée factice ne les remplace. Les albums et la galerie
+ont depuis été repris dans le lot présenté en tête.
 
 Compilation dev optimisée réussie (42,40 s pour la fixture ajoutée). Parcours
 graphique privé réussi pour cinq cas (paysage, portrait, petit original,
@@ -47,15 +88,11 @@ revérifié, captures du menu après son premier dessin et du rendu inspectées 
 pas de nouvelle release pour ce lot.
 
 **Point de reprise :** administration enregistrée dans `2912944` sur
-`feat/gpui-interface`. Le lot images/menus est compilé, vérifié et présent dans
-l'arbre de travail, pas encore commité. Ses fichiers : `ui/chat.rs`,
-`ui/icons.rs`, `ui/preview.rs`, `check-gpui-chat-images.py`,
-`verify-gpui-chat-appearance.sh`, adaptation de `check-gpui-large-room.py` et
-les trois documents suivi/parité/audit. Les modifications Tauri/Android et
-les brouillons d'autres travaux ne doivent pas entrer dans son commit.
-Aucun build ni contrôle graphique ne tourne à la fin de cette étape ;
-le binaire dev `src-tauri/target/debug/sion-gpui` est à jour pour les deux lots.
-Suite conservée : albums/mosaïques, sélection/signalement, épinglés (dates,
+`feat/gpui-interface`, images/menus dans `aeb783c`, puis le lot mosaïques/galerie
+vérifié ci-dessus. Les modifications Tauri/Android et les brouillons d'autres
+travaux restent séparés. Aucun build ni contrôle graphique ne tourne à la
+fin de cette étape ; le binaire dev `src-tauri/target/debug/sion-gpui` est à jour.
+Suite conservée : sélection/signalement, épinglés (dates,
 aperçus lisibles, vignettes, accès aux anciens messages), puis composition
 des pièces jointes/collage/dépôt/yt-dlp. Les références des épinglés et
 `plainPreview` Tauri ont été relues, aucune modification de ce panneau dans

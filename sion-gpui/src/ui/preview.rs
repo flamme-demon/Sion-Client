@@ -939,6 +939,111 @@ impl SionApp {
                 })
                 .collect();
         }
+        if matches!(scenario, "parity-chat-albums" | "parity-chat-albums-async") {
+            self.notice = None;
+            self.preferences.panels.clear();
+            let template = self.timelines[&room].messages[0].clone();
+            let mut messages = vec![];
+            for index in 0..18 {
+                let mut message = template.clone();
+                message.id = format!("album-{index}");
+                message.event_id = format!("$album-{index}");
+                message.ts = template.ts + index * 1000;
+                message.sender_id = if index < 3 || index > 6 {
+                    "@camille:sion.test"
+                } else {
+                    "@apercu:sion.test"
+                }
+                .into();
+                message.user = if index < 3 || index > 6 {
+                    "Camille"
+                } else {
+                    "Aperçu"
+                }
+                .into();
+                message.text = match index {
+                    0 => "Deux images, **une légende** et leurs actions indépendantes.",
+                    2 | 6 => "Un message séparé de l'album.",
+                    3 => "Portraits et paysages dans la même mosaïque.",
+                    _ => "",
+                }
+                .into();
+                message.attachments = None;
+                message.reactions = None;
+                message.reply_to = None;
+                message.poll = None;
+                if !matches!(index, 2 | 6) {
+                    let (width, height) = match index % 3 {
+                        0 => (800, 450),
+                        1 => (450, 800),
+                        _ => (400, 400),
+                    };
+                    let url = format!("mxc://sion.test/album-{index}");
+                    let bitmap = image::RgbaImage::from_fn(width, height, |x, y| {
+                        image::Rgba([
+                            (45 + (index * 25) % 170) as u8,
+                            (75 + (x / 8) % 140) as u8,
+                            (50 + (y / 8) % 160) as u8,
+                            255,
+                        ])
+                    });
+                    self.images.insert(
+                        url.clone(),
+                        Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
+                    );
+                    message.attachments = Some(vec![sion_matrix::PieceJointe {
+                        id: format!("album-image-{index}"),
+                        name: format!("Image {index}.png"),
+                        size: 30_000,
+                        mime_type: "image/png".into(),
+                        url,
+                        thumbnail_url: None,
+                        width: Some(width.into()),
+                        height: Some(height.into()),
+                    }]);
+                    if scenario.ends_with("-async") {
+                        let origin = std::env::var("SION_GPUI_TEST_IMAGE_ORIGIN")
+                            .expect("serveur local d'images");
+                        assert!(origin.starts_with("http://127.0.0.1:"));
+                        let image = &mut message.attachments.as_mut().unwrap()[0];
+                        image.thumbnail_url = Some(image.url.clone());
+                        image.url = format!("{origin}/album-{index}.png");
+                    }
+                    if index == 1 {
+                        message.reactions = Some(vec![sion_matrix::Reaction {
+                            emoji: "🎉".into(),
+                            count: 2,
+                            user_ids: vec!["@camille:sion.test".into(), "@apercu:sion.test".into()],
+                            event_ids: BTreeMap::new(),
+                        }]);
+                    }
+                }
+                messages.push(message);
+            }
+            self.timelines.get_mut(&room).unwrap().messages = messages;
+            self.receipts.insert(
+                room.clone(),
+                LecturesSalon {
+                    salon: room.clone(),
+                    lectures: BTreeMap::from([(
+                        "$album-1".into(),
+                        vec![sion_matrix::Personne {
+                            id: "@alex:sion.test".into(),
+                            nom: "Alex".into(),
+                            avatar: None,
+                        }],
+                    )]),
+                },
+            );
+            cx.bind_keys([
+                KeyBinding::new("f2", PreviewAlbumJump, Some("Sion")),
+                KeyBinding::new("f3", PreviewAlbumRemove, Some("Sion")),
+                KeyBinding::new("f4", PreviewAlbumEdit, Some("Sion")),
+                KeyBinding::new("f5", PreviewAlbumAppend, Some("Sion")),
+                KeyBinding::new("f6", PreviewHistory, Some("Sion")),
+                KeyBinding::new("f7", PreviewBackgroundTraffic, Some("Sion")),
+            ]);
+        }
         if scenario == "parity-chat-images" {
             self.notice = None;
             self.preferences.panels.clear();
@@ -1068,15 +1173,13 @@ impl SionApp {
             scenario,
             "parity-chat-attachments"
                 | "parity-chat-images"
+                | "parity-chat-albums"
+                | "parity-chat-albums-async"
                 | "parity-empty-history"
                 | "parity-chat-documents"
                 | "parity-history-scroll"
         ) {
-            self.list = ListState::new(
-                self.active_messages().len(),
-                ListAlignment::Bottom,
-                px(600.),
-            );
+            self.refresh_list();
         }
         if scenario == "parity-edit-meme" {
             let mut other = self.memes[0].clone();
@@ -1139,7 +1242,7 @@ impl SionApp {
                     message
                 })
                 .collect();
-            self.list = ListState::new(timeline.messages.len(), ListAlignment::Bottom, px(600.));
+            self.refresh_list();
         }
         self.persist();
         cx.notify();
@@ -1167,6 +1270,53 @@ impl SionApp {
             self.backend.directory.join("preview-history-count"),
             timeline.messages.len().to_string(),
         );
+        self.receive(Event::Timeline(timeline), window, cx);
+    }
+
+    pub(super) fn preview_album_change(
+        &mut self,
+        operation: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(room) = self.preferences.active_room.clone() else {
+            return;
+        };
+        let Some(mut timeline) = self.timelines.get(&room).cloned() else {
+            return;
+        };
+        if !timeline.messages.iter().any(|m| m.id == "album-0") {
+            return;
+        }
+        match operation {
+            "append" => {
+                let mut image = timeline
+                    .messages
+                    .iter()
+                    .find(|m| m.id == "album-17")
+                    .unwrap()
+                    .clone();
+                image.id = "album-18".into();
+                image.event_id = "$album-18".into();
+                image.ts += 1000;
+                image.attachments.as_mut().unwrap()[0].id = "album-image-18".into();
+                timeline.messages.push(image);
+            }
+            "edit" => {
+                timeline
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.id == "album-4")
+                    .unwrap()
+                    .text = "Nouvelle légende : cet événement commence un album distinct.".into()
+            }
+            "remove" => timeline.messages.retain(|m| m.id != "album-4"),
+            "jump" => {
+                self.act(UiAction::Jump("$album-1".into()), window, cx);
+                return;
+            }
+            _ => return,
+        }
         self.receive(Event::Timeline(timeline), window, cx);
     }
 
