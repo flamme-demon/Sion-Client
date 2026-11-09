@@ -29,6 +29,11 @@ avant la soumission effective. Une suppression annule le transfert en attente
 et l'initialisation éventuelle de la texture libérée. Le rendu d'un fond
 visible reste animé lorsque la fenêtre n'a simplement plus le focus.
 
+L'audit du code des fenêtres de mèmes Wayland montre un autre parcours :
+deux tampons SHM réutilisés par fenêtre, détruits avec leur pool à la fermeture
+(`meme_pop_wayland.rs`). Ce constat de code ne remplace pas un essai Wayland
+prolongé ; le défaut mesuré ci-dessous concerne l'atlas Blade de l'interface.
+
 ## Vérification isolée
 
 Le contrôle `build-scripts/check-gpui-atlas-stall.py` fait arriver les images
@@ -60,6 +65,9 @@ carte sont séparés ; ils ne sont pas additionnés. Aucun compte, document,
 nom de processus tiers ou ligne de commande n'est collecté. Un relevé est
 également ajouté lors d'une panique, s'il est encore lisible.
 
-La stabilité nocturne sur le vrai bureau reste à confirmer après reconstruction
-de la release. Le moteur FFmpeg intégré décode actuellement sur CPU ; ce défaut
+La release applicative `006e599` est reconstruite le 9 novembre (12 min 38,
+quatre cœurs). Module optimisé : contrôles pixels/PCM et cadence réussis ;
+archive déplacée et démarrage/fermeture sur profil vide vérifiés en rendu
+logiciel privé. La stabilité nocturne sur le vrai bureau reste à confirmer.
+Le moteur FFmpeg intégré décode actuellement sur CPU ; ce défaut
 concerne l'envoi des images à l'atlas GPUI, aussi utilisé avec le moteur externe.

@@ -3,8 +3,9 @@
 État au 9 novembre 2026, après reprise des accès admin, fonds, actifs et médias :
 **la fidélité demandée n'est pas atteinte**.
 
-Release de test disponible pour le code `eff3842` : imports et contrôles
-du lot compilés, archive extraite et connexion sur profil vide vérifiées.
+Release de test disponible pour le code applicatif `006e599` : accès admin,
+fonds/actifs, correctif d'accumulation GPU et mèmes intégrés compilés ; module
+optimisé et archive déplacée/démarrage sur profil vide vérifiés en rendu isolé.
 Le point de reprise et les preuves se trouvent dans [suivi-gpui.md](suivi-gpui.md).
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,

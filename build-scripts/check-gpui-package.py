@@ -37,12 +37,14 @@ def main():
         if "not found" in linked:
             raise RuntimeError("Une bibliothèque du paquet est absente :\n" + linked)
         video_module = folder / "sion-gpui-libs/libsion_video.so"
+        meme_cadence = False
         if video_module.is_file():
             video_linked = subprocess.run(["ldd", str(video_module)], env=environment, capture_output=True, text=True, check=True).stdout
             if "not found" in video_linked:
                 raise RuntimeError("Une dépendance du lecteur intégré est absente :\n" + video_linked)
             import ctypes
             module = ctypes.CDLL(str(video_module), mode=os.RTLD_NOW | os.RTLD_LOCAL | os.RTLD_DEEPBIND)
+            meme_cadence = hasattr(module, "sion_video_play_vfr_v1")
             check = module.sion_video_check_v1
             check.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
             check.restype = ctypes.c_int
@@ -70,6 +72,7 @@ def main():
             "installed_bytes": sum(file.stat().st_size for file in folder.rglob("*") if file.is_file()),
             "relocated_libraries": True, "webview_dependencies": [],
             "integrated_video_module": video_module.is_file(),
+            "integrated_meme_cadence": meme_cadence,
             "empty_profile_window": not args.no_gui,
         }
         (destination / "package.json").write_text(json.dumps(report, indent=2) + "\n")

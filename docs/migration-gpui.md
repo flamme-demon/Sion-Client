@@ -1,11 +1,19 @@
 # Client GPUI — branche expérimentale
 
-Branche : `feat/gpui-interface`. État au 8 novembre 2026.
+Branche : `feat/gpui-interface`. État au 9 novembre 2026.
 
 Le nouveau client ordinateur se trouve dans `sion-gpui`, workspace Cargo
 indépendant, sans Tauri, WRY, WebKit ou moteur JavaScript. Il ne remplace
 pas le client installé en production. La parité complète et les essais
 vocaux à plusieurs restent à valider.
+
+Release applicative de test `006e599` : accès admin, carte des fonds et actions
+des modèles repris ; mèmes raccordés au décodeur intégré. Une accumulation de
+transferts GPU lorsque la fenêtre cesse de dessiner est corrigée et reproduite
+sur rendu logiciel isolé ; voir le rapport
+[d'incident](incident-gpu-gpui-2026-11-09.md). Le prochain essai nocturne réel reste
+nécessaire. Le lecteur directement dans le message, yt-dlp du chat et collage/
+dépôt de fichiers restent à terminer.
 
 ## Lancement
 

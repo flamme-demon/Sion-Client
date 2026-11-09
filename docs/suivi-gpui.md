@@ -38,7 +38,13 @@ reste le suspect principal et cette accumulation est bien un bug de Sion.
 Relevé RSS et compteurs DRM propres au processus ajouté chaque minute au fichier
 privé rotatif, sans flot de console ; valeurs globales des cartes séparées.
 **73 tests GPUI réussis, 2 ignorés**, dont l'analyse des compteurs mémoire.
-La reconstruction optimisée et l'essai nocturne AMD restent à terminer.
+**Release applicative `006e599` reconstruite en 12 min 38**, sous quatre cœurs.
+Module optimisé : mêmes contrôles pixels/PCM, cadence originale et GIF variable
+réussis dans l'hôte GPUI/LiveKit. Archive déplacée, dépendances/ABI/empreinte
+vérifiées, ouverture/fermeture sur profil vide réussies en rendu logiciel privé.
+Paquet `dist/gpui/sion-gpui-linux-x86_64.tar.gz` : **81,9 Mio**, sans dépendance
+WebView ; module et entrée de cadence des mèmes présents. L'archive est préparée
+avec son rapport d'incident. L'essai nocturne sur AMD réel reste à confirmer.
 Voir [le rapport d'incident](incident-gpu-gpui-2026-11-09.md).
 **Mèmes raccordés au moteur intégré et contrôlés en développement.** Quatre
 cas X11 privés passent : vidéo avec PCM compté, annulation à 1,2 s, GIF transparent
@@ -49,6 +55,17 @@ cadence originale, file d'une image, annulation et limite de trois conservées.
 Bibliothèque Tauri compilée avec le cadre partagé. Aucun essai de son réel ni
 de Wayland sur le bureau utilisateur. Le lecteur dans le canal, yt-dlp,
 collage/dépôt et le reste de l'inventaire restent ouverts.
+
+**Reprise suivante : lecteur dans le message.** Référence relue sur le tag
+`v2.0.2`, sans modifier le composant React 2.0.3 de l'utilisateur. Prévoir la
+vignette et sa place avant téléchargement (hauteur stable de la liste virtuelle),
+un propriétaire de lecture distinct du popup avec annulation des requêtes
+périmées/changement de salon, et volume initial appliqué avant toute sortie
+audio. Reprendre les commandes pause/temps/déplacement/volume, aperçu de position,
+plein écran et mini-lecteur 320×280 quand le message quitte la vue. La texture
+doit utiliser l'atlas corrigé. Tester les gestes et la géométrie sur fixture
+isolée avant de qualifier le parcours de livré. **Ce lecteur n'est pas encore
+implémenté** ; les travaux médias ci-dessus ne ferment pas cette entrée.
 
 **Lot du 9 novembre : accès admin, fonds et actifs IA repris.** Boutons dans
 l'en-tête et le rail, état des droits chargé dès la connexion, puis actualisé
@@ -92,7 +109,8 @@ FFmpeg continu, sans arrondi cumulatif. PCM AAC converti en stéréo 48 kHz
 identique à la référence, depuis le début et après déplacement. Piste audio
 décalée de 250 ms : silence initial conservé au début et après déplacement.
 Ces essais n'ouvrent ni session, ni fenêtre, ni périphérique audio. Rapports dans
-`sion-gpui/artifacts/video-native`. La release de l'utilisateur reste inchangée.
+`sion-gpui/artifacts/video-native`. La reconstruction du 9 novembre est décrite
+en tête de ce suivi ; aucune mesure de performance sur le GPU réel n'est annoncée.
 
 Le lecteur est raccordé dans le code GPUI, avec la file audio existante et une
 seule image de présentation. Le lanceur construit le module avant l'application

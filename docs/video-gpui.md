@@ -102,7 +102,9 @@ ce parcours sur Linux : `SION_GPUI_VIDEO_BACKEND=process`. Pour omettre la
 construction du module : `SION_BUILD_NATIVE_VIDEO=0` (ne désactive pas un module
 déjà présent au lancement).
 
-L'archive GPUI existante n'a pas été remplacée par cette validation.
+L'archive du lot applicatif `006e599`, préparée le 9 novembre, inclut le module
+optimisé, le correctif de transferts et les mèmes intégrés. Déplacement,
+dépendances, ABI et connexion sur profil vide vérifiés en rendu logiciel isolé.
 
 ## Vérifications
 
@@ -115,7 +117,7 @@ Le PCM converti est comparé échantillon par échantillon à la référence FFm
 Les gestes GPUI sont vérifiés sur Xvfb/Lavapipe isolés : les pixels changent
 pendant la réutilisation des textures, et la fenêtre visible continue d'animer
 son fond lorsqu'elle perd le focus. Le test de lecteur vérifie pause/reprise,
-boucles et libération du thread. **69 tests GPUI réussis, 2 ignorés.**
+boucles et libération du thread. Dernière suite : **73 tests GPUI réussis, 2 ignorés.**
 
 Comparaison contrôlée finale (`measure-gpui-video.py`, `performance.json`) :
 source H.264 1920×1080 à 30 images/s, fond 1024×576 à 12 images/s, sans audio,
@@ -137,7 +139,8 @@ Ces valeurs ne sont pas une mesure release sur GPU réel, ni une comparaison
 du client Tauri et GPUI au repos. Il reste à confirmer ces bénéfices sur le
 bureau réel, les médias habituels et un appel vocal réel.
 
-Le module compilé en release (environ 541 Kio, hors dépendances système) passe
-la même batterie de pixels/PCM dans le binaire hôte GPUI/LiveKit de développement.
-Cela valide son ABI optimisée ; l'application GPUI complète n'a pas été
-reconstruite en release dans ce lot.
+Le module compilé en release passe la même batterie de pixels/PCM, y compris
+cadence originale et GIF variable, dans l'hôte GPUI/LiveKit de développement.
+L'application complète est reconstruite en release le 9 novembre (12 min 38),
+avec démarrage/fermeture sur profil vide après déplacement du paquet vérifiés.
+Cela ne constitue pas une mesure CPU/GPU en appel sur le vrai bureau.
