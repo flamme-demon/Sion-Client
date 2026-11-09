@@ -424,6 +424,31 @@ impl SionApp {
             }
             return div().into_any_element();
         };
+        let previous = index
+            .checked_sub(1)
+            .and_then(|i| self.active_messages().get(i))
+            .map(|m| (m.sender_id.clone(), m.ts));
+        self.render_chat_message(message, previous, index == 0, None, window, cx)
+    }
+
+    pub(super) fn render_chat_message(
+        &mut self,
+        message: Message,
+        previous: Option<(String, i64)>,
+        first: bool,
+        available_width: Option<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let preview = available_width.is_some();
+        let available_width = available_width.unwrap_or_else(|| {
+            if self.chat_width > 0. {
+                self.chat_width
+            } else {
+                f32::from(window.viewport_size().width) - 300.
+            }
+        });
         let mine = message.sender_id == self.user_id();
         // One popup owns the whole message. The image only supplies its media
         // target, so right-clicking it cannot also open a second menu behind it.
@@ -440,24 +465,20 @@ impl SionApp {
                 .format(t("gpui.dateFormat"))
                 .to_string()
         });
-        let previous_date = index
-            .checked_sub(1)
-            .and_then(|i| self.active_messages().get(i))
-            .and_then(|previous| chrono::DateTime::from_timestamp_millis(previous.ts))
+        let previous_date = previous
+            .as_ref()
+            .and_then(|(_, ts)| chrono::DateTime::from_timestamp_millis(*ts))
             .map(|date| {
                 date.with_timezone(&chrono::Local)
                     .format(t("gpui.dateFormat"))
                     .to_string()
             });
         let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
-        let grouped = index
-            .checked_sub(1)
-            .and_then(|i| self.active_messages().get(i))
-            .is_some_and(|previous| {
-                previous.sender_id == message.sender_id
-                    && message.ts.saturating_sub(previous.ts) < 300_000
-                    && previous_date == date
-            });
+        let grouped = previous.as_ref().is_some_and(|(sender, ts)| {
+            *sender == message.sender_id
+                && message.ts.saturating_sub(*ts) < 300_000
+                && previous_date == date
+        });
         let author = div()
             .px_1()
             .mb_1()
@@ -469,6 +490,8 @@ impl SionApp {
             .min_w_0()
             .flex_shrink_0()
             .max_w(relative(0.7))
+            .when(preview, |d| d.max_w(px(available_width * 0.7)))
+            .when(preview, |d| d.w(px(available_width * 0.7)))
             .flex()
             .flex_col()
             .when(mine, |d| d.items_end())
@@ -476,6 +499,7 @@ impl SionApp {
             .when(!grouped, |d| d.child(author));
         let mut bubble = div()
             .relative()
+            .when(preview, |d| d.w_full())
             .flex_shrink_0()
             .overflow_hidden()
             .line_height(relative(1.55))
@@ -536,11 +560,7 @@ impl SionApp {
         }
         if let Some(attachments) = &message.attachments {
             for attachment in attachments {
-                let available = if self.chat_width > 0. {
-                    self.chat_width
-                } else {
-                    f32::from(window.viewport_size().width) - 300.
-                };
+                let available = available_width;
                 let width = ((available - 54.) * 0.7 - 58.).max(1.).min(480.);
                 if attachment.mime_type.starts_with("image/") {
                     let (width, height) = thumbnail_size(attachment, width);
@@ -820,20 +840,24 @@ impl SionApp {
                 d.child(self.record_bounds(&format!("message-{}", message.id)))
             })
             .group("chat-message")
+            .when(self.is_highlighted_message(&message.event_id), |d| {
+                d.bg(p.accent.opacity(0.1)).rounded(px(8.))
+            })
             .pl(px(25.))
             .pr(px(29.))
+            .when(preview, |d| d.px_0())
             .w_full()
             .flex()
             .flex_col()
             .gap_3()
             .pt(px(if grouped {
                 4.
-            } else if index == 0 {
+            } else if first {
                 0.
             } else {
                 20.
             }))
-            .when(date != previous_date, |view| {
+            .when(!preview && date != previous_date, |view| {
                 view.child(
                     div()
                         .py_3()
@@ -970,6 +994,12 @@ impl SionApp {
         image_menu: Rc<RefCell<Option<sion_matrix::PieceJointe>>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // gpui-component's context menu checks geometric bounds, without
+        // checking whether a modal occludes the row. Only the preview's own
+        // message may create a menu while an overlay is open.
+        if self.overlay.is_some() && self.preview_message(&message.event_id).is_none() {
+            return row.into_any_element();
+        }
         let p = self.palette;
         let mine = message.sender_id == self.user_id();
         let mut items: Vec<(String, UiAction)> = vec![
@@ -1146,7 +1176,16 @@ impl SionApp {
                 .active_messages()
                 .iter()
                 .find(|m| &m.event_id == id)
-                .map(|m| format!("{} : {}", m.user, m.text))
+                .map(|m| format!("{} : {}", m.user, pins::plain_preview(&m.text)))
+                .or_else(|| {
+                    self.pin_ui
+                        .composer_target
+                        .as_ref()
+                        .filter(|(room, event, _)| {
+                            self.preferences.active_room.as_ref() == Some(room) && event == id
+                        })
+                        .map(|(_, _, text)| text.clone())
+                })
                 .unwrap_or_default();
             field = field.child(
                 div()
@@ -1158,16 +1197,17 @@ impl SionApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .line_clamp(2)
                             .text_size(px(12.))
                             .text_color(p.muted)
                             .child(preview),
                     )
-                    .child(self.icon_control(
-                        "cancel-reply",
-                        IconName::X,
-                        UiAction::CancelReply,
-                        cx,
-                    )),
+                    .child(
+                        self.icon_control("cancel-reply", IconName::X, UiAction::CancelReply, cx)
+                            .relative()
+                            .child(self.record_bounds("cancel-reply")),
+                    ),
             );
         }
         field = field.child(

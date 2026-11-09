@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) struct Gallery {
+    pub detached: bool,
     pub room: String,
     pub images: Vec<GalleryImage>,
     pub index: usize,
@@ -15,6 +16,9 @@ pub(super) struct GalleryImage {
 
 impl Gallery {
     pub(super) fn current_exists(&self, messages: &[Message]) -> bool {
+        if self.detached {
+            return true;
+        }
         let current = &self.images[self.index];
         messages.iter().any(|m| {
             m.event_id == current.event
@@ -51,17 +55,24 @@ impl SionApp {
     }
 
     pub(super) fn open_chat_image(&mut self, event: &str, image: &str, window: &mut Window) {
-        let Some(index) = self
+        let index = self
             .active_messages()
             .iter()
-            .position(|m| m.event_id == event)
-        else {
+            .position(|m| m.event_id == event);
+        let (messages, detached) = if let Some(index) = index {
+            let Some(row) = albums::row_for_message(&self.chat_rows, index) else {
+                return;
+            };
+            (
+                self.active_messages()[self.chat_rows[row].clone()].to_vec(),
+                false,
+            )
+        } else if let Some(message) = self.preview_message(event) {
+            (vec![message.clone()], true)
+        } else {
             return;
         };
-        let Some(row) = albums::row_for_message(&self.chat_rows, index) else {
-            return;
-        };
-        let images: Vec<_> = self.active_messages()[self.chat_rows[row].clone()]
+        let images: Vec<_> = messages
             .iter()
             .flat_map(|m| {
                 m.attachments
@@ -83,10 +94,14 @@ impl SionApp {
             return;
         };
         self.image_gallery = Some(Gallery {
+            detached,
             room: self.preferences.active_room.clone().unwrap_or_default(),
             images,
             index,
         });
+        if detached {
+            self.previous_overlay = self.overlay.take();
+        }
         self.show_gallery_image(window);
     }
 

@@ -1244,6 +1244,9 @@ impl SionApp {
                 .collect();
             self.refresh_list();
         }
+        if scenario.starts_with("parity-pins") {
+            self.preview_pins(scenario, window, cx);
+        }
         self.persist();
         cx.notify();
     }

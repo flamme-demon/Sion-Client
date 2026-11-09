@@ -33,6 +33,18 @@ le vrai thème et les médias usuels.
 Le contrôle complet du chat passe en fin de lot : 13 scénarios graphiques
 privés, 83 tests Rust réussis et 2 ignorés ; 777 clés FR/EN contrôlées.
 
+Suite des épinglés en dev le 9 novembre : dates FR/EN, vignettes serveur,
+auteur coloré et extraits lisibles bornés, calculés une fois à l'affichage.
+Listes verticales/horizontales virtualisées et molette horizontale ; aperçu
+annulable d'un ancien message sans paginer tout l'historique. Même rendu
+Markdown/médias que le chat, hauteur naturelle ou défilement, galerie, vidéo,
+citation et édition de son propre ancien message. Les cinq parcours privés
+passent, dont 512 épinglés pour 11 lignes créées, les erreurs/reprises et
+les réponses périmées. La suite commune passe : **18 scénarios graphiques,
+87 tests Rust réussis, 2 ignorés, 784 clés FR/EN contrôlées**.
+Restent les affiches de vidéos sans miniature serveur et la comparaison
+sur le profil réel ; pas de nouvelle release pour ce lot.
+
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
 Le bilan précédent présentait trop largement l'avancement des vues.
@@ -104,10 +116,10 @@ fonction implémentée ou validée.
 | --- | --- | --- |
 | 1. Composants visuels et écran principal | Cadre, contrôles, SVG et polices repris ; sept dispositions comparées, géométrie validée sur fixtures. | Finir les états et menus secondaires et comparer les thèmes/tailles réels ; ces contrôles ne prouvent pas une égalité pixel par pixel. |
 | 2. Navigation, salons et compte | Organisation des salons et espaces reproduite ; avatars/logos et profil réel raccordés. Occupants vocaux Matrix rétablis avec liste dépliable et double-clic pour rejoindre ; carte de survol du rail rétablie. | Non-lus, invitations détaillées, menus de salon et de compte ; commande d’administration conditionnée par les droits. |
-| 3. Conversation et médias | En-tête, saisie, bulles et historique automatique. Blocs Markdown séparés pour éviter la superposition. Lecteur vidéo intégré ; images compactes, légendes sous le média et menu avec icônes/action destructrice colorée. Mosaïques et galerie reprises : chaque événement, réaction et action reste distinct ; ancrage d'historique et annulations contrôlés. Petites images non agrandies au décodage. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple et signalement, aperçus complets et épinglés anciens. Comparaison finale sur le vrai thème et les médias usuels. |
+| 3. Conversation et médias | En-tête, saisie, bulles et historique automatique. Blocs Markdown séparés pour éviter la superposition. Lecteur vidéo intégré ; images compactes, légendes sous le média et menu avec icônes/action destructrice colorée. Mosaïques et galerie reprises : chaque événement, réaction et action reste distinct ; ancrage d'historique et annulations contrôlés. Petites images non agrandies au décodage. Aperçu annulable d'un ancien message, Markdown/médias/citation/édition raccordés. | Raffiner Markdown et coloration du code, réponses et états ; sélection multiple et signalement, pièces jointes en préparation. Comparaison finale sur le vrai thème et les médias usuels. |
 | 4. Soundboard, memeboard et voix générées | Cartes, catégories, vignettes et variantes horizontales reprises ; volumes/activations indépendants et persistants. Éditeurs compacts mème/son et imports réels raccordés à la préparation commune Tauri. Overlay natif partagé avec Tauri, contrôlé localement sous Wayland/X11. | Reproduire le découpeur visuel à poignées, finir le parcours Voix, aperçus animés et raccourcis par média ; vérifier les panneaux très bas, téléchargements et déclenchements vocaux réels. |
 | 5. Vocal, caméras et partage | Moteurs réutilisés ; détection locale RMS pour son propre anneau, sons Sion standards et raccourcis micro/sourdine/maintien configurables raccordés. Affichage commun « Partage et caméras », limité à quatre flux. Carte flottante et fenêtres détachées présentes. | Mesurer la réactivité et écouter les sons en appel réel ; vérifier le portail global. Reproduire les vues et commandes de l'appel, la bande caméra et la présentation du partage ; émission/réception, caméra, écran/son et reconnexion. |
-| 6. Membres, épinglés, transcription et réglages | Réglages latéraux 280 px à cinq onglets, cartes et interrupteurs Sion ; éditeurs compacts dédiés. Membres recherchables par groupes, avatars 36 px et rendu virtualisé. | Finir les contrôles avancés audio et les sons personnalisés ; comparer les vues horizontales/étroites, actualisation de présence, menus de compte et autres formulaires génériques ; réunions/transcriptions. |
+| 6. Membres, épinglés, transcription et réglages | Réglages latéraux 280 px à cinq onglets, cartes et interrupteurs Sion ; éditeurs compacts dédiés. Membres recherchables par groupes, avatars 36 px et rendu virtualisé. Épinglés : dates/extraits/vignettes, listes verticales et horizontales virtualisées, accès aux anciens événements. | Finir les contrôles avancés audio et les sons personnalisés ; comparer les vues horizontales/étroites, actualisation de présence, menus de compte et autres formulaires génériques ; réunions/transcriptions. Affiches des vidéos épinglées sans miniature serveur. |
 | 7. Équivalence de la modularité | Repli, quatre bords, tailles, ordre, fermeture isolée, favoris et partage flottant vérifiés par gestes sur le nouveau rendu. | Vérifier les mêmes résultats de mise en page, l'aperçu de la disposition future, le défilement des cartes et tous les états étroits ; conserver l'état des modules pendant les déplacements. |
 | 8. Validation finale | Sept dispositions passent le contrôle de rectangles ; 69 tests GPUI et 27 tests du moteur partagé réussis, trois ignorés au total. Les 169 tests Matrix passaient au lot précédent. Gestes d’édition/import, survol et raccourcis vérifiés sur fixtures ; six essais locaux d’overlay Wayland/X11 réussis. | Confirmer la fluidité de la release dans le vrai espace Matrix Manjaro, puis terminer les parcours et le vocal avec Picsou. Vérifier le point de reprise pour l’état de la release. |
 

@@ -1,5 +1,8 @@
 {
   "gpui": {
+    "shortMonths": "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec",
+    "shortDate": "{{month}} {{day}}, {{year}}",
+    "pinsLoadFailed": "Unable to load pinned messages.",
     "searchMeme": "Search memes…",
     "privateMessage": "Direct message",
     "profileLoading": "Loading profile…",

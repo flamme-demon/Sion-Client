@@ -20,6 +20,43 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Lot épinglés vérifié en dev le 9 novembre, après `d5c1411`.** Références
+Tauri `PinnedListPanel`, `TextPanel.css`, `plainPreview`, `ApercuMessage` et
+`allerAuMessage` relues. Dates FR/EN, auteur coloré, vignettes serveur,
+extraits lisibles sur deux lignes et listes verticales/horizontales
+virtualisées repris. Le Markdown de l'extrait est analysé une seule fois,
+à la première apparition de la carte, sur une entrée bornée. La fixture de
+512 épinglés crée 11 lignes à l'ouverture ; molette horizontale vérifiée.
+Le clic retrouve le message chargé avec un surlignage temporaire, ou lit
+directement l'ancien événement avec le cœur Matrix, sans remonter le fil.
+Requêtes annulables et réponses filtrées par requête/salon/événement.
+L'aperçu partage le rendu du chat : Markdown, images/galerie, vidéo intégrée,
+réponse et édition de son propre message. Hauteur naturelle pour un texte
+court, défilement pour un texte long, commandes accessibles. Les captures
+ont révélé puis permis de corriger les paragraphes comprimés et le clic
+droit reçu aussi par le menu d'un message sous-jacent. La citation conserve
+un extrait lisible même si le message reste hors du fil chargé.
+
+**Contrôle commun réussi : 18 scénarios graphiques privés, 87 tests Rust
+réussis et 2 ignorés, 784 clés FR/EN contrôlées.** Les nouveaux parcours
+contrôlent les noms longs, deux orientations, trois tailles de fenêtre,
+erreur/reprise, absence d'événement, fermeture/changement de salon et
+réponses tardives, citation/édition et arrêt du lecteur à la fermeture.
+Un contrôle des pixels complète la géométrie pour les paragraphes longs.
+Les tests backend confirment l'annulation avant lecture et le regroupement
+de 100 actualisations en deux lectures, sans perdre une modification reçue
+pendant la première. Régressions des images, albums, galerie asynchrone,
+Markdown/fichiers, historique, lecteur, vocal simulé et réactions réussies.
+Toujours 0 rendu pour 100 mises à jour d'un autre salon dans ce contrôle.
+
+Captures et rapports : `sion-gpui/artifacts/pins-nov9`. Commande commune :
+`bash build-scripts/verify-gpui-chat-appearance.sh` ; variante `--pins-only`
+pour les cinq parcours d'épinglés seuls. Profil fictif, Vulkan logiciel,
+aucun compte réel ni audio réel. Quatre CPU et limites mémoire conservés.
+**Binaire dev à jour ; aucune nouvelle release.** Restent les affiches vidéo
+quand le serveur n'a pas fourni de miniature et la comparaison sur le profil
+réel. Ne pas annoncer la parité complète de la migration.
+
 **Reprise après changement des permissions :** accès complet et politique
 `never` effectifs dans la nouvelle session ; les commandes ne nécessitent
 plus d'approbation manuelle. Le lot images/menus ci-dessous est enregistré
@@ -88,15 +125,14 @@ revérifié, captures du menu après son premier dessin et du rendu inspectées 
 pas de nouvelle release pour ce lot.
 
 **Point de reprise :** administration enregistrée dans `2912944` sur
-`feat/gpui-interface`, images/menus dans `aeb783c`, puis le lot mosaïques/galerie
-vérifié ci-dessus. Les modifications Tauri/Android et les brouillons d'autres
+`feat/gpui-interface`, images/menus dans `aeb783c`, mosaïques/galerie dans
+`d5c1411`, puis le lot épinglés vérifié ci-dessus. Les modifications Tauri/Android et les brouillons d'autres
 travaux restent séparés. Aucun build ni contrôle graphique ne tourne à la
 fin de cette étape ; le binaire dev `src-tauri/target/debug/sion-gpui` est à jour.
-Suite conservée : sélection/signalement, épinglés (dates,
-aperçus lisibles, vignettes, accès aux anciens messages), puis composition
-des pièces jointes/collage/dépôt/yt-dlp. Les références des épinglés et
-`plainPreview` Tauri ont été relues, aucune modification de ce panneau dans
-ce lot. Les autres points de la liste restent ouverts.
+Suite conservée : composition des pièces jointes par brouillon/salon, aperçu,
+retrait et reprises après erreur, puis collage/dépôt et yt-dlp ; sélection/
+signalement, affiches vidéo sans miniature, sondages, choix des salons,
+éditeurs/découpe et essais réels restent ouverts dans `parite-gpui.md`.
 
 **Lot administration vérifié le 9 novembre après reprise.** Le panneau natif
 de 280 px reprend les trois actions, les admissions et les cartes de statistiques

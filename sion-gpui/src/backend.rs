@@ -86,6 +86,12 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    CancelMessage(u64),
+    ReadMessage {
+        request: u64,
+        room: String,
+        event: String,
+    },
     CancelAdmin(u64),
     CancelMedia(u64),
     LinkPreview(String),
@@ -202,6 +208,16 @@ pub enum Action {
 }
 
 pub enum Event {
+    MessageRead {
+        request: u64,
+        room: String,
+        event: String,
+        result: Result<Option<sion_matrix::Message>, String>,
+    },
+    PinsFailed {
+        room: String,
+        message: String,
+    },
     PlayerFailed {
         id: u64,
         message: String,
@@ -362,6 +378,11 @@ pub struct Backend {
     pub(crate) media_cache: tokio::sync::RwLock<()>,
     media_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
+    message_fetches: tokio::sync::Semaphore,
+    pin_fetches: tokio::sync::Semaphore,
+    pin_refreshes: std::sync::Mutex<std::collections::HashMap<String, bool>>,
+    message_cancellations:
+        std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     admin_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pub events: async_channel::Sender<Event>,
@@ -426,6 +447,10 @@ impl Backend {
             media_cache: Default::default(),
             media_cancellations: Default::default(),
             admin_cancellations: Default::default(),
+            message_cancellations: Default::default(),
+            message_fetches: tokio::sync::Semaphore::new(2),
+            pin_fetches: tokio::sync::Semaphore::new(2),
+            pin_refreshes: Default::default(),
             directory,
             events,
             authentication: Arc::new(tokio::sync::Mutex::new(())),
@@ -598,6 +623,53 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        if let Action::Pins(room) = &action {
+            let room = room.clone();
+            let mut pending = self.pin_refreshes.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(dirty) = pending.get_mut(&room) {
+                *dirty = true;
+                return;
+            }
+            pending.insert(room.clone(), false);
+            drop(pending);
+            let backend = self.clone();
+            self.runtime.spawn(async move {
+                loop {
+                    let _ = backend.execute(Action::Pins(room.clone())).await;
+                    // Changes arriving during a read need one fresh read. Check
+                    // and release ownership under the same lock as dispatch,
+                    // so an update cannot be lost at completion.
+                    let again = {
+                        let mut pending = backend
+                            .pin_refreshes
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if pending.get(&room) == Some(&true) {
+                            pending.insert(room.clone(), false);
+                            true
+                        } else {
+                            pending.remove(&room);
+                            false
+                        }
+                    };
+                    if !again {
+                        break;
+                    }
+                }
+            });
+            return;
+        }
+        if let Action::CancelMessage(id) = &action {
+            if let Some(cancel) = self
+                .message_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id)
+            {
+                let _ = cancel.send(());
+            }
+            return;
+        }
         if let Action::CancelAdmin(id) = &action {
             if let Some(cancel) = self
                 .admin_cancellations
@@ -621,6 +693,10 @@ impl Backend {
             return;
         }
         if matches!(&action, Action::Logout) {
+            self.message_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             self.admin_cancellations
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -639,7 +715,18 @@ impl Backend {
             } => Some(*id),
             _ => None,
         };
-        let cancellation = if let Some(id) = admin_request {
+        let message_request = match &action {
+            Action::ReadMessage { request, .. } => Some(*request),
+            _ => None,
+        };
+        let cancellation = if let Some(id) = message_request {
+            let (cancel, receive) = tokio::sync::oneshot::channel();
+            self.message_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, cancel);
+            Some(receive)
+        } else if let Some(id) = admin_request {
             let (cancel, receive) = tokio::sync::oneshot::channel();
             self.admin_cancellations
                 .lock()
@@ -712,6 +799,13 @@ impl Backend {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
             }
+            if let Some(id) = message_request {
+                backend
+                    .message_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
+            }
             if let Err(error) = result {
                 let _ = backend
                     .events
@@ -733,6 +827,27 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::CancelMessage(_) => {}
+            Action::ReadMessage {
+                request,
+                room,
+                event,
+            } => {
+                let _permit = self.message_fetches.acquire().await?;
+                let result = self
+                    .core
+                    .message(&room, &event)
+                    .await
+                    .map_err(|e| e.to_string());
+                self.events
+                    .send(Event::MessageRead {
+                        request,
+                        room,
+                        event,
+                        result,
+                    })
+                    .await?;
+            }
             Action::CancelAdmin(_) => {}
             Action::CancelMedia(_) => {}
             Action::LinkPreview(url) => {
@@ -921,8 +1036,17 @@ impl Backend {
                     .await?;
             }
             Action::Pins(room) => {
-                let pins = self.core.epingles(&room).await?;
-                self.events.send(Event::Pins { room, pins }).await?;
+                let _permit = self.pin_fetches.acquire().await?;
+                let result = self.core.epingles(&room).await;
+                self.events
+                    .send(match result {
+                        Ok(pins) => Event::Pins { room, pins },
+                        Err(e) => Event::PinsFailed {
+                            room,
+                            message: e.to_string(),
+                        },
+                    })
+                    .await?;
             }
             Action::Transcripts(room) => {
                 let events = self

@@ -2,6 +2,116 @@ use super::*;
 use std::time::Duration;
 
 #[test]
+fn pin_refreshes_coalesce_bursts_but_read_again_after_an_inflight_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        global_shortcuts: false,
+        ..Default::default()
+    };
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        let permits = backend.pin_fetches.acquire_many(2).await.unwrap();
+        for _ in 0..100 {
+            backend.dispatch(Action::Pins("!pins:test".into()));
+        }
+        assert_eq!(backend.pin_refreshes.lock().unwrap().len(), 1);
+        assert_eq!(
+            backend.pin_refreshes.lock().unwrap().get("!pins:test"),
+            Some(&true)
+        );
+        drop(permits);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut reads = 0;
+            while reads < 2 {
+                match events.recv().await.unwrap() {
+                    Event::PinsFailed { room, .. } => {
+                        assert_eq!(room, "!pins:test");
+                        reads += 1;
+                    }
+                    Event::Failed { .. } => panic!("a pin error escaped its room"),
+                    _ => {}
+                }
+            }
+            while !backend.pin_refreshes.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::PinsFailed { .. }));
+        }
+    });
+}
+
+#[test]
+fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        global_shortcuts: false,
+        ..Default::default()
+    };
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        let permits = backend.message_fetches.acquire_many(2).await.unwrap();
+        for request in [700, 701] {
+            backend.dispatch(Action::ReadMessage {
+                request,
+                room: "!fixture:test".into(),
+                event: "$pin".into(),
+            });
+            backend.dispatch(Action::CancelMessage(request));
+        }
+        drop(permits);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(
+                event,
+                Event::MessageRead {
+                    request: 700 | 701,
+                    ..
+                }
+            ));
+        }
+        assert!(backend.message_cancellations.lock().unwrap().is_empty());
+        backend.dispatch(Action::ReadMessage {
+            request: 702,
+            room: "!fixture:test".into(),
+            event: "$pin".into(),
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Event::MessageRead {
+                    request,
+                    room,
+                    event,
+                    result,
+                } = events.recv().await.unwrap()
+                {
+                    assert_eq!(request, 702);
+                    assert_eq!(room, "!fixture:test");
+                    assert_eq!(event, "$pin");
+                    assert!(result.is_err());
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
 fn cancelling_media_while_waiting_for_cache_never_publishes_a_late_file_or_failure() {
     let directory = tempfile::tempdir().unwrap();
     let preferences = Preferences {

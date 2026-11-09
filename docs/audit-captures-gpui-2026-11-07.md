@@ -70,6 +70,18 @@ commandes vocales, dont la construction optimisée s’est terminée en 34 min
 - Marges, densité des lignes et emplacement du menu à trois points
   diffèrent. Prévoir le même clic pour retrouver le message.
 
+Reprise du 9 novembre en dev : titre/compteur, dates FR/EN, auteur coloré,
+vignettes serveur, marges et extraits sans balises repris d'après les sources
+Tauri. Listes verticales et horizontales virtualisées ; 512 épinglés pour
+11 lignes créées dans le profil fictif. Clic vers le message chargé avec
+surlignage, ou lecture directe annulable et aperçu natif pour un événement
+ancien. Markdown long défilant, images/galerie, vidéo, réponse et édition
+de son propre message vérifiés par gestes privés. Les captures ont révélé
+puis permis de corriger les paragraphes comprimés et un menu de message
+sous-jacent recevant le clic droit. Les vidéos sans miniature serveur gardent
+un emplacement avec triangle : extraction d'affiche encore à porter. La
+comparaison sur le thème et les épinglés réels de l'utilisateur reste ouverte.
+
 ## 183938 — choix des salons d’un espace
 
 - GPUI affiche Gérer l’espace ; Tauri affiche Choisir des salons. Ce sont

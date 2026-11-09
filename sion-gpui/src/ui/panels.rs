@@ -213,7 +213,7 @@ impl SionApp {
                 .active_room
                 .as_ref()
                 .and_then(|room| self.pins.get(room))
-                .map(Vec::len)
+                .map(|rows| rows.len())
                 .unwrap_or_default(),
             _ => 0,
         };
@@ -319,7 +319,7 @@ impl SionApp {
             );
         let body = match key {
             "members" => self.render_members(compact_members, cx),
-            "pins" => self.render_pins(cx),
+            "pins" => self.render_pins(window, cx),
             "soundboard" => self.render_board(false, window, cx),
             "memeboard" => self.render_board(true, window, cx),
             _ => self.render_transcription(cx),
@@ -841,112 +841,6 @@ impl SionApp {
         }
     }
 
-    fn render_pins(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let messages = self
-            .preferences
-            .active_room
-            .as_ref()
-            .and_then(|room| self.pins.get(room))
-            .cloned()
-            .unwrap_or_default();
-        let horizontal = crate::layout::horizontal(
-            self.preferences
-                .panel_positions
-                .get("pins")
-                .map(String::as_str)
-                .unwrap_or("right"),
-        );
-        let mut body = div()
-            .id("pins-body")
-            .px_2()
-            .pb_2()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_2()
-            .when(!horizontal, |d| d.flex_col().overflow_y_scroll())
-            .when(horizontal, |d| d.overflow_x_scroll().items_start());
-        if messages.is_empty() {
-            body = body.child(self.caption(t("gpui.ui.no_pinned_messages")));
-        }
-        for message in messages {
-            let mut items = vec![];
-            if message.loaded {
-                items.push((
-                    t("gpui.ui.view_message").into(),
-                    UiAction::Jump(message.event_id.clone()),
-                ));
-            }
-            if let Some(url) = message.source_url {
-                items.push((
-                    t("gpui.ui.open_media").into(),
-                    UiAction::Preview(url, t("gpui.ui.pinned_media").into()),
-                ));
-            }
-            if self.can_manage() {
-                items.push((
-                    t("chat.unpinMessage").into(),
-                    UiAction::Pin(message.event_id.clone()),
-                ));
-            }
-            let action = UiAction::Jump(message.event_id.clone());
-            let card = div()
-                .id(SharedString::from(format!("pinned-{}", message.event_id)))
-                .p_2()
-                .rounded(px(8.))
-                .flex()
-                .items_start()
-                .gap_2()
-                .hover(|s| s.bg(self.palette.high))
-                .when(horizontal, |d| {
-                    d.w(px(250.))
-                        .h(px(78.))
-                        .flex_shrink_0()
-                        .bg(self.palette.high)
-                })
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.act(action.clone(), window, cx)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_ellipsis()
-                                .child(message.sender),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(self.palette.muted)
-                                .text_ellipsis()
-                                .child(message.text),
-                        ),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "pinned-actions-{}",
-                            message.event_id
-                        )))
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(self.action_menu(
-                            &format!("pin-menu-{}", message.event_id),
-                            items,
-                            cx,
-                        )),
-                );
-            body = body.child(card);
-        }
-        body.into_any_element()
-    }
     fn render_transcription(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let messages = self.selected_transcript();
         let horizontal = crate::layout::horizontal(

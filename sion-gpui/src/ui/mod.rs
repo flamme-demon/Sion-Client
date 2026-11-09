@@ -24,6 +24,7 @@ mod member_menu;
 mod models;
 mod navigation;
 mod panels;
+mod pins;
 mod popout;
 #[cfg(debug_assertions)]
 mod preview;
@@ -189,6 +190,7 @@ struct Field {
 }
 
 enum OverlayKind {
+    MessagePreview(Option<Box<Message>>),
     Page(Page),
     Form(FormKind),
     Image {
@@ -264,6 +266,8 @@ enum UiAction {
     CancelReply,
     More,
     Jump(String),
+    PreviewMessageClose,
+    RefreshPins,
     React(String, String),
     Pin(String),
     Delete(String),
@@ -396,7 +400,8 @@ pub struct SionApp {
     details: HashMap<String, Arc<DetailsSalon>>,
     selecting_rooms: HashSet<String>,
     receipts: HashMap<String, LecturesSalon>,
-    pins: HashMap<String, Vec<sion_matrix::ResumeEpingle>>,
+    pins: HashMap<String, Arc<Vec<pins::PinRow>>>,
+    pin_ui: pins::PinUi,
     transcripts: HashMap<String, Vec<sion_matrix::EvenementSion>>,
     transcript_sessions: HashMap<String, String>,
     typing: HashMap<String, Vec<String>>,
@@ -796,6 +801,7 @@ impl SionApp {
             selecting_rooms: HashSet::new(),
             receipts: HashMap::new(),
             pins: HashMap::new(),
+            pin_ui: Default::default(),
             transcripts: HashMap::new(),
             transcript_sessions: HashMap::new(),
             typing: HashMap::new(),
@@ -976,6 +982,9 @@ impl SionApp {
                     | Event::PanelBackgroundPicked { .. }
                     | Event::ThemeImported(_)
                     | Event::PlayerTick(_)
+                    | Event::MessageRead { .. }
+                    | Event::Pins { .. }
+                    | Event::PinsFailed { .. }
             )
         {
             if let Event::PlayerOpened { player, .. } = &event {
@@ -1188,6 +1197,9 @@ impl SionApp {
                     self.rooms.clear();
                     self.server_navigation = None;
                     self.timelines.clear();
+                    self.cancel_message_preview();
+                    self.pins.clear();
+                    self.pin_ui=Default::default();
                     self.chat_rows.clear();
                     self.list.reset(0);
                     self.image_gallery = None;
@@ -1267,10 +1279,15 @@ impl SionApp {
                 }
             }
             Event::Timeline(timeline) => {
+                if !self.preview_mode && self.preferences.active_room.as_deref()==Some(timeline.salon.as_str())
+                    && self.preferences.panels.iter().any(|p|p=="pins")
+                    && (self.pins.get(&timeline.salon).is_none() || self.timelines.get(&timeline.salon).is_some_and(|t|t.epingles!=timeline.epingles)) {
+                    self.backend.dispatch(Action::Pins(timeline.salon.clone()));
+                }
                 if self.image_gallery.as_ref().is_some_and(|g|g.room==timeline.salon && !g.current_exists(&timeline.messages)) {
                     self.close_image_gallery(window);
                 }
-                if self.inline.as_ref().is_some_and(|p|p.room == timeline.salon && !timeline.messages.iter().any(|m|m.event_id == p.event && m.attachments.as_ref().is_some_and(|a|a.iter().any(|a|a.id == p.attachment)))) {
+                if self.inline.as_ref().is_some_and(|p|!p.detached && p.room == timeline.salon && !timeline.messages.iter().any(|m|m.event_id == p.event && m.attachments.as_ref().is_some_and(|a|a.iter().any(|a|a.id == p.attachment)))) {
                     self.stop_inline(window);
                 }
                 self.notify_new_message(&timeline, window);
@@ -1386,8 +1403,15 @@ impl SionApp {
                 }
             }
             Event::Pins { room, pins } => {
-                self.pins.insert(room, pins);
+                self.pin_ui.errors.remove(&room);
+                self.pins.insert(room.clone(), Arc::new(pins.into_iter().map(pins::PinRow::new).collect()));
+                if self.preferences.active_room.as_deref()!=Some(room.as_str()) {return;}
             }
+            Event::PinsFailed {room,message}=> {
+                self.pin_ui.errors.insert(room.clone(),message);
+                if self.preferences.active_room.as_deref()!=Some(room.as_str()) {return;}
+            }
+            Event::MessageRead {request,room,event,result}=>self.message_read(request,room,event,result),
             Event::Sion(event) => {
                 #[cfg(feature = "native-voice")]
                 if event.type_ == "com.sion.voice_kick"
@@ -2035,6 +2059,22 @@ impl SionApp {
     }
 
     fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.active_room.as_deref() != Some(room.as_str()) {
+            self.cancel_message_preview();
+            if matches!(
+                self.overlay.as_ref().map(|o| &o.kind),
+                Some(OverlayKind::MessagePreview(_))
+            ) {
+                self.overlay = None;
+            }
+            if matches!(
+                self.previous_overlay.as_ref().map(|o| &o.kind),
+                Some(OverlayKind::MessagePreview(_))
+            ) {
+                self.previous_overlay = None;
+            }
+            self.pin_ui.highlight = None;
+        }
         if self.image_gallery.as_ref().is_some_and(|g| g.room != room) {
             self.image_gallery = None;
             if let Some(request) = self.opening_media.take() {
@@ -2066,6 +2106,7 @@ impl SionApp {
         self.history_loading = None;
         self.reply = None;
         self.edit = None;
+        self.pin_ui.composer_target = None;
         let draft = self
             .preferences
             .drafts
@@ -2527,7 +2568,9 @@ impl SionApp {
                 }
                 if let Some(room) = &self.preferences.active_room {
                     if panel == "pins" {
-                        self.backend.dispatch(Action::Pins(room.clone()));
+                        if !self.preview_mode {
+                            self.backend.dispatch(Action::Pins(room.clone()));
+                        }
                     }
                     if panel == "transcription" {
                         self.backend.dispatch(Action::Transcripts(room.clone()));
@@ -2614,6 +2657,15 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
+                if self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.kind, OverlayKind::MessagePreview(_)))
+                    && self.inline.as_ref().is_some_and(|p| p.detached)
+                {
+                    self.stop_inline(window);
+                }
+                self.cancel_message_preview();
                 if let Some(path) = self
                     .overlay
                     .as_ref()
@@ -2723,6 +2775,7 @@ impl SionApp {
                     edit: self.edit.take(),
                     transaction,
                 });
+                self.pin_ui.composer_target = None;
                 self.composer
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 self.preferences.drafts.remove(&room);
@@ -2734,6 +2787,8 @@ impl SionApp {
                 });
             }
             UiAction::Reply(event) => {
+                self.remember_preview_target(&event);
+                self.close_message_preview_if_open(window);
                 self.reply = Some(event);
                 self.edit = None;
                 self.composer
@@ -2744,11 +2799,14 @@ impl SionApp {
                     .active_messages()
                     .iter()
                     .find(|message| message.event_id == event)
+                    .or_else(|| self.preview_message(&event))
                 {
                     if message.sender_id != self.user_id() {
                         return;
                     }
                     let text = message.text.clone();
+                    self.remember_preview_target(&event);
+                    self.close_message_preview_if_open(window);
                     self.edit = Some(event);
                     self.reply = None;
                     self.composer
@@ -2760,6 +2818,7 @@ impl SionApp {
             UiAction::CancelReply => {
                 self.reply = None;
                 self.edit = None;
+                self.pin_ui.composer_target = None;
             }
             UiAction::More => {
                 if let Some(room) = self
@@ -2776,10 +2835,34 @@ impl SionApp {
                 if let Some(index) = self
                     .active_messages()
                     .iter()
-                    .position(|message| message.event_id == event)
+                    .position(|m| m.event_id == event)
                 {
                     if let Some(row) = albums::row_for_message(&self.chat_rows, index) {
+                        self.close_message_preview_if_open(window);
                         self.list.scroll_to_reveal_item(row);
+                        self.highlight_message(event, cx);
+                    }
+                } else {
+                    self.open_message_preview(event, window);
+                }
+            }
+            UiAction::PreviewMessageClose => {
+                self.close_message_preview_if_open(window);
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::RefreshPins => {
+                if let Some(room) = self.preferences.active_room.clone() {
+                    self.pin_ui.errors.remove(&room);
+                    if !self.preview_mode {
+                        self.backend.dispatch(Action::Pins(room));
+                    }
+                    #[cfg(debug_assertions)]
+                    if self.preview_mode {
+                        let _ = std::fs::write(
+                            self.backend.directory.join("preview-pins-retry"),
+                            "retry",
+                        );
                     }
                 }
             }
@@ -3492,6 +3575,13 @@ impl Render for SionApp {
                     && !k.starts_with("admin-delete-")
                     && !k.starts_with("admin-promote-")
                     && !k.starts_with("admin-demote-")
+                    && !k.starts_with("pinned-")
+                    && !k.starts_with("pin-media-")
+                    && !k.starts_with("pin-text-")
+                    && !k.starts_with("pin-menu-")
+                    && k != "pins-retry"
+                    && k != "cancel-reply"
+                    && !k.starts_with("message-preview-")
             });
         }
         self.prepare_inline_frame(window, cx);
@@ -3876,11 +3966,18 @@ impl Render for SionApp {
                 "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
                 "muted":muted,"deafened":deafened,
                 "composer":self.composer.read(cx).value().to_string(),
+                "reply":self.reply,"edit":self.edit,"composer_target":self.pin_ui.composer_target,
                 "audio_settings_active":self.audio_settings_active,
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
                 "background_frames":self.background_frames.len(),
                 "inline":self.inline_status(),
+                "message_preview":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::MessagePreview(_))).map(|o|json!({
+                    "room":o.room,"event":o.target,"request":o.request,"error":o.error,
+                    "ready":matches!(o.kind,OverlayKind::MessagePreview(Some(_))),
+                })),
+                "highlight":self.pin_ui.highlight.as_ref().map(|(event,_)|event),
+                "pin_count":self.preferences.active_room.as_ref().and_then(|r|self.pins.get(r)).map(|r|r.len()),
                 "gallery":self.image_gallery.as_ref().map(|g|json!({"index":g.index,"count":g.images.len(),"room":g.room})),
                 "image_viewer":self.overlay.as_ref().and_then(|o|match &o.kind {
                     OverlayKind::Image{image,name}=>Some(json!({"name":name,"target":o.target,"width":u32::from(image.size(0).width),"height":u32::from(image.size(0).height)})),

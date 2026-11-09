@@ -8,6 +8,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         self.emoji_picker = None;
         if matches!(kind, FormKind::CueUrl)
@@ -610,6 +611,7 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         if page == Page::Admin {
             self.open_admin(window, cx);
@@ -1011,6 +1013,13 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(o.kind, OverlayKind::MessagePreview(_)))
+        {
+            return self.render_message_preview(window, cx);
+        }
         if self.admin.open
             && self.overlay.as_ref().is_some_and(|o| {
                 matches!(
@@ -1063,6 +1072,7 @@ impl SionApp {
             600.
         };
         let content = match &overlay.kind {
+            OverlayKind::MessagePreview(_) => div().into_any_element(),
             OverlayKind::Form(_) => self.render_form(cx),
             OverlayKind::Page(page) => self.render_page(page.clone(), window, cx),
             OverlayKind::Image { image, name } => self.render_image_viewer(

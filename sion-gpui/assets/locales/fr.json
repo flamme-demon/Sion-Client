@@ -1,5 +1,8 @@
 {
   "gpui": {
+    "shortMonths": "janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc.",
+    "shortDate": "{{day}} {{month}} {{year}}",
+    "pinsLoadFailed": "Impossible de charger les messages épinglés.",
     "searchMeme": "Rechercher un mème…",
     "privateMessage": "Message privé",
     "profileLoading": "Chargement du profil…",

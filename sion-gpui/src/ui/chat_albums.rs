@@ -182,6 +182,9 @@ impl SionApp {
                     }
                     tile = tile.child(avatars);
                 }
+                if self.is_highlighted_message(&message.event_id) {
+                    tile = tile.child(div().absolute().inset_0().border_2().border_color(p.accent));
+                }
                 if self.preview_mode {
                     tile = tile.child(self.record_bounds(&format!("album-cell-{}", message.id)));
                 }

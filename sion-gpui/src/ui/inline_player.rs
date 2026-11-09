@@ -3,6 +3,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct InlinePlayer {
+    pub detached: bool,
     pub id: u64,
     pub room: String,
     pub event: String,
@@ -133,6 +134,7 @@ impl SionApp {
             return;
         }
         self.image_gallery = None;
+        let detached = self.preview_message(&event).is_some();
         self.focus.focus(window);
         self.stop_inline(window);
         self.stop_player(window);
@@ -148,6 +150,7 @@ impl SionApp {
         }
         let request = self.next_request();
         self.inline = Some(InlinePlayer {
+            detached,
             id: request,
             room,
             event,
