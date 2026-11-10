@@ -1,5 +1,14 @@
 {
   "gpui": {
+    "attachmentSessionChanged": "La session a changé. L’envoi du brouillon a été arrêté.",
+    "clipboardImage": "Image collée",
+    "attachmentRegularFile": "Choisis un fichier ; les dossiers ne peuvent pas être joints.",
+    "attachmentChanged": "Le fichier a changé depuis sa préparation. Vérifie-le de nouveau avant l’envoi.",
+    "attachmentLimit": "Ce fichier dépasse la limite d’envoi de {{size}} Mio.",
+    "attachmentCount": "Tu peux préparer jusqu’à {{count}} fichiers par salon.",
+    "attachmentPreparing": "Préparation…",
+    "attachmentSending": "Envoi…",
+    "attachmentCheckAgain": "Vérifier de nouveau",
     "shortMonths": "janv.|févr.|mars|avr.|mai|juin|juil.|août|sept.|oct.|nov.|déc.",
     "shortDate": "{{day}} {{month}} {{year}}",
     "pinsLoadFailed": "Impossible de charger les messages épinglés.",

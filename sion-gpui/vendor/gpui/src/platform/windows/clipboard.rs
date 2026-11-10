@@ -348,15 +348,16 @@ fn read_image_for_type(format_number: u32, format: ImageFormat) -> Option<Clipbo
 fn read_files_from_clipboard() -> Option<ClipboardEntry> {
     let text = with_clipboard_data(CF_HDROP.0 as u32, |data_ptr, _size| {
         let hdrop = HDROP(data_ptr);
-        let mut filenames = String::new();
+        let mut filenames = Vec::new();
         with_file_names(hdrop, |file_name| {
-            filenames.push_str(&file_name);
+            filenames.push(file_name);
         });
         filenames
     })?;
+    let metadata = serde_json::json!({"sion_local_files":text}).to_string();
     Some(ClipboardEntry::String(ClipboardString {
-        text,
-        metadata: None,
+        text: text.join("\n"),
+        metadata: Some(metadata),
     }))
 }
 

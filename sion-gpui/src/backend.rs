@@ -86,6 +86,17 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    PickAttachments {
+        request: u64,
+        room: String,
+    },
+    PrepareAttachment {
+        room: String,
+        file: crate::composer::DraftFile,
+        clipboard: Option<gpui::Image>,
+    },
+    DiscardAttachment(crate::composer::DraftFile),
+    SendDraft(crate::composer_backend::DraftBatch),
     CancelMessage(u64),
     ReadMessage {
         request: u64,
@@ -183,9 +194,6 @@ pub enum Action {
         target: String,
         fields: Value,
     },
-    Upload {
-        room: String,
-    },
     ProfileAvatar,
     ProfileBanner(bool),
     PickTranscriptionModel,
@@ -208,6 +216,27 @@ pub enum Action {
 }
 
 pub enum Event {
+    AttachmentsSelected {
+        request: u64,
+        room: String,
+        paths: Vec<PathBuf>,
+    },
+    AttachmentPrepared {
+        room: String,
+        id: String,
+        result: Result<crate::composer_backend::PreparedFile, String>,
+    },
+    AttachmentSent {
+        request: u64,
+        room: String,
+        id: String,
+        caption: bool,
+    },
+    DraftFinished {
+        request: u64,
+        room: String,
+        result: Result<(), String>,
+    },
     MessageRead {
         request: u64,
         room: String,
@@ -380,6 +409,10 @@ pub struct Backend {
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     message_fetches: tokio::sync::Semaphore,
     pin_fetches: tokio::sync::Semaphore,
+    pub(crate) draft_reads: tokio::sync::Semaphore,
+    pub(crate) draft_sends: tokio::sync::Semaphore,
+    draft_cancellations:
+        std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pin_refreshes: std::sync::Mutex<std::collections::HashMap<String, bool>>,
     message_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
@@ -450,6 +483,9 @@ impl Backend {
             message_cancellations: Default::default(),
             message_fetches: tokio::sync::Semaphore::new(2),
             pin_fetches: tokio::sync::Semaphore::new(2),
+            draft_reads: tokio::sync::Semaphore::new(2),
+            draft_sends: tokio::sync::Semaphore::new(1),
+            draft_cancellations: Default::default(),
             pin_refreshes: Default::default(),
             directory,
             events,
@@ -693,6 +729,10 @@ impl Backend {
             return;
         }
         if matches!(&action, Action::Logout) {
+            self.draft_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             self.message_cancellations
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -719,7 +759,18 @@ impl Backend {
             Action::ReadMessage { request, .. } => Some(*request),
             _ => None,
         };
-        let cancellation = if let Some(id) = message_request {
+        let draft_request = match &action {
+            Action::SendDraft(batch) => Some(batch.request),
+            _ => None,
+        };
+        let cancellation = if let Some(id) = draft_request {
+            let (cancel, receive) = tokio::sync::oneshot::channel();
+            self.draft_cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id, cancel);
+            Some(receive)
+        } else if let Some(id) = message_request {
             let (cancel, receive) = tokio::sync::oneshot::channel();
             self.message_cancellations
                 .lock()
@@ -806,6 +857,13 @@ impl Backend {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
             }
+            if let Some(id) = draft_request {
+                backend
+                    .draft_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
+            }
             if let Err(error) = result {
                 let _ = backend
                     .events
@@ -827,6 +885,48 @@ impl Backend {
 
     async fn execute(&self, action: Action) -> Result<()> {
         match action {
+            Action::PickAttachments { request, room } => {
+                let paths = rfd::AsyncFileDialog::new()
+                    .set_title(t("gpui.ui.attach_files"))
+                    .pick_files()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect();
+                self.events
+                    .send(Event::AttachmentsSelected {
+                        request,
+                        room,
+                        paths,
+                    })
+                    .await?;
+            }
+            Action::PrepareAttachment {
+                room,
+                file,
+                clipboard,
+            } => {
+                let id = file.id.clone();
+                let result = self
+                    .prepare_draft_file(file, clipboard)
+                    .await
+                    .map_err(|e| e.to_string());
+                self.events
+                    .send(Event::AttachmentPrepared { room, id, result })
+                    .await?;
+            }
+            Action::DiscardAttachment(file) => self.discard_draft_file(&file).await,
+            Action::SendDraft(batch) => {
+                let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
+                self.events
+                    .send(Event::DraftFinished {
+                        request: batch.request,
+                        room: batch.room,
+                        result,
+                    })
+                    .await?;
+            }
             Action::CancelMessage(_) => {}
             Action::ReadMessage {
                 request,
@@ -834,11 +934,30 @@ impl Backend {
                 event,
             } => {
                 let _permit = self.message_fetches.acquire().await?;
+                // Cancellation can arrive after select polls its first branch
+                // but before the semaphore becomes ready on another thread.
+                // Check ownership at the I/O boundary as well as in select.
+                if !self
+                    .message_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&request)
+                {
+                    return Ok(());
+                }
                 let result = self
                     .core
                     .message(&room, &event)
                     .await
                     .map_err(|e| e.to_string());
+                if !self
+                    .message_cancellations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains_key(&request)
+                {
+                    return Ok(());
+                }
                 self.events
                     .send(Event::MessageRead {
                         request,
@@ -1141,35 +1260,6 @@ impl Backend {
             } => {
                 let data = self.mutate(kind, &room, &target, fields).await?;
                 self.events.send(Event::Completed { id, data }).await?;
-            }
-            Action::Upload { room } => {
-                if let Some(files) = rfd::AsyncFileDialog::new()
-                    .set_title(t("gpui.ui.attach_files"))
-                    .pick_files()
-                    .await
-                {
-                    for file in files {
-                        let name = file.file_name();
-                        let mime = mime_guess::from_path(file.path())
-                            .first_or_octet_stream()
-                            .to_string();
-                        let metadata = tokio::fs::metadata(file.path()).await?;
-                        anyhow::ensure!(
-                            metadata.len() <= 100 * 1024 * 1024,
-                            t("gpui.ui.file_too_large_maximum_100_mib")
-                        );
-                        self.core
-                            .envoyer_fichier(
-                                &room,
-                                file.read().await,
-                                &name,
-                                &mime,
-                                sion_matrix::InfosMedia::default(),
-                            )
-                            .await?;
-                    }
-                    self.notice(t("gpui.ui.files_sent")).await;
-                }
             }
             Action::ProfileBanner(clear) => {
                 let image = if clear {
@@ -1777,6 +1867,10 @@ impl Backend {
     }
 
     pub fn shutdown(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.draft_cancellations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.events.close();
         let backend = self.clone();
         self.runtime.spawn(async move {

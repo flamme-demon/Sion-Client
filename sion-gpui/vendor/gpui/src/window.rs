@@ -3610,6 +3610,12 @@ impl Window {
             .unwrap_or_else(|| action.name().to_string())
     }
 
+    /// Deliver native file input without exposing the internal dispatch result.
+    /// Embedders can use the same drop path as platform integrations.
+    pub fn dispatch_file_drop(&mut self, event: FileDropEvent, cx: &mut App) {
+        self.dispatch_event(PlatformInput::FileDrop(event), cx);
+    }
+
     /// Dispatch a mouse or keyboard event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {

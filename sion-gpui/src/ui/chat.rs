@@ -217,6 +217,7 @@ impl SionApp {
         }
         header = header.child(actions);
         let mut conversation = div()
+            .id("chat-conversation")
             .flex_1()
             .min_w_0()
             .h_full()
@@ -231,6 +232,20 @@ impl SionApp {
             .child(self.record_bounds("chat"))
             .child(self.background_layer("chat", cx))
             .child(header);
+        if self.can_write() && self.edit.is_none() {
+            conversation = conversation
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.accent))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    if this.overlay.is_none() && this.can_write() && this.edit.is_none() {
+                        if let Some(room) = this.preferences.active_room.clone() {
+                            this.add_attachment_paths(room, paths.paths().to_vec());
+                            this.composer
+                                .update(cx, |input, cx| input.focus(window, cx));
+                            cx.notify();
+                        }
+                    }
+                }));
+        }
         #[cfg(feature = "native-voice")]
         if !self.videos.is_empty() && !self.preferences.layout.share_floating {
             let height = (f32::from(window.viewport_size().height)
@@ -1171,6 +1186,7 @@ impl SionApp {
             .overflow_hidden()
             .flex()
             .flex_col();
+        field = field.child(self.render_pending_files(cx));
         if let Some(id) = self.reply.as_ref().or(self.edit.as_ref()) {
             let preview = self
                 .active_messages()
@@ -1219,16 +1235,21 @@ impl SionApp {
                 .pr(px(8.))
                 .py(px(6.))
                 .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&self.composer)
-                            .appearance(false)
-                            .bordered(false)
-                            .disabled(!can_write)
-                            .px(px(4.))
-                            .py(px(8.))
-                            .text_size(px(14.))
-                            .line_height(relative(1.5)),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .child(self.record_bounds("composer-input"))
+                        .child(
+                            Input::new(&self.composer)
+                                .appearance(false)
+                                .bordered(false)
+                                .disabled(!can_write)
+                                .px(px(4.))
+                                .py(px(8.))
+                                .text_size(px(14.))
+                                .line_height(relative(1.5)),
+                        ),
                 )
                 .child(
                     self.icon_control(
@@ -1253,7 +1274,10 @@ impl SionApp {
                     .child(self.record_bounds("emoji-picker")),
                 ),
         );
-        let enabled = can_write && !self.composer.read(cx).value().trim().is_empty();
+        let enabled = can_write
+            && !self.attachment_busy()
+            && (!self.composer.read(cx).value().trim().is_empty()
+                || (!self.active_draft_files().is_empty() && self.edit.is_none()));
         let toolbar = div()
             .border_t_1()
             .border_color(p.border)
@@ -1277,7 +1301,9 @@ impl SionApp {
                     cx,
                 )
                 .p(px(7.))
-                .rounded(px(8.)),
+                .rounded(px(8.))
+                .relative()
+                .child(self.record_bounds("attach-video")),
             )
             .child(
                 self.icon_control(
@@ -1287,7 +1313,9 @@ impl SionApp {
                     cx,
                 )
                 .p(px(7.))
-                .rounded(px(8.)),
+                .rounded(px(8.))
+                .relative()
+                .child(self.record_bounds("attach-file")),
             )
             .child(
                 self.icon_control(
@@ -1316,6 +1344,8 @@ impl SionApp {
                 .bg(p.accent)
                 .text_color(p.on_accent)
                 .when(!enabled, |d| d.opacity(0.4))
+                .relative()
+                .child(self.record_bounds("send-message"))
                 .child(Icon::new(IconName::Send).size(px(18.))),
             );
         field = field.child(toolbar);

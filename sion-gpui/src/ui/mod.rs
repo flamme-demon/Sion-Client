@@ -10,6 +10,7 @@ mod boards;
 mod chat;
 mod chat_albums;
 mod components;
+mod composer_files;
 mod desktop;
 mod dialogs;
 mod emoji;
@@ -273,6 +274,8 @@ enum UiAction {
     Delete(String),
     Copy(String),
     Upload,
+    RemoveAttachment(String),
+    RetryAttachment(String),
     Emoji(String),
     Query(Query, String),
     Mutate(Mutation, String, Value),
@@ -408,6 +411,7 @@ pub struct SionApp {
     message_documents: HashMap<String, (String, Arc<markdown::mdast::Node>)>,
     trust: Option<EtatVerification>,
     composer: Entity<InputState>,
+    files: composer_files::ComposerFiles,
     search: Entity<InputState>,
     member_search: Entity<InputState>,
     member_request: Option<String>,
@@ -808,6 +812,7 @@ impl SionApp {
             message_documents: HashMap::new(),
             trust: None,
             composer,
+            files: Default::default(),
             search,
             member_search,
             member_request: None,
@@ -985,6 +990,10 @@ impl SionApp {
                     | Event::MessageRead { .. }
                     | Event::Pins { .. }
                     | Event::PinsFailed { .. }
+                    | Event::AttachmentsSelected { .. }
+                    | Event::AttachmentPrepared { .. }
+                    | Event::AttachmentSent { .. }
+                    | Event::DraftFinished { .. }
             )
         {
             if let Event::PlayerOpened { player, .. } = &event {
@@ -993,6 +1002,10 @@ impl SionApp {
             return;
         }
         match event {
+            Event::AttachmentsSelected {request,room,paths} => self.attachment_selection(request,room,paths),
+            Event::AttachmentPrepared {room,id,result} => self.attachment_prepared(room,id,result,window),
+            Event::AttachmentSent {request,room,id,caption} => self.attachment_sent(request,room,id,caption,window,cx),
+            Event::DraftFinished {request,room,result} => self.draft_finished(request,room,result,window,cx),
             Event::PlayerFailed {id,message} => {
                 if let Some(p) = self.inline.as_mut().filter(|p|p.player.as_ref().is_some_and(|p|p.id==id)) {
                     if let Some(player) = p.player.take() {player.stop();}
@@ -1206,6 +1219,7 @@ impl SionApp {
                     self.message_documents.clear();
                     self.expanded_voice_rooms.clear();
                     self.pending.clear();
+                    self.reset_composer_files(window);
                     self.details.clear();
                     self.member_request = None;
                     self.members_fingerprint = 0;
@@ -1228,6 +1242,7 @@ impl SionApp {
                     self.error = Some(message.clone());
                 }
                 self.connection = state;
+                self.restore_composer_files();
             }
             Event::Rooms(rooms) => {
                 self.rooms = rooms;
@@ -2752,6 +2767,7 @@ impl SionApp {
                 }
             }
             UiAction::Send => {
+                if self.send_attachment_draft(cx) {cx.notify();return;}
                 let Some(room) = self.preferences.active_room.clone() else {
                     return;
                 };
@@ -2914,13 +2930,9 @@ impl SionApp {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.notice = Some((t("gpui.ui.copied").into(), Instant::now()));
             }
-            UiAction::Upload => {
-                if self.can_write() {
-                    if let Some(room) = &self.preferences.active_room {
-                        self.backend.dispatch(Action::Upload { room: room.clone() });
-                    }
-                }
-            }
+            UiAction::Upload => self.pick_attachments(),
+            UiAction::RemoveAttachment(id) => self.remove_attachment(&id,window),
+            UiAction::RetryAttachment(id) => self.retry_attachment(&id),
             UiAction::Emoji(emoji) => {
                 self.composer
                     .update(cx, |input, cx| input.insert(emoji, window, cx));
@@ -3581,6 +3593,11 @@ impl Render for SionApp {
                     && !k.starts_with("pin-menu-")
                     && k != "pins-retry"
                     && k != "cancel-reply"
+                    && !k.starts_with("pending-file")
+                    && !k.starts_with("remove-attachment-")
+                    && !k.starts_with("retry-attachment-")
+                    && !k.starts_with("draft-thumbnail-")
+                    && !k.starts_with("draft-meta-")
                     && !k.starts_with("message-preview-")
             });
         }
@@ -3668,6 +3685,9 @@ impl Render for SionApp {
                 } else {
                     this.act(UiAction::Close, window, cx);
                 }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Paste, window, cx| {
+                if this.paste_attachment(window,cx) {cx.stop_propagation();cx.notify();}
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 this.act(UiAction::Sidebar, window, cx)
@@ -3966,6 +3986,8 @@ impl Render for SionApp {
                 "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
                 "muted":muted,"deafened":deafened,
                 "composer":self.composer.read(cx).value().to_string(),
+                "attachments":self.composer_files_status(),
+                "frame":self.preview_render_count,
                 "reply":self.reply,"edit":self.edit,"composer_target":self.pin_ui.composer_target,
                 "audio_settings_active":self.audio_settings_active,
                 "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),

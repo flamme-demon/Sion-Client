@@ -1,6 +1,6 @@
 # Suivi du portage GPUI
 
-Mis à jour le 9 novembre 2026. Branche : `feat/gpui-interface`.
+Mis à jour le 10 novembre 2026. Branche : `feat/gpui-interface`.
 
 **Consigne de ressources actuelle : 4 cœurs maximum, 4 tâches Cargo**,
 à la demande explicite de l'utilisateur après le redémarrage. Priorité
@@ -19,6 +19,46 @@ conversation. Une fonction écrite est distinguée d'une fonction compilée,
 testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
+
+**Lot pièces jointes vérifié en dev le 10 novembre après `a8313ba`.**
+L'utilisateur demande de poursuivre sans s'arrêter ; il relancera lui-même
+son dev. Ne pas démarrer sa fenêtre réelle. Références Tauri `ChatInput`,
+`FilePreview`, `DropZone`, gestion des fichiers et préparation vidéo relues.
+File par salon et utilisateur, métadonnées/chemins persistés, aperçu image
+borné, retrait, vérification après modification du fichier, légende sur le
+premier fichier et reprise après erreur raccordés en source. Les octets ne
+sont lus qu'au moment de l'envoi, un fichier à la fois ; transaction Matrix
+stable par fichier pour éviter les doublons lors d'une reprise. Préparation
+des métadonnées hors du fil UI et limitée à deux tâches. Cache de 40 petites
+miniatures au maximum ; octets d'image collée stockés avant toute attente de
+réseau/décodage. Déconnexion/fermeture annulent les lots en attente ; chaque
+envoi vérifie le compte, l'original et sa taille sur le descripteur ouvert.
+
+Compilation dev réussie ; les deux parcours graphiques FR/EN
+passent. Sélection sans envoi, légende, reprises partielles, nouveaux textes/
+fichiers saisis pendant l'attente, réponses périmées, source manquante,
+dossier/taille, collage image et texte, trois MIME de fichiers KDE/GNOME
+depuis une source X11 externe, dépôt via le vrai chemin d'événement GPUI,
+lecture seule/fenêtre modale, changements de salon/compte, relecture des
+brouillons persistés et 20 fichiers à 950/800 px contrôlés. Captures :
+`sion-gpui/artifacts/composer-nov10`. Un débordement de la miniature sur le
+nom a été corrigé après inspection. Windows CF_HDROP conserve maintenant
+les chemins séparément dans les métadonnées, à vérifier sur Windows réel ;
+la branche Wayland compile mais n'a pas été essayée sur le bureau réel.
+Contrôle commun : **20 scénarios graphiques réussis, 92 tests Rust réussis
+et 2 ignorés, 791 clés FR/EN vérifiées ; 171 tests du cœur Matrix réussis.**
+Les métadonnées et l’affiche d’une vidéo locale sont aussi contrôlées. Le
+test d’annulation a révélé une course à l’acquisition du créneau de lecture
+d’un ancien message : contrôle ajouté avant l’I/O et avant publication,
+test renforcé à 100 annulations. Dernier collage de 21 fichiers vérifié :
+20 conservés, surplus signalé, aucun collage accidentel de leurs URI.
+Limites actuelles : 20 fichiers par salon/utilisateur, 512 Mio maximum par
+fichier (ou limite serveur si inférieure), pas de pourcentage d’envoi. Le
+dépôt est signalé par le contour ; le grand panneau de dépôt Tauri reste à
+reprendre. Aucun envoi réel ni essai Windows/Wayland réel effectué.
+Quatre CPU et limites mémoire conservés. Binaire dev à jour, aucune release.
+**Suite en cours : import yt-dlp du chat**, sans limite de durée des boards,
+avec choix de qualité/extrait et ajout au brouillon avant envoi.
 
 **Lot épinglés vérifié en dev le 9 novembre, après `d5c1411`.** Références
 Tauri `PinnedListPanel`, `TextPanel.css`, `plainPreview`, `ApercuMessage` et

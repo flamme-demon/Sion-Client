@@ -2,6 +2,48 @@ use super::*;
 use std::time::Duration;
 
 #[test]
+fn logout_cancels_a_draft_before_it_acquires_the_upload_slot() {
+    let directory = tempfile::tempdir().unwrap();
+    let preferences = Preferences {
+        global_shortcuts: false,
+        ..Default::default()
+    };
+    let (backend, events) = Backend::with_vault(
+        directory.path().into(),
+        &preferences,
+        Arc::new(sion_matrix::CoffreMemoire::refusant()),
+    )
+    .unwrap();
+    backend.runtime.block_on(async {
+        let permit = backend.draft_sends.acquire().await.unwrap();
+        backend.dispatch(Action::SendDraft(crate::composer_backend::DraftBatch {
+            owner: "@one:test".into(),
+            request: 900,
+            room: "!draft:test".into(),
+            files: vec![],
+            text: String::new(),
+            reply: None,
+            caption: false,
+            text_transaction: "draft-text".into(),
+        }));
+        assert!(
+            backend
+                .draft_cancellations
+                .lock()
+                .unwrap()
+                .contains_key(&900)
+        );
+        backend.dispatch(Action::Logout);
+        drop(permit);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(backend.draft_cancellations.lock().unwrap().is_empty());
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::DraftFinished { request: 900, .. }));
+        }
+    });
+}
+
+#[test]
 fn pin_refreshes_coalesce_bursts_but_read_again_after_an_inflight_change() {
     let directory = tempfile::tempdir().unwrap();
     let preferences = Preferences {
@@ -64,7 +106,7 @@ fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
     .unwrap();
     backend.runtime.block_on(async {
         let permits = backend.message_fetches.acquire_many(2).await.unwrap();
-        for request in [700, 701] {
+        for request in 700..800 {
             backend.dispatch(Action::ReadMessage {
                 request,
                 room: "!fixture:test".into(),
@@ -77,15 +119,12 @@ fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(
                 event,
-                Event::MessageRead {
-                    request: 700 | 701,
-                    ..
-                }
+                Event::MessageRead {request,..} if (700..800).contains(&request)
             ));
         }
         assert!(backend.message_cancellations.lock().unwrap().is_empty());
         backend.dispatch(Action::ReadMessage {
-            request: 702,
+            request: 900,
             room: "!fixture:test".into(),
             event: "$pin".into(),
         });
@@ -98,7 +137,7 @@ fn message_reads_cancel_before_io_and_keep_their_request_on_failure() {
                     result,
                 } = events.recv().await.unwrap()
                 {
-                    assert_eq!(request, 702);
+                    assert_eq!(request, 900);
                     assert_eq!(room, "!fixture:test");
                     assert_eq!(event, "$pin");
                     assert!(result.is_err());

@@ -171,9 +171,18 @@ impl CoeurMatrix {
         mime: &str,
         infos: InfosMedia,
     ) -> Resultat<String> {
+        self.envoyer_fichier_transaction(salon, octets, nom, mime, infos, None).await
+    }
+
+    /// A stable transaction keeps an acknowledged file from appearing twice
+    /// when a client retries after a lost response or restarts its draft.
+    pub async fn envoyer_fichier_transaction(
+        &self, salon: &str, octets: Vec<u8>, nom: &str, mime: &str,
+        infos: InfosMedia, transaction: Option<&str>,
+    ) -> Resultat<String> {
         let salon = self.salon(salon).await?;
         let contenu = televerser(&salon, octets, nom, mime, &infos).await?;
-        envoyer(&salon, "m.room.message", contenu).await
+        envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
     /// GIF choisi dans le sélecteur (`sendImageUrl`) : téléchargé puis

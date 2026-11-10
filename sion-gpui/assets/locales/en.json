@@ -1,5 +1,14 @@
 {
   "gpui": {
+    "attachmentSessionChanged": "The session has changed. This draft upload was stopped.",
+    "clipboardImage": "Pasted image",
+    "attachmentRegularFile": "Choose a file; folders cannot be attached.",
+    "attachmentChanged": "This file has changed since preparation. Check it again before sending.",
+    "attachmentLimit": "This file exceeds the {{size}} MiB upload limit.",
+    "attachmentCount": "You can prepare up to {{count}} files per channel.",
+    "attachmentPreparing": "Preparing…",
+    "attachmentSending": "Sending…",
+    "attachmentCheckAgain": "Check again",
     "shortMonths": "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec",
     "shortDate": "{{month}} {{day}}, {{year}}",
     "pinsLoadFailed": "Unable to load pinned messages.",
