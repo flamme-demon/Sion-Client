@@ -158,16 +158,19 @@ def exercise(window, process, log, destination):
         f.wait(lambda: f.bounds("message-old-text")[1] < initial_y - 50, "Le message long ne défile pas")
         screenshot = f.capture("old-message-long-scrolled")
         geometry = f.load("preview-layout.json")
-        paragraphs = [r for k,r in geometry.items() if k.startswith("markdown-message-content-old-text-")
-                      and k.rsplit("-",1)[-1].isdigit() and int(k.rsplit("-",1)[-1]) % 2 == 1
-                      and dialog[1] + 55 < r[1] and r[1] + r[3] < dialog[1] + dialog[3] - 25]
-        assert paragraphs, "Aucun paragraphe visible après défilement"
+        # Measure the actual visible message region. Individual child canvases
+        # can retain a different scroll-frame offset from the captured pixels;
+        # an odd AST index also ceases to identify a paragraph after edits.
+        bubble = geometry["bubble-old-text"]
         with feedback.Image.open(screenshot) as frame:
-            x,y,w,h = paragraphs[0]
-            crop = frame.convert("RGB").crop((round(x),round(y),round(x+w),round(y+h)))
-            columns = {x for y in range(crop.height) for x in range(crop.width)
-                       if min(crop.getpixel((x,y))) > 140}
-            assert columns and max(columns) - min(columns) > 150, "Le paragraphe peint est comprimé en une colonne"
+            crop = frame.convert("RGB").crop((round(bubble[0]+16),round(dialog[1]+60),
+                                               round(bubble[0]+bubble[2]-16),round(dialog[1]+dialog[3]-25)))
+            wide_rows = []
+            for y in range(crop.height):
+                columns = [x for x in range(crop.width) if min(crop.getpixel((x,y))) > 140]
+                if columns and max(columns)-min(columns)>150: wide_rows.append(y)
+            groups = sum(i==0 or y>wide_rows[i-1]+1 for i,y in enumerate(wide_rows))
+            assert groups>=3, "Les paragraphes peints sont comprimés en une colonne"
         close()
         click_pin("$old-text")
         reply()

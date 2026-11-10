@@ -86,6 +86,8 @@ pub enum Mutation {
 }
 
 pub enum Action {
+    ChatVideo { id: u64, owner: String, step: crate::chat_video::Step },
+    CancelChatVideo(u64),
     PickAttachments {
         request: u64,
         room: String,
@@ -216,6 +218,8 @@ pub enum Action {
 }
 
 pub enum Event {
+    ChatVideo { id: u64, result: Result<crate::chat_video::Imported, String> },
+    ChatVideoProgress { id: u64, phase: &'static str, percent: u64 },
     AttachmentsSelected {
         request: u64,
         room: String,
@@ -411,6 +415,7 @@ pub struct Backend {
     pin_fetches: tokio::sync::Semaphore,
     pub(crate) draft_reads: tokio::sync::Semaphore,
     pub(crate) draft_sends: tokio::sync::Semaphore,
+    pub(crate) chat_video_cancellations: std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     draft_cancellations:
         std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     pin_refreshes: std::sync::Mutex<std::collections::HashMap<String, bool>>,
@@ -486,6 +491,7 @@ impl Backend {
             draft_reads: tokio::sync::Semaphore::new(2),
             draft_sends: tokio::sync::Semaphore::new(1),
             draft_cancellations: Default::default(),
+            chat_video_cancellations: Default::default(),
             pin_refreshes: Default::default(),
             directory,
             events,
@@ -659,6 +665,28 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        if let Action::CancelChatVideo(id) = &action {
+            self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            sion_inference::cancel_media(format!("gpui-chat-video-{id}"));
+            return;
+        }
+        if matches!(&action, Action::Logout) { self.cancel_chat_videos(); }
+        if let Action::ChatVideo { id, owner, step } = action {
+            let (cancel, mut receive) = tokio::sync::oneshot::channel();
+            self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).insert(id, cancel);
+            let backend = self.clone();
+            self.runtime.spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = &mut receive => {},
+                    result = backend.chat_video(id, owner, step) => {
+                        if let Err(error) = result { let _ = backend.events.send(Event::ChatVideo { id, result: Err(error.to_string()) }).await; }
+                    }
+                }
+                backend.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            });
+            return;
+        }
         if let Action::Pins(room) = &action {
             let room = room.clone();
             let mut pending = self.pin_refreshes.lock().unwrap_or_else(|e| e.into_inner());
@@ -917,6 +945,7 @@ impl Backend {
                     .await?;
             }
             Action::DiscardAttachment(file) => self.discard_draft_file(&file).await,
+            Action::ChatVideo { .. } | Action::CancelChatVideo(_) => unreachable!(),
             Action::SendDraft(batch) => {
                 let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
                 self.events
@@ -1867,6 +1896,7 @@ impl Backend {
     }
 
     pub fn shutdown(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.cancel_chat_videos();
         self.draft_cancellations
             .lock()
             .unwrap_or_else(|e| e.into_inner())

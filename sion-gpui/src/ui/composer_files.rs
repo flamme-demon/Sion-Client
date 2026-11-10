@@ -125,7 +125,7 @@ impl SionApp {
         self.persist();
     }
 
-    fn queue_attachment(
+    pub(super) fn queue_attachment(
         &mut self,
         room: &str,
         file: DraftFile,

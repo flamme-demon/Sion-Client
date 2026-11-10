@@ -39,6 +39,18 @@ fn noeud_de_rendu() -> Option<String> {
 }
 
 impl EncodeurMateriel {
+    /// Commande d'essai utilisable avec un propriétaire de processus borné.
+    pub fn arguments_essai(&self) -> Vec<String> {
+        let (avant, apres) = self.arguments("color=c=gray:s=256x256:r=1:d=1", 300);
+        let i = avant.iter().position(|a| a == "-i").unwrap_or(0);
+        let mut arguments = avant[..i].to_vec();
+        arguments.extend(["-f".into(), "lavfi".into()]);
+        arguments.extend_from_slice(&avant[i..]);
+        arguments.extend(["-frames:v".into(), "1".into()]);
+        arguments.extend(apres);
+        arguments.extend(["-f".into(), "null".into(), "-".into()]);
+        arguments
+    }
     /// Options d'entrée, filtre vidéo et réglages pour un débit visé.
     fn arguments(&self, entree: &str, kbps: u64) -> (Vec<String>, Vec<String>) {
         let s = |v: &str| v.to_string();
@@ -69,6 +81,15 @@ impl EncodeurMateriel {
         apres.extend(debit);
         (avant, apres)
     }
+}
+
+/// Candidats sans lancer de processus ; l'appelant choisit le délai et
+/// l'annulation des essais avant de les retenir.
+pub fn candidats_materiels(ffmpeg: &str, liste: &str) -> Vec<EncodeurMateriel> {
+    MATERIELS.iter().filter(|nom| porte(liste, nom)).filter_map(|&nom| {
+        let peripherique = if nom == "av1_vaapi" { Some(noeud_de_rendu()?) } else { None };
+        Some(EncodeurMateriel { ffmpeg: ffmpeg.into(), nom, peripherique })
+    }).collect()
 }
 
 /// Essaie d'encoder une image avec `nom` ; le matériel absent échoue vite.
@@ -137,9 +158,22 @@ pub struct Tentative {
 /// `fin` : options de sortie communes (audio, conteneur, progression,
 /// fichier), ajoutées à chaque tentative.
 pub fn tentatives_au_debit(ffmpeg_livre: &str, entree: &str, kbps: u64, fin: &[String]) -> Vec<Tentative> {
+    tentatives_avec_materiels(ffmpeg_livre, entree, kbps, fin, materiels(ffmpeg_livre))
+}
+
+/// Même politique d'encodage, avec des essais matériels possédés par
+/// l'appelant (GPUI les annule et les borne comme les conversions).
+pub fn tentatives_avec_materiels(ffmpeg_livre: &str, entree: &str, kbps: u64, fin: &[String], materiels: &[EncodeurMateriel]) -> Vec<Tentative> {
     let s = |v: &str| v.to_string();
     let debit = format!("{kbps}k");
-    let mut liste = tentatives_materielles(ffmpeg_livre, entree, kbps, fin);
+    let mut liste = materiels.iter().map(|enc| {
+        let (avant, apres) = enc.arguments(entree, kbps);
+        let mut arguments = vec!["-y".into()];
+        arguments.extend(avant);
+        arguments.extend(apres);
+        arguments.extend_from_slice(fin);
+        Tentative { ffmpeg: enc.ffmpeg.clone(), nom: enc.nom.into(), arguments }
+    }).collect::<Vec<_>>();
     let logiciel = |nom: &str, reglages: &[&str]| {
         let mut a = vec![s("-y"), s("-i"), s(entree), s("-c:v"), s(nom)];
         a.extend(reglages.iter().map(|r| s(r)));

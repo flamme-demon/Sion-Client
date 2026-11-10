@@ -55,6 +55,23 @@ pub fn shutdown() {
 /// Own a bounded media subprocess, including cancellation before dispatch.
 pub struct MediaJob(inference_job::InferenceJob);
 impl MediaJob {
+    /// Stream machine-readable progress without retaining unbounded output.
+    pub fn run_observed(
+        &self,
+        command: &mut std::process::Command,
+        timeout: std::time::Duration,
+        stdout_limit: usize,
+        observer: impl FnMut(&[u8]) + Send + 'static,
+    ) -> Result<std::process::Output, String> {
+        self.0.ensure_active()?;
+        process_output::output_observed(
+            command,
+            timeout,
+            self.0.cancelled(),
+            stdout_limit,
+            Box::new(observer),
+        )
+    }
     pub fn ensure_active(&self) -> Result<(), String> {
         self.0.ensure_active()
     }

@@ -1297,7 +1297,7 @@ impl SionApp {
                 self.icon_control(
                     "attach-video",
                     IconName::Video,
-                    available(UiAction::Upload),
+                    available(UiAction::ChatVideo),
                     cx,
                 )
                 .p(px(7.))

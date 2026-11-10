@@ -1,6 +1,6 @@
 # Parité GPUI avec Sion Tauri 2.0.2 — reste à faire
 
-État au 9 novembre 2026, après reprise des accès admin, fonds, actifs et médias :
+État au 10 novembre 2026, après reprise des accès admin, fonds, actifs et médias :
 **la fidélité demandée n'est pas atteinte**.
 
 Release de test disponible pour le code applicatif `d6198e5` : accès admin,
@@ -44,6 +44,24 @@ les réponses périmées. La suite commune passe : **18 scénarios graphiques,
 87 tests Rust réussis, 2 ignorés, 784 clés FR/EN contrôlées**.
 Restent les affiches de vidéos sans miniature serveur et la comparaison
 sur le profil réel ; pas de nouvelle release pour ce lot.
+
+Suite de la composition le 10 novembre, `c652f2f` : pièces jointes
+persistées par salon/utilisateur, aperçu image/affiche vidéo, retrait,
+légende et reprise partielle, collage d’images et d’originaux KDE/GNOME,
+dépôt natif. Contrôle commun : 20 parcours graphiques, 92 tests Rust réussis
+et 2 ignorés ; 171 tests Matrix réussis. Limites actuelles de 20 fichiers et
+512 Mio par fichier, abaissées à la limite serveur. Windows et Wayland
+restent à essayer sur leurs sessions réelles ; grand panneau de dépôt et
+import de vidéos externes repris dans le lot suivant.
+
+Suite vidéo par URL, le 10 novembre : fenêtre dédiée 500 px, qualité et
+extrait, progression/annulation, taille réelle et compression si nécessaire,
+ajout au brouillon avec affiche native. **22 parcours graphiques passés par
+groupes, 103 tests GPUI réussis/3 ignorés, 28 tests du moteur de processus
+réussis/1 ignoré, 819 clés FR/EN contrôlées.** Profil fictif sous Xvfb/Lavapipe ;
+compression réelle d’une vidéo synthétique, téléchargements simulés. Sites,
+authentification et GPU réel restent à essayer. Arrêt demandé à la fin de ce
+lot ; prochain travail : panneau de dépôt visuel, puis sondages.
 
 Le client actuel est un prototype natif fonctionnel. Le portage des thèmes,
 des polices et des règles de placement ne suffit pas à reproduire l'interface.
@@ -91,7 +109,7 @@ accessible à l'utilisateur. Reprendre les références Tauri avant de cocher.
 | Modèles déjà téléchargés / Supprimer | États communs Canal/Avancé/Modèles le 9 novembre ; aucun téléchargement tant que la vérification est inconnue. Chemins ASR/audio.cpp personnalisés pris en compte. Les actifs détectés ont un vrai Supprimer ; confirmation du chemin extérieur/partagé. Gestes simulés et suppressions réelles sur fichiers temporaires passent. Essai réel des actifs de l’utilisateur encore nécessaire. | Distinguer vérification, absent, installé, téléchargement et erreur ; état installé fiable pour chemins GPUI, Tauri et personnalisés. Bouton Supprimer cohérent pour les éléments installés, périmètre de suppression explicite pour les actifs partagés ; aucun retéléchargement induit par un état de chargement. Tester ASR, TTS, moteur et modèle de résumé dans chaque vue. |
 | Lecteur vidéo du chat | Raccordé et vérifié en développement le 9 novembre : vignette/hauteur réservées, lecture dans le message, pause, temps, volume/sourdine, déplacement/aperçu, plein écran et mini 320×280. Deux parcours isolés passent, moteur intégré et externe, avec redimensionnement, clavier, dernière image/relecture, erreurs, annulation et réponses périmées. Référence `v2.0.2` relue sans modifier le React 2.0.3 utilisateur. Inclus dans la release `d6198e5` reconstruite et empaquetée l'après-midi. | Confirmer son synchronisé en appel et plein écran sur Wayland réel ; comparer les médias habituels et le style final à Tauri. Le paquet optimisé démarre sur profil vide ; ses gestes ne sont pas testés sur le compte réel. |
 | Décodage intégré des mèmes | Raccordé le 9 novembre : images/PCM du module vers cadre partagé, cadence originale et agrandissement borné ; quatre cas graphiques privés passent sans processus FFmpeg/ffprobe, ainsi que le repli externe. Tauri compile avec le cadre partagé. | Confirmer le son en appel et les overlays Wayland/Windows réels ; garder la limite de trois, annulation et clics traversants. Le décodage des mèmes GPUI n'impose plus le processus externe quand le module compatible est présent. |
-| Vidéo externe via yt-dlp dans le chat | `attach-video` et `attach-file` déclenchent tous deux `UiAction::Upload` et le sélecteur local. L'import URL des boards est distinct (10 s / 20 s) et ne porte pas le parcours de `ExternalVideoImport.tsx`. | Analyse du lien, formats/résolutions/tailles, plage temporelle selon la durée, limite réelle du serveur, compression si nécessaire, progression, annulation, ajout à la saisie puis envoi. Ne pas appliquer les limites de mème au lecteur ou aux vidéos du chat. |
+| Vidéo externe via yt-dlp dans le chat | Bouton vidéo dédié, fenêtre 500 px reprise sur `ExternalVideoImport`, analyse des formats/tailles, choix de résolution et extrait au-delà de cinq minutes ; téléchargement/encodage annulables, vraie taille comparée au plafond, ajout au brouillon et affiche native. Deux parcours FR/EN hors ligne et compression synthétique réelle réussis. | Essayer les sites réels, authentification, matériel du GPU réel et Windows/Wayland. Installation GitHub de la fenêtre non essayée ; moteur d’installation déjà couvert localement. Téléchargement source limité à 2 Go ; plafond d’envoi 512 Mio ou serveur si inférieur. Aucun plafond 10/20 s de board. |
 | Copier/coller et dépôt de documents/images | File persistée par salon/compte, aperçu borné, retrait, légende et reprise partielle raccordés. Collage de captures et de fichiers KDE/GNOME, priorité aux originaux face aux miniatures proposées, dépôt externe par événements natifs et conservation du texte vérifiés sous X11 privé. Métadonnées vidéo/affiche intégrées. Windows CF_HDROP conserve les chemins dans des métadonnées séparées ; Wayland compile. | Vérifier Wayland et Windows sur leurs sessions réelles, l’envoi chiffré réel et les dialogues du bureau. Grand panneau visuel de dépôt Tauri encore absent ; contour de dépôt présent. File limitée à 20 et fichier à 512 Mio (ou limite serveur inférieure). |
 | Performance vidéo des fonds et du lecteur | Module FFmpeg intégré via ABI isolée du moteur vocal, sans processus de lecture séparé sur Linux GNU. Réutilisation des textures Blade raccordée. Pixels/PCM/positions/rotations/boucles vérifiés ; animation sans focus et première comparaison CPU/PSS isolées réussies. Détails et limites dans `video-gpui.md`. | Confirmer en release sur GPU réel et en appel ; garder le fond visible sans focus, suspendre ce qui est réellement masqué. Décodage matériel et zéro copie restent absents. Le parcours complet du lecteur de chat reste dans le lot distinct ci-dessus. |
 
@@ -100,15 +118,14 @@ Priorité de reprise issue de ces retours : accès admin, carte des fonds et
 import vidéo externe. Les autres lots (sélection/signalement, menus, sondages, épinglés,
 transcription, vocal réel, profils et découpe visuelle) restent ouverts.
 
-Préparation du prochain lot pendant la construction du dev optimisé :
-`backend.rs::Action::Upload` envoie aujourd'hui immédiatement les fichiers
-choisis, avec une limite locale de 100 Mio et sans métadonnées média.
-Le moteur partagé fournit déjà `CoeurMatrix::taille_max_envoi` et `envoyer_fichier`
-avec `InfosMedia`. Reprendre une file de pièces jointes par brouillon/salon
-avant d'y raccorder presse-papiers, dépôt et sortie de l'import yt-dlp ;
-garder les fichiers non envoyés après erreur et éviter de renvoyer ceux déjà
-transmis. Cette préparation est une lecture de référence, pas une nouvelle
-fonction implémentée ou validée.
+Composition et import vidéo par URL désormais raccordés. Prochain lot :
+panneau visuel du dépôt (`DropZone.tsx`), puis sondages (`PollCreateModal` et
+`PollMessage`) avec 2–12 réponses, emoji, choix multiples, échéance et résultats.
+Le comptage actuel GPUI utilise à tort l’identifiant de réponse pour un
+dictionnaire indexé par utilisateur ; reprendre aussi la rétractation et les
+réponses multiples. L’utilisateur a demandé un arrêt après la clôture du lot
+vidéo et une mise à jour du suivi. Les validations réelles et autres écarts
+ci-dessous restent ouverts.
 
 ### Tableau des lots
 

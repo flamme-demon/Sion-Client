@@ -520,6 +520,12 @@
     "adminUnencrypted": "Clair",
     "adminConfirmAccount": "Confirmer cette modification du compte ?",
     "adminEncrypted": "Chiffré",
-    "adminEncryptionHint": "Dans un salon chiffré, les nouveaux membres ou appareils peuvent ne pas lire les anciens messages. Ce choix est définitif."
+    "adminEncryptionHint": "Dans un salon chiffré, les nouveaux membres ou appareils peuvent ne pas lire les anciens messages. Ce choix est définitif.",
+    "invalidVideoUrl": "Indique un lien vidéo HTTP ou HTTPS valide.",
+    "videoFormatsUnavailable": "Aucun format vidéo disponible pour ce lien.",
+    "videoCannotFit": "La vidéo reste trop lourde pour le serveur. Choisis un extrait plus court ou une résolution inférieure.",
+    "videoNoFile": "Aucun fichier vidéo utilisable n’a été produit.",
+    "megabytes": "Mo",
+    "kilobytes": "Ko"
   }
 }

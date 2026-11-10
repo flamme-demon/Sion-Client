@@ -9,6 +9,9 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
+        if scenario.starts_with("parity-video-import") {
+            if let Ok(path) = std::env::var("SION_GPUI_TEST_YTDLP") { self.preferences.ytdlp_path = path.clone(); crate::tools::set("yt-dlp", path); }
+        }
         self.preferences.panels.clear();
         if let Some(details) = self
             .preferences

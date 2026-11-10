@@ -520,6 +520,12 @@
     "adminUnencrypted": "Plain",
     "adminConfirmAccount": "Confirm this account change?",
     "adminEncrypted": "Encrypted",
-    "adminEncryptionHint": "In an encrypted room, new members or devices may not be able to read earlier messages. This choice is permanent."
+    "adminEncryptionHint": "In an encrypted room, new members or devices may not be able to read earlier messages. This choice is permanent.",
+    "invalidVideoUrl": "Enter a valid HTTP or HTTPS video link.",
+    "videoFormatsUnavailable": "No video format is available for this link.",
+    "videoCannotFit": "The video still exceeds the server limit. Choose a shorter clip or lower resolution.",
+    "videoNoFile": "No usable video file was produced.",
+    "megabytes": "MB",
+    "kilobytes": "KB"
   }
 }

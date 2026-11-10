@@ -69,11 +69,16 @@ class Fixture:
                 time.sleep(.08)
             else:
                 raise AssertionError(f"Contrôle inaccessible : {name}")
-        for _ in range(8):
-            b = self.bounds(name)
-            self.point(b[0]+b[2]/2, b[1]+b[3]/2)
-            if b == self.bounds(name):
-                break
+        for _ in range(20):
+            # The layout trace is published by prepaint canvases; a redraw may
+            # briefly clear a dynamic row before its new bounds are recorded.
+            try:
+                b = self.bounds(name)
+                self.point(b[0]+b[2]/2, b[1]+b[3]/2)
+                if b == self.bounds(name):
+                    break
+            except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                time.sleep(.05)
         else:
             raise AssertionError(f"Contrôle instable : {name}")
         self.xdo("click", 1)

@@ -1247,7 +1247,7 @@ impl SionApp {
         if scenario.starts_with("parity-pins") {
             self.preview_pins(scenario, window, cx);
         }
-        if scenario.starts_with("parity-composer-") {
+        if scenario.starts_with("parity-composer-") || scenario.starts_with("parity-video-import") {
             self.preview_composer_files(scenario, window, cx);
         }
         self.persist();

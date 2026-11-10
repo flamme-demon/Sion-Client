@@ -201,6 +201,7 @@ pub(crate) fn output(
         8 * 1024 * 1024,
         8 * 1024 * 1024,
         false,
+        None,
     )
 }
 
@@ -219,6 +220,27 @@ pub(crate) fn output_with_limits(
         stdout_limit,
         stderr_tail_limit,
         true,
+        None,
+    )
+}
+
+/// Observe stdout while keeping the same bounded output and process ownership.
+/// Observers run on the pipe reader; they must not block or access UI state.
+pub(crate) fn output_observed(
+    command: &mut Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    stdout_limit: usize,
+    observer: Box<dyn FnMut(&[u8]) + Send>,
+) -> Result<Output, String> {
+    output_inner(
+        command,
+        timeout,
+        cancel,
+        stdout_limit,
+        64 * 1024,
+        true,
+        Some(observer),
     )
 }
 
@@ -229,6 +251,7 @@ fn output_inner(
     stdout_limit: usize,
     stderr_limit: usize,
     stderr_tail: bool,
+    observer: Option<Box<dyn FnMut(&[u8]) + Send>>,
 ) -> Result<Output, String> {
     if cancel.load(Ordering::Acquire) {
         return Err("Opération annulée".into());
@@ -244,7 +267,11 @@ fn output_inner(
     let stderr = tree.child.stderr.take().ok_or("stderr absent")?;
     let (done_tx, done_rx) = mpsc::channel();
     let too_large = Arc::new(AtomicBool::new(false));
-    let spawn_reader = |name: &str, mut pipe: Box<dyn Read + Send>, limit: usize, tail: bool| {
+    let spawn_reader = |name: &str,
+                        mut pipe: Box<dyn Read + Send>,
+                        limit: usize,
+                        tail: bool,
+                        mut observer: Option<Box<dyn FnMut(&[u8]) + Send>>| {
         let done = done_tx.clone();
         let oversized = too_large.clone();
         thread::Builder::new().name(name.into()).spawn(move || {
@@ -254,6 +281,9 @@ fn output_inner(
                 match pipe.read(&mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        if let Some(observer) = &mut observer {
+                            observer(&buffer[..n]);
+                        }
                         if tail {
                             bytes.extend_from_slice(&buffer[..n]);
                             if bytes.len() > limit {
@@ -273,13 +303,20 @@ fn output_inner(
             bytes
         })
     };
-    let out_reader = spawn_reader("sion-process-stdout", Box::new(stdout), stdout_limit, false)
-        .map_err(|e| e.to_string())?;
+    let out_reader = spawn_reader(
+        "sion-process-stdout",
+        Box::new(stdout),
+        stdout_limit,
+        false,
+        observer,
+    )
+    .map_err(|e| e.to_string())?;
     let err_reader = match spawn_reader(
         "sion-process-stderr",
         Box::new(stderr),
         stderr_limit,
         stderr_tail,
+        None,
     ) {
         Ok(reader) => reader,
         Err(e) => {
@@ -443,6 +480,17 @@ mod tests {
     #[ignore = "child fixture launched by process ownership tests"]
     fn child_fixture() {
         match std::env::var("SION_PROCESS_TEST_MODE").unwrap().as_str() {
+            "progress" => {
+                use std::io::Write;
+                println!("SION_PROGRESS:25");
+                std::io::stdout().flush().unwrap();
+                let release =
+                    std::path::PathBuf::from(std::env::var("SION_PROCESS_TEST_RELEASE").unwrap());
+                while !release.exists() {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                println!("SION_PROGRESS:100");
+            }
             "ok" => {
                 println!("version-test");
                 eprintln!("stderr-test");
@@ -513,6 +561,52 @@ mod tests {
         assert!(String::from_utf8_lossy(&out.stdout).contains("version-test"));
         assert!(String::from_utf8_lossy(&out.stderr).contains("stderr-test"));
         assert_eq!(active_count(), 0);
+    }
+    #[test]
+    fn progress_is_delivered_before_exit_and_cancellation_still_reaps_readers() {
+        let _test = TEST_GATE.lock().unwrap();
+        for should_cancel in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let release = directory.path().join("release");
+            let path = release.clone();
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let cancel = cancelled.clone();
+            let (send, receive) = mpsc::channel();
+            let worker = thread::spawn(move || {
+                output_observed(
+                    fixture("progress").env("SION_PROCESS_TEST_RELEASE", path),
+                    Duration::from_secs(5),
+                    &cancel,
+                    4096,
+                    Box::new(move |bytes| {
+                        let _ = send.send(bytes.to_vec());
+                    }),
+                )
+            });
+            let mut observed = Vec::new();
+            while !String::from_utf8_lossy(&observed).contains("SION_PROGRESS:25") {
+                observed.extend(receive.recv_timeout(Duration::from_secs(3)).unwrap());
+            }
+            assert_eq!(
+                active_count(),
+                1,
+                "Progress was buffered until the child exited"
+            );
+            if should_cancel {
+                cancelled.store(true, Ordering::Release);
+            } else {
+                std::fs::write(release, b"ok").unwrap();
+            }
+            let result = worker.join().unwrap();
+            if should_cancel {
+                assert!(result.unwrap_err().contains("annulée"));
+            } else {
+                assert!(
+                    String::from_utf8_lossy(&result.unwrap().stdout).contains("SION_PROGRESS:100")
+                );
+            }
+            assert_eq!(active_count(), 0);
+        }
     }
     #[test]
     fn inference_keeps_stderr_tail_and_stops_runaway_stdout() {

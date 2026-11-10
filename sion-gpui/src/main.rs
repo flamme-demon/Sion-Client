@@ -14,6 +14,7 @@ mod camera_effects;
 mod config;
 mod composer;
 mod composer_backend;
+mod chat_video;
 #[cfg(feature = "native-voice")]
 mod cues;
 mod diagnostic;

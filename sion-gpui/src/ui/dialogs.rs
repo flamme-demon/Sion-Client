@@ -590,6 +590,7 @@ impl SionApp {
             })
             .collect();
         let retention = matches!(kind, FormKind::Conservation);
+        self.cancel_chat_video();
         self.overlay = Some(Overlay {
             kind: OverlayKind::Form(kind),
             title: title.into(),
@@ -709,6 +710,7 @@ impl SionApp {
                 ));
             }
         }
+        self.cancel_chat_video();
         self.overlay = Some(Overlay {
             kind: OverlayKind::Page(page.clone()),
             title: title.into(),
@@ -1013,6 +1015,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.overlay.as_ref().is_some_and(|o| matches!(o.kind, OverlayKind::ChatVideo)) { return self.render_chat_video(window, cx); }
         if self
             .overlay
             .as_ref()
@@ -1072,7 +1075,7 @@ impl SionApp {
             600.
         };
         let content = match &overlay.kind {
-            OverlayKind::MessagePreview(_) => div().into_any_element(),
+            OverlayKind::ChatVideo | OverlayKind::MessagePreview(_) => div().into_any_element(),
             OverlayKind::Form(_) => self.render_form(cx),
             OverlayKind::Page(page) => self.render_page(page.clone(), window, cx),
             OverlayKind::Image { image, name } => self.render_image_viewer(

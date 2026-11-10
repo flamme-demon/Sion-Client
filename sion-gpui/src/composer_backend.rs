@@ -310,7 +310,7 @@ fn managed(directory: &Path, path: &Path, id: &str) -> bool {
         && !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-fn checked_draft_directory(directory: &Path) -> Result<()> {
+pub(crate) fn checked_draft_directory(directory: &Path) -> Result<()> {
     let path = directory.join("drafts");
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         anyhow::ensure!(

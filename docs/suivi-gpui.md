@@ -20,9 +20,23 @@ testée automatiquement ou essayée sur le compte réel.
 
 ## Où j'en suis
 
+**Arrêt au terme du lot vidéo, demandé le 10 novembre.** Pièces jointes
+avant envoi, collage/dépôt et import vidéo par URL sont raccordés en dev.
+**22 parcours graphiques passés par groupes ; 103 tests GPUI réussis et
+3 ignorés, 28 tests du moteur de processus réussis et 1 ignoré, 819 clés
+FR/EN contrôlées.** Le cœur Matrix avait passé ses 171 tests au lot précédent.
+Le binaire dev est à jour ; aucune nouvelle release. Aucun de mes builds ou
+contrôles ne reste actif. L’application réelle de l’utilisateur n’est pas
+arrêtée ou relancée.
+
+Prochaine tâche à reprendre : panneau visuel du dépôt, puis sondages et
+leurs résultats. Reste détaillé dans [parite-gpui.md](parite-gpui.md).
+Les essais serveur/sites, Windows/Wayland et GPU réels restent distincts de
+ces validations privées. Détail des lots et commandes ci-dessous.
+
 **Lot pièces jointes vérifié en dev le 10 novembre après `a8313ba`.**
-L'utilisateur demande de poursuivre sans s'arrêter ; il relancera lui-même
-son dev. Ne pas démarrer sa fenêtre réelle. Références Tauri `ChatInput`,
+Consigne initiale : poursuivre sans s’arrêter, l’utilisateur relançant lui-même
+son dev ; remplacée ensuite par l’arrêt au terme du lot vidéo ci-dessus. Ne pas démarrer sa fenêtre réelle. Références Tauri `ChatInput`,
 `FilePreview`, `DropZone`, gestion des fichiers et préparation vidéo relues.
 File par salon et utilisateur, métadonnées/chemins persistés, aperçu image
 borné, retrait, vérification après modification du fichier, légende sur le
@@ -57,8 +71,64 @@ fichier (ou limite serveur si inférieure), pas de pourcentage d’envoi. Le
 dépôt est signalé par le contour ; le grand panneau de dépôt Tauri reste à
 reprendre. Aucun envoi réel ni essai Windows/Wayland réel effectué.
 Quatre CPU et limites mémoire conservés. Binaire dev à jour, aucune release.
-**Suite en cours : import yt-dlp du chat**, sans limite de durée des boards,
-avec choix de qualité/extrait et ajout au brouillon avant envoi.
+**Import vidéo par URL raccordé en dev le 10 novembre, après `c652f2f`.**
+Fenêtre de 500 px au style `ExternalVideoImport`, résolutions/codecs/tailles,
+qualité sélectionnée selon la limite, tailles inconnues conservées comme
+inconnues, extrait exigé au-delà de cinq minutes et bornes vérifiées dans la
+source. Aucun plafond de 10/20 secondes des boards appliqué. Le résultat
+rejoint le brouillon avec une affiche native ; aucun envoi automatique.
+Fichier conservé sans conversion s’il tient réellement ; sinon budget de
+débit tiré de sa durée réelle et candidats d’encodage Tauri partagés. Essais
+matériels bornés/annulables, repli logiciel à quatre travailleurs. Matériel
+systématiquement exclu des tests privés. Téléchargement/conversion à délai
+borné ; travail temporaire privé nettoyé même si le résultat arrive trop tard.
+Une fermeture, nouvelle URL, perte de droits, changement de salon/compte ou
+déconnexion écarte le résultat ; les opérations médias sont annulées avec
+leurs descendants. Le petit contrôle de version est séparé du créneau
+média et limité à cinq secondes. Installer yt-dlp utilise l’installeur privé
+existant, sans modifier le binaire du système.
+
+Les deux parcours FR/EN passent : trois tailles de fenêtre, résolution,
+extrait de 35 secondes, erreur/reprise, changement d’URL pendant analyse,
+fermeture pendant téléchargement, changement de salon/compte, descendants
+arrêtés, fichiers supprimés et absence d’envoi. Octets d’une vidéo qui tient
+comparés à l’original ; affiche native/dimensions vérifiées. Test réel de
+compression d’une vidéo synthétique : fichier sous la limite, lisible, même
+durée et mêmes dimensions. **103 tests GPUI réussis, 3 ignorés ; 28 tests du
+moteur de processus réussis, 1 ignoré.** Captures/rapports :
+`sion-gpui/artifacts/video-import-nov10`. **Les 22 parcours du contrôle
+commun passent par groupes après correction du harnais ; les 103 tests GPUI
+et les 819 clés FR/EN passent sur le code final.** Les dix premiers parcours
+(images, albums, épinglés et composition) ont passé avant le dernier ajustement
+de géométrie du test vidéo ; ses deux parcours ont été relancés avec succès,
+puis les dix restants (historique/Markdown, lecteur, vocal simulé, visionneuse
+et réactions). Les journaux et `verification-summary.json` conservent cette
+séquence, y compris le premier échec du harnais. Commande commune :
+`bash build-scripts/verify-gpui-chat-appearance.sh` ; variante
+`--video-import-only` pour les deux nouveaux parcours seulement.
+Le harnais graphique a été corrigé : attente de la géométrie publiée après
+redessin ; contrôle des lignes effectivement peintes dans la zone visible
+pour les épinglés, au lieu de supposer qu’un indice AST désigne un paragraphe.
+Les captures des fenêtres vidéo et des épinglés longs ont été inspectées.
+
+[Options yt-dlp officielles](https://github.com/yt-dlp/yt-dlp) consultées pour
+les modèles de progression et les arguments FFmpeg du téléchargeur et des
+post-traitements. Limites locales : téléchargement source plafonné à 2 Go ;
+délais d’analyse 60 s, téléchargement et tentative d’encodage 30 min chacun.
+Les sites réels, leur authentification, l’encodeur du GPU réel, l’installation
+GitHub depuis cette fenêtre et Windows/Wayland réels restent à essayer.
+Ne pas présenter les tests hors ligne comme une validation de ces parcours.
+
+**Point de reprise demandé par l’utilisateur : finir ce lot, noter, puis
+s’arrêter.** Ne pas commencer un autre lot. Prochain travail : panneau de
+dépôt visuel Tauri (pointillés, arrondis et textes) ; les dépôts eux-mêmes
+fonctionnent déjà. Ensuite sondages (2–12 réponses, emoji, choix multiples,
+échéance et résultats), sélection/signalement, autres écarts de menus/édition
+et comparaison sur le vrai thème. Pour les sondages, le rendu GPUI actuel
+compte à tort `votes[answer_id]` alors que le cœur indexe les votes par
+utilisateur ; il faudra corriger le calcul, la rétractation et les sélections
+multiples avec le formulaire. Tous les autres points restent suivis dans
+`docs/parite-gpui.md`. Binaire dev à jour ; aucune nouvelle release.
 
 **Lot épinglés vérifié en dev le 9 novembre, après `d5c1411`.** Références
 Tauri `PinnedListPanel`, `TextPanel.css`, `plainPreview`, `ApercuMessage` et

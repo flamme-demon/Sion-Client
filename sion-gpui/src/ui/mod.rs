@@ -11,6 +11,7 @@ mod chat;
 mod chat_albums;
 mod components;
 mod composer_files;
+mod chat_video;
 mod desktop;
 mod dialogs;
 mod emoji;
@@ -191,6 +192,7 @@ struct Field {
 }
 
 enum OverlayKind {
+    ChatVideo,
     MessagePreview(Option<Box<Message>>),
     Page(Page),
     Form(FormKind),
@@ -216,6 +218,11 @@ struct Overlay {
 
 #[derive(Clone)]
 enum UiAction {
+    ChatVideo,
+    VideoAnalyze,
+    VideoInstall,
+    VideoDownload,
+    VideoQuality(u32),
     AdminDialog(admin_menu::AdminDialog),
     AdminForm(FormKind, String),
     AdminRefresh,
@@ -437,6 +444,7 @@ pub struct SionApp {
     form_subscriptions: Vec<Subscription>,
     list: ListState,
     chat_rows: Vec<std::ops::Range<usize>>,
+    chat_video: Option<chat_video::VideoImport>,
     overlay: Option<Overlay>,
     requests: u64,
     reply: Option<String>,
@@ -765,6 +773,7 @@ impl SionApp {
             ));
         }
         let mut app = Self {
+            chat_video: None,
             admin: admin_menu::AdminState::default(),
             #[cfg(debug_assertions)]
             preview_render_count: 0,
@@ -991,6 +1000,8 @@ impl SionApp {
                     | Event::Pins { .. }
                     | Event::PinsFailed { .. }
                     | Event::AttachmentsSelected { .. }
+                    | Event::ChatVideo { .. }
+                    | Event::ChatVideoProgress { .. }
                     | Event::AttachmentPrepared { .. }
                     | Event::AttachmentSent { .. }
                     | Event::DraftFinished { .. }
@@ -1002,6 +1013,8 @@ impl SionApp {
             return;
         }
         match event {
+            Event::ChatVideo { id, result } => self.chat_video_result(id, result, window, cx),
+            Event::ChatVideoProgress { id, phase, percent } => self.chat_video_progress(id, phase, percent),
             Event::AttachmentsSelected {request,room,paths} => self.attachment_selection(request,room,paths),
             Event::AttachmentPrepared {room,id,result} => self.attachment_prepared(room,id,result,window),
             Event::AttachmentSent {request,room,id,caption} => self.attachment_sent(request,room,id,caption,window,cx),
@@ -2075,6 +2088,8 @@ impl SionApp {
 
     fn select_room(&mut self, room: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.preferences.active_room.as_deref() != Some(room.as_str()) {
+            self.cancel_chat_video();
+            if matches!(self.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ChatVideo)) { self.overlay = None; }
             self.cancel_message_preview();
             if matches!(
                 self.overlay.as_ref().map(|o| &o.kind),
@@ -2486,6 +2501,8 @@ impl SionApp {
                 self.select_room(room, window, cx);
             }
             UiAction::Space(space) => {
+                self.cancel_chat_video();
+                if matches!(self.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::ChatVideo)) { self.overlay = None; }
                 if self.preferences.active_space != space {
                     self.stop_inline(window);
                 }
@@ -2680,6 +2697,7 @@ impl SionApp {
                 {
                     self.stop_inline(window);
                 }
+                self.cancel_chat_video();
                 self.cancel_message_preview();
                 if let Some(path) = self
                     .overlay
@@ -2930,6 +2948,11 @@ impl SionApp {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 self.notice = Some((t("gpui.ui.copied").into(), Instant::now()));
             }
+            UiAction::ChatVideo => self.open_chat_video(window, cx),
+            UiAction::VideoAnalyze => self.start_chat_video(crate::chat_video::Step::Probe { url: self.video_url(cx) }),
+            UiAction::VideoInstall => self.start_chat_video(crate::chat_video::Step::Install),
+            UiAction::VideoDownload => self.download_chat_video(cx),
+            UiAction::VideoQuality(height) => { if let Some(video) = &mut self.chat_video { if video.request.is_none() { video.height = Some(height); } } },
             UiAction::Upload => self.pick_attachments(),
             UiAction::RemoveAttachment(id) => self.remove_attachment(&id,window),
             UiAction::RetryAttachment(id) => self.retry_attachment(&id),
@@ -3064,6 +3087,7 @@ impl SionApp {
                     ));
             }
             UiAction::Logout => {
+                self.cancel_chat_video();
                 self.reset_admin();
                 self.stop_inline(window);
                 self.stop_player(window);
@@ -3579,6 +3603,7 @@ impl SionApp {
 
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_chat_video();
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.module_bounds.borrow_mut().retain(|k, _| {
@@ -3593,6 +3618,7 @@ impl Render for SionApp {
                     && !k.starts_with("pin-menu-")
                     && k != "pins-retry"
                     && k != "cancel-reply"
+                    && !k.starts_with("video-")
                     && !k.starts_with("pending-file")
                     && !k.starts_with("remove-attachment-")
                     && !k.starts_with("retry-attachment-")
@@ -3981,7 +4007,7 @@ impl Render for SionApp {
             let (muted, deafened) = (self.voice.muted, self.voice.deafened);
             #[cfg(not(feature = "native-voice"))]
             let (muted, deafened) = (false, false);
-            let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),json!({
+            let mut interactions=json!({
                 "hover":self.hovered_voice.as_ref().map(|(id,_)|id),"recording":self.recording_shortcut,"fields":fields,
                 "member_menu":self.member_menu.as_ref().map(|menu| json!({"user":menu.user,"room":menu.room})),
                 "muted":muted,"deafened":deafened,
@@ -4015,7 +4041,9 @@ impl Render for SionApp {
                     "reaction":match &p.target { EmojiTarget::Reaction{room,event}=>json!({"room":room,"event":event}),_=>Value::Null },
                     "group":p.group,"gif":p.gif,"matches":p.matches.len(),"gifs":p.gifs.len(),
                 })),
-            }).to_string());
+            });
+            interactions["video_import"]=self.chat_video_status(cx);
+            let _=std::fs::write(self.backend.directory.join("preview-interactions.json"),interactions.to_string());
         }
         self.collect_backgrounds(window);
         root
