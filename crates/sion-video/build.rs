@@ -143,13 +143,22 @@ fn main() {
         // `-l:libX.a` force l'archive statique : a vec `-lX`, GNU ld prefere
         // `libX.dll.a` (import) meme sous -Bstatic pour les cibles PE, d'ou un
         // import de libwinpthread-1.dll constate.
+        //
+        // Groupe relu jusqu'a resolution : avec le MinGW « win32 » d'Ubuntu
+        // (GCC 13), libstdc++ appelle __gthr_win32_* et __emutls_get_address
+        // de libgcc.a, et libmingw32 appelle signal() de msvcrt. En liste
+        // simple ces references, posees apres -lgcc/-lmsvcrt, restaient
+        // indefinies ; le MinGW posix d'Arch ne les produisait pas.
+        println!("cargo:rustc-link-arg=-Wl,--start-group");
         println!("cargo:rustc-link-arg=-l:libstdc++.a");
         println!("cargo:rustc-link-arg=-l:libwinpthread.a");
         println!("cargo:rustc-link-arg=-lmingwex");
         println!("cargo:rustc-link-arg=-lmsvcrt");
         println!("cargo:rustc-link-arg=-lmingw32");
+        println!("cargo:rustc-link-arg=-l:libgcc.a");
         println!("cargo:rustc-link-arg=-lkernel32");
         println!("cargo:rustc-link-arg=-luser32");
+        println!("cargo:rustc-link-arg=-Wl,--end-group");
     }
 }
 
