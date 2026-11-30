@@ -272,7 +272,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           $libs = "$env:GITHUB_WORKSPACE\src-tauri\target\release\sion-gpui-libs"
           New-Item -ItemType Directory -Force -Path $libs | Out-Null
-          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\*" $libs -Force
+          # L'artefact garde l'arborescence commune : sion-gpui-libs\ et examples\.
+          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\sion-gpui-libs\*" $libs -Force
           foreach ($required in @("sion_video.dll", "FFMPEG-LICENSE.txt", "FFMPEG-STATIC.txt")) {
             if (-not (Test-Path (Join-Path $libs $required))) { throw "artefact incomplet : $required" }
           }
@@ -308,7 +309,7 @@ jobs:
           $stage = "$env:RUNNER_TEMP\gpui-video-smoke"
           New-Item -ItemType Directory -Force -Path "$stage\out" | Out-Null
           Copy-Item "$libs\sion_video.dll" $stage -Force
-          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\smoke.exe" $stage -Force
+          Copy-Item "$env:RUNNER_TEMP\sion-video-win64\examples\smoke.exe" $stage -Force
           Copy-Item "$env:GITHUB_WORKSPACE\crates\sion-video\tests\fixtures\fixture-video-h264.mp4" $stage -Force
           # PATH reduit a System32 : aucun ffmpeg externe joignable.
           $env:PATH = "$stage;$env:SystemRoot\System32;$env:SystemRoot"
