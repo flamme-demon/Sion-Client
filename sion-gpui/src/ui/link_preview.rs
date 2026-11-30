@@ -9,19 +9,60 @@ impl SionApp {
         if !self.preferences.link_previews {
             return None;
         }
+        // Le salon chiffré se lit dans les détails déjà chargés à l'ouverture
+        // du salon. Tant qu'ils manquent, on ne prévisualise pas : mieux vaut
+        // aucune requête qu'une fuite du lien dans un salon chiffré.
+        let room = self.preferences.active_room.clone().unwrap_or_default();
+        let encrypted = self
+            .details
+            .get(&room)
+            .map(|details| details.encryption.is_some())
+            .unwrap_or(true);
+        let plan = crate::links::preview_source(&self.preferences, encrypted);
+        if plan == crate::links::PreviewPlan::None {
+            return None;
+        }
         let url = crate::links::first_url(text)?;
-        if !self.link_previews.contains_key(&url) {
+        // Un aperçu en échec attend son cooldown : sans cette garde, l'absence
+        // d'entrée relancerait une requête à chaque frame.
+        if !self.link_previews.contains_key(&url) && self.link_preview_failed.ready(&url) {
             if self.link_previews.len() >= 200 {
                 if let Some(old) = self.link_previews.keys().next().cloned() {
                     self.link_previews.remove(&old);
                 }
             }
             self.link_previews.insert(url.clone(), None);
-            if !self.preview_mode {
-                self.backend.dispatch(Action::LinkPreview(url.clone()));
+            let fixture = std::env::var_os("SION_GPUI_PREVIEW_LINK_FIXTURE").is_some();
+            if !self.preview_mode || fixture {
+                self.backend.dispatch(Action::LinkPreview {
+                    url: url.clone(),
+                    plan,
+                });
             }
         }
         let preview = self.link_previews.get(&url)?.clone()?;
+        // Même règle que Tauri (`LinkPreview.tsx` : `data.title ||
+        // data.description`) : une page sans OpenGraph exploitable ne peint
+        // aucune carte. Sans ce filtre, le port dessinait une capsule vide
+        // pleine largeur sous le message (une page sans métadonnées renvoie
+        // un aperçu aux champs vides, pas une erreur).
+        if !crate::links::preview_has_card(&preview) {
+            return None;
+        }
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let _ = std::fs::write(
+                self.backend.directory.join("preview-link.json"),
+                json!({
+                    "url": url,
+                    "title": preview.title,
+                    "description": preview.description,
+                    "site": preview.site,
+                    "image": preview.image.is_some(),
+                })
+                .to_string(),
+            );
+        }
         let p = self.palette;
         let mut label = div().flex_1().min_w_0().flex().flex_col().gap(px(2.));
         if !preview.title.is_empty() {
@@ -70,7 +111,7 @@ impl SionApp {
             .cursor_pointer()
             .hover(|d| d.bg(p.card))
             .on_click(cx.listener(move |this, _, _, _| {
-                if !this.preview_mode {
+                if !this.preview_mode && this.preferences.link_previews {
                     let url = url.clone();
                     this.backend.runtime.spawn_blocking(move || {
                         let _ = open::that(url);
@@ -84,12 +125,17 @@ impl SionApp {
                 .flex_shrink_0()
                 .rounded(px(8.))
                 .overflow_hidden()
-                .child(self.watch_image(&source, 256));
+                .child(self.watch_image(&source, 256))
+                .child(self.record_bounds("link-preview-image"));
             if let Some(data) = self.images.get(&source).cloned() {
                 image = image.child(img(data).size_full().object_fit(ObjectFit::Cover));
             }
             card = card.child(image);
         }
-        Some(card.child(label).into_any_element())
+        Some(
+            card.child(label)
+                .child(self.record_bounds("link-preview-card"))
+                .into_any_element(),
+        )
     }
 }

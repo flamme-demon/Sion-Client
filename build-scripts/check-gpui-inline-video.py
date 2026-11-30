@@ -20,15 +20,17 @@ spec.loader.exec_module(feedback)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend",choices=["native","process"],default="native")
-    args=parser.parse_args()
+    parser.add_argument("--backend", choices=["native"], default="native")
+    parser.add_argument("--binary", type=Path, default=ROOT / "src-tauri/target/debug/sion-gpui",
+                        help="binaire GPUI à éprouver (archive extraite)")
+    parser.add_argument("--fixture", type=Path, help="vidéo fixture déjà produite (défaut : build-scripts/fixtures/media/inline-320x180-40s.mkv)")
+    args = parser.parse_args()
     assert os.environ.get("SION_GPUI_HEADLESS") == "1", "Use run-gpui-headless.py"
-    os.environ["SION_GPUI_VIDEO_BACKEND"]=args.backend
     destination = ROOT / "sion-gpui/artifacts/inline-video-nov9" / args.backend
     destination.mkdir(parents=True, exist_ok=True)
-    video = destination / "silent-fixture.mkv"
-    subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-filter_threads", "1",
-                    "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12", "-t", "40", "-an", "-c:v", "ffv1", "-threads", "1", "-y", str(video)], check=True, timeout=60)
+    video = args.fixture or ROOT / "build-scripts/fixtures/media/inline-320x180-40s.mkv"
+    if not video.is_file():
+        raise SystemExit(f"Fixture vidéo absente : {video}")
     os.environ["SION_GPUI_PREVIEW_VIDEO"] = str(video)
     report = {}
 
@@ -41,14 +43,23 @@ def main():
             return s and s["request"] is None and s["frame"] and s["player_id"]==s["frame_player"]
         def command(action, **fields):
             (f.profile/"preview-inline-command.json").write_text(json.dumps({"action":action,**fields}))
+        def measured(key):
+            """Borne volatile : chat.rs purge `file-`/`message-` à chaque frame."""
+            for _ in range(80):
+                try:
+                    return f.bounds(key)
+                except (KeyError, FileNotFoundError, json.JSONDecodeError):
+                    time.sleep(.05)
+            raise AssertionError(f"Borne volatile absente : {key}")
         f.wait(lambda: "video-inline-file" in f.load("preview-layout.json"), "Video attachment missing")
-        before = f.bounds("file-inline-48")
+        f.wait(lambda: "file-inline-48" in f.load("preview-layout.json"), "Attachment row missing")
+        before = measured("file-inline-48")
         f.click("video-inline-file")
         f.wait(playing, "Video did not open inside its message")
-        assert not state()["popup_player"] and state()["native"]==(args.backend=="native"), state()
+        assert not state()["popup_player"] and state()["native"] is True, state()
         assert state()["visible"] and not state()["fullscreen"]
-        assert f.bounds("file-inline-48") == before, "Starting playback changed the virtual row height"
-        assert f.bounds("message-inline-49")[1] >= before[1]+before[3], "Next message overlaps the video"
+        assert measured("file-inline-48") == before, "Starting playback changed the virtual row height"
+        assert measured("message-inline-49")[1] >= before[1]+before[3], "Next message overlaps the video"
         report["initial"] = state()
         pictures = []
         for i in range(3):
@@ -116,7 +127,7 @@ def main():
         f.wait(lambda:f.bounds("workspace")[2:]==[760.,560.],"Small window did not resize")
         f.capture("small")
         area=f.bounds("chat-message-list")
-        video_bounds=f.bounds("file-inline-48")
+        video_bounds=measured("file-inline-48")
         assert video_bounds[0]+video_bounds[2] <= area[0]+area[2]+1,("Video exceeds its narrow chat pane",video_bounds,area)
         c=f.bounds("inline-controls-row")
         assert 25.<=c[3]<=38.5,("Sion control strip height",c)
@@ -129,20 +140,39 @@ def main():
         command("wide-sidebar")
         f.wait(lambda:f.bounds("workspace")[2]==1200. and f.bounds("channels")[2]>=420.,"Wide sidebar fixture did not apply")
         header=f.bounds("header")
-        f.point(header[0]+header[2]-22,header[1]+header[3]/2)
-        f.xdo("click",1)
+        # Le bouton « membres » n'est plus le dernier de l'en-tête : le menu du
+        # salon (⋯) occupe le bord droit. On vise l'icône par sa distance au
+        # bord et on vérifie que le panneau s'ouvre, au lieu d'un -22 qui
+        # tombait sur le menu.
+        for offset in (40, 56, 72):
+            f.point(header[0]+header[2]-offset,header[1]+header[3]/2)
+            f.xdo("click",1)
+            time.sleep(.4)
+            try:
+                if "zone-right" in f.load("preview-layout.json"):
+                    break
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
         f.wait(lambda:f.bounds("chat-message-list")[2]<450,"Members did not leave a narrow chat pane")
         f.capture("narrow-pane")
         area=f.bounds("chat-message-list")
-        video_bounds=f.bounds("file-inline-48")
+        video_bounds=measured("file-inline-48")
         assert video_bounds[0]+video_bounds[2]<=area[0]+area[2]+1,(video_bounds,area)
         c=f.bounds("inline-controls-row")
         for control in ("inline-pause-row","inline-mute-row","inline-fullscreen-row"):
             b=f.bounds(control)
             assert c[0]<=b[0] and b[0]+b[2]<=c[0]+c[2]+1,(control,b,c)
         header=f.bounds("header")
-        f.point(header[0]+header[2]-22,header[1]+header[3]/2)
-        f.xdo("click",1)
+        # Refermer : même icône (le ⋯ occupe le bord droit, comme à l'ouverture).
+        for offset in (40, 56, 72):
+            f.point(header[0]+header[2]-offset,header[1]+header[3]/2)
+            f.xdo("click",1)
+            time.sleep(.3)
+            try:
+                if f.bounds("chat-message-list")[2] > 600:
+                    break
+            except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                pass
         f.wait(lambda:f.bounds("chat-message-list")[2]>600,"The member pane did not close")
         command("restore-sidebar")
         f.xdo("windowsize","--sync",window,1440,900)
@@ -177,7 +207,10 @@ def main():
         assert not state()["fullscreen"] and not state()["paused"]
         f.click("inline-close-row")
         f.wait(lambda:state() is None,"Closing retained the player")
-        assert f.bounds("file-inline-48") == before,"Closing changed the attachment height"
+        # La trace est republiée à chaque frame : attendre la ligne avant de
+        # comparer sa hauteur, sinon une lecture en pleine purge la croit absente.
+        f.wait(lambda:"file-inline-48" in f.load("preview-layout.json"),"Attachment row missing after closing")
+        assert measured("file-inline-48") == before,"Closing changed the attachment height"
         f.capture("closed")
         command("error")
         f.wait(lambda:state() and state()["error"],"Loading error is not shown inside the message")
@@ -210,7 +243,7 @@ def main():
         (destination/"report.json").write_text(json.dumps(report,indent=2)+"\n")
         print("OK in-message playback, frame changes, pause/seek, hover preview, volume/mute, fullscreen, mini, channel change and close",flush=True)
 
-    feedback.ui.run_scenario(ROOT/"src-tauri/target/debug/sion-gpui",destination,"parity-inline-video",exercise=exercise)
+    feedback.ui.run_scenario(args.binary,destination,"parity-inline-video",exercise=exercise)
 
 
 if __name__ == "__main__":

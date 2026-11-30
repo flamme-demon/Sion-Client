@@ -218,6 +218,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            // Pushes reuse Show as a redraw kick; one sent just after
+            // `cursor_overlay_close` must not recreate the window.
+            UserEvent::Show if !super::cursor_overlay_is_open() => {}
             UserEvent::Show => {
                 if self.window.is_some() {
                     if let Some(w) = &self.window {

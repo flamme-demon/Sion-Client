@@ -8,6 +8,18 @@ use tauri::Manager;
 mod android_natif;
 #[cfg(not(target_os = "android"))]
 mod cursor_overlay;
+// Tauri command wrappers around the shared overlay module (also included by
+// the GPUI client, which has no `tauri::command` macro).
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+fn cursor_overlay_open() -> bool {
+    cursor_overlay::cursor_overlay_open()
+}
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+fn cursor_overlay_close() {
+    cursor_overlay::cursor_overlay_close()
+}
 mod encodage_av1;
 mod native_video_surface;
 #[cfg(not(target_os = "android"))]
@@ -82,6 +94,10 @@ mod notifications_bureau;
 mod priorite_appel;
 #[cfg(feature = "native-voice")]
 mod voice_engine;
+// Réglages purs du partage d'écran, inclus aussi par `sion-gpui` via #[path].
+#[cfg(feature = "native-voice")]
+mod screenshare_options;
+mod link_preview_fetch;
 #[cfg(not(target_os = "android"))]
 use serde::Deserialize;
 use serde::Serialize;
@@ -553,78 +569,16 @@ fn list_audio_devices_cpal() -> Vec<AudioDevice> {
     devices
 }
 
-#[derive(Serialize, Default)]
-struct LinkPreview {
-    title: Option<String>,
-    description: Option<String>,
-    image: Option<String>,
-    site_name: Option<String>,
-}
-
-/// Download an image URL and return it as a data URI to bypass COEP/CORS restrictions.
-async fn image_to_data_uri(client: &reqwest::Client, image_url: &str) -> Option<String> {
-    validate_preview_url(image_url).ok()?;
-    use base64::Engine;
-    let resp = client.get(image_url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("image/jpeg")
-        .to_string();
-    let bytes = resp.bytes().await.ok()?;
-    // Limit image to 2MB
-    if bytes.len() > 2 * 1024 * 1024 {
-        return None;
-    }
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Some(format!("data:{};base64,{}", content_type, b64))
-}
-
+/// Aperçus de liens : le client les télécharge lui-même (voir le module
+/// partagé `link_preview_fetch`, également inclus par `sion-gpui`).
 #[tauri::command]
-async fn fetch_link_preview(url: String) -> Result<LinkPreview, String> {
-    validate_preview_url(&url)?;
-    fetch_link_preview_inner(&url).await.map_err(|e| {
-        let msg = format!("[Sion] Link preview failed for {}: {}", url, e);
-        log::warn!("{}", msg);
-        msg
-    })
-}
-
-/// Link previews are fetched by the native process, so never allow them to
-/// target local/private network endpoints. This prevents a message URL from
-/// turning the client into an SSRF proxy.
-fn validate_preview_url(raw: &str) -> Result<(), String> {
-    let parsed =
-        reqwest::Url::parse(raw).map_err(|_| "URL de prévisualisation invalide".to_string())?;
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err("Seules les URLs HTTP(S) sont autorisées".into());
+async fn fetch_link_preview(url: String) -> Result<link_preview_fetch::LinkPreview, String> {
+    let mut preview = link_preview_fetch::fetch_link_preview(&url).await?;
+    // La WebView applique COEP/CORS : l'image doit voyager en data URI.
+    if let Some(image) = preview.image.take() {
+        preview.image = link_preview_fetch::image_to_data_uri(link_preview_fetch::client(), &image).await;
     }
-    let host = parsed.host_str().ok_or("Hôte URL manquant")?;
-    let lower = host.trim_end_matches('.').to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
-        return Err("Hôte local interdit pour une prévisualisation".into());
-    }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let private = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
-            }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_unique_local()
-                    || v6.is_unicast_link_local()
-            }
-        };
-        if private {
-            return Err("Adresse réseau privée interdite pour une prévisualisation".into());
-        }
-    }
-    Ok(())
+    Ok(preview)
 }
 
 async fn read_response_limited(
@@ -658,157 +612,6 @@ fn build_client() -> Result<reqwest::Client, reqwest::Error> {
         .redirect(reqwest::redirect::Policy::limited(10))
         .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
         .build()
-}
-
-// Shared HTTP client — created once and reused across all link-preview fetches.
-// Per-call construction was exhausting connection/TLS resources under load.
-static SHARED_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-
-fn shared_client() -> &'static reqwest::Client {
-    SHARED_HTTP_CLIENT.get_or_init(|| {
-        build_client().unwrap_or_else(|err| {
-            log::error!("[Sion] Failed to build shared HTTP client: {}", err);
-            // Fallback to a default client if the configured build fails
-            reqwest::Client::new()
-        })
-    })
-}
-
-/// Try oEmbed for sites that block scraping (YouTube, etc.)
-async fn try_oembed(client: &reqwest::Client, url: &str) -> Option<LinkPreview> {
-    // Known oEmbed endpoints
-    let encoded_url = urlencoding::encode(url);
-    let oembed_url = if url.contains("youtube.com/") || url.contains("youtu.be/") {
-        format!(
-            "https://www.youtube.com/oembed?url={}&format=json",
-            encoded_url
-        )
-    } else if url.contains("vimeo.com/") {
-        format!("https://vimeo.com/api/oembed.json?url={}", encoded_url)
-    } else if url.contains("twitter.com/") || url.contains("x.com/") {
-        format!("https://publish.twitter.com/oembed?url={}", encoded_url)
-    } else {
-        return None;
-    };
-
-    let resp = client.get(&oembed_url).send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-
-    let json: serde_json::Value = resp.json().await.ok()?;
-    let title = json["title"].as_str().map(|s| s.to_string());
-    let author = json["author_name"].as_str().map(|s| s.to_string());
-    let site_name = json["provider_name"].as_str().map(|s| s.to_string());
-    let image = json["thumbnail_url"].as_str().map(|s| s.to_string());
-
-    if title.is_none() && author.is_none() {
-        return None;
-    }
-
-    // Convert image to data URI to bypass COEP/CORS
-    let image_data = match image {
-        Some(ref img_url) => image_to_data_uri(client, img_url).await,
-        None => None,
-    };
-
-    Some(LinkPreview {
-        title,
-        description: author,
-        image: image_data,
-        site_name,
-    })
-}
-
-async fn fetch_link_preview_inner(url: &str) -> Result<LinkPreview, Box<dyn std::error::Error>> {
-    let client = shared_client();
-
-    // Try oEmbed first for known sites
-    if let Some(preview) = try_oembed(client, url).await {
-        return Ok(preview);
-    }
-
-    let resp = client
-        .get(url)
-        .header(
-            "Accept",
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        )
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .send()
-        .await?;
-    // Redirects are also untrusted: reject a public URL that lands on a
-    // local/private address before reading its body.
-    validate_preview_url(resp.url().as_str()).map_err(|e| {
-        Box::new(std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
-            as Box<dyn std::error::Error>
-    })?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {}", status).into());
-    }
-
-    let bytes = resp.bytes().await?;
-    // Limit to 512KB
-    let body = if bytes.len() > 512 * 1024 {
-        String::from_utf8_lossy(&bytes[..512 * 1024]).into_owned()
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-
-    // Parse HTML synchronously — scraper::Html is !Send so must not live across .await
-    let (title, description, image_url, site_name) = {
-        let document = scraper::Html::parse_document(&body);
-
-        let og = |tag: &str| -> Option<String> {
-            for attr in &["property", "name"] {
-                if let Ok(selector) =
-                    scraper::Selector::parse(&format!("meta[{}=\"{}\"]", attr, tag))
-                {
-                    if let Some(el) = document.select(&selector).next() {
-                        if let Some(content) = el.value().attr("content") {
-                            let trimmed = content.trim();
-                            if !trimmed.is_empty() {
-                                return Some(trimmed.to_string());
-                            }
-                        }
-                    }
-                }
-            }
-            None
-        };
-
-        let title = og("og:title").or_else(|| {
-            let sel = scraper::Selector::parse("title").ok()?;
-            let text: String = document.select(&sel).next()?.text().collect();
-            let trimmed = text.trim().to_string();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            }
-        });
-
-        let description = og("og:description").or_else(|| og("description"));
-        let image_url = og("og:image");
-        let site_name = og("og:site_name");
-
-        (title, description, image_url, site_name)
-    }; // document dropped here — safe to .await below
-
-    // Convert image to data URI to bypass COEP/CORS
-    let image = match image_url {
-        Some(ref img_url) => image_to_data_uri(&client, img_url).await,
-        None => None,
-    };
-
-    Ok(LinkPreview {
-        title,
-        description,
-        image,
-        site_name,
-    })
 }
 
 #[cfg(test)]
@@ -3694,9 +3497,9 @@ pub fn run() {
         #[cfg(not(target_os = "android"))]
         profil::profil_nettoyer,
         #[cfg(not(target_os = "android"))]
-        cursor_overlay::cursor_overlay_open,
+        cursor_overlay_open,
         #[cfg(not(target_os = "android"))]
-        cursor_overlay::cursor_overlay_close,
+        cursor_overlay_close,
         #[cfg(not(target_os = "android"))]
         native_video_surface::native_video_surface_available,
         #[cfg(not(target_os = "android"))]

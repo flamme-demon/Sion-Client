@@ -16,6 +16,7 @@
 pub mod android;
 #[cfg(feature = "sion-audio")]
 pub mod sion_audio;
+pub mod sion_network;
 pub mod apm;
 pub mod audio_device_controller;
 pub mod audio_mixer;
@@ -61,3 +62,13 @@ macro_rules! impl_thread_safety {
 }
 
 pub(crate) use impl_thread_safety;
+
+// Encode three synthetic frames through the vendored VAAPI H264 wrapper.
+//
+// The call may abort inside the Mesa driver, so it must only be used from a
+// dedicated child process (`--probe-vaapi-encode=WxH`). Returns 0 on success
+// and a non-zero code on a clean failure.
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    pub fn sion_vaapi_h264_probe(width: i32, height: i32) -> i32;
+}

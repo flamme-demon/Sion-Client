@@ -13,8 +13,13 @@ static EMOJIS: std::sync::LazyLock<Vec<Emoji>> = std::sync::LazyLock::new(|| {
 #[derive(Clone, PartialEq)]
 pub(super) enum EmojiTarget {
     Composer,
-    Reaction { room: String, event: String },
+    Reaction {
+        room: String,
+        event: String,
+    },
     BoardField,
+    /// Champ du formulaire de sondage : 0 = question, 1+ = réponse.
+    PollField(usize),
 }
 
 pub(super) struct EmojiPicker {
@@ -55,6 +60,7 @@ fn placement(
         EmojiTarget::Composer => (352_f32, 400_f32),
         EmojiTarget::Reaction { .. } => (320., 360.),
         EmojiTarget::BoardField => (320., 300.),
+        EmojiTarget::PollField(_) => (320., 300.),
     };
     let vw = f32::from(viewport.width);
     let vh = f32::from(viewport.height);
@@ -194,6 +200,7 @@ impl SionApp {
                 }
             }
             EmojiTarget::Reaction { event, .. } => format!("emoji-reaction-{event}"),
+            EmojiTarget::PollField(index) => format!("poll-emoji-{index}"),
         };
         let anchor = self
             .module_bounds
@@ -281,8 +288,6 @@ impl SionApp {
                     id: i.to_string(),
                     url: format!("https://fixture.sion.test/gif-{i}.gif"),
                     preview: format!("https://fixture.sion.test/preview-{i}.gif"),
-                    width: 128,
-                    height: 128,
                 })
                 .collect();
             for gif in &picker.gifs {
@@ -343,6 +348,23 @@ impl SionApp {
                     self.act(UiAction::React(event.clone(), value), window, cx);
                 }
                 self.focus.focus(window);
+            }
+            EmojiTarget::PollField(index) => {
+                let key = if *index == 0 {
+                    "question"
+                } else {
+                    poll::POLL_ANSWER_KEYS[index - 1]
+                };
+                if let Some(field) = self
+                    .overlay
+                    .as_ref()
+                    .and_then(|o| o.fields.iter().find(|f| f.key == key))
+                {
+                    field.input.update(cx, |input, cx| {
+                        input.insert(value, window, cx);
+                        input.focus(window, cx);
+                    });
+                }
             }
         }
     }
@@ -506,8 +528,8 @@ impl SionApp {
                 .child(
                     div()
                         .relative()
-                        .h(px(38.))
                         .px(px(10.))
+                        .py(px(5.))
                         .rounded(px(12.))
                         .border_1()
                         .border_color(p.border)
@@ -626,13 +648,14 @@ impl SionApp {
                         .collect::<Vec<_>>()
                 })
             })
-            .track_scroll(scroll)
+            .track_scroll(scroll.clone())
             .flex_1()
             .min_h_0()
             .px(px(8.))
             .pt(px(4.))
             .pb(px(8.)),
         )
+        .child(self.scrollbar_over("emoji-grid", ScrollbarAxis::Vertical, &scroll))
         .into_any_element()
     }
 

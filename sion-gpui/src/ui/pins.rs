@@ -248,6 +248,7 @@ impl SionApp {
             let scroll = self.pin_ui.horizontal.clone();
             body = body.child(
                 div()
+                    .relative()
                     .id("pins-horizontal-scroll")
                     .flex_1()
                     .min_h_0()
@@ -259,7 +260,12 @@ impl SionApp {
                             window.refresh();
                         }
                     })
-                    .child(list),
+                    .child(list)
+                    .child(self.scrollbar_over(
+                        "pins-horizontal",
+                        ScrollbarAxis::Horizontal,
+                        &self.pin_ui.horizontal,
+                    )),
             );
         } else {
             let entity = cx.entity();
@@ -287,7 +293,21 @@ impl SionApp {
             .flex_1()
             .min_h_0()
             .w_full();
-            body = body.child(list);
+            body = body.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(list)
+                    .child(self.scrollbar_over(
+                        "pins-vertical",
+                        ScrollbarAxis::Vertical,
+                        &self.pin_ui.vertical,
+                    )),
+            );
         }
         body.into_any_element()
     }
@@ -536,6 +556,12 @@ impl SionApp {
         self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         self.stop_player(window);
+        // Le handle de défilement du contenu d'aperçu est partagé d'un
+        // aperçu à l'autre : sans remise à zéro, rouvrir un message court
+        // après en avoir fait défiler un long l'affiche déjà défilé, voire
+        // hors de la fenêtre (le corps paraît vide).
+        self.scroll_handle("message-preview-content")
+            .set_offset(point(px(0.), px(0.)));
         let request = self.next_request();
         self.overlay = Some(Overlay {
             kind: OverlayKind::MessagePreview(None),
@@ -658,70 +684,74 @@ impl SionApp {
                 );
             }
         }
-        div()
-            .id("message-preview-backdrop")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgba(0x00000088))
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.act(UiAction::PreviewMessageClose, window, cx)
-            }))
-            .child(
-                div()
-                    .id("message-preview-dialog")
-                    .relative()
-                    .w(px(width))
-                    .max_h(relative(0.85))
-                    .rounded(px(20.))
-                    .px(px(20.))
-                    .pt(px(16.))
-                    .pb(px(20.))
-                    .bg(self.palette.surface)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_ellipsis()
-                                    .text_size(px(13.))
-                                    .text_color(self.palette.muted)
-                                    .child(title),
+        self.modal_backdrop(
+            "message-preview-backdrop",
+            rgba(0x00000088),
+            Some(|this, window, cx| this.act(UiAction::PreviewMessageClose, window, cx)),
+            cx,
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id("message-preview-dialog")
+                .relative()
+                .w(px(width))
+                .max_h(relative(0.85))
+                .rounded(px(20.))
+                .px(px(20.))
+                .pt(px(16.))
+                .pb(px(20.))
+                .bg(self.palette.surface)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                // Fermeture du voile sur `on_mouse_down` : un clic dans la
+                // fenêtre ne doit pas la refermer.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_ellipsis()
+                                .text_size(px(13.))
+                                .text_color(self.palette.muted)
+                                .child(title),
+                        )
+                        .child(
+                            self.icon_control(
+                                "message-preview-close",
+                                IconName::X,
+                                UiAction::PreviewMessageClose,
+                                cx,
                             )
-                            .child(
-                                self.icon_control(
-                                    "message-preview-close",
-                                    IconName::X,
-                                    UiAction::PreviewMessageClose,
-                                    cx,
-                                )
-                                .size(px(32.))
-                                .rounded_full()
-                                .bg(self.palette.high)
-                                .relative()
-                                .when(self.preview_mode, |d| {
-                                    d.child(self.record_bounds("message-preview-close"))
-                                }),
-                            ),
-                    )
-                    .child(content)
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds("message-preview-dialog"))
-                    }),
-            )
-            .into_any_element()
+                            .size(px(32.))
+                            .rounded_full()
+                            .bg(self.palette.high)
+                            .relative()
+                            .when(self.preview_mode, |d| {
+                                d.child(self.record_bounds("message-preview-close"))
+                            }),
+                        ),
+                )
+                .child(self.with_scrollbar(
+                    "message-preview-content",
+                    ScrollbarAxis::Vertical,
+                    content,
+                ))
+                .when(self.preview_mode, |d| {
+                    d.child(self.record_bounds("message-preview-dialog"))
+                }),
+        )
+        .into_any_element()
     }
 }
 

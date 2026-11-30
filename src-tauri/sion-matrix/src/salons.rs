@@ -4,8 +4,12 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
+use serde_json::Value;
 
-use crate::appels::{self, EvenementAppel, UtilisateurVocal};
+use crate::appels::{self, EvenementAppel, EvenementTemoin, UtilisateurVocal};
+
+/// `type` de `m.room.create` d'un salon de session de transcription.
+pub(crate) const TYPE_SALON_TRANSCRIPTION: &str = "com.sion.transcript";
 
 /// Miroir de `Channel` (src/types/matrix.ts) : l'interface le consomme tel
 /// quel.
@@ -26,6 +30,12 @@ pub struct Salon {
     pub is_dm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dm_user_id: Option<String>,
+    /// Avatar du correspondant d'un MP, résolu depuis le profil **local**
+    /// (aucune requête réseau) et absent du JSON Tauri : la coquille native
+    /// s'en sert pour peindre la pastille, l'interface React garde son propre
+    /// cache.
+    #[serde(skip)]
+    pub dm_avatar_url: Option<String>,
     pub is_soundboard: bool,
     pub is_space: bool,
     pub space_children: Vec<String>,
@@ -33,6 +43,12 @@ pub struct Salon {
     pub membership: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board_room_id: Option<String>,
+    /// Salon de session de transcription (`m.room.create.type ==
+    /// com.sion.transcript`) : privé, jamais listé, compté ni notifié.
+    pub is_transcript: bool,
+    /// Salon vocal d'origine d'un salon de transcription.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_parent: Option<String>,
 }
 
 /// Ce que l'adaptateur a lu d'un salon.
@@ -56,6 +72,8 @@ pub(crate) struct EntreesSalon {
     /// Présence d'un état `org.matrix.msc3401.call`.
     pub a_evenement_appel: bool,
     pub membres_appel: Vec<EvenementAppel>,
+    /// Témoins de départ déjà restreints aux membres rejoints du salon.
+    pub temoins: Vec<EvenementTemoin>,
     pub alias: Option<String>,
     pub cree_a: i64,
     pub derniere_activite: i64,
@@ -69,6 +87,27 @@ pub(crate) struct EntreesSalon {
     /// Nom affiché et avatar http par utilisateur, pour les participants
     /// vocaux.
     pub profils: HashMap<String, (Option<String>, Option<String>)>,
+    /// Salon vocal parent d'un salon de transcription (vide si le serveur n'a
+    /// conservé ni la clé de `m.room.create` ni l'état de repli).
+    pub transcript_parent: Option<String>,
+}
+
+/// Lit le contenu de `m.room.create`. `None` = salon ordinaire ;
+/// `Some(parent)` = salon de session de transcription, le parent venant de la
+/// clé non standard `com.sion.transcript` (chaîne vide si elle manque :
+/// l'appelant retombe alors sur l'état `com.sion.transcript.parent`).
+pub(crate) fn est_salon_transcription(create_content: &Value) -> Option<String> {
+    if create_content.get("type").and_then(Value::as_str) != Some(TYPE_SALON_TRANSCRIPTION) {
+        return None;
+    }
+    Some(
+        create_content
+            .get(TYPE_SALON_TRANSCRIPTION)
+            .and_then(|v| v.get("parent"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    )
 }
 
 /// Règle « vocal » du moteur JS, à l'identique.
@@ -109,6 +148,7 @@ fn conversation_privee(e: &EntreesSalon) -> Option<String> {
 
 pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
     let dm = conversation_privee(e);
+    let transcription = e.type_creation == TYPE_SALON_TRANSCRIPTION;
     let nom = if !e.nom.is_empty() {
         e.nom.clone()
     } else {
@@ -119,14 +159,15 @@ pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
         name: nom,
         topic: e.sujet.clone().filter(|s| !s.is_empty()),
         icon: e.icone.clone(),
-        has_voice: e.type_creation != "m.space" && est_vocal(e),
-        voice_users: appels::participants(&e.membres_appel, maintenant_serveur, |id| {
+        has_voice: !transcription && e.type_creation != "m.space" && est_vocal(e),
+        voice_users: appels::participants(&e.membres_appel, &e.temoins, maintenant_serveur, |_| true, |id| {
             e.profils.get(id).cloned().unwrap_or((None, None))
         }),
         created_at: e.cree_a,
         last_activity: e.derniere_activite,
-        is_dm: e.type_creation != "m.space" && dm.is_some(),
+        is_dm: !transcription && e.type_creation != "m.space" && dm.is_some(),
         dm_user_id: dm,
+        dm_avatar_url: None,
         // Masqués de la barre latérale : on y accède par le panneau dédié.
         is_soundboard: e.alias.as_deref().is_some_and(|a| a.starts_with("#soundboard:"))
             || e.type_personnalise == "com.sion.board",
@@ -135,6 +176,12 @@ pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
         common_room_ids: e.salons_communs.clone(),
         membership: e.adhesion.clone(),
         board_room_id: e.bibliotheque_espace.clone(),
+        is_transcript: transcription,
+        transcript_parent: if transcription {
+            e.transcript_parent.clone().filter(|parent| !parent.is_empty())
+        } else {
+            None
+        },
     }
 }
 
@@ -212,6 +259,24 @@ mod tests {
     }
 
     #[test]
+    fn un_fantome_temoigne_ne_compte_plus_comme_participant() {
+        let appel = EvenementAppel {
+            expediteur: "@a:hs".into(),
+            cle_etat: "_@a:hs_d_m.call".into(),
+            contenu: json!({ "application": "m.call", "device_id": "d" }),
+            ts: 1,
+        };
+        let temoin = EvenementTemoin {
+            expediteur: "@b:hs".into(),
+            cle_etat: appel.cle_etat.clone(),
+            contenu: json!({ "user_id": "@a:hs", "device_id": "d", "membership_ts": 1, "left_ts": 2, "reason": "timeout" }),
+        };
+        let salon = classer(&EntreesSalon { membres_appel: vec![appel], temoins: vec![temoin], ..base() }, 10);
+        assert!(salon.voice_users.is_empty());
+        assert!(salon.has_voice, "le salon reste vocal");
+    }
+
+    #[test]
     fn mp_par_m_direct() {
         let e = EntreesSalon { cibles_directes: vec!["@picsou:hs".into()], ..base() };
         let s = classer(&e, 0);
@@ -271,4 +336,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn salon_transcription_reconnu_par_le_type_de_creation() {
+        // Clé non standard de `creation_content` : le parent vient de là.
+        let contenu = json!({
+            "type": "com.sion.transcript",
+            "com.sion.transcript": { "v": 1, "parent": "!vocal:hs", "session": "s1" }
+        });
+        assert_eq!(est_salon_transcription(&contenu).as_deref(), Some("!vocal:hs"));
+        // Type présent, clé absente (serveur qui perd les clés inconnues).
+        assert_eq!(
+            est_salon_transcription(&json!({ "type": "com.sion.transcript" })).as_deref(),
+            Some("")
+        );
+        // Un espace et un salon ordinaire ne sont pas des transcriptions.
+        assert_eq!(est_salon_transcription(&json!({ "type": "m.space" })), None);
+        assert_eq!(est_salon_transcription(&json!({})), None);
+        assert_eq!(
+            est_salon_transcription(&json!({ "type": "com.sion.transcript.session" })),
+            None
+        );
+    }
+
+    #[test]
+    fn un_salon_transcription_ne_devient_ni_vocal_ni_mp() {
+        // Le sujet et le type personnalisé diraient « vocal » ; le type de
+        // création prime. Deux membres sans type ne doivent pas en faire un MP.
+        let e = EntreesSalon {
+            type_creation: "com.sion.transcript".into(),
+            type_personnalise: "m.voice_channel".into(),
+            sujet: Some("voice".into()),
+            membres_joints: vec!["@moi:hs".into(), "@a:hs".into()],
+            membres_historiques: vec![("@moi:hs".into(), true), ("@a:hs".into(), true)],
+            transcript_parent: Some("!vocal:hs".into()),
+            adhesion: "invite".into(),
+            ..base()
+        };
+        let salon = classer(&e, 0);
+        assert!(salon.is_transcript);
+        assert_eq!(salon.transcript_parent.as_deref(), Some("!vocal:hs"));
+        assert!(!salon.has_voice && !salon.is_dm && !salon.is_space);
+        assert_eq!(salon.membership, "invite");
+        // Un salon ordinaire ne porte pas les nouveaux champs.
+        let ordinaire = classer(&base(), 0);
+        assert!(!ordinaire.is_transcript);
+        assert_eq!(ordinaire.transcript_parent, None);
+    }
 }

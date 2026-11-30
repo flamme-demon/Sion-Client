@@ -18,8 +18,17 @@ pub(super) struct Palette {
     pub on_accent: Hsla,
     pub accent_container: Hsla,
     pub on_accent_container: Hsla,
+    pub tertiary: Hsla,
+    pub tertiary_container: Hsla,
+    pub on_tertiary_container: Hsla,
     pub secondary_container: Hsla,
     pub green: Hsla,
+    /// Orange du thème : pastille de reprise vocale (`--color-orange`).
+    pub orange: Hsla,
+    /// Jaune du thème (`color-yellow`, dark/light/custom) : anneau et pastille
+    /// d'un son Soundboard/Memeboard en cours, comme `var(--color-yellow)`
+    /// dans `UserAvatar.tsx`.
+    pub yellow: Hsla,
     pub error: Hsla,
     pub on_error: Hsla,
     pub error_container: Hsla,
@@ -135,8 +144,13 @@ impl Palette {
             on_accent: get("on-primary"),
             accent_container: get("primary-container"),
             on_accent_container: get("on-primary-container"),
+            tertiary: get("tertiary"),
+            tertiary_container: get("tertiary-container"),
+            on_tertiary_container: get("on-tertiary-container"),
             secondary_container: get("secondary-container"),
             green: get("green"),
+            orange: get("orange"),
+            yellow: get("yellow"),
             error: get("error"),
             on_error: get("on-error"),
             error_container: get("error-container"),
@@ -177,8 +191,11 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     theme.radius = px(10.);
     theme.radius_lg = px(20.);
     let c = &mut theme.colors;
-    c.background = p.background;
-    c.foreground = p.text;
+    // Les champs de saisie (Input) utilisent p.high comme fond (surface-container-high)
+    // et p.border comme couleur de bordure. Le texte est en p.muted (gris) pour
+    // correspondre au Tauri.
+    c.background = p.high;
+    c.foreground = p.muted;
     c.primary = p.accent;
     c.primary_foreground = p.on_accent;
     c.primary_hover = Hsla {
@@ -192,7 +209,7 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     c.secondary = p.high;
     c.secondary_foreground = p.text;
     c.border = p.border;
-    c.input = p.high;
+    c.input = p.border;
     c.ring = p.accent;
     c.muted = p.card;
     c.muted_foreground = p.muted;

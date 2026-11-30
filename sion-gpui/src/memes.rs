@@ -1,6 +1,6 @@
 //! GPUI adapter for the same native meme windows used by Tauri.
 use crate::{backend::Event, meme_overlay::Requete};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     path::PathBuf,
@@ -18,15 +18,17 @@ fn integrated_source(
     path: &std::path::Path,
     token: crate::meme_overlay::Jeton,
     interrupted: Arc<dyn Fn() -> bool + Send + Sync>,
-) -> Result<Option<crate::meme_overlay::SourceDecodee>> {
+) -> Result<crate::meme_overlay::SourceDecodee> {
+    use crate::i18n::t;
     use crate::meme_overlay::{ImageDecodee, SourceDecodee};
     use std::{sync::mpsc, time::Duration};
-    let Some(decoder) = crate::video_loader::available() else {
-        return Ok(None);
-    };
-    if !decoder.supports_vfr() {
-        return Ok(None);
-    }
+    let decoder = crate::video_loader::available()
+        .context(t("gpui.ui.native_video_module_required"))?;
+    anyhow::ensure!(
+        decoder.supports_vfr(),
+        "{}",
+        t("gpui.ui.native_video_module_required")
+    );
     let info = decoder.info(path)?;
     anyhow::ensure!(
         info.width > 0 && info.height > 0,
@@ -113,7 +115,7 @@ fn integrated_source(
             }
         })?;
     let guard = StopDecoder(stopped);
-    Ok(Some(SourceDecodee {
+    Ok(SourceDecodee {
         largeur: info.width,
         hauteur: info.height,
         duree: info.duration_ms as f64 / 1000.,
@@ -131,7 +133,7 @@ fn integrated_source(
                 }
             }
         }),
-    }))
+    })
 }
 
 fn font() -> Option<&'static ab_glyph::FontRef<'static>> {
@@ -164,11 +166,16 @@ pub fn play(
             let token = request.jeton();
             let interrupted: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(interrupted);
             let audio_interrupted = interrupted.clone();
-            let source =
-                integrated_source(&file.0, token, interrupted.clone()).unwrap_or_else(|error| {
-                    log::warn!("Lecture intégrée du mème indisponible, repli externe : {error:#}");
-                    None
-                });
+            let source = match integrated_source(&file.0, token, interrupted.clone()) {
+                Ok(source) => source,
+                Err(error) => {
+                    let _ = events.try_send(Event::Failed {
+                        id: None,
+                        message: format!("Overlay du mème : {error:#}"),
+                    });
+                    return;
+                }
+            };
             let play_audio = move |samples| {
                 if let Err(error) = crate::media::play_short_audio(samples, gain, move || {
                     !token.annule() && !audio_interrupted()
@@ -176,24 +183,13 @@ pub fn play(
                     log::warn!("Son du mème : {error:#}");
                 }
             };
-            let result = if let Some(source) = source {
-                request.lire_decodee(
-                    source,
-                    sender.as_deref(),
-                    font(),
-                    || interrupted(),
-                    play_audio,
-                )
-            } else {
-                request.lire(
-                    "ffmpeg",
-                    &file.0.to_string_lossy(),
-                    sender.as_deref(),
-                    font(),
-                    || interrupted(),
-                    play_audio,
-                )
-            };
+            let result = request.lire_decodee(
+                source,
+                sender.as_deref(),
+                font(),
+                || interrupted(),
+                play_audio,
+            );
             if let Err(error) = result {
                 let _ = events.try_send(Event::Failed {
                     id: None,
@@ -233,30 +229,24 @@ pub fn check_preview() -> bool {
         Arc::new(|| false),
     );
     let (source, native_error) = match source {
-        Ok(source) => (source, None),
+        Ok(source) => (Some(source), None),
         Err(error) => (None, Some(error.to_string())),
     };
     let native = source.is_some();
     let callback = |audio: Vec<i16>| {
         samples = audio.len();
     };
-    let result = if let Some(source) = source {
-        request.lire_decodee(
+    let result = match source {
+        Some(source) => request.lire_decodee(
             source,
             Some("Aperçu local GPUI"),
             font(),
             || false,
             callback,
-        )
-    } else {
-        request.lire(
-            "ffmpeg",
-            &path,
-            Some("Aperçu local GPUI"),
-            font(),
-            || false,
-            callback,
-        )
+        ),
+        None => Err(native_error
+            .clone()
+            .unwrap_or_else(|| "native video module required".into())),
     };
     println!(
         "{}",

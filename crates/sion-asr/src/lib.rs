@@ -50,6 +50,18 @@ const HANGOVER_MS: usize = 700;
 /// Hard cap per segment — long monologues are split and transcribed in
 /// slices so the transcript stays "live" instead of arriving at the end.
 const MAX_SEGMENT_MS: usize = 12_000;
+/// Past this length a short pause already closes the segment, so a monologue
+/// is split between two words instead of mid-word at `MAX_SEGMENT_MS`.
+const SOFT_SEGMENT_MS: usize = 8_000;
+/// Pause that closes a segment longer than `SOFT_SEGMENT_MS` (a breath).
+const SOFT_PAUSE_MS: usize = 200;
+
+/// When an open segment must be closed and transcribed.
+fn segment_complete(segment_ms: usize, silence_ms: usize) -> bool {
+    silence_ms >= HANGOVER_MS
+        || segment_ms >= MAX_SEGMENT_MS
+        || (segment_ms >= SOFT_SEGMENT_MS && silence_ms >= SOFT_PAUSE_MS)
+}
 /// Segments with less accumulated speech than this are dropped: too short to
 /// transcribe reliably, and the main source of hallucinated punctuation.
 const MIN_SPEECH_MS: usize = 350;
@@ -208,7 +220,7 @@ impl Segmenter {
         }
 
         let seg_ms = self.segment.len() * 1000 / SAMPLE_RATE;
-        if self.silence_ms >= HANGOVER_MS || seg_ms >= MAX_SEGMENT_MS {
+        if segment_complete(seg_ms, self.silence_ms) {
             self.close_segment();
         }
     }
@@ -523,8 +535,47 @@ pub fn start_native(
     vad_path: Option<std::path::PathBuf>,
 ) -> Result<u16, String> {
     let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    start_native_locked(model_path, lang, mic_enabled, vad_path).map(|(port, _output)| port)
+}
+
+/// Démarre l'ingestion native pour un client **direct** (GPUI) et rend, dans
+/// la même section de cycle de vie, le récepteur de sortie du moteur qui vient
+/// d'être installé.
+///
+/// `start_engine_locked` arrête le moteur précédent et vide `OUTPUT.senders` :
+/// un abonnement pris **avant** ce démarrage est donc détruit et son lecteur
+/// sort aussitôt sur `Disconnected`. Ici l'abonnement est pris après l'arrêt
+/// et l'installation, sous `ENGINE_LIFECYCLE`, donc le récepteur appartient
+/// bien au moteur rendu. Le statut `ready`/`error` diffusé plus tard est mis
+/// en cache par `broadcast_status` et rejoué par `subscribe_output` s'il est
+/// arrivé avant l'abonnement.
+///
+/// La capture démarre **fermée** : l'appelant doit revalider salon, session et
+/// consentement puis appeler `note_native_mic_enabled` avant d'ouvrir la
+/// publication. Ce contrat est distinct de `start_native` (Tauri), inchangé.
+pub fn start_native_with_output(
+    model_path: String,
+    lang: String,
+    vad_path: Option<std::path::PathBuf>,
+) -> Result<(u16, Receiver<String>), String> {
+    let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    start_native_locked(model_path, lang, false, vad_path)
+}
+
+/// Corps commun de `start_native`/`start_native_with_output` : à appeler avec
+/// `ENGINE_LIFECYCLE` déjà tenu. `mic_enabled` n'est exposé qu'au contrat
+/// Tauri ; le client direct démarre toujours capture fermée.
+fn start_native_locked(
+    model_path: String,
+    lang: String,
+    mic_enabled: bool,
+    vad_path: Option<std::path::PathBuf>,
+) -> Result<(u16, Receiver<String>), String> {
     *VAD_MODEL_PATH.lock().unwrap_or_else(|e| e.into_inner()) = vad_path;
     let port = start_engine_locked(model_path, lang)?;
+    // Abonnement APRÈS le stop/start : le démarrage a déjà vidé les anciens
+    // diffuseurs, donc ce récepteur survit à l'installation du moteur.
+    let output = subscribe_output();
     NATIVE_MODE.store(true, Ordering::Release);
     let rx = sion_native_audio::transcription_tap::subscribe();
     sion_native_audio::transcription_tap::enable();
@@ -549,7 +600,7 @@ pub fn start_native(
         "[Sion][transcribe] ingestion native démarrée (micro={})",
         mic_enabled
     );
-    Ok(port)
+    Ok((port, output))
 }
 
 /// État micro pour le tap natif (appelé par `voice_engine` à chaque
@@ -694,6 +745,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_monologue_is_cut_at_a_breath_before_the_hard_cap() {
+        // Short phrases still wait for the full hangover.
+        assert!(!segment_complete(3_000, SOFT_PAUSE_MS));
+        assert!(segment_complete(3_000, HANGOVER_MS));
+        // Past the soft length, a breath is enough.
+        assert!(!segment_complete(SOFT_SEGMENT_MS, SOFT_PAUSE_MS - 1));
+        assert!(segment_complete(SOFT_SEGMENT_MS, SOFT_PAUSE_MS));
+        // Without any pause, the hard cap still bounds the segment.
+        assert!(segment_complete(MAX_SEGMENT_MS, 0));
+    }
+
+    #[test]
     fn stop_joins_ingest_and_asr_and_releases_their_owners_repeatedly() {
         let _lifecycle = ENGINE_LIFECYCLE.lock().unwrap();
         stop_engine_locked();
@@ -767,6 +830,68 @@ mod tests {
         assert!(old_rx.try_recv().is_ok());
         assert!(new_rx.try_recv().is_err());
         stop_engine_locked();
+    }
+
+    /// Le bug de démarrage GPUI : `Session::start` s'abonnait **avant**
+    /// `start_native`, dont le `stop_engine_locked` vide `OUTPUT.senders` ;
+    /// le lecteur sortait aussitôt sur `Disconnected` et Parakeet tournait
+    /// sans personne pour recevoir ses segments. La route directe rend le
+    /// récepteur du moteur déjà installé, sous le même verrou de cycle de vie.
+    #[test]
+    fn direct_output_subscription_survives_a_restart_and_stays_bounded() {
+        // Modèle existant mais invalide : le worker échoue vite et diffuse un
+        // statut `error`, sans charger un vrai GGUF.
+        let bad = std::env::temp_dir().join(format!(
+            "sion-asr-invalid-lifecycle-{}.gguf",
+            std::process::id()
+        ));
+        std::fs::write(&bad, b"not a gguf").unwrap();
+        let model = bad.to_string_lossy().into_owned();
+
+        shutdown();
+
+        // Ancien ordre : l'abonnement est pris avant le démarrage. Le start
+        // suivant le détruit — preuve rouge du symptôme observé.
+        let old = subscribe_output();
+        let port = start_engine(model.clone(), "fr".into()).expect("démarrage accepté");
+        assert_ne!(port, 0);
+        assert!(matches!(
+            old.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+
+        // Nouvelle route directe : récepteur pris après l'arrêt/installation.
+        let (port, first) =
+            start_native_with_output(model.clone(), "fr".into(), None).expect("démarrage direct");
+        assert_ne!(port, 0);
+        let status = first
+            .recv_timeout(Duration::from_secs(20))
+            .expect("le récepteur direct doit recevoir le statut du moteur");
+        assert!(status.contains("\"error\""), "statut inattendu: {status}");
+
+        // Deuxième démarrage : le récepteur du premier est détruit, celui du
+        // second reçoit bien le statut du moteur qui vient d'être installé.
+        let (_, second) =
+            start_native_with_output(model, "fr".into(), None).expect("second démarrage");
+        assert!(matches!(
+            first.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+        let status = second
+            .recv_timeout(Duration::from_secs(20))
+            .expect("statut du second moteur");
+        assert!(status.contains("\"error\""), "statut inattendu: {status}");
+
+        // File bornée : un lecteur qui n'évacue pas ne bloque jamais le
+        // moteur ; le diffuseur est retiré après 32 lignes en attente.
+        for _ in 0..100 {
+            broadcast_json("{\"type\":\"segment\",\"text\":\"x\",\"t0\":1,\"t1\":2}");
+        }
+        assert_eq!(second.try_iter().count(), 32);
+        assert!(OUTPUT.lock().unwrap().senders.is_empty());
+
+        shutdown();
+        let _ = std::fs::remove_file(bad);
     }
 
     /// E2E local : `SION_TEST_ASR_MODEL` = GGUF, `SION_TEST_ASR_PCM` = f32le

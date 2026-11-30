@@ -11,6 +11,66 @@ pub fn should_notify(mode: &str, direct: bool, mention: bool, reply: bool, voice
     }
 }
 
+/// Le robot d'administration de Continuwuity, reconnu à sa partie locale
+/// exacte : `@conduit:`, `@conduwuit:` ou `@continuwuity:`. Le client Tauri
+/// filtre l'expéditeur (`isAdminBot`, `senderId.includes("conduit")`) en plus
+/// de la salle, parce que deux salles peuvent contenir le robot — la salle
+/// d'administration et le MP avec lui — et que l'élection n'en désigne qu'une.
+pub fn is_admin_bot(user: &str) -> bool {
+    let local = user
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        local.as_str(),
+        "@conduit" | "@conduwuit" | "@continuwuity"
+    )
+}
+
+/// Ce qu'on sait du message à annoncer : le salon d'administration élu par le
+/// cœur et la présence du robot dans la salle, comme `isAdminRoomNotif` côté
+/// Tauri (`botDansLaSalle || roomId === findAdminRoom()`).
+#[derive(Clone, Copy)]
+pub struct MessageContext<'a> {
+    pub room: &'a str,
+    pub admin_room: Option<&'a str>,
+    pub bot_present: bool,
+    pub sender: &'a str,
+    /// Salon de session de transcription : jamais annoncé ni sonné.
+    pub transcript: bool,
+}
+
+impl MessageContext<'_> {
+    /// Salon d'administration, salle où répond le robot, message du robot ou
+    /// salon de transcription : rien à annoncer.
+    pub fn excluded(&self) -> bool {
+        self.admin_room == Some(self.room)
+            || self.bot_present
+            || self.transcript
+            || is_admin_bot(self.sender)
+    }
+}
+
+/// Son de message : même exclusion que l'alerte, sans le réglage de
+/// notification (Tauri ne sonne pas non plus dans le salon d'administration).
+pub fn should_cue(context: MessageContext<'_>) -> bool {
+    !context.excluded()
+}
+
+/// Notification système : l'exclusion du salon d'administration d'abord, puis
+/// le réglage (MP, mentions, réponses, salon vocal).
+pub fn should_alert(
+    context: MessageContext<'_>,
+    mode: &str,
+    direct: bool,
+    mention: bool,
+    reply: bool,
+    voice: bool,
+) -> bool {
+    !context.excluded() && should_notify(mode, direct, mention, reply, voice)
+}
+
 #[derive(Clone)]
 pub struct Target {
     pub user: String,
@@ -55,6 +115,7 @@ impl Service {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
+    use crate::sync_ext::LockExt;
     use futures_util::StreamExt;
     use std::{
         collections::{HashMap, VecDeque},
@@ -139,13 +200,7 @@ mod linux {
                     _ = events.closed() => break,
                 };
                 let Some(inner) = weak.upgrade() else { break };
-                let target = inner
-                    .targets
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .0
-                    .get(&id)
-                    .cloned();
+                let target = inner.targets.lock_or_recover().0.get(&id).cloned();
                 if let Some(target) = target {
                     if events
                         .send(Event::Notification {
@@ -195,10 +250,7 @@ mod linux {
                     -1,
                 )
                 .await?;
-            let mut targets = self
-                .targets
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut targets = self.targets.lock_or_recover();
             if targets.0.insert(id, target).is_none() {
                 targets.1.push_back(id);
             }
@@ -225,5 +277,84 @@ mod tests {
         assert!(!should_notify("minimal", false, true, false, true));
         assert!(should_notify("all", false, false, false, true));
         assert!(!should_notify("off", true, true, true, true));
+    }
+
+    fn context<'a>(room: &'a str, admin: Option<&'a str>, bot: bool, sender: &'a str) -> MessageContext<'a> {
+        MessageContext {
+            room,
+            admin_room: admin,
+            bot_present: bot,
+            sender,
+            transcript: false,
+        }
+    }
+
+    #[test]
+    fn a_transcript_session_room_never_notifies_nor_cues() {
+        let transcript = MessageContext {
+            transcript: true,
+            ..context("!session:sion.test", None, false, "@alice:sion.test")
+        };
+        assert!(transcript.excluded());
+        assert!(!should_cue(transcript));
+        assert!(!should_alert(transcript, "all", true, true, true, true));
+        // Salon ordinaire : inchangé.
+        let ordinaire = context("!general:sion.test", None, false, "@alice:sion.test");
+        assert!(!ordinaire.excluded());
+        assert!(should_cue(ordinaire));
+    }
+
+    /// Les robots sont reconnus à leur partie locale, jamais à un fragment de
+    /// l'identifiant : `@conduitfan:` n'est pas le robot du serveur.
+    #[test]
+    fn admin_bots_are_recognised_by_their_exact_local_part() {
+        for bot in [
+            "@conduit:sion.test",
+            "@conduwuit:sion.test",
+            "@continuwuity:matrix.example",
+            "@Conduit:SION.TEST",
+        ] {
+            assert!(is_admin_bot(bot), "{bot}");
+        }
+        for human in [
+            "@camille:sion.test",
+            "@conduitfan:sion.test",
+            "@monconduit:sion.test",
+            "conduit",
+            "",
+        ] {
+            assert!(!is_admin_bot(human), "{human}");
+        }
+    }
+
+    /// Reprise exacte de Tauri : ni notification ni son dans le salon
+    /// d'administration, dans une salle où répond le robot, ni pour un message
+    /// du robot — même en mode « tout » et même pour un MP.
+    #[test]
+    fn the_admin_room_and_the_bot_never_alert_or_ring() {
+        let admin_room = context("!admin", Some("!admin"), true, "@greg:sion.test");
+        assert!(!should_alert(admin_room, "all", true, true, true, true));
+        assert!(!should_cue(admin_room));
+
+        // Le MP avec le robot : l'élection ne désigne que la salle admin, mais
+        // l'expéditeur suffit à faire taire l'alerte.
+        let bot_sender = context("!mp-robot", Some("!admin"), false, "@conduit:sion.test");
+        assert!(!should_alert(bot_sender, "all", true, true, true, true));
+        assert!(!should_cue(bot_sender));
+
+        // Une salle où le robot répond aux commandes : même un humain n'y
+        // déclenche rien.
+        let bot_room = context("!mp-robot", Some("!admin"), true, "@camille:sion.test");
+        assert!(!should_alert(bot_room, "all", true, true, true, true));
+        assert!(!should_cue(bot_room));
+
+        // Un salon ordinaire garde le réglage : le son passe, l'alerte suit le
+        // mode.
+        let normal = context("!general", Some("!admin"), false, "@camille:sion.test");
+        assert!(should_cue(normal));
+        assert!(!should_alert(normal, "all", false, false, false, false));
+        assert!(should_alert(normal, "all", true, false, false, false));
+        assert!(should_alert(normal, "mentions", false, true, false, false));
+        assert!(!should_alert(normal, "off", true, true, true, true));
     }
 }

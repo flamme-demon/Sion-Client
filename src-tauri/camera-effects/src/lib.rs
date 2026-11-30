@@ -14,7 +14,10 @@ use image::{
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, RwLock,
+    },
     time::{Duration, Instant},
 };
 use vision::{Analysis, Face, PersonSegmenter, Worker, PERSON_SIZE};
@@ -172,6 +175,17 @@ pub struct Status {
 pub struct Control {
     config: RwLock<Arc<Config>>,
     pub status: Mutex<Status>,
+    /// Incrémenté au **commit** d'une configuration. Un producteur d'image
+    /// relit cette valeur avant et après le traitement : si elle a changé,
+    /// l'image a pu être calculée avec une configuration remplacée et ne doit
+    /// pas partir.
+    revision: AtomicU64,
+    /// Configurations en cours de préparation (décodage d'un fond). Tant que
+    /// ce compteur est non nul, la révision stable ne prouve rien : une frame
+    /// lue pendant le chargement utiliserait l'ancien instantané alors que la
+    /// nouvelle configuration est déjà acceptée. Les producteurs retiennent
+    /// donc leurs images pendant tout le chargement.
+    applying: AtomicU64,
 }
 impl Default for Control {
     fn default() -> Self {
@@ -184,10 +198,21 @@ impl Default for Control {
                 ready: true,
                 ..Default::default()
             }),
+            revision: AtomicU64::new(0),
+            applying: AtomicU64::new(0),
         }
     }
 }
 impl Control {
+    /// Révision courante de la configuration, incrémentée au commit.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    /// Vrai pendant qu'une configuration se prépare (fond en cours de
+    /// décodage). Aucune frame calculée dans cette fenêtre n'est valide.
+    pub fn applying(&self) -> bool {
+        self.applying.load(Ordering::Acquire) != 0
+    }
     pub fn settings(&self) -> Settings {
         self.config
             .read()
@@ -196,40 +221,65 @@ impl Control {
             .clone()
     }
     pub fn configure(&self, mut settings: Settings) -> Result<(), String> {
+        // Aucun verrou d'écriture pendant le décodage : le compteur `applying`
+        // retient les frames, la révision ne bouge qu'au commit.
+        self.applying.fetch_add(1, Ordering::AcqRel);
+        let staged = self.prepare_config(&mut settings);
+        let result = match staged {
+            Ok(background) => {
+                let old = self
+                    .config
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let waiting = settings.person() && !old.settings.person()
+                    || settings.face() && !old.settings.face();
+                let simple = !settings.person() && !settings.face();
+                *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Config {
+                    settings,
+                    background,
+                });
+                // Commit : à partir d'ici seulement, la nouvelle configuration
+                // est celle que toute frame doit avoir utilisée.
+                self.revision.fetch_add(1, Ordering::AcqRel);
+                let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+                status.error = None;
+                if simple {
+                    status.ready = true;
+                } else if waiting {
+                    status.ready = false;
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        self.applying.fetch_sub(1, Ordering::AcqRel);
+        result
+    }
+
+    /// Prépare la configuration hors verrou : réutilise le fond déjà chargé
+    /// quand le chemin n'a pas changé, décode sinon. L'échec laisse la
+    /// configuration précédente en place (rollback côté appelant).
+    fn prepare_config(&self, settings: &mut Settings) -> Result<Option<Arc<Background>>, String> {
         settings.blur = settings.blur.clamp(4, 24);
         let old = self
             .config
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let background = if settings.background == BackgroundMode::Image {
+        if settings.background == BackgroundMode::Image {
             if settings.background_path.is_empty() {
                 return Err("Choisis une image ou une vidéo pour ce fond.".into());
             }
             if old.settings.background_path == settings.background_path && old.background.is_some()
             {
-                old.background.clone()
+                Ok(old.background.clone())
             } else {
-                Some(Arc::new(Background::load(&settings.background_path)?))
+                Ok(Some(Arc::new(Background::load(&settings.background_path)?)))
             }
         } else {
-            None
-        };
-        let waiting =
-            settings.person() && !old.settings.person() || settings.face() && !old.settings.face();
-        let simple = !settings.person() && !settings.face();
-        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Config {
-            settings,
-            background,
-        });
-        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
-        status.error = None;
-        if simple {
-            status.ready = true;
-        } else if waiting {
-            status.ready = false;
+            Ok(None)
         }
-        Ok(())
     }
 }
 

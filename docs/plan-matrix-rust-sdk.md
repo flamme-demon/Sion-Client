@@ -64,7 +64,8 @@ test sur sionchat.fr (Continuwuity 26.9.0) :
 
 Serveur : spec v1.18, `org.matrix.msc4143` (MatrixRTC), `org.matrix.simplified_msc3575`
 (synchro glissante simplifiée). Ni MSC4354 (événements « collants ») ni MSC4140
-(événements différés).
+(événements différés) — cette dernière n'est employée depuis le 14/11 que si le
+serveur l'annonce, voir `docs/protocole-temoin-appel.md`.
 
 ## L'architecture retenue
 

@@ -38,6 +38,10 @@ use super::{GeometrieEcran, OverlayState, UserEvent};
 const ANIMATE_STEP: Duration = Duration::from_millis(33);
 /// Maximum wait before processing Wayland events.
 const POLL_CAP: Duration = Duration::from_millis(100);
+/// Same wait while no share shows the overlay: the thread outlives each share.
+const HIDDEN_POLL: Duration = Duration::from_secs(1);
+/// Minimum interval between two redraws.
+const PERIODE_MIN: Duration = Duration::from_millis(33);
 
 /// Start the Wayland thread. Return None without zwlr_layer_shell_v1 so
 /// the caller can start the X11 fallback.
@@ -318,6 +322,12 @@ impl Host {
         self.pixmap = None;
         self.etat.configure = false;
         self.etat.occupe = false;
+        // Without a surface nothing is drawn: a deadline kept from the last
+        // share would expire and turn the wait in `run` into a busy loop.
+        self.need_redraw = false;
+        self.redraw_at = None;
+        self.dernier_rendu = None;
+        self.bande_precedente = None;
         log::info!("[Sion][CursorOverlay] surface layer-shell détruite");
     }
 
@@ -518,7 +528,6 @@ impl Host {
 
             // 2) Redraw at most once per 33 ms. Intermediate cursor updates stay in
             // shared state and the next redraw uses their latest positions.
-            const PERIODE_MIN: Duration = Duration::from_millis(33);
             let maintenant = Instant::now();
             let du = self.need_redraw || self.redraw_at.is_some_and(|t| maintenant >= t);
             if du && self.surfaces.is_some() {
@@ -528,22 +537,36 @@ impl Host {
                 if assez_tot {
                     self.dernier_rendu = Some(maintenant);
                     self.redraw(state);
-                } else if self.redraw_at.is_none() {
+                } else if self.redraw_at.is_none_or(|t| t <= maintenant) {
                     // Keep the pending redraw and wait until its next allowed deadline.
                     self.redraw_at = self.dernier_rendu.map(|t| t + PERIODE_MIN);
                 }
             }
+            // A redraw that returned early (surface not configured yet, shm error)
+            // keeps an expired deadline: retry one period later instead of spinning.
+            if self.redraw_at.is_some_and(|t| t <= Instant::now()) {
+                self.redraw_at = Some(Instant::now() + PERIODE_MIN);
+            }
 
-            // 3) Wait for a command or the next redraw deadline.
+            // 3) Wait for a command or the next redraw deadline. A hidden overlay
+            // has nothing to animate and only drains Wayland events once a second.
+            let plafond = if self.surfaces.is_some() {
+                POLL_CAP
+            } else {
+                HIDDEN_POLL
+            };
             let attente = self
                 .redraw_at
-                .map(|t| t.saturating_duration_since(Instant::now()).min(POLL_CAP))
-                .unwrap_or(POLL_CAP);
+                .map(|t| t.saturating_duration_since(Instant::now()).min(plafond))
+                .unwrap_or(plafond);
             match rx.recv_timeout(attente) {
-                Ok(UserEvent::Show) => {
+                // Pushes reuse Show as a redraw kick; one sent just after
+                // `cursor_overlay_close` must not recreate the surface.
+                Ok(UserEvent::Show) if super::cursor_overlay_is_open() => {
                     self.show();
                     self.need_redraw = true;
                 }
+                Ok(UserEvent::Show) => {}
                 Ok(UserEvent::Hide) => self.hide(),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {

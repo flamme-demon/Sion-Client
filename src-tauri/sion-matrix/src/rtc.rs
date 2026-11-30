@@ -76,6 +76,20 @@ pub(crate) fn identite(utilisateur: &str, appareil: &str) -> String {
     format!("{utilisateur}:{appareil}")
 }
 
+/// Inverse de `identite` : `@utilisateur:serveur:APPAREIL` →
+/// (`@utilisateur:serveur`, `APPAREIL`). Le dernier `:` sépare l'appareil, ce
+/// qui laisse passer un nom de serveur avec port. Un identifiant sans partie
+/// serveur (`@a:APPAREIL`) n'est pas un identifiant Matrix : `None`, comme le
+/// décomposeur du port GPUI (`call_witness::identite_decomposee`), qui
+/// réexporte celui-ci pour que les deux clients partagent la même règle.
+pub fn identite_decomposee(identite: &str) -> Option<(String, String)> {
+    let (utilisateur, appareil) = identite.rsplit_once(':')?;
+    if !utilisateur.starts_with('@') || !utilisateur[1..].contains(':') || appareil.is_empty() {
+        return None;
+    }
+    Some((utilisateur.to_owned(), appareil.to_owned()))
+}
+
 /// Le service LiveKit d'un salon et le nom de la salle sur ce service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Foyer {
@@ -94,6 +108,10 @@ pub(crate) struct Annonce<'a> {
     pub cree: Option<i64>,
     pub muet: bool,
     pub sourd: bool,
+    /// Un départ différé MSC4140 est déposé pour cette déclaration : le
+    /// serveur écrira `{}` tout seul, les autres clients Sion n'ont pas à
+    /// publier de témoin.
+    pub depart_differe: bool,
 }
 
 /// Système de cet appareil (`sion_platform`) : la liste des participants
@@ -130,6 +148,11 @@ pub(crate) fn contenu_appartenance(a: &Annonce) -> Value {
     });
     if let Some(ts) = a.cree {
         contenu["created_ts"] = json!(ts);
+    }
+    // Présent SEULEMENT quand le départ différé a bien été déposé : c'est ce
+    // champ que lisent les autres clients Sion pour ne pas publier de témoin.
+    if a.depart_differe {
+        contenu[crate::differe::CHAMP_DEPART_DIFFERE] = json!(true);
     }
     contenu
 }
@@ -533,7 +556,16 @@ mod tests {
     }
 
     fn annonce(moi: &str, appareil: &str, cree: Option<i64>) -> Value {
-        contenu_appartenance(&Annonce { moi, appareil, foyer: &foyer(), expires: EXPIRATION_MS, cree, muet: false, sourd: false })
+        contenu_appartenance(&Annonce {
+            moi,
+            appareil,
+            foyer: &foyer(),
+            expires: EXPIRATION_MS,
+            cree,
+            muet: false,
+            sourd: false,
+            depart_differe: false,
+        })
     }
 
     fn membre(u: &str, d: &str, cree: i64) -> Appartenance {
@@ -547,6 +579,16 @@ mod tests {
     }
 
     #[test]
+    fn identite_aller_retour_avec_appareil() {
+        let i = identite("@a:hs", "DEV");
+        assert_eq!(i, "@a:hs:DEV");
+        assert_eq!(identite_decomposee(&i), Some(("@a:hs".into(), "DEV".into())));
+        assert_eq!(identite_decomposee("@a:hs:8448:DEV"), Some(("@a:hs:8448".into(), "DEV".into())));
+        assert_eq!(identite_decomposee("DEV"), None);
+        assert_eq!(identite_decomposee("@a:hs:"), None);
+    }
+
+    #[test]
     fn contenu_comme_make_my_membership_plus_sion() {
         let c = contenu_appartenance(&Annonce {
             moi: "@a:hs",
@@ -556,6 +598,7 @@ mod tests {
             cree: Some(T),
             muet: true,
             sourd: false,
+            depart_differe: false,
         });
         assert_eq!(
             c,
@@ -569,6 +612,34 @@ mod tests {
         );
         // À la jonction, pas de `created_ts` : c'est la date de l'événement.
         assert!(annonce("@a:hs", "DEV", None).get("created_ts").is_none());
+        // Sans départ différé, le marqueur est ABSENT (pas `false`).
+        assert!(annonce("@a:hs", "DEV", None)
+            .get(crate::differe::CHAMP_DEPART_DIFFERE)
+            .is_none());
+    }
+
+    #[test]
+    fn marqueur_de_depart_differe_seulement_si_depose() {
+        let mut a = Annonce {
+            moi: "@a:hs",
+            appareil: "DEV",
+            foyer: &foyer(),
+            expires: EXPIRATION_MS,
+            cree: None,
+            muet: false,
+            sourd: false,
+            depart_differe: true,
+        };
+        let c = contenu_appartenance(&a);
+        assert_eq!(c.get(crate::differe::CHAMP_DEPART_DIFFERE), Some(&json!(true)));
+        // La déclaration reste valable malgré le champ en plus.
+        let ev = ev("@a:hs", c.clone(), T);
+        assert_eq!(appartenances(&[ev], |_| true, T).len(), 1);
+        // Et le marqueur suit la machine : plus de différé, plus de champ.
+        a.depart_differe = false;
+        assert!(contenu_appartenance(&a)
+            .get(crate::differe::CHAMP_DEPART_DIFFERE)
+            .is_none());
     }
 
     #[test]

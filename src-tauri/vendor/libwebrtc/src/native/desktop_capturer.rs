@@ -126,6 +126,19 @@ impl DesktopCapturer {
         // puis itéré sur son propre thread.
         #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "glib-main-loop"))]
         if std::env::var("WAYLAND_DISPLAY").is_ok() {
+            // Sonde de diagnostic : reproduit le comportement d'avant le patch
+            // (aucune boucle GLib) pour comparer où s'arrête la séquence portail.
+            if std::env::var_os("SION_CAPTURE_NO_GLIB_LOOP").is_some() {
+                log::warn!(
+                    "[Sion][capture] boucle GLib désactivée par SION_CAPTURE_NO_GLIB_LOOP"
+                );
+                let pin_handle = self.sys_handle.pin_mut();
+                let callback = DesktopCallback::new(callback);
+                let callback_wrapper =
+                    sys_dc::DesktopCapturerCallbackWrapper::new(Box::new(callback));
+                pin_handle.start(Box::new(callback_wrapper));
+                return;
+            }
             let context = glib::MainContext::new();
             let main_loop = glib::MainLoop::new(Some(&context), false);
             self.glib_loop = Some(main_loop.clone());
@@ -140,6 +153,7 @@ impl DesktopCapturer {
             }) {
                 log::error!("[Sion][capture] contexte GLib thread-default indisponible: {e}");
             }
+            log::info!("[Sion][capture] boucle GLib privée démarrée pour le portail Wayland");
             let _handle = std::thread::spawn(move || {
                 main_loop.run();
             });

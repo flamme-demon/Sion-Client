@@ -427,7 +427,8 @@ fn decoder_son(ffmpeg: &str, chemin: &str) -> Vec<i16> {
 
 /// Image RGBA de ffmpeg vers un pixmap. tiny-skia veut de l'alpha
 /// pré-multiplié : un GIF à fond transparent garde ainsi ses bords propres.
-fn image_depuis_rgba(rgba: &[u8], l: u32, h: u32) -> Option<Pixmap> {
+/// `pub(crate)` : le test de pré-multiplication vit dans `meme_pop`.
+pub(crate) fn image_depuis_rgba(rgba: &[u8], l: u32, h: u32) -> Option<Pixmap> {
     let mut donnees = rgba.to_vec();
     for px in donnees.chunks_exact_mut(4) {
         let a = px[3] as u16;

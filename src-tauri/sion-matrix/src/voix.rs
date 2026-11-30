@@ -19,7 +19,8 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 
 use crate::coeur::CoeurMatrix;
-use crate::gestion::http;
+use crate::differe::{self, Depot, Issue};
+use crate::gestion::{http, ReponseServeur};
 use crate::horloge::{maintenant_local, Horloge};
 use crate::rtc::{self, Annonce, Appartenance, CleMedia, Distribution, Foyer, GestionCles};
 use crate::synchro::evenements_appel;
@@ -51,6 +52,9 @@ pub struct ConnexionVoix {
 
 enum Commande {
     Etat { muet: bool, sourd: bool },
+    /// Réécrit notre appartenance sans toucher aux clés (auto-réparation
+    /// quand un témoin de départ a été publié contre nous).
+    Annoncer,
     Republier,
     Quitter(oneshot::Sender<()>),
 }
@@ -65,6 +69,13 @@ struct Session {
 pub(crate) struct Voix {
     evenements: broadcast::Sender<EvenementRtc>,
     cles: broadcast::Sender<CleMedia>,
+    /// Une réponse de synchro est arrivée : de quoi relire l'état du salon
+    /// (témoin de départ visant notre déclaration) sans attendre la
+    /// prochaine écriture.
+    synchronisations: broadcast::Sender<()>,
+    /// MSC4140 annoncé par le serveur, relu à l'ouverture de session.
+    /// `None` tant que `/versions` n'a pas répondu.
+    differe: tokio::sync::RwLock<Option<bool>>,
     session: Mutex<Option<Session>>,
 }
 
@@ -73,13 +84,43 @@ impl Voix {
         Arc::new(Self {
             evenements: broadcast::Sender::new(256),
             cles: broadcast::Sender::new(256),
+            synchronisations: broadcast::Sender::new(64),
+            differe: tokio::sync::RwLock::new(None),
             session: Mutex::new(None),
         })
+    }
+
+    /// Relit `/versions` : le serveur annonce-t-il MSC4140 (départ différé) ?
+    /// Le résultat est journalisé et mémorisé jusqu'à la session suivante.
+    pub(crate) async fn detecter_differe(&self, client: &Client) {
+        let disponible = sonder_versions(client).await;
+        log::info!("[Sion][vocal] MSC4140 disponible={disponible}");
+        *self.differe.write().await = Some(disponible);
+    }
+
+    /// Oublie la détection : nouvelle session, peut-être un autre serveur.
+    pub(crate) async fn oublier_differe(&self) {
+        *self.differe.write().await = None;
+    }
+
+    /// MSC4140 pour cette session : détecté à l'ouverture, ou maintenant si
+    /// la sonde n'a pas encore répondu.
+    async fn differe_disponible(&self, client: &Client) -> bool {
+        if let Some(disponible) = *self.differe.read().await {
+            return disponible;
+        }
+        self.detecter_differe(client).await;
+        self.differe.read().await.unwrap_or(false)
     }
 
     /// Canal que la synchro alimente.
     pub fn evenements(&self) -> broadcast::Sender<EvenementRtc> {
         self.evenements.clone()
+    }
+
+    /// Signal « la synchro a répondu », pour l'auto-réparation côté appli.
+    pub fn synchronisations(&self) -> broadcast::Sender<()> {
+        self.synchronisations.clone()
     }
 
     /// Termine la session en cours : départ publié, tâche arrêtée.
@@ -196,6 +237,23 @@ fn aleatoire() -> [u8; 16] {
     cle
 }
 
+/// `GET /_matrix/client/versions` : le serveur annonce-t-il MSC4140 ? Une
+/// erreur (réseau, serveur ancien) vaut « non » : on garde le modèle actuel.
+async fn sonder_versions(client: &Client) -> bool {
+    let url = format!("{}/_matrix/client/versions", client.homeserver().as_str().trim_end_matches('/'));
+    match http("GET", &url, None, None).await {
+        Ok(r) if (200..300).contains(&r.status) => differe::disponible(&r.corps),
+        Ok(r) => {
+            log::warn!("[Sion][vocal] MSC4140 : /versions a répondu HTTP {}", r.status);
+            false
+        }
+        Err(e) => {
+            log::warn!("[Sion][vocal] MSC4140 : /versions injoignable ({e})");
+            false
+        }
+    }
+}
+
 /// Ce que la session sait d'elle-même.
 struct Etat {
     client: Client,
@@ -217,6 +275,10 @@ struct Etat {
     horloge: Arc<Horloge>,
     /// Dernière publication de notre appartenance.
     annonce_a: tokio::time::Instant,
+    /// MSC4140 annoncé par le serveur (relu à l'ouverture de session).
+    msc4140: bool,
+    /// Départ différé : dépôt, relance toutes les 10 s, annulation au départ.
+    differe: Depot,
 }
 
 /// Notre appartenance absente de l'état du salon plus longtemps que cela
@@ -225,12 +287,21 @@ struct Etat {
 /// revenue par la synchro.
 const REPUBLIER_APRES: Duration = Duration::from_secs(20);
 
+/// Au-delà, une requête MSC4140 est abandonnée (nouvel essai plus tard) : elle
+/// ne doit ni geler la boucle de session ni retarder l'appartenance.
+const DELAI_REQUETE_DIFFEREE: Duration = Duration::from_secs(4);
+
 impl Etat {
     async fn annoncer(&mut self) {
         self.annonce_a = tokio::time::Instant::now();
         // Recalculée à chaque annonce, republication comprise : c'est elle
         // qui remet d'aplomb une appartenance périmée par une veille.
         self.expires = rtc::expires_couvrant(self.cree, self.horloge.maintenant_serveur());
+        // Comme Element Call : le départ différé est déposé AVANT l'écriture
+        // de la déclaration, qui porte alors le marqueur.
+        if self.msc4140 {
+            self.assurer_differe().await;
+        }
         let contenu = rtc::contenu_appartenance(&Annonce {
             moi: &self.moi,
             appareil: &self.appareil,
@@ -239,13 +310,185 @@ impl Etat {
             cree: self.cree,
             muet: self.muet,
             sourd: self.sourd,
+            depart_differe: self.differe.marqueur(),
         });
         if let Err(e) = self.salon.send_state_event_raw("org.matrix.msc3401.call.member", &self.cle_etat, contenu).await {
             log::warn!("[Sion][voix] appartenance non publiée : {e}");
         }
     }
 
-    async fn partir(&self) {
+    /// Envoie une requête MSC4140 au serveur (chemin relatif à l'homeserver).
+    /// Bornée : une requête qui traîne ne doit pas geler la boucle de session
+    /// (ni retarder la publication de l'appartenance).
+    async fn envoyer_differe(&self, requete: &differe::Requete) -> Resultat<ReponseServeur> {
+        let url = format!(
+            "{}{}",
+            self.client.homeserver().as_str().trim_end_matches('/'),
+            requete.chemin
+        );
+        match tokio::time::timeout(
+            DELAI_REQUETE_DIFFEREE,
+            http(requete.methode, &url, self.client.access_token().as_deref(), requete.corps.as_ref()),
+        )
+        .await
+        {
+            Ok(reponse) => reponse,
+            Err(_) => Err(Erreur::Autre("délai MSC4140 dépassé".into())),
+        }
+    }
+
+    /// Dépose le départ différé s'il n'y en a pas (ou plus) : état de contenu
+    /// vide, même type et même clé que notre déclaration, 30 s de délai.
+    /// Toute erreur est journalisée et laisse le modèle actuel intact.
+    async fn assurer_differe(&mut self) {
+        let maintenant = maintenant_local();
+        if self.differe.besoin(maintenant) != differe::Besoin::Deposer {
+            return;
+        }
+        let txn = self.differe.txn_suivante(maintenant);
+        let requete = differe::requete_depot(
+            self.differe.format(),
+            self.salon.room_id().as_str(),
+            "org.matrix.msc3401.call.member",
+            &self.cle_etat,
+            &txn,
+            differe::DELAI_MS,
+        );
+        match self.envoyer_differe(&requete).await {
+            Ok(reponse) => {
+                let issue = differe::classer(reponse.status, &reponse.corps);
+                if issue == Issue::Reussi {
+                    match reponse.corps.get("delay_id").and_then(Value::as_str) {
+                        Some(delay_id) => {
+                            self.differe.depot_reussi(maintenant, delay_id.to_owned());
+                            log::info!(
+                                "[Sion][vocal] départ différé déposé ({} s, relance {} s) dans {}",
+                                differe::DELAI_MS / 1000,
+                                differe::RELANCE_MS / 1000,
+                                self.salon.room_id()
+                            );
+                        }
+                        None => {
+                            self.differe.depot_rate(maintenant, Issue::Temporaire);
+                            log::warn!("[Sion][vocal] MSC4140 : dépôt sans delay_id — nouvel essai plus tard");
+                        }
+                    }
+                } else {
+                    self.differe.depot_rate(maintenant, issue);
+                    if issue == Issue::Temporaire {
+                        log::warn!(
+                            "[Sion][vocal] MSC4140 : dépôt refusé (HTTP {}), nouvel essai plus tard",
+                            reponse.status
+                        );
+                    } else {
+                        log::warn!(
+                            "[Sion][vocal] MSC4140 : dépôt refusé (HTTP {}) — repli sur le modèle actuel",
+                            reponse.status
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                self.differe.depot_rate(maintenant, Issue::Temporaire);
+                log::warn!("[Sion][vocal] MSC4140 : dépôt impossible ({e}), nouvel essai plus tard");
+            }
+        }
+    }
+
+    /// Repousse l'échéance du départ différé. `false` quand il n'existe plus
+    /// (404/409) : l'appelant réécrit alors sa déclaration et en redépose un.
+    async fn relancer_differe(&mut self) -> bool {
+        let Some(delay_id) = self.differe.delay_id().map(str::to_owned) else { return false };
+        let maintenant = maintenant_local();
+        let requete = differe::requete_gestion(self.differe.format(), &delay_id, differe::ACTION_RELANCE);
+        let issue = match self.envoyer_differe(&requete).await {
+            Ok(reponse) => differe::classer(reponse.status, &reponse.corps),
+            Err(e) => {
+                log::warn!("[Sion][vocal] MSC4140 : relance impossible ({e})");
+                Issue::Temporaire
+            }
+        };
+        match issue {
+            Issue::Reussi => {
+                self.differe.relance_reussie(maintenant);
+                true
+            }
+            Issue::Perdu | Issue::FormatInconnu => {
+                // Le serveur l'a envoyé (nous étions coupés), l'a perdu, ou ne
+                // connaît pas cette forme : redéposer.
+                log::info!("[Sion][vocal] MSC4140 : différé perdu ou inconnu — redéposé");
+                self.differe.perdu(maintenant);
+                false
+            }
+            Issue::Definitif => {
+                log::warn!("[Sion][vocal] MSC4140 : relance refusée — repli sur le modèle actuel");
+                self.differe.perdu(maintenant);
+                self.differe.depot_rate(maintenant, Issue::Definitif);
+                false
+            }
+            Issue::Temporaire => {
+                self.differe.relance_rate(maintenant);
+                // Le différé court toujours (30 s) : rien à réécrire, on
+                // réessaiera dans 10 s.
+                true
+            }
+        }
+    }
+
+    /// Départ propre : annule le différé (le serveur n'écrira pas `{}` tout
+    /// seul) avant que nous écrivions nous-mêmes le contenu vide.
+    async fn annuler_differe(&mut self) {
+        let Some(delay_id) = self.differe.annuler() else { return };
+        let mut format = self.differe.format();
+        for essai in 0..2 {
+            let requete = differe::requete_gestion(format, &delay_id, differe::ACTION_ANNULATION);
+            let issue = match self.envoyer_differe(&requete).await {
+                Ok(reponse) => differe::classer(reponse.status, &reponse.corps),
+                Err(e) => {
+                    log::warn!("[Sion][vocal] MSC4140 : annulation impossible ({e})");
+                    return;
+                }
+            };
+            match issue {
+                Issue::Reussi | Issue::Perdu => {
+                    if issue == Issue::Reussi {
+                        log::info!("[Sion][vocal] départ différé annulé");
+                    }
+                    return;
+                }
+                // Forme de requêtes inconnue : une seule tentative avec l'autre.
+                Issue::FormatInconnu if essai == 0 => format = format.autre(),
+                _ => {
+                    log::warn!("[Sion][vocal] MSC4140 : annulation refusée — le serveur enverra le départ");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Relance le départ différé ; s'il a disparu (le serveur l'a envoyé
+    /// pendant une coupure), réécrit la déclaration et en dépose un neuf.
+    async fn entretenir_differe(&mut self) {
+        if !self.msc4140 {
+            return;
+        }
+        match self.differe.besoin(maintenant_local()) {
+            differe::Besoin::Rien => {}
+            differe::Besoin::Deposer => self.annoncer().await,
+            differe::Besoin::Relancer => {
+                if !self.relancer_differe().await {
+                    self.annoncer().await;
+                }
+            }
+        }
+    }
+
+    async fn partir(&mut self) {
+        if self.msc4140 {
+            // Le départ ne doit pas retarder la fermeture (3 s au plus dans
+            // `Voix::terminer`) : 1,5 s pour annuler, puis le contenu vide.
+            let _ = tokio::time::timeout(Duration::from_millis(1_500), self.annuler_differe()).await;
+        }
         if let Err(e) = self.salon.send_state_event_raw("org.matrix.msc3401.call.member", &self.cle_etat, json!({})).await {
             log::warn!("[Sion][voix] départ non publié : {e}");
         }
@@ -379,6 +622,15 @@ impl Etat {
     }
 }
 
+/// Attend la durée donnée ; sans échéance, ne rend jamais la main (un
+/// `select!` sans échéance ne doit pas tourner en boucle).
+async fn attendre(delai: Option<Duration>) {
+    match delai {
+        Some(delai) => tokio::time::sleep(delai).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande>, mut evenements: broadcast::Receiver<EvenementRtc>) {
     etat.annoncer().await;
     etat.suivre_membres(true).await;
@@ -387,6 +639,17 @@ async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande
         // une minuterie monotone seule ne court pas pendant une veille.
         let reste = rtc::validite_restante(etat.cree, etat.expires, etat.horloge.maintenant_serveur());
         let attente = (reste - rtc::MARGE_RENOUVELLEMENT_MS).clamp(0, rtc::VERIFICATION_VALIDITE_MS);
+        // Départ différé MSC4140 : relance toutes les 10 s tant qu'on est
+        // dans l'appel (le différé, lui, court 30 s). Réveil au plus toutes
+        // les 10 s : l'échéance est réévaluée à chaque tour, même si
+        // l'horloge murale a sauté.
+        let relance = if etat.msc4140 {
+            etat.differe
+                .attente(maintenant_local())
+                .map(|ms| Duration::from_millis(ms.clamp(0, differe::RELANCE_MS) as u64))
+        } else {
+            None
+        };
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(attente as u64)) => {
                 let reste = rtc::validite_restante(etat.cree, etat.expires, etat.horloge.maintenant_serveur());
@@ -396,12 +659,16 @@ async fn session(mut etat: Etat, mut commandes: mpsc::UnboundedReceiver<Commande
                     etat.annoncer().await;
                 }
             }
+            _ = attendre(relance) => {
+                etat.entretenir_differe().await;
+            }
             commande = commandes.recv() => match commande {
                 Some(Commande::Etat { muet, sourd }) => {
                     etat.muet = muet;
                     etat.sourd = sourd;
                     etat.annoncer().await;
                 }
+                Some(Commande::Annoncer) => etat.annoncer().await,
                 Some(Commande::Republier) => {
                     etat.annoncer().await;
                     etat.gestion.lock().unwrap().tout_repartager();
@@ -455,7 +722,14 @@ impl CoeurMatrix {
         let version = room.version().map(|v| v.to_string()).unwrap_or_default();
         let gestion = Arc::new(MutexSync::new(GestionCles::nouveau(&moi, &appareil)));
         let identite = rtc::identite(&moi, &appareil);
-        log::info!("[Sion][voix] appel de {salon} rejoint ({} ; {})", foyer.service, if chiffre { "chiffré" } else { "en clair" });
+        // MSC4140 : annoncé par le serveur ? Sinon, modèle actuel (témoin).
+        let msc4140 = self.voix.differe_disponible(&client).await;
+        log::info!(
+            "[Sion][voix] appel de {salon} rejoint ({} ; {}{})",
+            foyer.service,
+            if chiffre { "chiffré" } else { "en clair" },
+            if msc4140 { " ; départ différé MSC4140" } else { "" }
+        );
         let etat = Etat {
             cle_etat: rtc::cle_etat(&moi, &appareil, &version),
             client,
@@ -473,6 +747,8 @@ impl CoeurMatrix {
             cles: self.voix.cles.clone(),
             horloge: self.horloge.clone(),
             annonce_a: tokio::time::Instant::now(),
+            msc4140,
+            differe: Depot::nouveau(),
         };
         let (commandes, reception) = mpsc::unbounded_channel();
         let tache = tokio::spawn(session(etat, reception, self.voix.evenements.subscribe()));
@@ -500,6 +776,19 @@ impl CoeurMatrix {
     /// renvoyée à tous. `false` hors appel.
     pub async fn republier_voix(&self) -> bool {
         self.commande_voix(Commande::Republier).await
+    }
+
+    /// Réécrit notre appartenance sans toucher aux clés : le même chemin que
+    /// le renouvellement périodique (`Etat::annoncer`), pour reprendre le
+    /// dessus après un témoin de départ. `false` hors appel.
+    pub async fn annoncer_voix(&self) -> bool {
+        self.commande_voix(Commande::Annoncer).await
+    }
+
+    /// Signal « une réponse de synchro est arrivée » : l'appli y relit l'état
+    /// du salon (témoin visant sa propre déclaration).
+    pub fn synchronisations_voix(&self) -> tokio::sync::broadcast::Receiver<()> {
+        self.voix.synchronisations.subscribe()
     }
 
     async fn commande_voix(&self, c: Commande) -> bool {

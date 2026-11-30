@@ -408,3 +408,116 @@ fn encrypted_roundtrip_through_the_gpui_backend() {
         drain.abort();
     });
 }
+
+#[test]
+fn un_salon_est_commun_par_sa_regle_publique_ou_son_allow_d_espace() {
+    let espace = "!equipe:test";
+    assert!(space_common_rule(None, espace) == false);
+    assert!(space_common_rule(Some(&json!({"join_rule": "public"})), espace));
+    assert!(space_common_rule(
+        Some(&json!({"join_rule": "restricted", "allow": [
+            {"type": "m.room_membership", "room_id": "!autre:test"},
+            {"type": "m.room_membership", "room_id": "!equipe:test"},
+        ]})),
+        espace
+    ));
+    assert!(space_common_rule(
+        Some(&json!({"join_rule": "knock_restricted", "allow": [
+            {"type": "m.room_membership", "room_id": "!equipe:test"},
+        ]})),
+        espace
+    ));
+    assert!(!space_common_rule(
+        Some(&json!({"join_rule": "restricted", "allow": [
+            {"type": "m.room_membership", "room_id": "!autre:test"},
+        ]})),
+        espace
+    ));
+    assert!(!space_common_rule(Some(&json!({"join_rule": "invite"})), espace));
+}
+
+#[test]
+fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
+    use crate::image_crop::{crop_rect, decode, final_jpeg};
+    use image::{Rgba, RgbaImage};
+    // 400×240 : le carré vient de la hauteur (240), centré, puis 256×256.
+    let source = RgbaImage::from_fn(400, 240, |x, y| {
+        Rgba([(x % 256) as u8, (y % 256) as u8, 40, 255])
+    });
+    let mut png = Vec::new();
+    source
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let decoded = decode(&png).unwrap();
+    let rect = crop_rect(decoded.width(), decoded.height(), 1., (0., 0.));
+    assert!((rect.side - 240.).abs() < 0.01, "{rect:?}");
+    let jpeg = final_jpeg(&decoded, rect).unwrap();
+    let decoded = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]), "l'avatar part en JPEG");
+    // Un fichier vide ou illisible est refusé explicitement.
+    assert!(decode(b"pas une image").is_err());
+}
+
+#[test]
+fn un_avatar_trop_grand_est_refuse_avant_decodage() {
+    use image::{Rgba, RgbaImage};
+    let source = RgbaImage::from_pixel(4097, 8, Rgba([0, 0, 0, 255]));
+    let mut png = Vec::new();
+    source
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let error = crate::image_crop::decode(&png).unwrap_err().to_string();
+    assert!(!error.is_empty());
+}
+
+#[test]
+fn la_hierarchie_espace_fusionne_les_pages_sans_perdre_children_state() {
+    // `hierarchieEspace` de Tauri suit `next_batch` : la première page porte le
+    // children_state de la racine, les suivantes les salons plus lointains.
+    let page1 = json!({
+        "rooms": [
+            {
+                "room_id": "!espace:test",
+                "room_type": "m.space",
+                "children_state": [
+                    {"type": "m.space.child", "state_key": "!a:test",
+                     "content": {"via": ["test"], "suggested": true}},
+                ],
+            },
+            {"room_id": "!a:test", "name": "A"},
+        ],
+        "next_batch": "page-2",
+    });
+    let page2 = json!({
+        "rooms": [
+            {"room_id": "!a:test", "name": "A (doublon de page)"},
+            {"room_id": "!b:test", "name": "B"},
+        ],
+    });
+    let fusion = fusionner_hierarchie(vec![page1, page2]);
+    let rooms = fusion["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), 3);
+    // La racine garde son children_state (elle vient de la première page).
+    assert_eq!(rooms[0]["room_id"], "!espace:test");
+    assert_eq!(rooms[0]["children_state"][0]["content"]["suggested"], true);
+    // Un doublon ne remplace pas la première version.
+    assert_eq!(rooms[1]["name"], "A");
+    assert_eq!(rooms[2]["room_id"], "!b:test");
+}
+
+#[test]
+fn un_echec_de_lecture_apres_creation_conserve_l_id_de_l_espace() {
+    // Contrat de `space_create` dès que `creer_espace` a réussi : une lecture
+    // de détails qui échoue devient un échec partiel, l'ID reste renvoyé et
+    // l'UI peut reprendre sans créer un second Espace.
+    let payload = Backend::space_create_payload(
+        "!cree:sion.test",
+        vec!["!cree:sion.test : lecture impossible".to_owned()],
+    );
+    assert_eq!(payload["space"], "!cree:sion.test");
+    assert_eq!(payload["partial_failures"].as_array().unwrap().len(), 1);
+    let complet = Backend::space_create_payload("!cree:sion.test", Vec::new());
+    assert_eq!(complet["space"], "!cree:sion.test");
+    assert!(complet["partial_failures"].as_array().unwrap().is_empty());
+}

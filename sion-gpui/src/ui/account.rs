@@ -1,6 +1,44 @@
 use super::*;
 
 impl SionApp {
+    /// Ligne de liste du panneau Compte : texte à gauche, 13 px, graisse
+    /// normale, rayon 12 et contour 1 px comme AccountPopover.tsx — les
+    /// pastilles centrées de `settings_small_button` restent aux réglages.
+    pub(super) fn account_line_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let p = self.palette;
+        self.bare_control(id.clone(), action, cx)
+            .relative()
+            .w_full()
+            .min_w_0()
+            .justify_start()
+            .px(px(12.))
+            .py(px(8.))
+            .min_h(px(34.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.outline_variant)
+            .bg(p.high)
+            .text_color(p.text)
+            .text_size(px(13.))
+            .font_weight(FontWeight::NORMAL)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .line_height(relative(1.3))
+                    .child(label.into()),
+            )
+            .child(self.record_bounds(&id))
+    }
+
     pub(super) fn render_account_popup(
         &mut self,
         page: Page,
@@ -52,6 +90,20 @@ impl SionApp {
                 cx,
             ));
         }
+        if let Some(error) = self
+            .overlay
+            .as_ref()
+            .filter(|overlay| matches!(overlay.kind, OverlayKind::Page(_)))
+            .and_then(|overlay| overlay.error.clone())
+        {
+            content = content.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.error)
+                    .child(error)
+                    .child(self.record_bounds("account-error")),
+            );
+        }
         content = content.child(if page == Page::Profile {
             self.render_account_profile(cx)
         } else {
@@ -72,24 +124,36 @@ impl SionApp {
             .occlude()
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // L'éditeur de recadrage est modal : un clic dans sa
+                    // fenêtre ne doit pas refermer le panneau qui l'a ouvert.
+                    if this.crop.is_some() {
+                        return;
+                    }
                     if !anchor.contains(&event.position) {
                         this.act(UiAction::Close, window, cx);
                     }
                 }),
             )
             .child(
-                div()
-                    .id("account-scroll")
-                    .max_h(px((height - 32.).max(68.)))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .mb(px(12.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("settings.account").to_uppercase()),
-                    )
-                    .child(content),
+                self.with_scrollbar(
+                    "account-scroll",
+                    ScrollbarAxis::Vertical,
+                    div()
+                        .id("account-scroll")
+                        .max_h(px((height - 32.).max(68.)))
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .mb(px(12.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t("settings.account").to_uppercase()),
+                        )
+                        // Marge basse dans le contenu défilant : sans elle la
+                        // dernière carte (badge « Session actuelle ») arrivait
+                        // collée au bord du panneau et paraissait rognée.
+                        .child(div().pb(px(12.)).child(content)),
+                ),
             )
             .child(self.record_bounds("account-popover"))
             .into_any_element()
@@ -132,7 +196,7 @@ impl SionApp {
                 )
         };
         let phone = self
-            .control(
+            .bare_control(
                 "account-phone",
                 UiAction::Form(FormKind::LoginQr, String::new()),
                 cx,
@@ -147,6 +211,7 @@ impl SionApp {
             .border_1()
             .border_color(p.accent.opacity(0.3))
             .bg(p.accent.opacity(0.08))
+            .hover(|style| style.bg(p.accent.opacity(0.14)))
             .child(
                 div()
                     .w(px(42.))
@@ -187,13 +252,41 @@ impl SionApp {
                             .text_color(p.accent)
                             .child(t("qr.phoneCardAction")),
                     ),
-            );
+            )
+            .child(Icon::new(IconName::ChevronRight).size(px(14.)))
+            .child(self.record_bounds("account-phone"));
         let mut profile = section("account.profileSection").border_t_0().pt_0();
-        let mut row = div().flex().items_center().gap(px(12.)).child(
+        let avatar_busy = self.avatar_uploading;
+        let avatar = div().relative().child(
             self.control("account-avatar", UiAction::Avatar, cx)
+                .relative()
                 .size(px(36.))
-                .child(avatar),
+                .when(avatar_busy, |control| control.opacity(0.5))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("settings.changeAvatar"))
+                        .build(window, cx)
+                })
+                .child(avatar)
+                // Badge crayon de AccountPopover.tsx : rien n'indiquait que
+                // l'avatar s'édite.
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-2.))
+                        .bottom(px(-2.))
+                        .size(px(16.))
+                        .rounded_full()
+                        .bg(p.accent)
+                        .text_color(p.on_accent)
+                        .text_size(px(9.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(if avatar_busy { "…" } else { "✎" }),
+                )
+                .child(self.record_bounds("account-avatar")),
         );
+        let mut row = div().flex().items_center().gap(px(12.)).child(avatar);
         if let Some(input) = field {
             let changed = input.read(cx).value().as_ref() != name;
             row = row.child(
@@ -207,8 +300,8 @@ impl SionApp {
                     .child(
                         div()
                             .relative()
-                            .h(px(36.))
                             .px(px(10.))
+                            .py(px(4.))
                             .rounded(px(10.))
                             .border_1()
                             .border_color(p.outline_variant)
@@ -223,16 +316,35 @@ impl SionApp {
                     ),
             );
             profile = profile.child(row);
+            if avatar_busy {
+                profile = profile.child(self.caption(t("settings.saving")));
+            }
             if changed {
-                profile = profile.child(self.settings_small_button(
-                    "account-save-name",
-                    t("settings.saveProfile"),
-                    UiAction::SaveAccountName,
-                    cx,
-                ));
+                profile = profile.child(
+                    self.settings_small_button(
+                        "account-save-name",
+                        if self.name_saving {
+                            t("settings.saving")
+                        } else {
+                            t("settings.saveProfile")
+                        },
+                        UiAction::SaveAccountName,
+                        cx,
+                    )
+                    .opacity(if self.name_saving { 0.6 } else { 1. }),
+                );
             }
         } else {
             profile = profile.child(row);
+        }
+        if let Some((success, message)) = self.account_notice.clone() {
+            profile = profile.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(if success { p.green } else { p.error })
+                    .child(message)
+                    .child(self.record_bounds("account-notice")),
+            );
         }
         profile = profile
             .child(
@@ -256,6 +368,7 @@ impl SionApp {
             .bg(p.high)
             .text_size(px(11.))
             .text_color(p.muted)
+            .when(self.banner_uploading, |banner| banner.opacity(0.5))
             .child(
                 div()
                     .p(px(8.))
@@ -286,7 +399,7 @@ impl SionApp {
             ));
         }
         let security = section("account.securitySection")
-            .child(self.settings_small_button(
+            .child(self.account_line_button(
                 "account-password",
                 t("settings.changePassword"),
                 UiAction::Form(FormKind::Password, String::new()),
@@ -299,19 +412,19 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(t("account.recoveryHint")),
             )
-            .child(self.settings_small_button(
+            .child(self.account_line_button(
                 "account-security",
                 t("gpui.ui.renew_my_recovery_key"),
                 UiAction::Page(Page::Security),
                 cx,
             ))
-            .child(self.settings_small_button(
+            .child(self.account_line_button(
                 "account-devices",
                 t("account.devices"),
                 UiAction::Page(Page::Devices),
                 cx,
             ))
-            .child(self.settings_small_button(
+            .child(self.account_line_button(
                 "account-ignored",
                 t_args(
                     "account.ignoredUsers",
@@ -324,7 +437,7 @@ impl SionApp {
                 cx,
             ));
         let deletion = section("account.deleteSection").child(
-            self.settings_small_button(
+            self.account_line_button(
                 "account-delete",
                 t("account.deleteAccount"),
                 UiAction::Form(FormKind::DeleteAccount, String::new()),
@@ -332,33 +445,23 @@ impl SionApp {
             )
             .text_color(p.error),
         );
-        let mut extra = div()
+        let extra = div()
             .border_t_1()
             .border_color(p.outline_variant)
             .pt(px(14.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(self.settings_small_button(
-                "profile-layout",
-                t("profile.section.disposition"),
-                UiAction::Page(Page::Layout),
+            // Ni « Administration » (le serveur a son bouton dédié dans
+            // l'en-tête, visible seulement pour un administrateur) ni
+            // « Disposition » (Tauri ne l'a pas dans le compte) : les réglages
+            // de disposition vivent dans Paramètres → Général.
+            .child(self.account_line_button(
+                "account-logout",
+                t("gpui.ui.sign_out_of_this_client"),
+                UiAction::Logout,
                 cx,
             ));
-        if self.server_admin() {
-            extra = extra.child(self.settings_small_button(
-                "account-admin",
-                t("gpui.ui.server_administration"),
-                UiAction::Page(Page::Admin),
-                cx,
-            ));
-        }
-        extra = extra.child(self.settings_small_button(
-            "account-logout",
-            t("gpui.ui.sign_out_of_this_client"),
-            UiAction::Logout,
-            cx,
-        ));
         div()
             .flex()
             .flex_col()

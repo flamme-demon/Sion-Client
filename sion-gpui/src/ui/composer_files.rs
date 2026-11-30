@@ -381,7 +381,7 @@ impl SionApp {
     }
 
     pub(super) fn paste_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.overlay.is_some()
+        if self.blocking_overlay()
             || !self.can_write()
             || self.edit.is_some()
             || !self.composer.read(cx).focus_handle(cx).is_focused(window)
@@ -574,7 +574,7 @@ impl SionApp {
                 .child(self.record_bounds(&format!("pending-file-{}", file.id)));
             cards = cards.child(card);
         }
-        view.child(cards)
+        self.with_scrollbar("pending-files", ScrollbarAxis::Vertical, view.child(cards))
             .child(self.record_bounds("pending-files"))
             .into_any_element()
     }

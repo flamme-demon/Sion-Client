@@ -2,7 +2,7 @@
 //! sont ordonnés du moins au plus préféré : prendre le dernier de chaque
 //! résolution évite d'afficher la taille d'un HLS puis de télécharger un DASH.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Garder la résolution demandée, puis préférer l'AV1 déjà encodé par la
@@ -110,7 +110,7 @@ pub fn resume(metadata: &Value) -> Value {
             }));
         }
     }
-    json!({ "duration": duree, "title": titre, "options": options })
+    json!({ "duration": duree, "title": titre, "options": options, "audio_size": taille_audio })
 }
 
 #[cfg(test)]
@@ -186,6 +186,22 @@ mod tests {
             {"height": 720, "vcodec": "av1", "acodec": "none", "filesize": 4000}
         ]}));
         assert_eq!(sans_audio_connu["options"][0]["size"], 0);
+    }
+
+    #[test]
+    fn l_estimation_audio_suit_la_piste_que_ba_telechargera() {
+        // La dernière piste audio-only est celle que `ba/b` prend ; la garde
+        // 40 Mo du son lit ce chiffre, jamais la taille vidéo.
+        let info = resume(&json!({"duration": 100, "formats": [
+            {"vcodec": "none", "acodec": "opus", "filesize": 1000},
+            {"vcodec": "none", "acodec": "opus", "filesize": 2500},
+            {"height": 720, "vcodec": "av01", "acodec": "none", "filesize": 4000}
+        ]}));
+        assert_eq!(info["audio_size"], 2500);
+        let sans_piste = resume(&json!({"formats": [
+            {"height": 720, "vcodec": "av01", "acodec": "aac", "filesize": 4000}
+        ]}));
+        assert_eq!(sans_piste["audio_size"], 0);
     }
 
     #[test]

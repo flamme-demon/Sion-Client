@@ -89,6 +89,11 @@ def exercise(window, process, log, destination):
             if b and p and p[1]+1 < b[1]+b[3]/2 < p[1]+p[3]-1:break
             if p:
                 f.point(p[0]+p[2]/2,p[1]+p[3]/2);f.xdo("click",5 if not b or b[1]>p[1] else 4)
+            else:
+                # Tracé réécrit en cours de frame (purge des clés volatiles,
+                # puis chaque `record_bounds`) : sans cette attente la boucle
+                # épuisait ses essais avant le rendu suivant.
+                time.sleep(.05)
         else:raise AssertionError("Retrait inaccessible : "+file["id"])
         f.click(key)
         f.wait(lambda:all(x["id"]!=file["id"] for x in files()),"Retrait sans effet")
@@ -103,17 +108,36 @@ def exercise(window, process, log, destination):
                 thumb=data.get("draft-thumbnail-"+file["id"]);meta=data.get("draft-meta-"+file["id"])
                 if thumb and meta:assert thumb[2:]==[48.,48.] and meta[0] >= thumb[0]+thumb[2]+9,(thumb,meta)
         f.capture(name)
-    def external_clipboard(mime,data,alternate=None,count=1):
+    def clipboard_paste(mime,data,alternate=None,count=1,click_composer=True,composer=None):
         source=f.profile/"external-clipboard";source.write_bytes(data)
         ready_file=f.profile/"clipboard-ready";ready_file.unlink(missing_ok=True)
         owner=subprocess.Popen([sys.executable,__file__,"--serve-clipboard",mime,str(source),str(ready_file),*([alternate] if alternate else [])],env=os.environ.copy())
         try:
             f.wait(ready_file.exists,"Source du presse-papiers absente")
-            f.click("composer-input")
+            if click_composer:
+                # `paste_attachment` exige que le composeur détienne le focus
+                # (`composer_files.rs:387`) : un clic perdu faisait échouer le
+                # collage avec « Pièces jointes non prêtes », ce qui se lisait
+                # comme un défaut MIME. Le clic doit donc être suivi d'un rendu
+                # puis d'une preuve de focus (frappe XTest, retirée aussitôt).
+                frame=f.status()["frame"]
+                f.click("composer-input")
+                f.wait(lambda:f.status()["frame"]>frame,"Aucun rendu après le clic dans le composeur")
+                before=f.status()["composer"]
+                f.xdo("type","--clearmodifiers","x")
+                f.wait(lambda:f.status()["composer"]==before+"x","Le composeur n’a pas le focus après le clic")
+                f.key("BackSpace")
+                f.wait(lambda:f.status()["composer"]==before,"Sentinelle de focus non retirée")
             f.key("ctrl+v")
-            ready(count)
+            if composer is not None:
+                f.wait(lambda:f.status()["composer"]==composer,
+                       "Le composeur a reçu du texte au lieu d’une pièce jointe : "+repr(f.status()["composer"]))
+            if count:ready(count)
+            else:time.sleep(.6)
         finally:
             owner.terminate();owner.wait(timeout=5)
+    def external_clipboard(mime,data,alternate=None,count=1):
+        clipboard_paste(mime,data,alternate,count,True)
 
     f.xdo("windowactivate","--sync",window)
     f.wait(lambda:"attachments" in f.status(),"État du brouillon absent")
@@ -178,7 +202,75 @@ def exercise(window, process, log, destination):
     command(op="readonly",enabled=True)
     command(op="drop",keys=["image"]);assert not files()
     command(op="readonly",enabled=False)
-    f.key("ctrl+comma");command(op="drop",keys=["image"]);assert not files();f.key("Escape")
+    # Panneaux latéraux non modaux (Paramètres, Compte) : Tauri laisse le chat
+    # utilisable, donc le dépôt et le collage d'image joignent le fichier au
+    # lieu de laisser le presse-papiers retomber sur le collage texte
+    # `file:///` du gestionnaire de fichiers. Le composeur est focalisé avant
+    # d'ouvrir le panneau : un clic dans le chat refermerait le popover Compte.
+    f.click("composer-input")
+    f.key("ctrl+comma")
+    f.wait(lambda:"settings-panel" in f.load("preview-layout.json"),"Panneau Paramètres absent")
+    command(op="drop",keys=["image"],at="center");ready(1)
+    assert files()[0]["path"]==manifest["image"],"Dépôt ignoré panneau Paramètres ouvert"
+    clear()
+    f.click("composer-input")
+    clipboard_paste("image/png",Path(manifest["image"]).read_bytes(),count=1,composer="")
+    assert files()[0]["owned"],"Image collée refusée panneau Paramètres ouvert"
+    clear()
+    f.click("composer-input")
+    clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=1,composer="")
+    pasted=files()[0]
+    assert pasted["path"]==manifest["image"],"URI non jointe panneau Paramètres ouvert"
+    # Attendre la carte de *ce* fichier : une clé de pièce jointe effacée reste
+    # dans la trace jusqu'à la purge de la frame suivante.
+    f.wait(lambda:"pending-file-"+pasted["id"] in f.load("preview-layout.json"),"Pièce jointe non peinte")
+    time.sleep(.6)
+    f.capture("settings-panel-attachment")
+    clear()
+    command(op="page",page="close")
+    # `settings-panel` n'est pas purgée du fichier de rectangles : la largeur
+    # du chat, elle, est peinte à chaque frame (1136 fermé, 844 panneau ouvert).
+    f.wait(lambda:f.load("preview-layout.json")["chat"][2]>1000,"Panneau Paramètres toujours affiché")
+
+    # Compte : un clic dans le chat referme le popover, donc le composeur est
+    # focalisé avant l'ouverture et le lot de pièces jointes s'accumule pour ne
+    # rien cliquer entre l'ouverture et les collages.
+    f.click("composer-input")
+    command(op="page",page="account")
+    f.wait(lambda:"account-popover" in f.load("preview-layout.json"),"Panneau Compte absent")
+    command(op="drop",keys=["image"],at="center");ready(1)
+    assert files()[0]["path"]==manifest["image"],"Dépôt ignoré panneau Compte ouvert"
+    clipboard_paste("image/png",Path(manifest["image"]).read_bytes(),count=2,click_composer=False,composer="")
+    assert files()[1]["owned"],"Image collée refusée panneau Compte ouvert"
+    clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=3,click_composer=False,composer="")
+    assert files()[2]["path"]==manifest["image"],"URI non jointe panneau Compte ouvert"
+    f.wait(lambda:sum(1 for k in f.load("preview-layout.json") if k.startswith("pending-file-"))==3,"Pièces jointes non peintes")
+    time.sleep(.6)
+    f.capture("account-panel-attachments")
+    clear()
+    command(op="page",page="close")
+    # `account-popover` n'est pas purgée non plus : le clic droit sur la ligne
+    # du salon qui suit prouve que le popover ne recouvre plus la colonne.
+
+    # Une vraie modale (Paramètres du salon) bloque toujours : le fond plein
+    # écran intercepte le dépôt, et le collage reste dans le champ focalisé de
+    # la fenêtre, jamais dans le composeur.
+    row=f.bounds(f"channel-row-{room}")
+    f.point(row[0]+row[2]/2,row[1]+row[3]/2);f.xdo("click",3)
+    f.wait(lambda:"room-menu-settings" in f.load("preview-layout.json"),"Menu contextuel du salon absent")
+    f.click("room-menu-settings")
+    f.wait(lambda:"roomdlg-dialog" in f.load("preview-layout.json"),"Paramètres du salon absents")
+    command(op="drop",keys=["image"],at="center")
+    time.sleep(.4);assert not files(),"Dépôt accepté sous une modale"
+    composer_before=f.status()["composer"]
+    f.click("roomdlg-field-name")
+    clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=0,click_composer=False)
+    assert not files(),"Fichier joint sous une modale"
+    assert f.status()["composer"]==composer_before,"Collage détourné vers le composeur sous une modale"
+    # Le bouton croix n'a pas de sonde de rectangle ; le fond de la modale
+    # ferme la fenêtre sur clic gauche (`modal_backdrop`).
+    f.point(20,20);f.xdo("click",1)
+    f.wait(lambda:"roomdlg-dialog" not in f.load("preview-layout.json"),"Paramètres du salon toujours ouverts")
     select(["video"]);ready(1)
     assert files()[0]["mime"].startswith("video/") and files()[0]["width"]==256 and files()[0]["height"]==128 and files()[0]["thumbnail"]
     verify("prepared-video");clear();assert Path(manifest["video"]).is_file()
@@ -210,7 +302,8 @@ def exercise(window, process, log, destination):
     assert Path(manifest["image"]).exists() and Path(manifest["document"]).exists()
     result={"prepare_before_send":True,"bounded_thumbnails":True,"partial_retry":True,"new_draft_preserved":True,
             "stale_ack_ignored":True,"clipboard_image":True,"native_file_mimes":3,"plain_text_preserved":True,
-            "native_drop":True,"room_scope":True,"owner_scope":True,"restored":True,"max_files":20,"video_metadata_and_poster":True}
+            "native_drop":True,"room_scope":True,"owner_scope":True,"restored":True,"max_files":20,"video_metadata_and_poster":True,
+            "settings_side_panel_gestures":True,"account_side_panel_gestures":True,"modal_blocks_gestures":True}
     (destination/"report.json").write_text(json.dumps(result,indent=2)+"\n")
     print("OK composition : "+json.dumps(result,ensure_ascii=False),flush=True)
 
@@ -226,7 +319,7 @@ if __name__=="__main__":
     args=parser.parse_args()
     root=ROOT/"sion-gpui/artifacts/composer-nov10";root.mkdir(parents=True,exist_ok=True)
     video=root/"silent.mkv"
-    subprocess.run(["ffmpeg","-v","error","-nostdin","-threads","1","-filter_threads","1","-f","lavfi","-i","testsrc2=size=256x128:rate=12","-t","4","-an","-c:v","ffv1","-threads","1","-y",str(video)],check=True,timeout=30)
+    video.write_bytes((ROOT/"build-scripts/fixtures/media/silent-256x128-4s.mkv").read_bytes())
     os.environ["SION_GPUI_TEST_VIDEO"]=str(video)
     for scenario in args.scenarios:
         assert scenario in {"parity-composer-files","parity-composer-en"}

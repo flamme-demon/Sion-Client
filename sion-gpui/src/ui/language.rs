@@ -11,6 +11,7 @@ impl SionApp {
                 "auth.registrationTokenPlaceholder",
             ),
             (&self.search, "spaces.searchRooms"),
+            (&self.space_search, "spaces.searchRoomsPlaceholder"),
             (&self.member_search, "members.search"),
             (&self.board_search[0], "soundboard.searchPlaceholder"),
             (&self.board_search[1], "gpui.searchMeme"),

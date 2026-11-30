@@ -72,6 +72,22 @@ def exercise(window, process, log, destination):
         assert 3 < len(rows) < 40, f"Les 1500 membres sont construits à la fois : {len(rows)}"
         readers = [rect for key, rect in bounds.items() if key.startswith("readers-")]
         assert readers and all(rect[3] < 45 for rect in readers), "La liste des 1500 lecteurs envahit le chat"
+        # « +N » doit être couvert par l'infobulle du groupe : survoler le
+        # compteur suffit à déclencher le constructeur (sonde préview).
+        more = next((key for key in bounds if key.startswith("readers-more-")), None)
+        assert more, "Compteur +N des lecteurs absent"
+        rect = bounds[more]
+        assert rect[2] < 80, f"Compteur +N trop large : {rect[2]} px"
+        trace = profile / "preview-tooltip.json"
+        trace.unlink(missing_ok=True)
+        xdo("mousemove", "--window", window, round(rect[0] + rect[2] / 2), round(rect[1] + rect[3] / 2))
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not trace.exists():
+            time.sleep(.05)
+        assert trace.exists(), "Le survol du +N n’ouvre pas l’infobulle « Vu par »"
+        payload = json.loads(trace.read_text())
+        assert payload["id"] == more.removeprefix("readers-more-"), "Infobulle sur un autre message"
+        assert payload["text"].startswith("Vu par ") and "Lecteur 1499" in payload["text"], "Infobulle des lecteurs incomplète"
         panel = bounds["members"]
         xdo("mousemove", "--window", window, round(panel[0] + 100), round(panel[1] + 250))
         xdo("click", "--repeat", 15, "--delay", 40, 5)
@@ -94,16 +110,24 @@ def exercise(window, process, log, destination):
             capture("members-search-failed")
             raise AssertionError(f"Recherche incorrecte : {visible}")
         capture("members-search")
-        (destination / "members-checks.json").write_text(json.dumps({"members":1500,"initial_rendered_rows":len(rows),"resize_response_ms":response,"search_last_member":True}, indent=2) + "\n")
+        (destination / "members-checks.json").write_text(json.dumps({"members":1500,"initial_rendered_rows":len(rows),"resize_response_ms":response,"search_last_member":True,"tooltip_on_plus":True}, indent=2) + "\n")
         print(f"OK 1500 membres : {len(rows)} lignes initiales, défilement, recherche, redimensionnement {response} ms", flush=True)
         return
 
     checks = []
 
     def verify(label):
-        time.sleep(0.4)
-        bounds = geometry()
-        rows = {key: rect for key, rect in bounds.items() if key.startswith("message-attachmentcase-")}
+        # `preview-layout.json` est réécrit pendant la peinture : un instantané
+        # pris entre la purge des clés volatiles et leur `record_bounds` peut
+        # être complet en JSON mais sans aucune ligne. Attendre une frame qui
+        # porte les deux messages au lieu d'échouer sur cet instantané.
+        deadline = time.monotonic() + 6
+        while True:
+            time.sleep(0.4)
+            bounds = geometry()
+            rows = {key: rect for key, rect in bounds.items() if key.startswith("message-attachmentcase-")}
+            if len(rows) >= 2 or time.monotonic() >= deadline:
+                break
         assert len(rows) >= 2
         for key, rect in bounds.items():
             if key.startswith("bubble-attachmentcase-"):

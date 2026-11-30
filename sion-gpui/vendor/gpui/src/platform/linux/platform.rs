@@ -598,6 +598,21 @@ pub(super) fn open_uri_internal(
     uri: &str,
     activation_token: Option<String>,
 ) {
+    // Sion : les contrôles graphiques ne doivent jamais lancer de navigateur.
+    // Avec `SION_GPUI_TEST_OPEN_URL_LOG`, l'URL demandée est simplement
+    // consignée, ce qui prouve qu'un clic sur le fil l'ouvre — ou pas.
+    if let Some(path) = std::env::var_os("SION_GPUI_TEST_OPEN_URL_LOG") {
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "{uri}");
+        }
+        return;
+    }
+
     if let Some(uri) = ashpd::url::Url::parse(uri).log_err() {
         executor
             .spawn(async move {

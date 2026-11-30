@@ -81,7 +81,6 @@ pub struct Preferences {
     pub layout: crate::layout::DesktopLayout,
     pub theme_id: String,
     pub custom_themes: Vec<CustomTheme>,
-    pub ffmpeg_path: String,
     pub ytdlp_path: String,
     pub language: String,
     pub theme_tokens: BTreeMap<String, String>,
@@ -102,6 +101,16 @@ pub struct Preferences {
     pub noise_mix: f32,
     pub audio_quality: String,
     pub link_previews: bool,
+    /// Écart GPUI demandé par l'utilisateur : Tauri garde l'étape « Analyser »,
+    /// ici l'import démarre dès qu'un lien valide est collé. Défaut activé.
+    #[serde(default = "video_import_auto_par_defaut")]
+    pub video_import_auto: bool,
+    /// Serveur puis appareil (défaut), serveur seul, ou appareil seul (Tauri).
+    #[serde(default)]
+    pub preview_source: crate::links::PreviewSourceSetting,
+    /// Aperçus dans les salons chiffrés : désactivé par défaut (Element).
+    #[serde(default)]
+    pub previews_in_encrypted_rooms: bool,
     pub voice_sounds: BTreeMap<String, CueSettings>,
     pub active_room: Option<String>,
     pub active_space: Option<String>,
@@ -122,6 +131,42 @@ pub struct Preferences {
     pub memeboard_enabled: bool,
     pub push_to_talk: bool,
     pub share_system_audio: bool,
+    /// Côté partageur : fenêtre transparente par-dessus l'écran partagé qui
+    /// affiche les curseurs et clics des spectateurs. Défaut `false` comme
+    /// `screenShareCursorOverlay` dans Tauri ; basculable en cours de partage.
+    #[serde(default)]
+    pub share_cursor_overlay: bool,
+    /// Plafond de définition envoyé aux spectateurs : 720, 1080 ou 1440.
+    #[serde(default = "partage_1080")]
+    pub share_resolution: u32,
+    /// Images par seconde visées : 5, 15, 30 ou 60.
+    #[serde(default = "partage_15")]
+    pub share_framerate: u32,
+    /// Ancien débit fixe : conservé pour relire les profils existants, mais la
+    /// publication suit désormais la table Tauri (`screenshare_config`).
+    #[serde(default = "partage_debit")]
+    pub share_bitrate: u32,
+    /// Mode qualité du partage : `auto` (défaut) garde la définition native
+    /// jusqu'à un plafond 1440p/30 ; `custom` applique résolution et cadence.
+    #[serde(default = "partage_auto")]
+    pub share_quality_mode: String,
+    /// Codec publié : `auto` (défaut), `av1`, `h264`, `vp9` ou `vp8`.
+    #[serde(default = "partage_auto")]
+    pub share_codec: String,
+    /// Écran partagé choisi dans la fenêtre d'options, par index dans la liste
+    /// des moniteurs. Tauri ne l'affiche que sur Windows (`screenShareSourceId`
+    /// « screen:N:0 ») ; sous Wayland le portail choisit lui-même. `0` = premier.
+    #[serde(default)]
+    pub share_source_index: u32,
+    /// Couper le son des partages d'écran que je regarde, sans toucher aux voix.
+    #[serde(default)]
+    pub share_muted: bool,
+    /// Volume du son des partages, indépendant de celui des participants.
+    #[serde(default = "volume_plein")]
+    pub share_volume: f32,
+    /// Volumes et état de sourdine par partage.
+    #[serde(default)]
+    pub share_volumes: BTreeMap<String, ParticipantVolume>,
     pub global_shortcuts: bool,
     #[serde(default)]
     pub shortcuts_revision: u32,
@@ -147,6 +192,20 @@ pub struct Preferences {
     pub meme_counts: BTreeMap<String, u64>,
     pub board_categories: [String; 2],
     pub board_top: [bool; 2],
+    /// Dernier message vu par salon, en millisecondes. Persisté comme le
+    /// `lastReadMessageId` du client Tauri : sans lui, un relancement remet
+    /// tous les compteurs de non-lus à zéro.
+    #[serde(default)]
+    pub read_markers: BTreeMap<String, i64>,
+    /// Témoins de départ (`com.sion.call.left`) qui n'ont pas pu être publiés :
+    /// l'affichage applique localement la même éviction jusqu'à la prochaine
+    /// connexion LiveKit ou la disparition de la déclaration.
+    #[serde(default)]
+    pub call_witnesses: Vec<crate::call_witness::TemoinLocal>,
+    /// Dernier instant où l'utilisateur a lu quelque chose. Il sert de repère
+    /// aux salons jamais ouverts : ce qui est arrivé depuis compte comme non lu.
+    #[serde(default)]
+    pub last_seen_at: i64,
 }
 
 impl Default for Preferences {
@@ -156,7 +215,6 @@ impl Default for Preferences {
             layout: crate::layout::DesktopLayout::default(),
             theme_id: "sion-dark".into(),
             custom_themes: vec![],
-            ffmpeg_path: String::new(),
             ytdlp_path: String::new(),
             language: String::new(),
             theme_tokens: BTreeMap::new(),
@@ -177,6 +235,9 @@ impl Default for Preferences {
             noise_mix: 1.,
             audio_quality: "voiceHD".into(),
             link_previews: true,
+            video_import_auto: true,
+            preview_source: crate::links::PreviewSourceSetting::ServerThenClient,
+            previews_in_encrypted_rooms: false,
             voice_sounds: BTreeMap::new(),
             active_room: None,
             active_space: None,
@@ -196,7 +257,17 @@ impl Default for Preferences {
             soundboard_enabled: true,
             memeboard_enabled: true,
             push_to_talk: false,
-            share_system_audio: false,
+            share_system_audio: true,
+            share_cursor_overlay: false,
+            share_resolution: 1080,
+            share_framerate: 15,
+            share_bitrate: 5_000_000,
+            share_quality_mode: "auto".into(),
+            share_codec: "auto".into(),
+            share_source_index: 0,
+            share_muted: false,
+            share_volume: 1.,
+            share_volumes: BTreeMap::new(),
             global_shortcuts: true,
             shortcuts_revision: 1,
             mute_shortcut: "f8".into(),
@@ -221,6 +292,9 @@ impl Default for Preferences {
             meme_counts: BTreeMap::new(),
             board_categories: [String::new(), String::new()],
             board_top: [false; 2],
+            read_markers: BTreeMap::new(),
+            call_witnesses: Vec::new(),
+            last_seen_at: 0,
         }
     }
 }
@@ -263,6 +337,26 @@ impl Preferences {
             .sort_by(|a, b| self.emoji_counts.get(b).cmp(&self.emoji_counts.get(a)));
         self.recent_emojis.dedup();
         self.recent_emojis.truncate(8);
+    }
+
+    /// Gain appliqué aux pistes de son de partage : coupé net quand on a
+    /// muté le partage, sinon le volume choisi. Distinct du gain de voix pour
+    /// qu'un partage bruyant ne force pas à baisser la personne.
+    pub fn share_gain(&self) -> f32 {
+        if self.share_muted {
+            0.
+        } else {
+            self.share_volume.clamp(0., 1.)
+        }
+    }
+
+    /// Gain pour un partage spécifique en fonction de sa configuration per-share,
+    /// ou la valeur globale par défaut.
+    pub fn share_volume_gain(&self, key: &str) -> f32 {
+        self.share_volumes
+            .get(key)
+            .map(|v| v.gain())
+            .unwrap_or_else(|| self.share_gain())
     }
 
     pub fn participant_gain(&self, identity: &str) -> f32 {
@@ -360,6 +454,34 @@ impl Preferences {
         ) {
             self.audio_quality = "voiceHD".into();
         }
+        // Réglages de partage : mêmes valeurs que les menus Tauri. Une valeur
+        // inconnue (profil édité à la main, ancienne version) retombe sur le
+        // défaut au lieu de faire échouer le démarrage du partage.
+        if !matches!(self.share_quality_mode.as_str(), "auto" | "custom") {
+            self.share_quality_mode = "auto".into();
+        }
+        if !matches!(
+            self.share_codec.as_str(),
+            "auto" | "av1" | "h264" | "vp9" | "vp8"
+        ) {
+            self.share_codec = "auto".into();
+        }
+        if !matches!(self.share_resolution, 720 | 1080 | 1440) {
+            self.share_resolution = 1080;
+        }
+        if !matches!(self.share_framerate, 5 | 15 | 30 | 60) {
+            self.share_framerate = 15;
+        }
+        // Index d'écran : un profil bricolé à la main ne doit pas faire échouer
+        // la sélection de la source au démarrage du partage.
+        if self.share_source_index > 15 {
+            self.share_source_index = 0;
+        }
+        self.share_volume = bound(self.share_volume, 0., 1., 1.);
+        self.share_volumes.retain(|key, volume| {
+            volume.volume = bound(volume.volume, 0., 2., 1.);
+            !key.is_empty()
+        });
         self.voice_sounds.retain(|key, cfg| {
             cfg.gain = bound(cfg.gain, 0., 3., 0.7);
             VOICE_CUES.contains(&key.as_str())
@@ -709,4 +831,62 @@ mod tests {
             );
         }
     }
+
+    /// A profile written before the single-FFmpeg work still carries
+    /// `ffmpeg_path`. Dropping the field must not reset the rest of the
+    /// profile: serde ignores unknown keys, and every stored setting survives.
+    #[test]
+    fn legacy_profile_with_an_ffmpeg_path_still_loads_every_other_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let legacy = r#"{
+            "ffmpeg_path": "/home/flamme/.local/bin/ffmpeg",
+            "ytdlp_path": "/custom/yt-dlp",
+            "theme_id": "sion-light",
+            "server": "https://sion.example.org",
+            "font_size": 17.0,
+            "sidebar_width": 300.0,
+            "dark": false,
+            "link_previews": false,
+            "drafts": {"!one:server": "brouillon ancien"}
+        }"#;
+        std::fs::write(directory.path().join("preferences.json"), legacy).unwrap();
+        let loaded = Preferences::load(directory.path());
+        assert_eq!(loaded.ytdlp_path, "/custom/yt-dlp");
+        assert_eq!(loaded.theme_id, "sion-light");
+        assert_eq!(loaded.server, "https://sion.example.org");
+        assert_eq!(loaded.font_size, 17.);
+        assert_eq!(loaded.sidebar_width, 300.);
+        assert!(!loaded.dark);
+        assert!(!loaded.link_previews);
+        assert_eq!(loaded.drafts["!one:server"], "brouillon ancien");
+        // Saving rewrites the profile without the obsolete key.
+        loaded.save(directory.path()).unwrap();
+        let saved = std::fs::read_to_string(directory.path().join("preferences.json")).unwrap();
+        assert!(!saved.contains("ffmpeg_path"), "{saved}");
+        assert_eq!(Preferences::load(directory.path()).theme_id, "sion-light");
+    }
+}
+
+fn partage_1080() -> u32 {
+    1080
+}
+
+fn partage_15() -> u32 {
+    15
+}
+
+fn partage_debit() -> u32 {
+    5_000_000
+}
+
+fn partage_auto() -> String {
+    "auto".into()
+}
+
+fn volume_plein() -> f32 {
+    1.
+}
+
+fn video_import_auto_par_defaut() -> bool {
+    true
 }

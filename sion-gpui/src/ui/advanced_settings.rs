@@ -6,10 +6,10 @@ impl SionApp {
             "diagnostic"
         } else if command == "settings-cache-purge" {
             "purge"
+        } else if command == "settings-tauri-import" {
+            "tauri-import"
         } else if command.starts_with("settings-ytdlp-") || fields["tool"] == "yt-dlp" {
             "yt-dlp"
-        } else if fields["tool"] == "ffmpeg" {
-            "ffmpeg"
         } else if command.starts_with("tts-") {
             "tts"
         } else {
@@ -184,7 +184,7 @@ impl SionApp {
                     .child(self.record_bounds("advanced-update-card")),
             )
             .child(self.render_diagnostic_card(&data, busy, cx))
-            .child(self.render_tool_card("ffmpeg", &data, busy, cx));
+            .child(self.render_video_module_card(&data));
         let mut tts = self
             .settings_card()
             .gap(px(8.))
@@ -308,7 +308,13 @@ impl SionApp {
                 .text_color(p.error),
             );
         }
-        body = body.child(purge.child(self.advanced_feedback_for("purge")));
+        body = body
+            .child(self.render_tauri_import_card(busy, cx))
+            .child(purge.child(self.advanced_feedback_for("purge")))
+            // « Disposition avancée » : les trois cartes de l'ancienne page
+            // Disposition, repliées en bas de l'onglet, état gardé pour la
+            // session.
+            .child(self.layout_advanced_section(self.disposition_advanced_open, cx));
         body.child(
             div()
                 .text_size(px(11.))
@@ -408,8 +414,13 @@ impl SionApp {
                                     .child(t("diagnostic.hint")),
                             ),
                     )
-                    .child(
-                        self.control(
+                    .child({
+                        let toggle_hover = if active {
+                            self.hover_fill(p.accent)
+                        } else {
+                            p.highest
+                        };
+                        self.bare_control(
                             "advanced-diagnostic-mode",
                             if blocked {
                                 UiAction::Noop
@@ -426,6 +437,7 @@ impl SionApp {
                         .h(px(24.))
                         .rounded_full()
                         .bg(if active { p.accent } else { p.high })
+                        .hover(move |style| style.bg(toggle_hover))
                         .when(blocked, |d| d.opacity(0.5))
                         .child(
                             div()
@@ -436,8 +448,8 @@ impl SionApp {
                                 .rounded_full()
                                 .bg(if active { p.on_accent } else { p.muted }),
                         )
-                        .child(self.record_bounds("advanced-diagnostic-mode")),
-                    ),
+                        .child(self.record_bounds("advanced-diagnostic-mode"))
+                    }),
             )
             .child(self.caption(if !ready {
                 t("gpui.ui.loading").into()
@@ -549,6 +561,102 @@ impl SionApp {
         .child(self.caption(t("diagnostic.localHint")))
         .child(self.advanced_feedback_for("diagnostic"))
     }
+    /// Read-only card: the media module has no path to choose, no executable to
+    /// update. It reports its `sion_video_check_v1` state, the FFmpeg versions
+    /// it links and the encoders it can actually open.
+    fn render_video_module_card(&self, data: &Value) -> Div {
+        let p = self.palette;
+        let module = &data["video_module"];
+        let ready = module["ok"] == true;
+        let state = if ready {
+            t("gpui.settings.videoModuleReady").to_owned()
+        } else {
+            t_args(
+                "gpui.settings.videoModuleFailed",
+                &[(
+                    "error",
+                    module["error"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| t("gpui.settings.videoModuleUnknown").to_owned()),
+                )],
+            )
+        };
+        let mut card = self
+            .settings_card()
+            .gap(px(8.))
+            .child(self.record_bounds("advanced-video-module-card"))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .child(t("gpui.settings.videoModuleTitle")),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(if ready { p.green } else { p.error })
+                    .child(state),
+            )
+            .child(self.caption(t("gpui.settings.videoModuleHint")));
+        if ready {
+            let libraries = &module["libraries"];
+            let version = |name: &str| {
+                libraries[name]
+                    .as_str()
+                    .unwrap_or(t("gpui.settings.videoModuleUnknown"))
+            };
+            card = card.child(self.caption(t_args(
+                "gpui.settings.videoModuleLibraries",
+                &[
+                    ("avcodec", version("avcodec").to_owned()),
+                    ("avformat", version("avformat").to_owned()),
+                    ("avdevice", version("avdevice").to_owned()),
+                ],
+            )));
+            let encoders = usable_encoders(module);
+            let encoders = if encoders.is_empty() {
+                format!(
+                    "{} — {}",
+                    t("gpui.settings.videoModuleNoEncoders"),
+                    module["encoders_error"]
+                        .as_str()
+                        .unwrap_or(t("gpui.settings.videoModuleUnknown"))
+                )
+            } else {
+                t_args(
+                    "gpui.settings.videoModuleEncoders",
+                    &[("encoders", encoders.join(" · "))],
+                )
+            };
+            card = card.child(self.caption(encoders));
+        }
+        card.child(self.record_bounds("advanced-video-module-state"))
+    }
+    fn render_tauri_import_card(&self, busy: bool, cx: &mut Context<Self>) -> Div {
+        let has_session = self
+            .backend
+            .directory
+            .join("matrix")
+            .join("session.json")
+            .is_file();
+        let mut card = self
+            .settings_card()
+            .gap(px(8.))
+            .child(self.record_bounds("advanced-tauri-import-card"))
+            .child(self.advanced_title("gpui.tauriImport.title"))
+            .child(self.caption(t("gpui.tauriImport.hint")))
+            .child(self.advanced_button(
+                "advanced-tauri-import",
+                "gpui.tauriImport.button",
+                UiAction::Native("settings-tauri-import", Value::Null),
+                busy,
+                cx,
+            ));
+        if has_session {
+            card = card.child(self.caption(t("gpui.tauriImport.sessionPresent")));
+        }
+        card.child(self.advanced_feedback_for("tauri-import"))
+    }
     fn render_tool_card(
         &self,
         tool: &'static str,
@@ -556,19 +664,11 @@ impl SionApp {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (title, hint, path) = if tool == "ffmpeg" {
-            (
-                "gpui.settings.ffmpegPath",
-                "gpui.settings.ffmpegHint",
-                &self.preferences.ffmpeg_path,
-            )
-        } else {
-            (
-                "gpui.settings.ytdlpPath",
-                "gpui.settings.ytdlpHint",
-                &self.preferences.ytdlp_path,
-            )
-        };
+        let (title, hint, path) = (
+            "gpui.settings.ytdlpPath",
+            "gpui.settings.ytdlpHint",
+            &self.preferences.ytdlp_path,
+        );
         let status = &data["tools"][tool];
         let p = self.palette;
         let field = self
@@ -693,5 +793,68 @@ impl SionApp {
             busy,
             cx,
         ))
+    }
+}
+
+/// Usable encoders as codec labels, not build names: `libsvtav1` and
+/// `libaom-av1` both answer "AV1", and the read-only card has one entry per
+/// codec the conversion policy can actually reach.
+fn usable_encoders(module: &Value) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
+    for kind in ["video", "audio"] {
+        for entry in module[kind].as_array().into_iter().flatten() {
+            if entry["usable"] != true {
+                continue;
+            }
+            let codec = entry["codec"].as_str().unwrap_or_default();
+            let label = match codec {
+                "av1" => "AV1",
+                "h264" => "H.264",
+                "hevc" => "HEVC",
+                "mpeg4" => "MPEG-4",
+                "aac" => "AAC",
+                "opus" => "Opus",
+                other => other,
+            };
+            if !labels.iter().any(|known| known == label) {
+                labels.push(label.to_owned());
+            }
+        }
+    }
+    labels
+}
+
+#[cfg(test)]
+mod module_card_tests {
+    // Pas de `use super::*` : le prélude de GPUI exporte un attribut `test`.
+    use super::usable_encoders;
+    use serde_json::json;
+
+    #[test]
+    fn module_card_lists_each_usable_codec_once() {
+        let module = json!({
+            "ok": true,
+            "video": [
+                {"name":"libsvtav1","codec":"av1","usable":true,"error":null},
+                {"name":"libaom-av1","codec":"av1","usable":true,"error":null},
+                {"name":"libopenh264","codec":"h264","usable":false,"error":"absent"},
+                {"name":"mpeg4","codec":"mpeg4","usable":true,"error":null}
+            ],
+            "audio": [
+                {"name":"aac","codec":"aac","usable":true,"error":null},
+                {"name":"libopus","codec":"opus","usable":true,"error":null}
+            ]
+        });
+        assert_eq!(
+            usable_encoders(&module),
+            vec![
+                "AV1".to_owned(),
+                "MPEG-4".to_owned(),
+                "AAC".to_owned(),
+                "Opus".to_owned()
+            ]
+        );
+        assert!(usable_encoders(&json!({"ok": false})).is_empty());
+        assert!(usable_encoders(&json!({"ok": true, "video": [], "audio": []})).is_empty());
     }
 }

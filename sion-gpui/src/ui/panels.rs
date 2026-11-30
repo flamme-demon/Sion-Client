@@ -1,5 +1,6 @@
 use super::*;
 use gpui_component::h_virtual_list;
+use gpui_component::scroll::ScrollbarHandle as _;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone)]
@@ -18,24 +19,48 @@ enum MemberPresentation {
 #[derive(Clone)]
 pub(super) struct DraggedPanel {
     pub key: String,
-    pub title: String,
 }
+/// Titre d'un module, partagé par l'en-tête et la carte de glisser
+/// (`PANNEAU_TITRES` côté Tauri, `panneaux.ts`).
+pub(super) fn panel_title(key: &str) -> &'static str {
+    t(match key {
+        "members" => "members.title",
+        "pins" => "chat.pinnedList",
+        "soundboard" => "soundboard.title",
+        "memeboard" => "memeboard.title",
+        "espaces" => "spaces.title",
+        _ => "transcript.title",
+    })
+}
+/// L'aperçu de glisser n'est pas peint ici : `render_workspace` dessine la
+/// carte de 230 px qui suit le pointeur (titre, destination, « Relâche pour
+/// placer »), comme `ModuleEnMain.tsx`. Cette entité ne porte que la charge
+/// du glisser et son type.
 impl Render for DraggedPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_4()
-            .py_3()
-            .rounded_lg()
-            .bg(rgb(0x343046))
-            .text_color(rgb(0xffffff))
-            .shadow_lg()
-            .child(self.title.clone())
+        div().w(px(1.)).h(px(1.))
     }
+}
+
+/// Avance horizontale d'une bande pour une molette verticale.
+///
+/// `maximum` est la course *positive* rendue par `ScrollHandle::max_offset`
+/// (contenu − fenêtre, 0 quand tout tient, `vendor/gpui/src/elements/div.rs`
+/// calcule `scroll_max = (contenu − bornes).max(0)`), `current` est l'offset
+/// GPUI (négatif quand on descend) et `delta_y` le delta vertical de la
+/// molette (négatif vers le bas). Rend `None` quand la bande tient ou que le
+/// geste ne déplace rien : l'événement reste alors au parent.
+fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Option<f32> {
+    if maximum <= 0. || delta_y == 0. {
+        return None;
+    }
+    let next = (current + delta_y).clamp(-maximum, 0.);
+    (next != current).then_some(next)
 }
 
 impl SionApp {
     fn panel_visible(&self, key: &str) -> bool {
-        if !matches!(key, "soundboard" | "memeboard") {
+        if !matches!(key, "soundboard" | "memeboard" | "transcription") {
             return true;
         }
         #[cfg(feature = "native-voice")]
@@ -96,7 +121,7 @@ impl SionApp {
             let sidebar = match self.preferences.layout.sidebar_mode {
                 crate::layout::SidebarMode::Hidden => 8.,
                 crate::layout::SidebarMode::Rail => 78.,
-                _ if width < 850. => 78.,
+                _ if width < crate::layout::NARROW_WIDTH => 78.,
                 _ => self.preferences.layout.sidebar_width + 6.,
             };
             let remaining = width
@@ -122,16 +147,29 @@ impl SionApp {
             };
             self.preferences.layout.size(zone).min(maximum).max(150.)
         };
-        let mut cards = div()
+        let cards = div()
             .id(SharedString::from(format!("zone-cards-{zone}")))
             .size_full()
             .flex()
             .gap(px(12.))
             .when(horizontal, |d| d.overflow_x_scroll())
-            .when(!horizontal, |d| d.flex_col().overflow_y_scroll());
+            // La colonne défile, comme `.sion-zone-panneaux` de Tauri
+            // (`overflow-y:auto`, `src/index.css:589`) : cinq modules dans une
+            // zone de 800 px la débordent (5 × 180 + 4 × 12 = 948 px) et le
+            // cinquième était jusqu'ici inaccessible. Chaque carte garde sa
+            // hauteur minimale et son propre défilement interne.
+            .when(!horizontal, |d| d.flex_col().min_h_0().overflow_y_scroll());
+        // Une colonne de zone défile **sans barre** : c'est une surface de
+        // disposition, pas une liste de contenu (le client Tauri n'en peint
+        // aucune sur les rails ni les colonnes). Seuls les modules gardent la
+        // leur, quand leur grille déborde vraiment.
+        let mut cards = cards.track_scroll(&self.scroll_handle(&format!("zone-cards-{zone}")));
         for panel in panels {
+            let dragged = self.disposition.dragging.as_deref() == Some(panel.as_str());
+            let previous = format!("panel-{panel}");
             cards = cards.child(
                 div()
+                    .id(SharedString::from(previous))
                     .relative()
                     .flex_1()
                     .min_w_0()
@@ -143,11 +181,17 @@ impl SionApp {
                     .border_color(self.palette.border)
                     .bg(self.palette.surface)
                     .overflow_hidden()
+                    // Module saisi : la source s'atténue et prend le contour
+                    // d'accent (`.sion-module-saisi`, `src/index.css:609`).
+                    .when(dragged, |d| {
+                        d.opacity(0.45).border_color(self.palette.accent)
+                    })
                     .child(self.record_bounds(&panel))
                     .child(self.background_layer(&panel, cx))
                     .child(self.render_panel(&panel, window, cx)),
             );
         }
+        let cards = cards;
         div()
             .relative()
             .flex_shrink_0()
@@ -175,14 +219,14 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (key, title_key) = match panel {
-            "members" => ("members", "members.title"),
-            "pins" => ("pins", "chat.pinnedList"),
-            "soundboard" => ("soundboard", "soundboard.title"),
-            "memeboard" => ("memeboard", "memeboard.title"),
-            _ => ("transcription", "transcript.title"),
+        let key = match panel {
+            "members" => "members",
+            "pins" => "pins",
+            "soundboard" => "soundboard",
+            "memeboard" => "memeboard",
+            _ => "transcription",
         };
-        let title = t(title_key);
+        let title = panel_title(key);
         let count = match key {
             "soundboard" => self.sounds.iter().filter(|s| s.kind != "voice").count(),
             "memeboard" => self.memes.len(),
@@ -239,8 +283,21 @@ impl SionApp {
                 },
         );
         let compact_members = key == "members" && horizontal && zone_height <= 160.;
-        let header = div()
+        // Ligne de sous-titre vocal des boards en colonne : le compteur y
+        // descend, ce qui rend au titre sa largeur naturelle. Ailleurs (pins,
+        // membres, disposition horizontale) il reste dans l'en-tête, à droite.
+        let voice_space = (!horizontal && matches!(key, "soundboard" | "memeboard"))
+            .then(|| {
+                self.preferences
+                    .active_space
+                    .as_ref()
+                    .and_then(|id| self.rooms.iter().find(|room| &room.id == id))
+                    .map(|room| room.name.clone())
+            })
+            .flatten();
+        let mut header = div()
             .id(SharedString::from(format!("panel-header-{key}")))
+            .relative()
             .px(px(12.))
             .pt(px(10.))
             .pb(px(8.))
@@ -249,52 +306,54 @@ impl SionApp {
             .flex()
             .items_center()
             .gap(px(6.))
+            .child(self.record_bounds(&format!("panel-header-{key}")))
             .child(
+                // Comme `.sion-panneau-titre` de Tauri (`flex: 0 1 auto` et
+                // `min-width: 0`) : le titre garde sa largeur naturelle tant
+                // que la place le permet ; il ne cède qu'en dernier recours.
                 div()
                     .id(SharedString::from(format!("drag-{key}")))
+                    .relative()
                     .cursor_move()
                     .flex()
                     .items_center()
                     .gap(px(5.))
                     .min_w_0()
-                    .on_drag(
-                        DraggedPanel {
-                            key: key.into(),
-                            title: title.to_owned(),
-                        },
-                        |panel, _, _, cx| cx.new(|_| panel.clone()),
-                    )
-                    .child(div().text_color(self.palette.outline).child("⠿"))
+                    .overflow_hidden()
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("layout.dragPanel"))
+                            .build(window, cx)
+                    })
+                    .on_drag(DraggedPanel { key: key.into() }, |panel, _, _, cx| {
+                        cx.new(|_| panel.clone())
+                    })
                     .child(
                         div()
+                            .flex_shrink_0()
+                            .text_color(self.palette.outline)
+                            .child("⠿"),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .font_family("Sion Heading")
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(13.))
-                            .text_ellipsis()
+                            .child(self.record_bounds(&format!("panel-title-{key}")))
+                            // GPUI 0.2.2 ne sait pas ellipser un titre `nowrap` :
+                            // `text_ellipsis()` y réduit le texte à « … » ou le
+                            // laisse se replier sur une deuxième ligne cachée.
+                            // Le titre est donc peint tel quel, à sa largeur
+                            // naturelle ; aux largeurs minimales testées il
+                            // tient en entier (le harnais compare au fantôme
+                            // `panel-natural-*`). En dessous, il est rogné au
+                            // bord au lieu d'être ellipsé — dit et assumé.
                             .child(title),
                     ),
             )
-            .when(key != "transcription", |d| {
-                d.child(
-                    div()
-                        .px_2()
-                        .py(px(2.))
-                        .rounded_full()
-                        .bg(self.palette.high)
-                        .text_size(px(10.))
-                        .text_color(self.palette.muted)
-                        .child(match key {
-                            "soundboard" => {
-                                t_args("soundboard.soundCount", &[("count", count.to_string())])
-                            }
-                            "memeboard" => {
-                                t_args("memeboard.count", &[("count", count.to_string())])
-                            }
-                            "members" => t_args("members.count", &[("count", count.to_string())]),
-                            _ => t_args("chat.pinnedMessageCount", &[("count", count.to_string())]),
-                        }),
-                )
-            })
             .when(key == "members" && horizontal, |d| {
                 d.child(
                     div()
@@ -303,52 +362,172 @@ impl SionApp {
                         .max_w(px(240.))
                         .child(self.render_member_search(true)),
                 )
-            })
-            .child(div().flex_1())
-            .child(self.layout_menu(key, cx))
+            });
+        // L'espace libre va au ressort, pas au titre : la pastille de compteur
+        // se range à droite, juste avant le menu de disposition.
+        header = header.child(div().flex_1());
+        if voice_space.is_none() && key != "transcription" {
+            header = header.child(self.panel_count_pill(key, count));
+        }
+        header = header
             .child(
-                self.icon_button(
-                    SharedString::from(format!("close-{key}")),
-                    IconName::X,
-                    UiAction::Panel(key),
-                    cx,
-                )
-                .w(px(26.))
-                .h(px(26.))
-                .text_color(self.palette.accent),
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .child(self.record_bounds(&format!("panel-menu-{key}")))
+                    .child(self.layout_menu(key, cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .child(self.record_bounds(&format!("panel-close-{key}")))
+                    .child({
+                        // La croix prend le focus à l'ouverture et le rend à
+                        // l'ouvreur à la fermeture (`PanneauLateral.tsx:40-52`).
+                        // C'est aussi l'ancre d'Échap : `on_key_down` sur la
+                        // carte reçoit l'événement remonté depuis ce contrôle.
+                        let focus = self.disposition_focus(&format!("close-{key}"), cx);
+                        self.control(
+                            SharedString::from(format!("close-{key}")),
+                            UiAction::Panel(key),
+                            cx,
+                        )
+                        .track_focus(&focus)
+                        .w(px(26.))
+                        .h(px(26.))
+                        .rounded(px(8.))
+                        .text_color(self.palette.accent)
+                        .focus(|style| style.bg(self.palette.high))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(t("chat.close")).build(window, cx)
+                        })
+                        .child(Icon::new(IconName::X).size(px(16.)))
+                    }),
             );
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            // Largeur naturelle du titre hors du flux : le harnais compare le
+            // rectangle du titre visible à cette mesure pour prouver qu'aucune
+            // ellipse n'est appliquée.
+            header = header.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .invisible()
+                    .whitespace_nowrap()
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(13.))
+                    .child(title)
+                    .child(self.record_bounds(&format!("panel-natural-{key}"))),
+            );
+        }
         let body = match key {
             "members" => self.render_members(compact_members, cx),
             "pins" => self.render_pins(window, cx),
             "soundboard" => self.render_board(false, window, cx),
             "memeboard" => self.render_board(true, window, cx),
-            _ => self.render_transcription(cx),
+            _ => self.render_transcripts(cx),
         };
-        let mut card = div().size_full().flex().flex_col().child(header);
-        if !horizontal && matches!(key, "soundboard" | "memeboard") {
-            if let Some(space) = self
-                .preferences
-                .active_space
-                .as_ref()
-                .and_then(|id| self.rooms.iter().find(|room| &room.id == id))
-            {
-                card = card.child(
-                    div()
-                        .px_3()
-                        .pb_2()
-                        .text_size(px(10.))
-                        .text_color(self.palette.muted)
-                        .child(t_args(
-                            "boards.voiceContext",
-                            &[("space", space.name.clone())],
-                        )),
-                );
-            }
+        let mut card = div()
+            .id(SharedString::from(format!("panel-card-{key}")))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header);
+        if let Some(space) = voice_space {
+            // Sous-titre à gauche (ellipse si la place manque), pastille à
+            // droite sur la même ligne, jamais comprimée.
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("panel-subtitle-{key}")))
+                    .relative()
+                    .px_3()
+                    .pb_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .text_size(px(10.))
+                    .text_color(self.palette.muted)
+                    .child(self.record_bounds(&format!("panel-subtitle-{key}")))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .line_clamp(1)
+                            .child(t_args("boards.voiceContext", &[("space", space)]))
+                            .when(self.preview_mode, |d| {
+                                d.child(self.record_bounds(&format!("panel-voice-{key}")))
+                            }),
+                    )
+                    .child(self.panel_count_pill(key, count)),
+            );
         }
         card.child(body).into_any_element()
     }
 
-    fn render_members(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Pastille de compteur d'un module : dans l'en-tête à droite, ou sur la
+    /// ligne de sous-titre vocal. `flex_shrink_0` + `whitespace_nowrap` : elle
+    /// ne se comprime jamais, c'est le titre qui cède.
+    fn panel_count_pill(&self, key: &str, count: usize) -> AnyElement {
+        div()
+            .relative()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .px_2()
+            .py(px(2.))
+            .rounded_full()
+            .bg(self.palette.high)
+            .text_size(px(10.))
+            .text_color(self.palette.muted)
+            .child(self.record_bounds(&format!("panel-count-{key}")))
+            .child(match key {
+                "soundboard" => t_args("soundboard.soundCount", &[("count", count.to_string())]),
+                "memeboard" => t_args("memeboard.count", &[("count", count.to_string())]),
+                "members" => t_args("members.count", &[("count", count.to_string())]),
+                _ => t_args("chat.pinnedMessageCount", &[("count", count.to_string())]),
+            })
+            .into_any_element()
+    }
+
+    /// Sonde de vérification des listes virtualisées, qui n'exposent pas de
+    /// `ScrollHandle` : la taille du contenu et la course parcourue sont
+    /// encodées par la longueur du rectangle. Le harnais en déduit le pouce
+    /// avec la même formule que `gpui-component/src/scroll/scrollbar.rs`.
+    fn member_scroll_probes(
+        &self,
+        key: &str,
+        axis: ScrollbarAxis,
+        total: f32,
+        offset: f32,
+    ) -> AnyElement {
+        let vertical = axis.is_vertical();
+        let total = total.max(0.);
+        let travelled = offset.max(0.);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .when(vertical, |d| d.w(px(1.)).h(px(total)))
+            .when(!vertical, |d| d.h(px(1.)).w(px(total)))
+            .child(self.record_bounds(&format!("{key}-total")))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .when(vertical, |d| d.w(px(1.)).h(px(travelled)))
+                    .when(!vertical, |d| d.h(px(1.)).w(px(travelled)))
+                    .child(self.record_bounds(&format!("{key}-offset"))),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_members(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let active = self.preferences.active_room.clone().unwrap_or_default();
         let scope = self
             .preferences
@@ -385,12 +564,19 @@ impl SionApp {
             .filter(|r| r.has_voice && space.is_none_or(|s| s.space_children.contains(&r.id)))
         {
             for person in self.voice_people(room) {
+                // Le module Membres reste une ligne par compte : les appareils
+                // d'un même user se regroupent sur son user id Matrix, et un
+                // appareil actif l'emporte sur un autre en AFK.
                 let group = if person.deafened { 2 } else { 0 };
-                let entry = vocal.entry(person.id).or_insert((group, Vec::new()));
+                let entry = vocal
+                    .entry(person.matrix_id)
+                    .or_insert((group, Vec::new()));
                 if group == 0 {
                     entry.0 = 0;
                 }
-                entry.1.push(room.name.clone());
+                if !entry.1.contains(&room.name) {
+                    entry.1.push(room.name.clone());
+                }
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -438,6 +624,16 @@ impl SionApp {
             }
             self.members_fingerprint = fingerprint;
             self.members_list.reset(self.members_rows.len());
+            // Un nouveau filtre ou un nouveau salon repart du début, comme la
+            // clé React `${salonMembres}:${filtre}`. Les handles sont bornés
+            // (quatre bandes, quatre colonnes) : aucune clé ne fuit avec le
+            // fingerprint.
+            for handle in &self.members_band {
+                handle.set_offset(point(px(0.), px(0.)));
+            }
+            for handle in &self.members_columns {
+                handle.scroll_to_item(0, ScrollStrategy::Top);
+            }
         }
         let p = self.palette;
         let horizontal = crate::layout::horizontal(
@@ -471,11 +667,19 @@ impl SionApp {
                 let count = rows.len();
                 let data = details.clone();
                 let entity = cx.entity();
-                let id = SharedString::from(format!(
-                    "member-column-{scope}-{group}-{fingerprint}-{compact}"
-                ));
+                // Clé stable : reconstruire les rangées (filtre, présence) ne
+                // doit ni recréer le handle ni perdre l'offset au milieu d'un
+                // geste. Le reset du filtre est fait avec les handles bornés.
+                let id =
+                    SharedString::from(format!("member-column-{scope}-{group}-{compact}"));
                 let list = if compact {
-                    h_virtual_list(
+                    let virtual_handle: gpui_component::VirtualListScrollHandle =
+                        self.members_band[group].clone().into();
+                    let band_scroll = self.members_band[group].clone();
+                    let total = f32::from(band_scroll.bounds().size.width)
+                        + f32::from(band_scroll.max_offset().width);
+                    let offset = f32::from(band_scroll.offset().x).abs();
+                    let band = h_virtual_list(
                         cx.entity(),
                         id,
                         Rc::new(vec![size(px(128.), px(34.)); count]),
@@ -497,11 +701,76 @@ impl SionApp {
                                 .collect::<Vec<_>>()
                         },
                     )
+                    .track_scroll(&virtual_handle)
                     .w_full()
-                    .h(px(34.))
-                    .into_any_element()
+                    .h(px(34.));
+                    // Le composant h_virtual_list défile sur les deux axes :
+                    // une molette verticale ne produit alors aucun delta X
+                    // (`vendor/gpui/src/elements/div.rs`, le Y→X n'est fait
+                    // que si Y n'est pas aussi Scroll). On convertit donc
+                    // localement Y→X, uniquement quand la bande déborde et
+                    // qu'aucun geste horizontal n'arrive (trackpad préservé).
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(34.))
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds(&format!("member-band-list-{group}")))
+                        })
+                        .on_scroll_wheel(move |event, window, cx| {
+                            let delta = event.delta.pixel_delta(px(20.));
+                            if delta.x.abs() >= px(0.1) || delta.y.abs() < px(0.1) {
+                                return;
+                            }
+                            let current = band_scroll.offset();
+                            let maximum = band_scroll.max_offset().width;
+                            let Some(x) = band_wheel_offset(
+                                f32::from(current.x),
+                                f32::from(maximum),
+                                f32::from(delta.y),
+                            ) else {
+                                return;
+                            };
+                            band_scroll.set_offset(point(px(x), current.y));
+                            // Ne pas laisser la colonne parente déplacer aussi
+                            // son contenu : un seul axe bouge par geste.
+                            cx.stop_propagation();
+                            window.refresh();
+                        })
+                        .child(band)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(8.))
+                                .overflow_hidden()
+                                .when(self.preview_mode, |d| {
+                                    d.child(
+                                        self.record_bounds(&format!("member-band-strip-{group}")),
+                                    )
+                                })
+                                .when(self.preview_mode, |d| {
+                                    d.child(self.member_scroll_probes(
+                                        &format!("member-band-{group}"),
+                                        ScrollbarAxis::Horizontal,
+                                        total,
+                                        offset,
+                                    ))
+                                })
+                                .child(self.scrollbar_over(
+                                    &format!("member-band-{scope}-{group}"),
+                                    ScrollbarAxis::Horizontal,
+                                    &self.members_band[group],
+                                )),
+                        )
+                        .into_any_element()
                 } else {
-                    uniform_list(id, count, move |range, _, cx| {
+                    let column_handle = self.members_columns[group].clone();
+                    let total = f32::from(column_handle.content_size().height);
+                    let offset = f32::from(column_handle.offset().y).abs();
+                    let list = uniform_list(id, count, move |range, _, cx| {
                         entity.update(cx, |this, cx| {
                             range
                                 .map(|row| {
@@ -518,10 +787,49 @@ impl SionApp {
                                 .collect::<Vec<_>>()
                         })
                     })
+                    .track_scroll(column_handle.clone())
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .into_any_element()
+                    .w_full();
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds(&format!("member-column-list-{group}")))
+                        })
+                        .child(list)
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .bottom_0()
+                                .w(px(8.))
+                                .overflow_hidden()
+                                .when(self.preview_mode, |d| {
+                                    d.child(self.record_bounds(&format!(
+                                        "member-column-strip-{group}"
+                                    )))
+                                })
+                                .when(self.preview_mode, |d| {
+                                    d.child(self.member_scroll_probes(
+                                        &format!("member-column-{group}"),
+                                        ScrollbarAxis::Vertical,
+                                        total,
+                                        offset,
+                                    ))
+                                })
+                                .child(self.scrollbar_over(
+                                    &format!("member-column-{scope}-{group}"),
+                                    ScrollbarAxis::Vertical,
+                                    &column_handle,
+                                )),
+                        )
+                        .into_any_element()
                 };
                 columns = columns.child(
                     div()
@@ -606,7 +914,49 @@ impl SionApp {
             .flex_1()
             .min_h_0()
             .w_full();
-            list.into_any_element()
+            let vertical_handle = self.members_list.clone();
+            let total = f32::from(
+                vertical_handle.viewport_bounds().size.height
+                    + vertical_handle.max_offset_for_scrollbar().height,
+            );
+            let offset = f32::from(vertical_handle.offset().y).abs();
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .when(self.preview_mode, |d| {
+                    d.child(self.record_bounds("member-vertical-list"))
+                })
+                .child(list)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(px(8.))
+                        .overflow_hidden()
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds("member-vertical-strip"))
+                        })
+                        .when(self.preview_mode, |d| {
+                            d.child(self.member_scroll_probes(
+                                "member-vertical",
+                                ScrollbarAxis::Vertical,
+                                total,
+                                offset,
+                            ))
+                        })
+                        .child(self.scrollbar_over(
+                            "member-vertical",
+                            ScrollbarAxis::Vertical,
+                            &vertical_handle,
+                        )),
+                )
+                .into_any_element()
         };
         div()
             .id("members-body")
@@ -841,138 +1191,28 @@ impl SionApp {
         }
     }
 
-    fn render_transcription(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let messages = self.selected_transcript();
-        let horizontal = crate::layout::horizontal(
-            self.preferences
-                .panel_positions
-                .get("transcription")
-                .map(String::as_str)
-                .unwrap_or("right"),
-        );
-        let mut tools = div()
-            .id("transcription-tools")
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_shrink_0()
-            .when(horizontal, |d| d.w(px(200.)).overflow_y_scroll());
-        let mut body = div()
-            .id("transcription-body")
-            .p_3()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_3();
-        #[cfg(feature = "native-voice")]
-        {
-            tools = tools.child(self.button("transcription-arm", if self.voice.transcription_armed { t("gpui.ui.stop_participating") } else { t("transcript.join") }, UiAction::Transcribe, cx).primary().disabled(self.voice.room.is_none()))
-                .child(self.caption(if self.voice.transcribing { t("gpui.ui.transcribing_your_microphone") } else if self.voice.transcription_armed { t("gpui.ui.waiting_for_a_second_participant") } else { t("gpui.ui.transcription_starts_when_at_least_two_people_participate_each_person") }));
-        }
-        if self.preferences.transcription_model.is_none() {
-            tools = tools.child(self.button(
-                "transcription-model",
-                t("gpui.ui.choose_the_local_model"),
-                UiAction::PickTranscriptionModel,
-                cx,
-            ));
-        }
-        let mut meetings = div().flex().flex_wrap().gap_2();
-        for (session, ts) in self.transcript_meetings() {
-            let label = if session.is_empty() {
-                t("gpui.ui.previous_transcripts").into()
-            } else {
-                chrono::DateTime::from_timestamp_millis(ts)
-                    .map(|date| {
-                        date.with_timezone(&chrono::Local)
-                            .format(t("gpui.dateTimeFormat"))
-                            .to_string()
-                    })
-                    .unwrap_or_else(|| t("gpui.ui.meeting").into())
-            };
-            let selected = messages
-                .first()
-                .is_some_and(|event| event.content["session"].as_str().unwrap_or("") == session);
-            meetings = meetings.child(
-                self.button(
-                    SharedString::from(format!("meeting-{session}")),
-                    label,
-                    UiAction::TranscriptSession(session),
-                    cx,
-                )
-                .ghost()
-                .selected(selected),
-            );
-        }
-        body = body.child(meetings);
-        for message in &messages {
-            if message.type_ != "com.sion.transcript" {
-                continue;
-            }
-            body = body.child(
-                div()
-                    .p_3()
-                    .rounded(px(12.))
-                    .bg(self.palette.card)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(self.caption(message.sender.clone()))
-                    .child(
-                        message.content["text"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-            );
-        }
-        if messages.is_empty() {
-            body = body.child(self.caption(t("gpui.ui.no_transcripts_published_in_this_channel")));
-        }
-        tools = tools.child(
-            self.button(
-                "summarize-transcript",
-                t("gpui.ui.generate_a_local_summary"),
-                UiAction::Summarize,
-                cx,
-            )
-            .disabled(messages.is_empty()),
-        );
-        tools = tools.child(
-            self.button(
-                "copy-transcription",
-                t("gpui.ui.copy_transcript"),
-                UiAction::Copy(
-                    messages
-                        .iter()
-                        .filter(|message| message.type_ == "com.sion.transcript")
-                        .map(|message| {
-                            format!(
-                                "{} : {}",
-                                message.sender,
-                                message.content["text"].as_str().unwrap_or_default()
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-                cx,
-            )
-            .ghost(),
-        );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_2()
-            .px_2()
-            .pb_2()
-            .when(!horizontal, |d| d.flex_col())
-            .child(tools)
-            .child(body)
-            .into_any_element()
+}
+
+#[cfg(test)]
+mod member_band_wheel_tests {
+    use super::band_wheel_offset;
+
+    #[test]
+    fn wheel_uses_a_positive_maximum_and_never_consumes_without_travel() {
+        // Contenu qui tient : aucune consommation.
+        assert_eq!(band_wheel_offset(0., 0., -20.), None);
+        // Molette vers le bas : offset négatif, borné à −course.
+        assert_eq!(band_wheel_offset(0., 100., -20.), Some(-20.));
+        assert_eq!(band_wheel_offset(-4., 10., -20.), Some(-10.));
+        assert_eq!(band_wheel_offset(-95., 100., -20.), Some(-100.));
+        assert_eq!(band_wheel_offset(-100., 100., -20.), None);
+        // Molette vers le haut : remonte vers 0, jamais au-delà.
+        assert_eq!(band_wheel_offset(-10., 100., 5.), Some(-5.));
+        assert_eq!(band_wheel_offset(-10., 100., 20.), Some(0.));
+        assert_eq!(band_wheel_offset(0., 100., 20.), None);
+        // Delta nul : le parent garde l'événement.
+        assert_eq!(band_wheel_offset(-10., 100., 0.), None);
+        // Une course négative (jamais produite par GPUI) ne consomme pas.
+        assert_eq!(band_wheel_offset(-10., -5., -20.), None);
     }
 }

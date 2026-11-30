@@ -238,4 +238,46 @@ mod tests {
         assert!(!native.path().join("models").exists());
         assert_eq!(std::fs::read(&asr).unwrap(), b"fixture");
     }
+
+    /// Le runtime doit résoudre le modèle comme `inference_status` : un
+    /// chemin explicite périmé (fichier supprimé depuis l'enregistrement) ne
+    /// doit pas être passé au moteur, sinon Paramètres montre un modèle
+    /// installé que la transcription refuse d'utiliser.
+    #[test]
+    fn an_explicit_asr_path_is_ignored_when_its_file_disappeared() {
+        let native = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        std::fs::create_dir(shared.path().join("models")).unwrap();
+        let installed = shared
+            .path()
+            .join("models")
+            .join("parakeet-tdt-0.6b-v3-Q5_K_M.gguf");
+        std::fs::write(&installed, b"fixture").unwrap();
+        let context = sion_inference::Context::new(native.path().into(), |_, _| {})
+            .with_asset_roots(vec![shared.path().into()]);
+        let stale = crate::config::Preferences {
+            transcription_preset: "parakeet-v3".into(),
+            transcription_model: Some(shared.path().join("deleted.gguf").display().to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            asr_path(&context, &stale, "parakeet-v3"),
+            Some(installed.display().to_string())
+        );
+        assert!(!shared.path().join("deleted.gguf").exists());
+    }
+
+    /// Sans modèle installé, la résolution renvoie `None` : le moteur doit
+    /// afficher le message de choix, jamais télécharger en arrière-plan.
+    #[test]
+    fn no_asr_path_is_invented_when_no_model_is_installed() {
+        let native = tempfile::tempdir().unwrap();
+        let context = sion_inference::Context::new(native.path().into(), |_, _| {});
+        let preferences = crate::config::Preferences::default();
+        assert_eq!(
+            asr_path(&context, &preferences, &preferences.transcription_preset),
+            None
+        );
+        assert!(!native.path().join("models").exists());
+    }
 }

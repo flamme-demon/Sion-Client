@@ -54,11 +54,9 @@ impl SionApp {
             .and_then(|i| self.active_messages().get(i));
         let day = date(first.ts);
         let previous_day = previous.and_then(|m| date(m.ts));
-        let grouped = previous.is_some_and(|m| {
-            m.sender_id == first.sender_id
-                && first.ts.saturating_sub(m.ts) < 300_000
-                && previous_day == day
-        });
+        // Même règle que les messages (`chat.rs`) : même auteur, même jour.
+        let grouped =
+            previous.is_some_and(|m| m.sender_id == first.sender_id && previous_day == day);
         let available = if self.chat_width > 0. {
             self.chat_width
         } else {
@@ -218,9 +216,10 @@ impl SionApp {
                 .rounded_br(px(16.))
                 .bg(if mine { p.accent_container } else { p.high })
                 .text_color(if mine { p.on_accent_container } else { p.text })
-                .child(self.message_markdown(
+                .child(self.message_body(
                     &format!("album-caption-{}", first.id),
                     &first.text,
+                    first.formatted_body.as_deref(),
                     window,
                     cx,
                 ))
@@ -249,33 +248,44 @@ impl SionApp {
             .when(mine, |d| d.items_end())
             .when(!mine, |d| d.items_start());
         if !grouped {
-            body = body.child(
-                div()
-                    .px_1()
-                    .mb_1()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(first.user.clone()),
-            );
+            let mut author = div()
+                .px_1()
+                .mb_1()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(first.user.clone());
+            if self.preview_mode {
+                author = author
+                    .relative()
+                    .child(self.record_bounds(&format!("author-{}", first.id)));
+            }
+            body = body.child(author);
         }
         body = body
             .child(mosaic)
             .child(self.chat_message_actions(first, cx));
-        let avatar = if grouped {
-            div().w(px(36.)).into_any_element()
-        } else {
-            self.avatar_tile(first.avatar_url.as_deref(), &first.user, 36., true)
-        };
         let row = div()
             .w_full()
             .flex()
             .items_start()
             .gap_2()
             .when(mine, |d| d.justify_end())
-            .when(!mine, |d| d.child(avatar))
+            .when(!mine, |d| {
+                d.child(self.chat_avatar_slot(
+                    &first.id,
+                    first.avatar_url.as_deref(),
+                    &first.user,
+                    grouped,
+                ))
+            })
             .child(body)
             .when(mine, |d| {
-                d.child(self.avatar_tile(first.avatar_url.as_deref(), &first.user, 36., true))
+                d.child(self.chat_avatar_slot(
+                    &first.id,
+                    first.avatar_url.as_deref(),
+                    &first.user,
+                    grouped,
+                ))
             });
         div()
             .id(SharedString::from(format!("message-{}", first.id)))

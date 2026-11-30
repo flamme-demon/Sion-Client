@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Contrôle le rendu des `formatted_body` Matrix (parité MarkdownRenderer.tsx).
+
+Scénarios `parity-chat-formatted` (FR) et `parity-chat-formatted-en` (EN) :
+- message 0 : le texte brut dit « @picsou : … » mais le HTML Element porte un
+  lien `matrix.to` — la pastille est peinte et le texte brut n'est pas rendu ;
+- message 1 : le texte brut n'a aucun bloc de code, le HTML en porte un —
+  sa présence prouve que le HTML prime ;
+- message 2 : `formatted_body` vide → repli sur le markdown du texte ;
+- message 3 : `mx-reply` avec une mention → aucune pastille (citation retirée) ;
+- message 4 : citation, liste et lien.
+"""
+import importlib.util
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("feedback", ROOT / "build-scripts/check-gpui-feedback.py")
+feedback = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(feedback)
+
+PILL_PREFIX = "mention-message-content-formatted-0-"
+
+
+def crop(path, bounds):
+    x, y, width, height = bounds
+    with Image.open(path) as frame:
+        shot = frame.convert("RGB")
+    assert 0 <= x and 0 <= y and x + width <= shot.width and y + height <= shot.height, (
+        f"rectangle hors de la capture : {bounds}")
+    return shot.crop((round(x), round(y), round(x + width), round(y + height)))
+
+
+def dominant(image):
+    pixels = list(image.getdata())
+    bins = Counter((r // 16 * 16, g // 16 * 16, b // 16 * 16) for r, g, b in pixels)
+    return bins.most_common(1)[0][0]
+
+
+def distance(a, b):
+    return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
+
+
+def exercise(window, process, log, destination):
+    f = feedback.Fixture(window, process, log, destination)
+    language = "en" if log.stem.endswith("-en") else "fr"
+
+    def layout():
+        try:
+            return f.load("preview-layout.json")
+        except (FileNotFoundError, ValueError):
+            return {}
+
+    def complete(*keys):
+        captured = {}
+        def ready():
+            nonlocal captured
+            captured = layout()
+            return all(key in captured for key in keys)
+        f.wait(ready, "Trace incomplète : " + ", ".join(keys))
+        return captured
+
+    rows = [f"message-formatted-{index}" for index in range(5)]
+    geometry = complete(*rows, "chat", "chat-message-list")
+
+    # 1. Mention Element : pastille dans la bulle du message 0. La clé porte
+    #    l'index du segment (le texte qui précède la mention en occupe un).
+    geometry = complete("bubble-formatted-0")
+    keys = [key for key in geometry if key.startswith(PILL_PREFIX)]
+    assert keys, "aucune pastille de mention dans le message 0 (texte brut rendu ?)"
+    complete(*keys)
+    pill = complete(*keys, "bubble-formatted-0")
+    key = keys[0]
+    pill_bounds = pill[key]
+    bubble = pill["bubble-formatted-0"]
+    assert bubble[0] - 1 <= pill_bounds[0] and pill_bounds[0] + pill_bounds[2] <= bubble[0] + bubble[2] + 1, (
+        f"pastille hors de la bulle : {pill_bounds} / {bubble}")
+    assert 14 <= pill_bounds[3] <= 30, f"hauteur de pastille inattendue : {pill_bounds}"
+    assert pill_bounds[2] >= 24, f"pastille trop étroite : {pill_bounds}"
+    capture = f.capture(f"formatted-{language}")
+    shot = crop(capture, pill_bounds)
+    fill = dominant(shot)
+    glyphs = [pixel for pixel in shot.getdata() if distance(pixel, fill) >= 40]
+    assert len(glyphs) >= 8, f"aucun nom peint dans la pastille ({len(glyphs)} pixels)"
+    # Le fond de la pastille n'est pas celui de la bulle (accent-container).
+    bubble_fill = dominant(crop(capture, (bubble[0] + 4, bubble[1] + 4, 12, max(2, bubble[3] - 8))))
+    assert distance(fill, bubble_fill) >= 20, (
+        f"la pastille ne se distingue pas de la bulle : {fill} / {bubble_fill}")
+
+    def with_prefix(prefix):
+        """Frame complète portant au moins un bloc du préfixe : `geometry` est
+        réécrit pendant la peinture et un instantané pris entre la purge et le
+        `record_bounds` des blocs n'en contient aucun."""
+        captured = {}
+        def ready():
+            nonlocal captured
+            captured = layout()
+            return any(key.startswith(prefix) for key in captured)
+        f.wait(ready, "Bloc absent : " + prefix)
+        return captured
+
+    # 2. Bloc de code HTML : le texte brut n'en a pas, donc sa présence prouve
+    #    que `formatted_body` prime (règle de Tauri).
+    geometry = with_prefix("markdown-code-message-content-formatted-1-")
+    codes = {key: rect for key, rect in geometry.items()
+             if key.startswith("markdown-code-message-content-formatted-1-")}
+    assert codes, "bloc de code du formatted_body absent (le texte brut a été rendu)"
+    code = max(codes.values(), key=lambda rect: rect[3])
+    assert code[3] >= 40, f"bloc de code trop court : {code}"
+    assert code[2] >= 80, f"bloc de code trop étroit : {code}"
+
+    # 3. `formatted_body` vide : le markdown du texte reste peint.
+    geometry = with_prefix("markdown-message-content-formatted-2-")
+    fallback = {key for key in geometry if key.startswith("markdown-message-content-formatted-2-")}
+    assert fallback, "le repli sur le texte d'un HTML vide manque"
+
+    # 4. `mx-reply` retiré : la mention de la citation ne doit pas exister.
+    assert not [key for key in layout() if key.startswith("mention-") and "formatted-3" in key], (
+        "la citation mx-reply est encore rendue (pastille trouvée)")
+
+    # 5. Citation, liste et paragraphe final du message 4 : trois blocs.
+    geometry = with_prefix("markdown-message-content-formatted-4-")
+    blocks = [key for key in geometry if key.startswith("markdown-message-content-formatted-4-")]
+    assert any(key.startswith("markdown-message-content-formatted-4-0-") for key in blocks), (
+        f"citation absente : {blocks}")
+    assert any(key.startswith("markdown-message-content-formatted-4-1-") for key in blocks), (
+        f"liste absente : {blocks}")
+    assert "markdown-message-content-formatted-4-2" in blocks, (
+        f"paragraphe final absent : {blocks}")
+
+    print(f"OK formatted_body ({language}) : pastille {pill_bounds}, bloc de code {code}, "
+          f"repli texte, mx-reply retiré, citation/liste peintes", flush=True)
+
+
+if __name__ == "__main__":
+    destination = ROOT / "sion-gpui/artifacts/formatted"
+    destination.mkdir(parents=True, exist_ok=True)
+    scenarios = sys.argv[1:] or ["parity-chat-formatted", "parity-chat-formatted-en"]
+    for scenario in scenarios:
+        feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination,
+                                 scenario, exercise=exercise)

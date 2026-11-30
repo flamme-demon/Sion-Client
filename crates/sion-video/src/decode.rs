@@ -11,6 +11,17 @@ pub fn initialize() -> Result<()> {
     static INITIALIZED: OnceLock<Result<(), String>> = OnceLock::new();
     INITIALIZED
         .get_or_init(|| {
+            // SVT-AV1 v3/v4 prints its ~40-line configuration banner straight
+            // to stderr on every encoder open, even with `log-level=0` and with
+            // the FFmpeg log level at Error: it never goes through av_log. The
+            // library reads `SVT_LOG` when the encoder handle is initialised
+            // (measured: setting it after libavcodec is mapped still silences
+            // the banner). Level 1 keeps real errors, drops info/warnings.
+            if std::env::var_os("SVT_LOG").is_none() {
+                // SAFETY: single-threaded first call (OnceLock); the variable
+                // only selects the SVT log level, no other code depends on it.
+                unsafe { std::env::set_var("SVT_LOG", "1") };
+            }
             let versions = unsafe {
                 [
                     (
@@ -28,6 +39,13 @@ pub fn initialize() -> Result<()> {
                     (
                         ffmpeg::ffi::avfilter_version() >> 16,
                         ffmpeg::ffi::LIBAVFILTER_VERSION_MAJOR as u32,
+                    ),
+                    (
+                        // Camera capture (lot 7) links libavdevice; a module
+                        // built against another ABI must be refused before an
+                        // input device is opened.
+                        ffmpeg::ffi::avdevice_version() >> 16,
+                        ffmpeg::ffi::LIBAVDEVICE_VERSION_MAJOR as u32,
                     ),
                     (
                         ffmpeg::ffi::swscale_version() >> 16,
@@ -51,7 +69,11 @@ pub fn initialize() -> Result<()> {
         .copied()
 }
 
-fn input(path: &Path, cancel: Cancel, user: *mut c_void) -> Result<ffmpeg::format::context::Input> {
+pub(crate) fn open_input(
+    path: &Path,
+    cancel: Cancel,
+    user: *mut c_void,
+) -> Result<ffmpeg::format::context::Input> {
     initialize()?;
     anyhow::ensure!(path.is_file(), "A local regular file is required");
     let mut options = ffmpeg::Dictionary::new();
@@ -68,6 +90,10 @@ fn input(path: &Path, cancel: Cancel, user: *mut c_void) -> Result<ffmpeg::forma
         options,
     )
     .context("Open local input")?)
+}
+
+fn input(path: &Path, cancel: Cancel, user: *mut c_void) -> Result<ffmpeg::format::context::Input> {
+    open_input(path, cancel, user)
 }
 
 unsafe extern "C" fn never_cancel(_: *mut c_void) -> i32 {
@@ -120,9 +146,11 @@ pub fn info(path: &Path) -> Result<Info> {
         if angle == 90 || angle == 270 {
             std::mem::swap(&mut result.width, &mut result.height);
         }
+        // Metadata callers cap at 16384 (the former ffprobe bound). Decoding
+        // frames still enforces 8192 in graph().
         anyhow::ensure!(
-            result.width <= 8192 && result.height <= 8192,
-            "Video dimensions exceed 8192"
+            result.width <= 16384 && result.height <= 16384,
+            "Video dimensions exceed 16384"
         );
         if result.duration_ms == 0 && stream.duration() > 0 {
             result.duration_ms =

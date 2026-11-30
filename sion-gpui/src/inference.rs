@@ -8,9 +8,22 @@ impl Backend {
     fn inference_context(&self, id: u64) -> sion_inference::Context {
         let events = self.events.clone();
         crate::model_storage::context(self.directory.clone(), move |operation, value| {
+            // Une étape de résumé porte deux nombres : elle voyage dans le nom
+            // de l'opération (`summary-stage:2/4`), que seul le compte-rendu
+            // corrélé à cet id lit.
+            let operation = match (
+                operation,
+                value["stage"].as_u64(),
+                value["total"].as_u64(),
+            ) {
+                ("summary-stage", Some(stage), Some(total)) => {
+                    format!("summary-stage:{stage}/{total}")
+                }
+                _ => operation.to_owned(),
+            };
             let _ = events.try_send(Event::Progress {
                 id,
-                operation: operation.into(),
+                operation,
                 percent: value.as_u64().unwrap_or_default().min(100),
             });
         })
@@ -108,6 +121,28 @@ impl Backend {
                 .map_err(anyhow::Error::msg)?;
                 json!({ "summary_text": summary })
             }
+            "transcript-summarize" => {
+                // Le corpus entier part au moteur : une longue réunion est
+                // résumée par parties, plus rien n'est tronqué ici.
+                let transcript = text("transcript");
+                anyhow::ensure!(
+                    !transcript.trim().is_empty(),
+                    t("gpui.ui.no_transcript_to_summarize")
+                );
+                let lang = fields["lang"]
+                    .as_str()
+                    .filter(|lang| !lang.is_empty())
+                    .unwrap_or("fr");
+                let summary = summarize::summarize_transcript_with_assets(
+                    context,
+                    transcript,
+                    lang.into(),
+                    Some(request_id),
+                )
+                .await
+                .map_err(anyhow::Error::msg)?;
+                json!({ "summary_text": summary })
+            }
             "tts-publish" => {
                 let source = std::path::PathBuf::from(text("local_audio")).canonicalize()?;
                 anyhow::ensure!(
@@ -115,14 +150,17 @@ impl Backend {
                     t("gpui.ui.this_file_is_not_a_voice_generated_by_this_profile")
                 );
                 let output = source.with_extension("ogg");
-                let status = tokio::process::Command::from(crate::hidden_command("ffmpeg"))
-                    .args(["-v", "error", "-nostdin", "-y", "-i"])
-                    .arg(&source)
-                    .args(["-t", "20", "-vn", "-c:a", "libopus", "-b:a", "64k"])
-                    .arg(&output)
-                    .status()
-                    .await?;
-                anyhow::ensure!(status.success(), "Conversion du son impossible");
+                let encode_source = source.clone();
+                let encode_output = output.clone();
+                tokio::task::spawn_blocking(move || -> Result<()> {
+                    let module = crate::video_loader::available()
+                        .context(t("gpui.ui.native_video_module_required"))?;
+                    let stopped = std::sync::atomic::AtomicBool::new(false);
+                    module
+                        .encode_audio(&encode_source, &encode_output, "opus", 64, 0, 20_000, &stopped)
+                        .context("Conversion du son impossible")
+                })
+                .await??;
                 let bytes = tokio::fs::read(&output).await?;
                 let board = fields["board"].as_str().filter(|value| !value.is_empty());
                 self.core

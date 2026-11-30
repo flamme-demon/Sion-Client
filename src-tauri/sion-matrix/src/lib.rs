@@ -15,6 +15,7 @@ mod appels;
 mod coeur;
 mod coffre;
 mod confiance;
+mod differe;
 mod emission;
 mod envoi;
 mod epingles;
@@ -33,23 +34,31 @@ mod session;
 mod sion;
 mod social;
 mod synchro;
+mod transcription;
 mod voix;
 
-pub use appels::UtilisateurVocal;
+pub use appels::{AppareilVocal, DeclarationAppel, UtilisateurVocal, TYPE_TEMOIN_APPEL};
 pub use gestion::NavigationAdministration;
 pub use coeur::{CoeurMatrix, EtatConnexion};
 pub use coffre::{Coffre, CoffreMemoire};
 pub use confiance::{EmojiSas, EtatVerification};
+pub use differe::CHAMP_DEPART_DIFFERE;
 pub use envoi::{InfosMedia, MiniatureMedia};
 pub use epingles::ResumeEpingle;
 pub use fil::{FilSalon, Frappe, LecturesSalon, Personne};
 pub use fonctions_sion::{EtatSalon, EvenementSion, ResultatSoundboard, SonAjoute};
 pub use gestion::{Appareil, DetailsSalon, EtapesInscription, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
 pub use medias::{plage_http, type_mime, FormatMedia, PREFIXE_PAR_DEFAUT};
-pub use messages::{Message, PieceJointe, Reaction};
-pub use rtc::CleMedia;
+pub use messages::{Message, PieceJointe, Reaction, ReponseSondage, Sondage};
+/// Erreur brute du SDK, pour classer un refus d'endpoint côté interface.
+pub use matrix_sdk::Error as MatrixError;
+pub use rtc::{CleMedia, identite_decomposee};
 pub use salons::Salon;
 pub use sion::{ChampVoix, Meme, Son, VersionMembre, Voix};
+pub use transcription::{
+    classer_redaction, marqueur_suppression, ALGORITHME_MEGOLM, EtatTranscription,
+    EvenementSuppression, InvitationTranscription, IssueRedaction, TYPES_CONTENU, TYPE_SUPPRIME,
+};
 pub use voix::ConnexionVoix;
 
 /// Erreurs du cœur, présentables telles quelles à l'interface.

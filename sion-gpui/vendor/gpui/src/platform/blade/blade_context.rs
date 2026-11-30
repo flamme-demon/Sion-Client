@@ -25,7 +25,15 @@ impl BladeContext {
             unsafe {
                 gpu::Context::init(gpu::ContextDesc {
                     presentation: true,
-                    validation: false,
+                    // Blade ne crée ses marqueurs de crash (extension AMD
+                    // buffer marker) que si `validation` est vrai. Sans eux,
+                    // une perte de device ne dit que « GPU has crashed, and no
+                    // debug information is available ». On les active donc à la
+                    // demande, via SION_GPU_VALIDATION=1, pour nommer le dernier
+                    // passage exécuté ; la validation Vulkan ralentit le rendu,
+                    // d'où le réglage par variable d'environnement.
+                    validation: std::env::var_os("SION_GPU_VALIDATION")
+                        .is_some_and(|valeur| valeur != "0"),
                     device_id: device_id_forced.unwrap_or(0),
                     ..Default::default()
                 })

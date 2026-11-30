@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
-from PIL import Image
+from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("gpui_ui",ROOT/"build-scripts/check-gpui-ui.py")
@@ -98,6 +98,73 @@ def exercise(window,process,log,destination):
         assert read("preview-gif-send.json")=={"room":"!preview-0:sion.test","url":"https://fixture.sion.test/gif-0.gif"}
         assert state()["composer"]=="avant 😂apres","Envoyer un GIF a effacé le brouillon"
         print("OK saisie: couleur, grille virtualisée, cache, curseur, récents et GIF explicitement activés",flush=True)
+    elif scenario in ("parity-emoji-reaction-authors","parity-emoji-reaction-authors-album"):
+        base="preview-4" if scenario=="parity-emoji-reaction-authors" else "album-1"
+        event=f"${base}"
+        if base=="album-1":
+            # Même saut que `check-gpui-albums.py` : garantit que la tuile
+            # qui porte les deux pastilles est peinte dans la vue.
+            key("F2")
+            wait(lambda:"reaction-authors-album-1-🎉" in layout(),"Tuile d’album non peinte")
+        trace=profile/"preview-reaction-tooltip.json"
+        expected=[("🎉","Camille, @fantome:sion.test"),("🤣","Aperçu, @inconnu:sion.test")]
+        wait(lambda:f"reaction-{base}" in layout() and all(f"reaction-authors-{base}-{emoji}" in layout() for emoji,_ in expected),"Pastilles de réaction non peintes")
+        for index,(emoji,text_value) in enumerate(expected):
+            bounds_key=f"reaction-authors-{base}-{emoji}"
+            def settled():
+                first=layout().get(bounds_key)
+                time.sleep(.12)
+                return first is not None and layout().get(bounds_key)==first
+            wait(settled,f"Pastille {emoji} non stabilisée")
+            b=bounds(bounds_key)
+            # Même scène, souris au repos juste sous la rangée : la référence
+            # ne contient ni survol de la pastille ni infobulle.
+            point(max(20,b[0]-60),b[1]+b[3]+60)
+            time.sleep(.3)
+            before=capture(f"tooltip-{base}-{index}-baseline")
+            if trace.exists(): trace.unlink()
+            # Vraie souris au centre de la pastille : l'infobulle n'est
+            # construite qu'après le délai de survol de GPUI.
+            point(b[0]+b[2]/2,b[1]+b[3]/2)
+            want={"key":f"{base}-{emoji}","message":base,"emoji":emoji,"text":text_value}
+            wait(lambda:read("preview-reaction-tooltip.json")==want,f"Pas d’infobulle exacte pour {emoji}")
+            data=read("preview-reaction-tooltip.json")
+            assert data==want,("Texte d’infobulle inattendu",emoji,data)
+            # Preuve pixel : le constructeur peut écrire sa sonde une frame
+            # avant que la bulle soit peinte. On compare la même scène avec et
+            # sans bulle jusqu'à voir une différence large et proche de la
+            # pastille ; une capture trop précoce ne prouverait rien.
+            after=None
+            diff=None
+            for _ in range(8):
+                time.sleep(.25)
+                after=capture(f"tooltip-{base}-{index}")
+                scene=ImageChops.difference(
+                    Image.open(before).convert("RGB"),Image.open(after).convert("RGB")
+                )
+                # Restreint la comparaison à la zone de la pastille : le survol
+                # d'une tuile d'album révèle aussi ses actions en haut à droite,
+                # qui ne sont pas l'infobulle.
+                left=max(0,int(b[0]-120)); top=max(0,int(b[1]-20))
+                local=scene.crop((
+                    left,top,
+                    min(scene.width,int(b[0]+b[2]+260)),
+                    min(scene.height,int(b[1]+b[3]+100)),
+                ))
+                box=local.getbbox()
+                diff=None if box is None else (box[0]+left,box[1]+top,box[2]+left,box[3]+top)
+                if diff and diff[2]-diff[0]>=80 and diff[3]-diff[1]>=18:
+                    break
+            assert diff is not None,("Infobulle non peinte dans la capture",base,emoji)
+            assert diff[2]-diff[0]>=80 and diff[3]-diff[1]>=18,("Infobulle trop petite ou absente",base,emoji,diff)
+            assert diff[0]<=b[0]+b[2]+8 and diff[1]>=b[1]-6,("Infobulle loin de la pastille",base,emoji,diff,b)
+            # Le clic reste celui de la pastille : même événement, même emoji.
+            xdo("click",1);time.sleep(.12)
+            wait(lambda:(profile/"preview-reaction.json").exists(),f"Clic non dispatché pour {emoji}")
+            assert read("preview-reaction.json")=={"room":"!preview-0:sion.test","event":event,"emoji":emoji},("Dispatch inattendu",emoji,read("preview-reaction.json"))
+            (profile/"preview-reaction.json").unlink()
+        if trace.exists(): trace.unlink()
+        print(f"OK {scenario}: deux infobulles exactes au survol réel, clic inchangé",flush=True)
     elif scenario=="parity-emoji-reaction":
         trigger="emoji-reaction-$preview-4"
         click(trigger);wait(lambda:state()["picker"]["target"]=="reaction","La réaction n’ouvre pas son sélecteur")
@@ -144,7 +211,7 @@ def exercise(window,process,log,destination):
 
 
 if __name__=="__main__":
-    cases=["parity-emoji-composer","parity-emoji-reaction","parity-emoji-edges","parity-edit-sound","parity-edit-meme"]
+    cases=["parity-emoji-composer","parity-emoji-reaction","parity-emoji-reaction-authors","parity-emoji-reaction-authors-album","parity-emoji-edges","parity-edit-sound","parity-edit-meme"]
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("scenarios",nargs="*",choices=cases,default=cases);args=parser.parse_args()
     destination=ROOT/"sion-gpui/artifacts/emoji";destination.mkdir(parents=True,exist_ok=True)
     for scenario in args.scenarios:

@@ -97,19 +97,12 @@ impl Backend {
                 }
             } else if file.mime.starts_with("video/") || file.mime.starts_with("audio/") {
                 let decoder = crate::video_loader::available();
-                let info = if let Some(decoder) = &decoder {
+                let info = decoder.as_ref().and_then(|decoder| {
                     decoder
                         .info(&file.path)
                         .ok()
-                        .map(|i| crate::media::MediaInfo {
-                            width: i.width,
-                            height: i.height,
-                            duration_ms: i.duration_ms,
-                            audio: i.audio != 0,
-                        })
-                } else {
-                    probe(&file.path, &file.id).ok()
-                };
+                        .map(crate::media::MediaInfo::from_native)
+                });
                 if let Some(info) = info {
                     file.width = (info.width > 0).then_some(info.width);
                     file.height = (info.height > 0).then_some(info.height);
@@ -117,7 +110,6 @@ impl Backend {
                     if decoder.is_some() && file.mime.starts_with("video/") {
                         thumbnail = crate::media::preview_frame(
                             &file.path,
-                            &info,
                             0,
                             &AtomicBool::new(false),
                         )
@@ -319,52 +311,6 @@ pub(crate) fn checked_draft_directory(directory: &Path) -> Result<()> {
         );
     }
     Ok(())
-}
-
-fn probe(path: &Path, id: &str) -> Result<crate::media::MediaInfo> {
-    let job = sion_inference::MediaJob::reserve(format!("gpui-draft-{id}"))
-        .map_err(anyhow::Error::msg)?;
-    let output = job
-        .run(
-            crate::hidden_command("ffprobe")
-                .args([
-                    "-v",
-                    "error",
-                    "-show_format",
-                    "-show_streams",
-                    "-of",
-                    "json",
-                ])
-                .arg(path),
-            Duration::from_secs(15),
-            1024 * 1024,
-        )
-        .map_err(anyhow::Error::msg)?;
-    anyhow::ensure!(output.status.success(), "Invalid media");
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let video = value["streams"]
-        .as_array()
-        .and_then(|s| s.iter().find(|s| s["codec_type"] == "video"));
-    let seconds = value["format"]["duration"]
-        .as_str()
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(0.);
-    Ok(crate::media::MediaInfo {
-        width: video
-            .and_then(|v| v["width"].as_u64())
-            .unwrap_or(0)
-            .min(16384) as u32,
-        height: video
-            .and_then(|v| v["height"].as_u64())
-            .unwrap_or(0)
-            .min(16384) as u32,
-        duration_ms: if seconds.is_finite() && seconds > 0. {
-            (seconds * 1000.) as u64
-        } else {
-            0
-        },
-        audio: true,
-    })
 }
 
 #[cfg(test)]

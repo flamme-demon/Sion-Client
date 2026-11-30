@@ -1,6 +1,7 @@
 //! Settings use the call's ADM and render mixer. No second microphone track
 //! and no publication are created by the level meter or local previews.
 use super::*;
+use crate::sync_ext::LockExt;
 
 pub(super) struct SettingsMeter {
     audio: PlatformAudio,
@@ -67,13 +68,7 @@ pub(super) async fn update_quality(session: &mut Session, quality: &str) -> Resu
     let participant = session.room.local_participant();
     let sid = session.microphone.sid();
     participant.unpublish_track(&sid).await?;
-    let options = |quality: &str| TrackPublishOptions {
-        source: TrackSource::Microphone,
-        audio_encoding: Some(AudioEncoding {
-            max_bitrate: audio_bitrate(quality),
-        }),
-        ..Default::default()
-    };
+    let options = |quality: &str| mic_publish_options(audio_bitrate(quality));
     match participant
         .publish_track(
             LocalTrack::Audio(session.microphone.clone()),
@@ -106,8 +101,7 @@ impl VoiceService {
         let requested = [p.input_device.clone(), p.output_device.clone()];
         let meter = self
             .settings_meter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .lock_or_recover()
             .as_ref()
             .filter(|m| m.selection != requested)
             .map(|m| (m.audio.clone(), m.selection.clone()));
@@ -115,23 +109,14 @@ impl VoiceService {
             let next = p.clone();
             tokio::task::spawn_blocking(move || configure_devices(&audio, &next, Some(&previous)))
                 .await??;
-            if let Some(m) = self
-                .settings_meter
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_mut()
-            {
+            if let Some(m) = self.settings_meter.lock_or_recover().as_mut() {
                 m.selection = requested;
             }
         }
         Ok(())
     }
     pub fn preview_cue(&self, cue: crate::cues::Cue) {
-        let mut preferences = self
-            .preferences
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let mut preferences = self.preferences.lock_or_recover().clone();
         preferences.voice_channel_sounds = true;
         preferences.mute_sounds_when_deafened = false;
         self.cues.play(cue, &preferences, false);
@@ -140,12 +125,7 @@ impl VoiceService {
     pub async fn test_speaker(&self) -> Result<()> {
         let _transition = self.transition.lock().await;
         let outside_call = self.session.lock().await.is_none();
-        let output = self
-            .preferences
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .output_device
-            .clone();
+        let output = self.preferences.lock_or_recover().output_device.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let factory =
                 webrtc_sys::peer_connection_factory::ffi::create_peer_connection_factory();
@@ -189,12 +169,7 @@ impl VoiceService {
     }
 
     pub(super) async fn set_audio_settings(self: &Arc<Self>, active: bool) -> Result<()> {
-        if let Some(previous) = self
-            .settings_meter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+        if let Some(previous) = self.settings_meter.lock_or_recover().take() {
             drop(previous);
         }
         if !active {
@@ -203,15 +178,11 @@ impl VoiceService {
         let audio = if let Some(session) = self.session.lock().await.as_ref() {
             session.audio.clone()
         } else {
-            let preferences = self
-                .preferences
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
+            let preferences = self.preferences.lock_or_recover().clone();
             tokio::task::spawn_blocking(move || initialize_audio(&preferences)).await??
         };
         let selection = {
-            let p = self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+            let p = self.preferences.lock_or_recover();
             [p.input_device.clone(), p.output_device.clone()]
         };
         let weak = Arc::downgrade(self);
@@ -234,10 +205,7 @@ impl VoiceService {
                     })));
             }
         });
-        *self
-            .settings_meter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(SettingsMeter {
+        *self.settings_meter.lock_or_recover() = Some(SettingsMeter {
             audio,
             selection,
             task,

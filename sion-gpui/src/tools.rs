@@ -1,8 +1,10 @@
-//! Explicit native executable overrides, shared by imports, playback and cues.
+//! Explicit native executable overrides. `yt-dlp` is the only external tool
+//! the client runs: media decoding, encoding and camera capture live in the
+//! built-in `sion-video` module, never in a user-supplied program.
 use crate::config::Preferences;
 use std::sync::{OnceLock, RwLock};
 
-static PATHS: OnceLock<RwLock<[String; 2]>> = OnceLock::new();
+static PATHS: OnceLock<RwLock<[String; 1]>> = OnceLock::new();
 static DIRECTORY: OnceLock<RwLock<std::path::PathBuf>> = OnceLock::new();
 pub fn configure_directory(directory: &std::path::Path) {
     *DIRECTORY
@@ -24,12 +26,11 @@ fn managed() -> Option<std::path::PathBuf> {
             }),
     )
 }
-fn paths() -> &'static RwLock<[String; 2]> {
+fn paths() -> &'static RwLock<[String; 1]> {
     PATHS.get_or_init(|| RwLock::new(Default::default()))
 }
 pub fn configure(p: &Preferences) {
-    *paths().write().unwrap_or_else(|e| e.into_inner()) =
-        [p.ffmpeg_path.clone(), p.ytdlp_path.clone()];
+    *paths().write().unwrap_or_else(|e| e.into_inner()) = [p.ytdlp_path.clone()];
 }
 pub fn set(tool: &str, path: String) {
     if let Some(i) = index(tool) {
@@ -38,27 +39,11 @@ pub fn set(tool: &str, path: String) {
 }
 fn index(tool: &str) -> Option<usize> {
     match tool {
-        "ffmpeg" => Some(0),
-        "yt-dlp" => Some(1),
+        "yt-dlp" => Some(0),
         _ => None,
     }
 }
 pub fn resolve(tool: &str) -> String {
-    if tool == "ffprobe" {
-        let configured = paths().read().unwrap_or_else(|e| e.into_inner())[0].clone();
-        if !configured.is_empty() {
-            if let Some(parent) = std::path::Path::new(&configured).parent() {
-                let probe = parent.join(if cfg!(windows) {
-                    "ffprobe.exe"
-                } else {
-                    "ffprobe"
-                });
-                if probe.is_file() {
-                    return probe.to_string_lossy().into();
-                }
-            }
-        }
-    }
     index(tool)
         .and_then(|i| {
             let p = paths().read().unwrap_or_else(|e| e.into_inner());
@@ -71,7 +56,39 @@ pub fn resolve(tool: &str) -> String {
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().into())
         })
+        .or_else(|| locate(tool))
         .unwrap_or_else(|| tool.into())
+}
+
+/// Cherche l'outil sur le disque, indépendamment du PATH hérité.
+///
+/// Un client lancé par un bureau peut recevoir un PATH qui omet
+/// `~/.local/bin` : `yt-dlp`, présent dans `/usr/bin`, fonctionnerait alors
+/// pour l'analyse, tandis qu'une copie installée par l'utilisateur serait
+/// introuvable et ferait échouer l'import sur un `os error 2` sec.
+fn locate(tool: &str) -> Option<String> {
+    let name = if cfg!(windows) {
+        format!("{tool}.exe")
+    } else {
+        tool.to_owned()
+    };
+    let mut directories: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = std::path::PathBuf::from(home);
+        directories.push(home.join(".local/bin"));
+        directories.push(home.join(".cargo/bin"));
+        directories.push(home.join("bin"));
+    }
+    for extra in ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"] {
+        directories.push(extra.into());
+    }
+    directories
+        .into_iter()
+        .map(|directory| directory.join(&name))
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into())
 }
 
 pub async fn latest_ytdlp() -> anyhow::Result<serde_json::Value> {
@@ -195,16 +212,16 @@ async fn install_download(
     progress(100);
     Ok(())
 }
+/// Status of the only external tool the client runs. Media decoding,
+/// encoding and camera capture report through `video_loader::status()`
+/// instead: they are not programs.
 pub async fn status() -> anyhow::Result<serde_json::Value> {
     tokio::task::spawn_blocking(|| {
         let mut result=serde_json::Map::new();
-        for (tool,flag) in [("ffmpeg","-version"),("yt-dlp","--version")] {
-            let output=(|| {
-                Ok::<_,anyhow::Error>(sion_inference::decode_media(crate::hidden_command(tool).arg(flag),std::time::Duration::from_secs(3),32*1024).map_err(anyhow::Error::msg)?)
-            })();
-            let version=output.ok().filter(|o|o.status.success()).and_then(|o|String::from_utf8(o.stdout).ok()).and_then(|s|s.lines().next().map(|line|line.chars().take(160).collect::<String>()));
-            result.insert(tool.into(),serde_json::json!({"path":resolve(tool),"available":version.is_some(),"version":version}));
-        }
+        let tool="yt-dlp";
+        let output=sion_inference::decode_media(crate::hidden_command(tool).arg("--version"),std::time::Duration::from_secs(3),32*1024).map_err(anyhow::Error::msg);
+        let version=output.ok().filter(|o|o.status.success()).and_then(|o|String::from_utf8(o.stdout).ok()).and_then(|s|s.lines().next().map(|line|line.chars().take(160).collect::<String>()));
+        result.insert(tool.into(),serde_json::json!({"path":resolve(tool),"available":version.is_some(),"version":version}));
         serde_json::Value::Object(result)
     }).await.map_err(Into::into)
 }
@@ -298,7 +315,11 @@ mod tests {
         let previous_paths = paths().read().unwrap().clone();
         configure_directory(directory.path());
         set("yt-dlp", String::new());
-        assert_eq!(resolve("yt-dlp"), "yt-dlp");
+        // Sans réglage ni binaire géré, la résolution cherche sur le disque :
+        // elle renvoie un chemin absolu quand l'outil existe, sinon son nom.
+        let found = resolve("yt-dlp");
+        assert!(found.ends_with("yt-dlp"), "{found}");
+        assert!(std::path::Path::new(&found).is_file() || found == "yt-dlp");
         std::fs::create_dir(directory.path().join("bin")).unwrap();
         let installed = directory.path().join("bin/yt-dlp");
         std::fs::write(&installed, b"managed").unwrap();
@@ -311,5 +332,18 @@ mod tests {
         if let Some(previous) = previous_directory {
             configure_directory(&previous);
         }
+    }
+
+    #[tokio::test]
+    async fn status_reports_the_only_external_tool() {
+        let status = status().await.unwrap();
+        let keys = status
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys, ["yt-dlp"], "{status}");
+        assert!(status["yt-dlp"]["path"].is_string(), "{status}");
     }
 }

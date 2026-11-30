@@ -68,27 +68,26 @@ pub fn in_language<'a>(language: &str, key: &'a str) -> &'a str {
         .unwrap_or(key)
 }
 
+pub fn language() -> &'static str {
+    if ENGLISH.load(Ordering::Acquire) {
+        "en"
+    } else {
+        "fr"
+    }
+}
+
 pub fn t(key: &str) -> &str {
-    in_language(
-        if ENGLISH.load(Ordering::Acquire) {
-            "en"
-        } else {
-            "fr"
-        },
-        key,
-    )
+    in_language(language(), key)
 }
 
 pub fn args(key: &str, values: &[(&str, String)]) -> String {
-    format_in(
-        if ENGLISH.load(Ordering::Acquire) {
-            "en"
-        } else {
-            "fr"
-        },
-        key,
-        values,
-    )
+    args_in(language(), key, values)
+}
+
+/// Même résolution que `args`, dans la langue demandée : les fonctions pures
+/// de rendu (dates, résumés) restent testables FR et EN sans état global.
+pub fn args_in(language: &str, key: &str, values: &[(&str, String)]) -> String {
+    format_in(language, key, values)
 }
 
 fn format_in(language: &str, key: &str, values: &[(&str, String)]) -> String {

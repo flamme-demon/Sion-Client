@@ -5,7 +5,7 @@ use crate::i18n::t;
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -43,9 +43,33 @@ pub(crate) fn room_entries(value: &Value) -> Result<Vec<Value>> {
             if !valid_room_token(id) || !seen.insert(id.to_owned()) {
                 return None;
             }
-            Some(json!({"id":id,"name":room["name"],"room_type":room["room_type"]}))
+            Some(json!({
+                "id": id,
+                "name": room["name"],
+                "room_type": room["room_type"],
+                // Renseignés plus bas depuis l'état déjà synchronisé, ou par
+                // le serveur s'il les fournit un jour.
+                "creator": room["creator"],
+                "avatar_url": room["avatar_url"],
+            }))
         })
         .collect())
+}
+
+/// Créateur d'un salon d'après `m.room.create` : le contenu des salles
+/// antérieures à la version 12 porte `creator`, les suivantes seulement
+/// l'expéditeur de l'événement.
+pub(crate) fn create_creator(sender: Option<&str>, content: &Value) -> Option<String> {
+    content
+        .get("creator")
+        .and_then(Value::as_str)
+        .filter(|id| id.starts_with('@'))
+        .map(str::to_owned)
+        .or_else(|| {
+            sender
+                .filter(|id| id.starts_with('@'))
+                .map(str::to_owned)
+        })
 }
 
 fn valid_room_token(id: &str) -> bool {
@@ -86,6 +110,23 @@ fn users_from_reply(reply: &str, server: &str) -> BTreeSet<String> {
         .filter(|id| human_user(id, server))
         .map(str::to_owned)
         .collect()
+}
+
+/// Comptes proposés à la promotion : la réponse du robot **et** les membres
+/// locaux des salons rejoints, plus les administrateurs connus. Si la réponse
+/// du robot est incomplète ou arrive pour une autre commande, un membre local
+/// reste proposé — c'est ce qui manquait quand `flammemob` disparaissait de
+/// « Gérer les permissions ».
+fn account_ids(
+    reply: &str,
+    members: impl IntoIterator<Item = String>,
+    admins: &[String],
+    server: &str,
+) -> BTreeSet<String> {
+    let mut ids = users_from_reply(reply, server);
+    ids.extend(members.into_iter().filter(|id| human_user(id, server)));
+    ids.extend(admins.iter().filter(|id| human_user(id, server)).cloned());
+    ids
 }
 
 fn suspend_path(user: &str) -> String {
@@ -162,7 +203,50 @@ impl Backend {
         let response = self
             .admin_json("/_continuwuity/admin/rooms/list", true)
             .await?;
-        Ok(json!({"rooms":room_entries(&response)?}))
+        let entries = room_entries(&response)?;
+        // Le serveur ne liste que des identifiants. Le logo vient du salon
+        // déjà synchronisé et le créateur de `m.room.create`, lu dans l'état
+        // local : aucune requête réseau par ligne. Une salle que ce compte ne
+        // connaît pas reste sans créateur — l'interface ne devine alors jamais
+        // qu'elle est fédérée.
+        let known: HashMap<String, Option<String>> = self
+            .core
+            .salons_actuels()
+            .into_iter()
+            .map(|room| (room.id, room.icon))
+            .collect();
+        let mut enriched: Vec<(usize, Value)> = stream::iter(
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut entry)| {
+                    let id = entry["id"].as_str().unwrap_or_default().to_owned();
+                    let icon = known.get(&id).cloned().flatten();
+                    let local = known.contains_key(&id);
+                    async move {
+                        if let Some(icon) = icon {
+                            entry["avatar_url"] = json!(icon);
+                        }
+                        if local {
+                            if let Ok(states) = self.core.etats(&id, "m.room.create").await {
+                                if let Some(creator) = states.first().and_then(|state| {
+                                    create_creator(state.sender.as_deref(), &state.content)
+                                }) {
+                                    entry["creator"] = json!(creator);
+                                }
+                            }
+                        }
+                        (index, entry)
+                    }
+                }),
+        )
+        .buffer_unordered(8)
+        .collect()
+        .await;
+        enriched.sort_by_key(|(index, _)| *index);
+        Ok(json!({
+            "rooms": enriched.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>(),
+        }))
     }
 
     pub async fn admin_delete_room(&self, room: &str) -> Result<Value> {
@@ -317,8 +401,22 @@ impl Backend {
             .1;
         let reply = self.core.commande_admin("!admin users list-users").await?;
         let admins = self.core.admins_serveur().await?;
-        let mut ids = users_from_reply(&reply, server);
-        ids.extend(admins.iter().filter(|id| human_user(id, server)).cloned());
+        // Membres locaux déjà connus : `list-users` peut être vide, tronqué
+        // ou répondre à une autre commande — le compte à promouvoir doit
+        // rester proposé (comportement `loadPermUsers` de Tauri, qui part des
+        // salons rejoints).
+        let mut members = Vec::new();
+        for room in self
+            .core
+            .salons_actuels()
+            .iter()
+            .filter(|room| room.membership == "join")
+        {
+            if let Ok(details) = self.core.details_salon(&room.id).await {
+                members.extend(details.membres.into_iter().map(|member| member.user_id));
+            }
+        }
+        let ids = account_ids(&reply, members, &admins, server);
         let admission = self.admission_rooms(space).await;
         let mut integrated = HashSet::new();
         if let Ok(rooms) = &admission {
@@ -507,10 +605,31 @@ mod tests {
     use super::*;
     #[test]
     fn room_list_accepts_ids_and_metadata_but_rejects_command_separators_and_duplicates() {
-        let rooms=room_entries(&json!({"rooms":["!a:server",{"room_id":"!b:server","name":"General"},"!a:server","not-a-room","!x\n!admin"]})).unwrap();
+        let rooms=room_entries(&json!({"rooms":["!a:server",{"room_id":"!b:server","name":"General","creator":"@chef:server","avatar_url":"mxc://server/logo"},"!a:server","not-a-room","!x\n!admin"]})).unwrap();
         assert_eq!(rooms.len(), 2);
         assert_eq!(rooms[1]["name"], "General");
+        assert_eq!(rooms[1]["creator"], "@chef:server");
+        assert_eq!(rooms[1]["avatar_url"], "mxc://server/logo");
+        // Un identifiant seul n'invente ni nom ni créateur.
+        assert_eq!(rooms[0]["creator"], serde_json::Value::Null);
         assert!(room_entries(&json!({"unexpected":[]})).is_err());
+    }
+    #[test]
+    fn create_event_creator_comes_from_content_then_sender() {
+        // Salles < version 12 : le contenu porte le créateur.
+        assert_eq!(
+            create_creator(Some("@ancien:server"), &json!({"creator":"@auteur:server"}))
+                .as_deref(),
+            Some("@auteur:server")
+        );
+        // Version 12 et plus : seul l'expéditeur de m.room.create fait foi.
+        assert_eq!(
+            create_creator(Some("@auteur:matrix.org"), &json!({})).as_deref(),
+            Some("@auteur:matrix.org")
+        );
+        // Ni l'un ni l'autre : inconnu, jamais deviné.
+        assert_eq!(create_creator(None, &json!({"creator":"pas-un-compte"})), None);
+        assert_eq!(create_creator(Some("pas-un-compte"), &json!({})), None);
     }
     #[test]
     fn bot_formatted_replies_become_plain_text_without_concatenating_values() {
@@ -539,5 +658,41 @@ mod tests {
             BTreeSet::from(["@alice:matrix.test".into()])
         );
         assert!(suspend_path("@a:matrix.test").ends_with("@a:matrix.test"));
+    }
+
+    /// La cause du compte manquant : une réponse de robot qui n'est pas la
+    /// liste (`uptime` volé par une commande concurrente) ne doit plus vider
+    /// « Gérer les permissions » — les membres locaux complètent la liste.
+    #[test]
+    fn a_wrong_or_empty_bot_reply_never_drops_a_local_member() {
+        let admins = vec!["@flammemob:matrix.test".to_string()];
+        let members = vec![
+            "@flammemob:matrix.test".to_string(),
+            "@conduit:matrix.test".to_string(),
+            "@ami:autre.test".to_string(),
+        ];
+        // Réponse du robot pour une autre commande (uptime) : aucun identifiant.
+        let ids = account_ids("Uptime: 2 days", members.clone(), &admins, "matrix.test");
+        assert_eq!(ids, BTreeSet::from(["@flammemob:matrix.test".to_string()]));
+        // Réponse vide, ou en retard : idem.
+        assert_eq!(
+            account_ids("", members.clone(), &admins, "matrix.test"),
+            BTreeSet::from(["@flammemob:matrix.test".to_string()])
+        );
+        // Réponse correcte : union sans doublon, robots et comptes distants
+        // toujours exclus.
+        let ids = account_ids(
+            "<ul><li>@flammemob:matrix.test</li><li>@neuf:matrix.test</li><li>@conduit:matrix.test</li></ul>",
+            members,
+            &[],
+            "matrix.test",
+        );
+        assert_eq!(
+            ids,
+            BTreeSet::from([
+                "@flammemob:matrix.test".to_string(),
+                "@neuf:matrix.test".to_string()
+            ])
+        );
     }
 }

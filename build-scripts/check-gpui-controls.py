@@ -21,7 +21,22 @@ def exercise(window, process, log, destination):
     def load(name):
         return json.loads((profile / name).read_text())
     def bounds(key):
-        return load("preview-layout.json")[key]
+        # La trace est réécrite plusieurs fois par frame (purge des clés
+        # volatiles puis chaque `record_bounds`) et une frame de rendu logiciel
+        # dure ~100 ms : deux lectures identiques donnent le rectangle stabilisé,
+        # sinon un clic part de la position d'avant le défilement.
+        previous = None
+        deadline = time.monotonic()+5
+        while time.monotonic() < deadline:
+            try:
+                current = load("preview-layout.json")[key]
+            except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                current = None
+            if current is not None and current == previous:
+                return current
+            previous = current
+            time.sleep(0.04)
+        raise AssertionError(f"Rectangle instable : {key}")
     def status():
         return load("preview-interactions.json")
     def wait(predicate, message):
@@ -31,6 +46,34 @@ def exercise(window, process, log, destination):
                 if predicate(): return
             except (FileNotFoundError, KeyError, json.JSONDecodeError): pass
             time.sleep(0.03)
+        raise AssertionError(message)
+    def attendre_frappe(cible, message):
+        """Attend la valeur finale d'une saisie synthétique.
+
+        Les événements clavier synthétiques sont drainés au rythme des
+        frames (mesuré : ~13 caractères/s en rendu logiciel, donc plus que
+        les 5 s du délai générique pour un nom de 28 caractères sous
+        charge). On n'allonge pas un délai au hasard : on échoue dès que le
+        champ cesse de progresser, en nommant le nombre de caractères reçus.
+        """
+        precedent = None
+        immobile = 0
+        deadline = time.monotonic()+30
+        while time.monotonic() < deadline and process.poll() is None:
+            try:
+                courant = status()["fields"].get("name")
+            except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                courant = None
+            if courant == cible:
+                return
+            if courant is not None and courant == precedent:
+                immobile += 1
+                if immobile >= 6:
+                    raise AssertionError(f"{message} (bloqué à {len(courant)}/{len(cible)} caractères)")
+            else:
+                immobile = 0
+            precedent = courant
+            time.sleep(0.2)
         raise AssertionError(message)
     def xdo(*args):
         subprocess.run(["xdotool", *map(str,args)], check=True, capture_output=True, timeout=5)
@@ -52,11 +95,20 @@ def exercise(window, process, log, destination):
         rect=bounds("board-edit-dialog")
         assert abs(rect[2]-width)<2 and rect[3]<450, "L’éditeur utilise encore la grande modale"
         assert not (profile/"preview-submission.json").exists()
-        click("save-board-edit")
-        assert not (profile/"preview-submission.json").exists(), "Un formulaire inchangé peut être envoyé"
+        if scenario.endswith("sound"):
+            # Tauri enregistre un son même sans changement
+            # (`SoundboardUploadModal.tsx:161`).
+            click("save-board-edit")
+            wait(lambda:(profile/"preview-submission.json").exists(),"Un son inchangé ne peut pas être enregistré")
+            submission=load("preview-submission.json")
+            assert abs(float(submission["gain"])-0.35)<0.001, "Le son inchangé perd son volume"
+            (profile/"preview-submission.json").unlink()
+        else:
+            click("save-board-edit")
+            assert not (profile/"preview-submission.json").exists(), "Un mème inchangé peut être envoyé"
         click("board-edit-name");key("ctrl+a")
         xdo("type","--window",window,"--clearmodifiers","Nom modifie pour le controle")
-        wait(lambda:status()["fields"]["name"]=="Nom modifie pour le controle","Le nom édité n’est pas pris en compte")
+        attendre_frappe("Nom modifie pour le controle","Le nom édité n’est pas pris en compte")
         capture(scenario)
         click("save-board-edit")
         wait(lambda:(profile/"preview-submission.json").exists(),"Le bouton Enregistrer n’envoie pas les champs")
@@ -104,30 +156,11 @@ def exercise(window, process, log, destination):
     assert abs(bounds("settings-panel")[2]-280)<2
     click("record-shortcut-mute");key("ctrl+alt+m")
     wait(lambda:load("preferences.json")["mute_shortcut"]=="ctrl-alt-m","La combinaison du micro n’est pas enregistrée")
-    # Native extensions live in Account > Layout; Tauri's shortcut tab has two rows.
-    key("Escape")
-    profile_rect=bounds("profile")
-    xdo("mousemove","--window",window,round(profile_rect[0]+70),round(profile_rect[1]+25));time.sleep(.12);xdo("click",1)
-    wait(lambda:"profile-layout" in load("preview-layout.json"),"La page du compte ne propose pas Disposition")
-    for _ in range(60):
-        b=bounds("profile-layout");d=bounds("account-popover")
-        if d[1]+12 < b[1] and b[1]+b[3] < d[1]+d[3]-12:break
-        point([d[0]+20,d[1]+d[3]-50,d[2]-40,20])
-        xdo("click",5 if b[1]>d[1]+12 else 4);time.sleep(.08)
-    else:raise AssertionError("Disposition inaccessible dans le panneau Compte")
-    click("profile-layout")
-    def show_extension(name):
-        for _ in range(60):
-            try:
-                b=bounds(name);d=bounds("dialog")
-                if d[1]+60<b[1] and b[1]+b[3]<d[1]+d[3]-12:return
-                point([d[0]+40,d[1]+d[3]-120,100,40]);xdo("click",5 if b[1]>d[1]+60 else 4);time.sleep(.08)
-            except KeyError:time.sleep(.05)
-        raise AssertionError(f"Extension inaccessible : {name}")
-    show_extension("record-shortcut-push")
+    # Les extensions du port (maintien pour parler, raccourcis en arrière-plan)
+    # vivent désormais dans le même onglet Raccourcis.
+    assert "setting-global-shortcuts" in load("preview-layout.json"), "Raccourcis globaux absents de l’onglet"
     click("record-shortcut-push");key("ctrl+alt+space")
     wait(lambda:load("preferences.json")["push_shortcut"]=="ctrl-alt-space","La combinaison de maintien n’est pas enregistrée")
-    show_extension("setting-push-to-talk")
     click("setting-push-to-talk")
     wait(lambda:load("preferences.json")["push_to_talk"],"Le maintien pour parler n’est pas activé")
     capture("shortcuts-recorded")

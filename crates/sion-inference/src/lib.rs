@@ -75,6 +75,12 @@ impl MediaJob {
     pub fn ensure_active(&self) -> Result<(), String> {
         self.0.ensure_active()
     }
+    /// Flag the module polls while it works inside the process, so a
+    /// cancellation reaches a native conversion as fast as it reached the
+    /// former subprocess.
+    pub fn cancellation(&self) -> &std::sync::atomic::AtomicBool {
+        self.0.cancelled()
+    }
     pub fn reserve(request: String) -> Result<Self, String> {
         inference_job::reserve(inference_job::Engine::Media, Some(request)).map(Self)
     }

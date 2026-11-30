@@ -12,6 +12,7 @@ import time
 from PIL import Image, ImageDraw, ImageChops
 
 ROOT = Path(__file__).resolve().parent.parent
+MEDIA = ROOT / "build-scripts/fixtures/media"
 
 
 class Attributes(ct.Structure):
@@ -156,11 +157,7 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sion-meme-check-") as temporary:
         video = Path(temporary) / "source.mkv"
-        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-filter_threads", "1",
-                        "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=3",
-                        "-f", "lavfi", "-i", "sine=frequency=800:duration=3",
-                        "-c:v", "ffv1", "-threads", "1", "-c:a", "pcm_s16le", "-y", str(video)],
-                       check=True, timeout=20)
+        video.write_bytes((MEDIA / "meme-320x180-3s.mkv").read_bytes())
         gif = Path(temporary) / "transparent.gif"
         frames = []
         for offset in range(6):

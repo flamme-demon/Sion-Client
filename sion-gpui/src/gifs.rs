@@ -9,8 +9,6 @@ pub struct Gif {
     pub id: String,
     pub url: String,
     pub preview: String,
-    pub width: u32,
-    pub height: u32,
 }
 
 const KEY: &str = match option_env!("SION_GPUI_KLIPY_KEY") {
@@ -54,14 +52,6 @@ fn catalog(value: &Value) -> Result<Vec<Gif>, String> {
                     .unwrap_or_else(|| entry["id"].to_string()),
                 url: media_url(&full["url"])?,
                 preview: media_url(&thumb["url"])?,
-                width: thumb["width"]
-                    .as_u64()
-                    .and_then(|v| v.try_into().ok())
-                    .unwrap_or(200),
-                height: thumb["height"]
-                    .as_u64()
-                    .and_then(|v| v.try_into().ok())
-                    .unwrap_or(150),
             })
         })
         .take(30)
@@ -228,7 +218,7 @@ mod tests {
         let gifs = catalog(&json!({"data":{"data":[missing,item,fallback,invalid]}})).unwrap();
         assert_eq!(gifs.len(), 2);
         assert_eq!(gifs[0].id, "42");
-        assert_eq!((gifs[0].width, gifs[0].height), (120, 90));
+        assert_eq!((gifs[0].url.as_str(), gifs[0].preview.as_str()), ("https://example.test/full.gif", "https://example.test/small.gif"));
         assert_eq!(gifs[1].id, "md");
         assert!(catalog(&json!({"error":"unavailable"})).is_err());
         assert!(catalog(&json!({"data":{"data":[]}})).unwrap().is_empty());

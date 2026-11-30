@@ -105,9 +105,12 @@ def run_scenario(binary, destination, scenario, profile=None, exercise=None):
                 # Xvfb has no window manager to deliver WM_DELETE_WINDOW.
                 # Focus and quit only our fixture on its private display.
                 subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, capture_output=True, timeout=5)
-                # Ctrl+Q can destroy the window before xdotool sends key-up.
-                # Its process exit below is authoritative, even on BadWindow.
-                subprocess.run(["xdotool", "key", "--window", window, "--clearmodifiers", "ctrl+q"], check=False, capture_output=True, timeout=5)
+                if environment.get("SION_GPUI_QUIT") == "window":
+                    subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True, timeout=5)
+                else:
+                    # Ctrl+Q can destroy the window before xdotool sends key-up.
+                    # Its process exit below is authoritative, even on BadWindow.
+                    subprocess.run(["xdotool", "key", "--window", window, "--clearmodifiers", "ctrl+q"], check=False, capture_output=True, timeout=5)
             else:
                 # WM_DELETE_WINDOW does not depend on compositor activation.
                 subprocess.run(["xdotool", "windowquit", window], check=True, capture_output=True, timeout=5)
@@ -151,11 +154,12 @@ def main():
         parser.error("Construire le binaire avant ce contrôle")
     if args.release_login:
         args.scenarios = ["login"]
-    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating", "parity-memeboard", "parity-memeboard-bottom", "parity-soundboard", "parity-soundboard-bottom", "parity-shell", "parity-rail", "parity-hidden", "parity-sidebar-right", "parity-nav-left", "parity-nav-top", "parity-nav-right"}
+    allowed = {"workspace", "login", "settings", "audio", "camera", "models", "emoji", "notifications", "import-sound", "import-video", "admin", "poll", "light", "members", "nav-left", "nav-right", "nav-top", "nav-bottom", "layout-many", "rail", "hidden", "amoled", "background", "share", "share-floating", "parity-memeboard", "parity-memeboard-bottom", "parity-soundboard", "parity-soundboard-bottom", "parity-boards-stack", "parity-boards-stack-en", "parity-shell", "parity-rail", "parity-hidden", "parity-sidebar-right", "parity-nav-left", "parity-nav-top", "parity-nav-right"}
     allowed.update({"parity-settings","parity-audio","parity-shortcuts","parity-edit-sound","parity-edit-meme"})
     allowed.update({"parity-import-meme", "parity-import-sound"})
     allowed.add("parity-chat-overflow")
     allowed.add("parity-voice-roster")
+    allowed.update({"parity-voice-badges", "parity-voice-badges-clear", "parity-voice-badges-rail"})
     allowed.add("parity-member-menu-admin")
     allowed.update({"parity-members-band-top", "parity-members-band-bottom", "parity-members-band-large"})
     allowed.update({"parity-background-focus","parity-wave"})
@@ -163,6 +167,7 @@ def main():
     allowed.update({"parity-emoji-composer","parity-emoji-reaction","parity-emoji-edges"})
     allowed.update({"parity-large-members", "parity-empty-history", "parity-chat-attachments"})
     allowed.update({"parity-chat-documents", "parity-history-scroll", "parity-viewer-portrait", "parity-viewer-landscape", "parity-viewer-small"})
+    allowed.update({"parity-chat-formatted", "parity-chat-formatted-en"})
     if set(args.scenarios) - allowed:
         parser.error("Scénario d'aperçu inconnu")
     args.destination.mkdir(parents=True, exist_ok=True)

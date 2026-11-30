@@ -43,6 +43,7 @@
 #include "livekit/peer_connection.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_parameters.h"
+#include "livekit/sion_network.h"
 #include "livekit/video_decoder_factory.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
@@ -165,6 +166,13 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.worker_thread = rtc_runtime_->worker_thread();
   dependencies.signaling_thread = rtc_runtime_->signaling_thread();
   dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
+  // Sion : même fabrique par défaut que ConnectionContext, mais avec la
+  // politique « route par défaut » optionnelle. Drapeau désactivé (Tauri) :
+  // GetNetworks rend exactement la liste de BasicNetworkManager.
+  // Aucune NetworkMonitorFactory n'est fournie ici ; ConnectionContext
+  // interdit d'ailleurs les deux à la fois.
+  dependencies.network_manager = std::make_unique<livekit_ffi::SionNetworkManager>(
+      env_, rtc_runtime_->network_thread()->socketserver(), nullptr);
   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
   dependencies.env = env_;
 

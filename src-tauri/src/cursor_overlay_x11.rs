@@ -285,6 +285,9 @@ impl Host {
                 .unwrap_or(POLL_CAP)
                 .min(POLL_CAP);
             match rx.recv_timeout(timeout) {
+                // Pushes reuse Show as a redraw kick; one sent just after
+                // `cursor_overlay_close` must not recreate the window.
+                Ok(UserEvent::Show) if !super::cursor_overlay_is_open() => {}
                 Ok(UserEvent::Show) => {
                     if let Err(err) = self.show() {
                         // No active output yet; retry after RANDR updates geometry.

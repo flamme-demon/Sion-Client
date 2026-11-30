@@ -178,3 +178,91 @@ pourtant à recevoir des images : cela ne prouve pas un arrêt de la pompe
 d'affichage. Vérifier cette séquence sur Windows après le correctif SDP avant
 de modifier le cycle des récepteurs. L'AEC Windows configurée après
 initialisation et les candidats ICE de composant 2 restent à examiner.
+
+### 14/11 — en-tête SPS H264 : shift 32 indéfini et sonde VAAPI
+
+Le partage d'écran GPUI abortait dans `radeonsi_drv_video.so` au premier
+`vaRenderPicture` (`*** buffer overflow detected ***`). La cause est dans
+`bitstream_put_ui` : quand un mot de 32 bits commence sur une frontière de mot
+(`bit_left == 32`), l'expression `buffer[pos] << bit_left` est un décalage de
+32, indéfini en C++. Clang à partir de `-O1` la replie sur zéro : le dernier
+octet (0x01) du préfixe Annex-B du SPS disparaît. Le parseur d'en-têtes
+empaquetés de Mesa ne trouve alors aucun NAL, calcule une taille nulle et
+`vlVaAddRawHeader` fait `MALLOC(0)` puis `memcpy(..., 4)` : fortify abortit
+dans le pilote. GCC et clang `-O0` produisent le bon octet, ce qui explique
+que le même code fonctionne selon les flags de compilation.
+
+Correctifs :
+
+- `bitstream_put_ui` traite explicitement le mot complet (`bit_left == 32`)
+  sans décalage indéfini. Le flux SPS/PPS/slice redevient identique à la
+  sortie `-O0`/GCC.
+- `packed_header_is_valid` refuse un en-tête empaqueté sans préfixe Annex-B ou
+  de moins de 5 octets, au lieu de laisser Mesa déborder.
+- `sion_vaapi_h264_probe(width, height)` (extern "C", hors namespace
+  `livekit_ffi`) encode trois images I420 synthétiques par le même chemin
+  `Initialize`/`Encode`. Il est appelé uniquement par le processus enfant
+  `sion-gpui --probe-vaapi-encode=WxH`, jamais dans le processus d'appel.
+
+Reproduction isolée (wrapper vendored compilé hors libwebrtc, libva système) :
+clang `-O2` abortait à la première image en 2560x720, 2560x1440 et 1920x1080 ;
+clang `-O0` et g++ `-O2` réussissaient ; 5120x1440 est refusé proprement par le
+pilote (`vaCreateContext`, statut 19). Après le correctif, clang `-O2` réussit
+les trois tailles, la séquence de changement de taille et 6 Mb/s.
+
+## Politique ICE « route par défaut » (23/11/2026)
+
+**Symptôme** : chez un pair, libwebrtc choisissait un chemin ICE sur le pont
+Docker `br-d8d2e00c3179` (172.26.0.x). Après la suppression du réseau Docker,
+les envois échouaient en `errno 101` (`ENETUNREACH`), le serveur LiveKit
+retirait la session (`ConnectionTimeout`) et le client refaisait une reconnexion
+complète.
+
+La cause est propre à Linux bureau : faute de NetworkMonitor, libwebrtc classe
+toutes les interfaces en `ADAPTER_TYPE_UNKNOWN` (`enp2s0f1`, `wlp*`, `docker0`,
+`br-*`). La préférence n'est alors plus tirée du type mais du tri de
+`NetworkManagerBase::MergeNetworkList` (type, précédence d'adresse, puis clé
+`nom+préfixe`), et un nom de pont peut passer devant `enp*`. Un
+`network_ignore_mask` par type d'adaptateur est donc inopérant ici.
+
+**Correctif** :
+
+- `include/livekit/sion_network.h`, `src/sion_network.cpp` (nouveaux) :
+  `livekit_ffi::SionNetworkManager`, sous-classe de `BasicNetworkManager`.
+  - `GetNetworks()` appelle la base. Drapeau process-global
+    `std::atomic<bool>` (défaut `false`) inactif : la liste est rendue
+    **inchangée**, le client Tauri garde le comportement d'origine.
+  - Drapeau actif : les préfixes d'interface `docker`, `br-`, `veth`, `virbr`,
+    `vboxnet`, `vmnet`, `lxcbr`, `lxdbr`, `podman`, `cni`, `flannel`, `cali`,
+    `vnet`, `kube` sont écartés ; sous Windows, les descriptions contenant
+    `vEthernet`, `Hyper-V`, `VirtualBox` ou `VMware` aussi. Les VPN
+    (`tun*`, `wg*`, `tailscale*`) restent candidats : quand la route par
+    défaut passe par eux, ils *sont* l'interface par défaut.
+  - L'interface par défaut est celle qui porte l'adresse rendue par
+    `GetDefaultLocalAddress(AF_INET/AF_INET6)`. Sa préférence monte à 127
+    (`kHighestNetworkPreference`, 8 bits hauts de la préférence locale d'un
+    candidat) et elle est rendue en tête ; les autres réseaux physiques
+    gardent une préférence plus basse et restent le secours ICE.
+    `MergeNetworkList` réécrit ces préférences à chaque mise à jour : elles
+    sont donc réappliquées à chaque appel. Le `const_cast` est assumé — les
+    objets appartiennent au manager, on est sur le thread réseau.
+  - Si le filtrage ne laisse aucun réseau, la liste de base non filtrée est
+    rendue : la connectivité n'est jamais coupée.
+  - Une seule ligne `[Sion][réseau] interface par défaut: … ; secours: … ;
+    ignorées (virtuelles): …` est journalisée en `LS_WARNING` (les INFO ne
+    traversent pas le filtre par défaut de libwebrtc), et seulement quand la
+    décision change. `sion-gpui/src/webrtc_log.rs` reclasse ce préfixe en info.
+- `src/peer_connection_factory.cpp` : la fabrique installe ce manager dans
+  `PeerConnectionFactoryDependencies::network_manager`, avec les mêmes
+  arguments que le `BasicNetworkManager` par défaut de `ConnectionContext`
+  (`env`, socketserver du thread réseau, pas de NetworkMonitorFactory).
+- `src/sion_network.rs` : pont cxx `sion_network`
+  (`set_prefer_default_route(bool)`, `is_virtual_interface(&str, &str)`),
+  enregistré dans `src/lib.rs` et `build.rs` sans condition de feature. Deux
+  tests Rust couvrent les préfixes virtuels et les interfaces physiques/VPN.
+- `sion-gpui/src/main.rs` : `set_prefer_default_route(true)` une fois au
+  démarrage, après l'installation du puits de journal et avant toute salle
+  LiveKit. Le client Tauri ne l'appelle jamais.
+
+**Validation** : `cargo test -p webrtc-sys --lib sion_network` (deux tests),
+`cargo build --bin sion-gpui`, `cargo check` du crate `src-tauri`.

@@ -20,6 +20,8 @@ pub(super) enum MemberAction {
     LocalMute,
     ResetVolume,
     KickVoice,
+    /// Expulser du salon, avec un motif (Tauri `contextMenu.kickRoom`).
+    Kick,
     Ban,
     Role(i64),
     Common,
@@ -60,7 +62,7 @@ impl SionApp {
                 "power":details.and_then(|d| d.membres.iter().find(|m| m.user_id == user)).map(|m| m.power_level).unwrap_or(0),
                 "my_power":details.map(|d| d.moi).unwrap_or(0),"ignored":false,
                 "version":{"version":"2.0.2","os":"Linux"},"common":["!preview-3:sion.test"],
-                "server_admin":false,
+                "server_admin":self.server_admin(),
             });
         } else {
             self.backend.dispatch(Action::Query {
@@ -70,6 +72,7 @@ impl SionApp {
                 term: user.clone(),
             });
         }
+        self.admin_member_suspension(user.clone());
         self.member_menu = Some(MemberMenu {
             user,
             name,
@@ -133,7 +136,8 @@ impl SionApp {
         }
         let menu = self.member_menu.take().unwrap();
         self.queue_voice_hover(None, cx);
-        if self.preview_mode {
+        let account_action = matches!(action, MemberAction::Suspend);
+        if self.preview_mode && !account_action {
             #[cfg(debug_assertions)]
             let _ = std::fs::write(
                 self.backend.directory.join("preview-member-action.json"),
@@ -157,12 +161,16 @@ impl SionApp {
                 self.select_room(room, window, cx);
                 return;
             }
-            MemberAction::KickVoice | MemberAction::Ban | MemberAction::Suspend => {
-                let account_action = matches!(action, MemberAction::Suspend);
+            MemberAction::KickVoice
+            | MemberAction::Kick
+            | MemberAction::Ban
+            | MemberAction::Suspend => {
+                let resume = self.admin_is_suspended(&menu.user);
                 let form = match action {
                     MemberAction::KickVoice => FormKind::VoiceKick,
+                    MemberAction::Kick => FormKind::Kick,
                     MemberAction::Ban => FormKind::Ban,
-                    _ => FormKind::AdminAccount("suspend"),
+                    _ => FormKind::AdminAccount(if resume { "resume" } else { "suspend" }),
                 };
                 self.open_form(form, menu.user, window, cx);
                 if let Some(overlay) = &mut self.overlay {
@@ -419,6 +427,13 @@ impl SionApp {
                     cx,
                 ))
                 .child(self.member_menu_button(
+                    "member-kick-room",
+                    t("gpui.ui.kick_the_member").into(),
+                    MemberAction::Kick,
+                    p.text,
+                    cx,
+                ))
+                .child(self.member_menu_button(
                     "member-ban",
                     t("contextMenu.ban").into(),
                     MemberAction::Ban,
@@ -452,13 +467,25 @@ impl SionApp {
             }
         }
         if !own && menu.data["server_admin"].as_bool() == Some(true) {
-            content = content.child(separator()).child(self.member_menu_button(
-                "member-suspend",
-                t("contextMenu.suspend").into(),
-                MemberAction::Suspend,
-                p.error,
-                cx,
-            ));
+            let suspended = self.admin_is_suspended(&menu.user);
+            content = content.child(separator()).child(
+                self.member_menu_button(
+                    if suspended {
+                        "member-resume"
+                    } else {
+                        "member-suspend"
+                    },
+                    t(if suspended {
+                        "contextMenu.unsuspend"
+                    } else {
+                        "contextMenu.suspend"
+                    })
+                    .into(),
+                    MemberAction::Suspend,
+                    p.error,
+                    cx,
+                ),
+            );
         }
         let width = 240.;
         let left = f32::from(menu.position.x).clamp(
@@ -477,33 +504,37 @@ impl SionApp {
             8.,
             (f32::from(window.viewport_size().height) - height - 8.).max(8.),
         );
-        div()
-            .id("member-menu")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(width))
-            .max_h(px(
-                (f32::from(window.viewport_size().height) - top - 8.).max(80.)
-            ))
-            .overflow_y_scroll()
-            .p(px(4.))
-            .rounded(px(12.))
-            .bg(p.high)
-            .shadow_lg()
-            .occlude()
-            .capture_any_mouse_down(|event, _, cx| {
-                if event.button == MouseButton::Right {
-                    cx.stop_propagation();
-                }
-            })
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.member_menu = None;
-                this.queue_voice_hover(None, cx);
-                cx.notify();
-            }))
-            .child(self.record_bounds("member-menu"))
-            .child(content)
-            .into_any_element()
+        self.with_scrollbar(
+            "member-menu",
+            ScrollbarAxis::Vertical,
+            div()
+                .id("member-menu")
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
+                .max_h(px(
+                    (f32::from(window.viewport_size().height) - top - 8.).max(80.)
+                ))
+                .overflow_y_scroll()
+                .p(px(4.))
+                .rounded(px(12.))
+                .bg(p.high)
+                .shadow_lg()
+                .occlude()
+                .capture_any_mouse_down(|event, _, cx| {
+                    if event.button == MouseButton::Right {
+                        cx.stop_propagation();
+                    }
+                })
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.member_menu = None;
+                    this.queue_voice_hover(None, cx);
+                    cx.notify();
+                }))
+                .child(self.record_bounds("member-menu"))
+                .child(content),
+        )
+        .into_any_element()
     }
 }

@@ -21,7 +21,22 @@ def exercise(window, process, log, destination):
         return json.loads((profile / "preferences.json").read_text())
 
     def bounds(key):
-        return json.loads((profile / "preview-layout.json").read_text())[key]
+        # La trace est réécrite pendant la peinture : un instantané isolé peut
+        # être pris entre la purge d'une clé volatile et son `record_bounds`,
+        # ou avant que le glisser ne soit reflété. Deux lectures identiques
+        # d'affilée donnent le rectangle de la frame stabilisée.
+        previous = None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                current = json.loads((profile / "preview-layout.json").read_text())[key]
+            except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                current = None
+            if current is not None and current == previous:
+                return current
+            previous = current
+            time.sleep(0.05)
+        raise AssertionError(f"Rectangle instable : {key}")
 
     def wait_for(predicate, description):
         deadline = time.monotonic() + 5
@@ -64,20 +79,173 @@ def exercise(window, process, log, destination):
     assert focus == window, "La fenêtre de test n'a pas le focus"
     wait_for(lambda: state()["layout"]["sidebar_mode"] == "full", "Profil initial absent")
     geometry=json.loads((profile/"preview-layout.json").read_text())
+    if log.stem == "layout-stack":
+        # P0 de l'audit : cinq modules dans une même colonne débordent la zone
+        # (5 × 180 + 4 × 12 = 948 px) et le cinquième doit rester atteignable.
+        xdo("windowsize", window, 1440, 900)
+        time.sleep(0.9)
+        zone = bounds("zone-right")
+        cards = {k: bounds(k) for k in ("members", "soundboard", "memeboard", "transcription", "pins")}
+        assert cards["pins"][1] + cards["pins"][3] > zone[1] + zone[3] + 1, (
+            "La colonne ne déborde pas : le cas P0 n'est pas exercé", cards["pins"], zone)
+        capture("stack-top")
+
+        def fully_visible(rect, frame):
+            return rect[1] >= frame[1] - 1 and rect[1] + rect[3] <= frame[1] + frame[3] + 1
+
+        for _ in range(40):
+            if fully_visible(bounds("pins"), bounds("zone-right")):
+                break
+            frame = bounds("zone-right")
+            # Le pointeur reste sur un en-tête de carte : une liste interne
+            # (membres, boards) avalerait la molette au lieu de la colonne.
+            header = next((bounds(f"panel-header-{key}")
+                           for key in ("transcription", "pins", "memeboard", "soundboard")
+                           if frame[1] <= bounds(f"panel-header-{key}")[1] <= frame[1] + frame[3] - 40), None)
+            assert header is not None, "Aucun en-tête de carte visible pour défiler"
+            xdo("mousemove", "--window", window,
+                round(header[0] + header[2] / 2), round(header[1] + header[3] / 2))
+            xdo("click", 5)
+            time.sleep(0.25)
+        assert fully_visible(bounds("pins"), bounds("zone-right")), (
+            "La cinquième carte reste inaccessible par défilement", bounds("pins"), bounds("zone-right"))
+        # La colonne de zone défile **sans barre** (le client de référence n'en
+        # peint aucune sur les colonnes) et sa course s'arrête au contenu :
+        # douze crans de plus ne changent plus rien et le dernier module reste
+        # collé au bas de la zone.
+        for _ in range(12):
+            frame = bounds("zone-right")
+            header = next((bounds(f"panel-header-{key}")
+                           for key in ("transcription", "pins", "memeboard", "soundboard")
+                           if frame[1] <= bounds(f"panel-header-{key}")[1] <= frame[1] + frame[3] - 40), None)
+            assert header is not None, "Aucun en-tête de carte visible pour défiler"
+            xdo("mousemove", "--window", window,
+                round(header[0] + header[2] / 2), round(header[1] + header[3] / 2))
+            xdo("click", 5)
+            time.sleep(0.25)
+        layout = json.loads((profile / "preview-layout.json").read_text())
+        assert "scroll-thumb-zone-cards-right" not in layout, (
+            "Barre de défilement peinte sur la colonne de zone")
+        bottom = bounds("pins")
+        frame = bounds("zone-right")
+        assert abs((bottom[1] + bottom[3]) - (frame[1] + frame[3])) <= 1.5, (
+            "La colonne dépasse son contenu", bottom, frame)
+        column_end = (bottom[1] + bottom[3], frame[1] + frame[3])
+        capture("stack-scrolled")
+        # Géométrie du même instant que la capture (le dump final de la course
+        # est un état plus tardif).
+        (destination / "stack-scrolled.layout.json").write_text(json.dumps(
+            {key: bounds(key) for key in ("zone-right", "soundboard", "memeboard", "pins")}
+        ))
+        print("OK pile : 5e carte atteinte par défilement, colonne sans barre et bornée", flush=True)
+
+        # Aperçu de glisser : rectangle du MODULE à sa place finale + carte de
+        # 230 px avec destination, pas le rectangle de la zone.
+        original = state()
+        source = bounds("panel-title-soundboard")
+        target = bounds("pins")
+        zone = bounds("zone-right")
+        xdo("mousemove", "--window", window, round(source[0] + 6), round(source[1] + 6))
+        xdo("mousedown", 1)
+        try:
+            for ratio in (0.2, 0.5, 0.8, 1.0):
+                xdo("mousemove", "--window", window,
+                    round(source[0] + 6 + (target[0] + target[2] / 2 - source[0]) * ratio),
+                    round(source[1] + 6 + (target[1] + target[3] * 0.8 - source[1]) * ratio))
+                time.sleep(0.15)
+            preview = bounds("drop-preview")
+            card = bounds("drag-card")
+            dragged = bounds("soundboard")
+            assert abs(preview[2] - zone[2]) <= 3, (
+                "L'aperçu ne fait pas la largeur du module", preview, zone)
+            assert preview[3] < zone[3] - 200, (
+                "L'aperçu fait la hauteur de la zone au lieu d'une part", preview, zone)
+            assert abs(card[2] - 230) <= 3, ("La carte de glisser ne fait pas 230 px", card)
+            assert card[0] >= 0 and card[1] >= 0 and card[0] + card[2] <= 1440 and card[1] + card[3] <= 900, (
+                "La carte de glisser sort de la fenêtre", card)
+            (destination / "stack-drag.layout.json").write_text(json.dumps(
+                {"soundboard": dragged, "zone-right": zone, "preview": preview, "card": card}
+            ))
+            capture("stack-drag")
+        finally:
+            key("Escape")
+            time.sleep(0.4)
+            xdo("mouseup", 1)
+        time.sleep(0.5)
+        assert state()["panel_positions"] == original["panel_positions"], "Échap déplace un module"
+
+        # La source est réellement atténuée : même carte, même contenu, avant
+        # et pendant le geste (opacité .45 de `.sion-module-saisi`).
+        from PIL import Image, ImageStat
+        before = json.loads((destination / "stack-scrolled.layout.json").read_text())["soundboard"]
+        during = json.loads((destination / "stack-drag.layout.json").read_text())["soundboard"]
+
+        def brightness(path, rect):
+            image = Image.open(path).convert("L")
+            box = (round(rect[0] + 8), round(rect[1] + 8),
+                   round(rect[0] + rect[2] - 8), round(rect[1] + rect[3] - 20))
+            crop = image.crop(box)
+            stats = ImageStat.Stat(crop)
+            return stats.mean[0], stats.extrema[0][1]
+
+        calm, calm_max = brightness(destination / "layout-stack-scrolled.png", before)
+        dimmed, dimmed_max = brightness(destination / "layout-stack-drag.png", during)
+        assert dimmed < calm * 0.8, (
+            "La source n'est pas atténuée pendant le glisser", calm, dimmed)
+        assert dimmed_max < calm_max * 0.85, (
+            "Le texte de la source garde sa luminosité", calm_max, dimmed_max)
+
+        # Menu de position d'un module : 90 × 24 comme le `<select>` Tauri, et
+        # capture ouverte pour vérifier la coche et le groupe « Ordre ».
+        menu = bounds("panel-menu-soundboard")
+        assert abs(menu[2] - 90) <= 2 and abs(menu[3] - 24) <= 2, (
+            "Le contrôle de position ne fait pas 90 × 24", menu)
+        point = (menu[0] + menu[2] / 2, menu[1] + menu[3] / 2)
+        xdo("mousemove", "--window", window, round(point[0]), round(point[1]))
+        xdo("click", 1)
+        time.sleep(0.6)
+        capture("stack-menu")
+        key("Escape")
+        time.sleep(0.4)
+
+        (destination / "stack-checks.json").write_text(json.dumps({
+            "checks": ["five stacked modules overflow", "fifth card reachable by wheel",
+                       "column scrolls silently, bound at content bottom",
+                       "drag preview at module slot size",
+                       "230 px drag card", "source dimmed", "Escape cancels",
+                       "module position menu 90x24"],
+            "zone": zone, "preview": preview, "card": card,
+            "zone_bottom": list(column_end),
+            "pins": bounds("pins"), "source_brightness": [calm, dimmed],
+            "source_max": [calm_max, dimmed_max], "menu": menu,
+        }, indent=2) + "\n")
+        print("OK aperçu : rectangle du module, carte 230 px, source atténuée, Échap sans effet", flush=True)
+        return
     if "share-floating" in geometry:
         rect=bounds("share-floating")
         drag((rect[0]+50,rect[1]+16),(rect[0]-90,rect[1]+96))
         wait_for(lambda:state()["layout"]["share_rect"][0]<rect[0]-60,"Déplacement du partage")
+        # L'état est persisté avant la peinture : attendre que le rectangle
+        # dessiné suive, sinon le glisser suivant part de l'ancien coin.
+        wait_for(lambda:bounds("share-floating")[0]<rect[0]-48,"Position dessinée du partage")
         moved=bounds("share-floating")
         drag((moved[0]+moved[2]-7,moved[1]+moved[3]-7),(moved[0]+moved[2]+83,moved[1]+moved[3]+53))
         wait_for(lambda:state()["layout"]["share_rect"][2]>rect[2]+60,"Taille du partage")
+        wait_for(lambda:bounds("share-floating")[2]>rect[2]+48,"Taille du partage non dessinée")
         resized=bounds("share-floating")
         capture("share-moved-resized")
-        xdo("mousemove","--window",window,round(resized[0]+resized[2]-35),round(resized[1]+16))
+        # La réintégration se clique sur le bouton lui-même (`share-dock`) :
+        # le bord droit de l'en-tête porte désormais l'incrustation (PiP),
+        # donc un clic à distance fixe du bord ouvrait le PiP au lieu de
+        # réancrer le partage.
+        dock=bounds("share-dock")
+        assert resized[0] <= dock[0] and dock[0]+dock[2] <= resized[0]+resized[2], (resized, dock)
+        assert resized[1] <= dock[1] and dock[1]+dock[3] <= resized[1]+resized[3], (resized, dock)
+        xdo("mousemove","--window",window,round(dock[0]+dock[2]/2),round(dock[1]+dock[3]/2))
         xdo("click",1)
         wait_for(lambda:not state()["layout"]["share_floating"],"Réintégration du partage")
         capture("share-docked")
-        (destination/"share-checks.json").write_text(json.dumps({"checks":["floating move","floating resize","inline docking"],"layout":state()["layout"]},indent=2)+"\n")
+        (destination/"share-checks.json").write_text(json.dumps({"checks":["floating move","floating resize","inline docking"],"dock":dock,"layout":state()["layout"]},indent=2)+"\n")
         print("OK partage : déplacement, taille, réintégration et persistance",flush=True)
         return
     if len(state()["panels"])==5:
@@ -161,6 +329,6 @@ if __name__ == "__main__":
     destination.mkdir(parents=True, exist_ok=True)
     import sys
     scenarios=sys.argv[1:] or ["workspace","layout-many","share-floating"]
-    assert all(scenario in {"workspace","layout-many","share-floating"} for scenario in scenarios)
+    assert all(scenario in {"workspace","layout-many","share-floating","layout-stack"} for scenario in scenarios)
     for scenario in scenarios:
         ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination, scenario, exercise=exercise)

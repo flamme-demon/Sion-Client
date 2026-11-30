@@ -1,6 +1,14 @@
 //! Explicit fake data and delayed replies. Never opens a Matrix session.
 use super::*;
 
+/// Rapport markdown fourni par l'utilisateur (épinglé réel : bloc de code
+/// externe coupé par une clôture interne, cinq tableaux, titres, listes).
+/// Sert de fixture de mesure pour l'aperçu et le fil.
+const REPORT_MARKDOWN: &str = include_str!("report-fixture.md");
+/// Le même rapport converti comme `formatted_body` Element (CommonMark +
+/// tableaux), pour que l'aperçu exerce `matrix_html` puis `rich_text`.
+const REPORT_HTML: &str = include_str!("report-fixture.html");
+
 impl SionApp {
     pub(in crate::ui) fn preview_pins(
         &mut self,
@@ -176,6 +184,43 @@ impl SionApp {
             .collect()
     }
 
+    /// Ajoute le rapport au fil après stabilisation de la largeur, sans le
+    /// trou qu'une insertion pendant la mise en place des panneaux laisserait.
+    /// `kind` choisit le corps : `markdown` (texte) ou `html` (`formatted_body`
+    /// converti par `matrix_html`), pour mesurer les deux chemins.
+    fn push_report_thread(&mut self, room: &str, kind: &str) {
+        let Some(template) = self.active_messages().first().cloned() else {
+            return;
+        };
+        let last_ts = self.active_messages().last().map_or(0, |message| message.ts);
+        let html = kind != "markdown";
+        let suffix = if html { "html" } else { "md" };
+        let mut report = template;
+        report.id = format!("report-thread-{suffix}");
+        report.event_id = format!("$report-thread-{suffix}");
+        report.text = REPORT_MARKDOWN.into();
+        report.formatted_body = html.then(|| REPORT_HTML.to_owned());
+        report.attachments = None;
+        report.reactions = None;
+        report.poll = None;
+        report.reply_to = None;
+        report.ts = last_ts + 60_000;
+        let mut after = report.clone();
+        after.id = format!("after-report-{suffix}");
+        after.event_id = format!("$after-report-{suffix}");
+        after.text = "Message après le rapport.".into();
+        after.formatted_body = None;
+        after.sender_id = "@autre:sion.test".into();
+        after.user = "Autre".into();
+        after.avatar_url = None;
+        after.ts += 86_400_000;
+        if let Some(timeline) = self.timelines.get_mut(room) {
+            timeline.messages.push(report);
+            timeline.messages.push(after);
+        }
+        self.refresh_list();
+    }
+
     fn preview_pin_command(&mut self, value: Value, window: &mut Window, cx: &mut Context<Self>) {
         let room = self.preferences.active_room.clone().unwrap();
         match value["op"].as_str().unwrap_or("") {
@@ -200,8 +245,25 @@ impl SionApp {
                     _ => {
                         let mut message = self.pin_ui.fixture_messages.get(&target).cloned();
                         if let Some(message) = &mut message {
+                            if let Some(kind) = value["report"].as_str() {
+                                message.text = REPORT_MARKDOWN.into();
+                                message.formatted_body = (kind == "html")
+                                    .then(|| REPORT_HTML.to_owned());
+                            }
+                            if let Some(text) = value["text"].as_str() {
+                                message.text = text.into();
+                                message.formatted_body = None;
+                            }
                             if value["long"].as_bool() == Some(true) {
-                                message.text = (0..120).map(|i| format!("## Partie {i}\n\nUn message ancien très long, avec du **Markdown**.\n\n")).collect();
+                                message.text = [
+                                    "9621215's stated goal was \u{201c}one-shot generation \u{2014} no manual files needed\u{201d}. That goal is not yet met for infrastructure config: the generator owns the Go sources, but the init_env heredoc it emits is still blind to x-has-callbacks. Every infra generate cycle therefore converts a correct runtime config into `svc`: {} \u{2014} and because install.sh re-runs init_env.sh unconditionally, the regression re-applies on every deploy, not just on regeneration. Until \u{a7}7.1 lands, any hand-edit to config.json has an expiry date.",
+                                    "```go\nfunc main() {\n    fmt.Println(\"Bonjour\")\n}\n```",
+                                    "```go\n```",
+                                    "Apr\u{e8}s le code, un paragraphe de cl\u{f4}ture pour v\u{e9}rifier que la mesure reprend apr\u{e8}s le bloc.",
+                                ]
+                                .join("\n\n")
+                                .repeat(3)
+                                .into();
                             }
                             if value["own"].as_bool() == Some(true) {
                                 message.sender_id = self.user_id().into();
@@ -221,6 +283,13 @@ impl SionApp {
                     window,
                     cx,
                 );
+            }
+            "thread" => {
+                self.push_report_thread(
+                    &room,
+                    value["report"].as_str().unwrap_or("html"),
+                );
+                cx.notify();
             }
             "pins-error" => self.receive(
                 Event::PinsFailed {

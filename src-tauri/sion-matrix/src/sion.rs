@@ -442,12 +442,14 @@ pub(crate) fn versions(etats: &[(String, Value)]) -> Vec<VersionMembre> {
 }
 
 /// `ouvrirDroitAnnonceVersion` : les niveaux à écrire pour que tout membre
-/// puisse annoncer sa version, ou `None` s'il n'y a rien à faire (déjà
-/// ouvert) ou pas le droit. `mon_niveau` vient de matrix-sdk : il connaît le
-/// créateur d'un salon v12, de niveau infini, que le JS (qui lit la table)
-/// croyait à 0 — et qui ne pouvait donc jamais ouvrir ce droit.
+/// puisse annoncer sa version et publier un témoin de départ, ou `None` s'il
+/// n'y a rien à faire (déjà ouvert) ou pas le droit. `mon_niveau` vient de
+/// matrix-sdk : il connaît le créateur d'un salon v12, de niveau infini, que
+/// le JS (qui lit la table) croyait à 0 — et qui ne pouvait donc jamais
+/// ouvrir ce droit.
 pub(crate) fn niveaux_avec_version_ouverte(niveaux: &Value, mon_niveau: i64) -> Option<Value> {
-    if niveaux.pointer(&format!("/events/{EVENEMENT_VERSION}")).and_then(Value::as_i64) == Some(0) {
+    let ouvert = |type_: &str| niveaux.pointer(&format!("/events/{type_}")).and_then(Value::as_i64) == Some(0);
+    if ouvert(EVENEMENT_VERSION) && ouvert(crate::appels::TYPE_TEMOIN_APPEL) {
         return None;
     }
     let requis = niveaux
@@ -463,6 +465,7 @@ pub(crate) fn niveaux_avec_version_ouverte(niveaux: &Value, mon_niveau: i64) -> 
         nouveau["events"] = json!({});
     }
     nouveau["events"][EVENEMENT_VERSION] = 0.into();
+    nouveau["events"][crate::appels::TYPE_TEMOIN_APPEL] = 0.into();
     Some(nouveau)
 }
 
@@ -634,9 +637,16 @@ mod tests {
         let v = versions(&etats);
         assert_eq!(v.iter().map(|x| (x.user_id.as_str(), x.os.as_str())).collect::<Vec<_>>(), [("@b:hs", "?"), ("@a:hs", "Linux")]);
         let niveaux = json!({ "state_default": 50, "users": { "@a:hs": 100 } });
-        assert_eq!(niveaux_avec_version_ouverte(&niveaux, 100).unwrap()["events"][EVENEMENT_VERSION], 0);
+        let ouvert = niveaux_avec_version_ouverte(&niveaux, 100).unwrap();
+        assert_eq!(ouvert["events"][EVENEMENT_VERSION], 0);
+        assert_eq!(ouvert["events"][crate::appels::TYPE_TEMOIN_APPEL], 0);
         assert!(niveaux_avec_version_ouverte(&niveaux, 0).is_none(), "pas le droit");
-        let ouvert = json!({ "events": { EVENEMENT_VERSION: 0 } });
-        assert!(niveaux_avec_version_ouverte(&ouvert, 100).is_none(), "déjà ouvert");
+        // Type déjà ouvert avant le témoin : on complète, on ne renonce pas.
+        let partiel = json!({ "events": { EVENEMENT_VERSION: 0 } });
+        let complete = niveaux_avec_version_ouverte(&partiel, 100).expect("le témoin reste à ouvrir");
+        assert_eq!(complete["events"][crate::appels::TYPE_TEMOIN_APPEL], 0);
+        let mut deja = json!({ "events": { EVENEMENT_VERSION: 0 } });
+        deja["events"][crate::appels::TYPE_TEMOIN_APPEL] = 0.into();
+        assert!(niveaux_avec_version_ouverte(&deja, 100).is_none(), "déjà ouvert");
     }
 }

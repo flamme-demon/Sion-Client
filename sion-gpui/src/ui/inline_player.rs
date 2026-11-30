@@ -130,6 +130,8 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(not(debug_assertions))]
+        let _ = cx;
         if self.preferences.active_room.as_deref() != Some(&room) {
             return;
         }
@@ -435,7 +437,7 @@ impl SionApp {
         }
         let Some(target) = target else { return };
         let Some(player) = &p.player else { return };
-        let (path, info, id) = (player.path.clone(), player.info.clone(), p.id);
+        let (path, id) = (player.path.clone(), p.id);
         let cancel = Arc::new(AtomicBool::new(false));
         p.preview_cancel = Some(cancel.clone());
         p.preview_request = Some(request);
@@ -457,7 +459,7 @@ impl SionApp {
                         return;
                     }
                     let image = tokio::task::spawn_blocking(move || {
-                        crate::media::preview_frame(&path, &info, target, &cancel).ok()
+                        crate::media::preview_frame(&path, target, &cancel).ok()
                     })
                     .await
                     .ok()

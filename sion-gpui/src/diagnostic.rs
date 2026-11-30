@@ -1,5 +1,6 @@
 //! Private, bounded local logs. Export contains selected logs/reports only,
 //! never the Matrix store, credentials, preferences or downloaded models.
+use crate::sync_ext::LockExt;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -105,7 +106,7 @@ impl Diagnostic {
         if expiry <= time { 0 } else { expiry }
     }
     pub fn configure(&self, enabled: bool) -> Result<()> {
-        let _guard = self.modification.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.modification.lock_or_recover();
         let expires = if enabled { now() + HOUR } else { 0 };
         crate::config::private_write(
             &self.directory.join("diagnostic.json"),
@@ -126,7 +127,7 @@ impl Diagnostic {
         self.directory.join("logs")
     }
     fn write(&self, text: &[u8]) -> Result<()> {
-        let _guard = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.logs.lock_or_recover();
         let folder = self.logs_directory();
         let current = folder.join("sion-gpui.log");
         if fs::metadata(&current).is_ok_and(|m| m.len() + text.len() as u64 > LOG_LIMIT) {
@@ -195,7 +196,7 @@ impl Diagnostic {
             vec![]
         };
         let mut zip = zip::ZipWriter::new(temporary.as_file_mut());
-        let options = zip::write::FileOptions::default()
+        let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .unix_permissions(0o600)
             .large_file(true);
@@ -236,7 +237,6 @@ impl Diagnostic {
         zip.start_file("diagnostic.json", options)?;
         zip.write_all(&serde_json::to_vec_pretty(&metadata)?)?;
         zip.finish()?;
-        drop(zip);
         temporary.as_file().sync_all()?;
         temporary.persist(destination).map_err(|e| e.error)?;
         Ok(destination.into())
@@ -290,6 +290,10 @@ impl Diagnostic {
                         );
                         let _ = diagnostic.write(record.as_bytes());
                         drop(diagnostic);
+                        // The sample above shows what glibc kept since the last
+                        // minute; give those free pages back to the OS.
+                        #[cfg(target_env = "gnu")]
+                        crate::glibc_heap::trim();
                         std::thread::sleep(std::time::Duration::from_secs(60));
                     }
                 })?;
@@ -301,8 +305,32 @@ struct Logger {
     diagnostic: Arc<Diagnostic>,
     stderr: env_logger::Logger,
 }
+
+/// Une ligne du pont `log` de libwebrtc (cible exacte `libwebrtc`, posée par
+/// `ensure_log_sink` du vendor) double le relais `sion_gpui::webrtc_log` : on
+/// la laisse à ce dernier. Les cibles `libwebrtc::native::*` sont les
+/// diagnostics Rust du vendor, pas des copies, et restent filtrées normalement.
+fn duplicate_webrtc_record(target: &str, relay_active: bool) -> bool {
+    relay_active && target == "libwebrtc"
+}
+
+/// Vrai quand `webrtc_log::install()` relaie déjà les messages libwebrtc.
+fn webrtc_relay_active() -> bool {
+    #[cfg(feature = "native-voice")]
+    {
+        crate::webrtc_log::installed()
+    }
+    #[cfg(not(feature = "native-voice"))]
+    {
+        false
+    }
+}
+
 impl log::Log for Logger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        if duplicate_webrtc_record(metadata.target(), webrtc_relay_active()) {
+            return false;
+        }
         metadata.level() <= log::Level::Warn
             || (sion_target(metadata.target())
                 && (metadata.level() <= log::Level::Info
@@ -421,9 +449,9 @@ mod tests {
         let archive = zip::ZipArchive::new(File::open(destination).unwrap()).unwrap();
         assert_eq!(archive.len(), LOG_COUNT + 1);
         assert!(
-            archive
-                .file_names()
-                .all(|n| n == "diagnostic.json" || n.starts_with("journaux/sion-gpui"))
+            archive.file_names().all(|n| {
+                n.is_ok_and(|n| n == "diagnostic.json" || n.starts_with("journaux/sion-gpui"))
+            })
         );
         assert!(
             !folder.path().read_dir().unwrap().any(|e| e
@@ -432,5 +460,23 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".tmp"))
         );
+    }
+}
+
+#[cfg(test)]
+mod webrtc_filter_tests {
+    use super::duplicate_webrtc_record;
+
+    #[test]
+    fn le_doublon_du_pont_libwebrtc_est_ecarte_quand_le_relais_est_actif() {
+        assert!(duplicate_webrtc_record("libwebrtc", true));
+        // Sans relais actif, rien ne justifie de perdre la ligne.
+        assert!(!duplicate_webrtc_record("libwebrtc", false));
+        // Le relais Sion et les diagnostics Rust du vendor ne sont pas des copies.
+        assert!(!duplicate_webrtc_record("sion_gpui::webrtc_log", true));
+        assert!(!duplicate_webrtc_record(
+            "libwebrtc::native::desktop_capturer",
+            true
+        ));
     }
 }

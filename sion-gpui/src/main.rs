@@ -1,40 +1,89 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use gpui::*;
 use gpui_component::Root;
+
+// jemalloc sert les allocations Rust de ce binaire et rend leur mémoire à l'OS.
+// Le code C/C++ (libwebrtc, FFmpeg, Mesa, `sion-video`) reste sur la glibc :
+// voir `glibc_heap`.
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 mod admin;
 mod assets;
 mod audio_controls;
 mod backend;
 mod backgrounds;
 mod cache;
+mod call_witness;
 #[cfg(feature = "native-voice")]
-#[path = "../../src-tauri/src/camera_capture.rs"]
-mod camera_capture;
+mod camera;
 #[cfg(feature = "native-voice")]
 mod camera_effects;
+mod camera_effects_service;
+#[cfg(feature = "native-voice")]
+mod camera_import;
+#[cfg(feature = "native-voice")]
+mod camera_reception;
+#[cfg(feature = "native-voice")]
+mod camera_state;
 mod config;
 mod composer;
 mod composer_backend;
 mod chat_video;
+mod clipboard_image;
 #[cfg(feature = "native-voice")]
 mod cues;
+#[cfg(feature = "native-voice")]
+#[path = "../../src-tauri/src/screenshare_options.rs"]
+// Fichier partagé avec Tauri (inclus par `#[path]`) : GPUI n'appelle que
+// `screenshare_publish_options_for` (verdict de sonde explicite) ; le reste
+// (`screenshare_publish_options`, lecture de `SION_SHARE_ENCODER`) est le point
+// d'entrée Tauri, à garder pour qu'une seule copie serve aux deux binaires.
+#[allow(dead_code)]
+mod screenshare_options;
+#[path = "../../src-tauri/src/link_preview_fetch.rs"]
+// Fichier partagé avec Tauri : GPUI passe par
+// `fetch_link_preview_allowing_private` (garde SSRF, `allow_private` réservé au
+// mode aperçu debug) ; `validate_preview_url`, `fetch_link_preview` et
+// `image_to_data_uri` sont les entrées Tauri (data URI pour la WebView COEP).
+#[allow(dead_code)]
+mod link_preview_fetch;
+#[cfg(feature = "native-voice")]
+mod vaapi_probe;
 mod diagnostic;
 #[cfg(target_os = "linux")]
 #[path = "../../src-tauri/src/diagnostic_linux.rs"]
 mod diagnostic_linux;
 mod emoji_image;
 mod gifs;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod glibc_heap;
 #[cfg(target_os = "linux")]
 mod gpu_memory;
 mod i18n;
 mod image_cache;
+mod image_crop;
 mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
 mod layout;
 mod links;
 mod media;
+#[cfg(all(feature = "native-voice", not(target_os = "android")))]
+#[path = "../../src-tauri/src/cursor_overlay.rs"]
+// Fichier partagé avec Tauri : GPUI dessine ses pointeurs/ripples dans sa propre
+// fenêtre d'aperçu ; `cursor_overlay_set_shared_screen` et
+// `maybe_autotest_open` pilotent la fenêtre native Tauri, à ne pas supprimer.
+#[allow(dead_code)]
+mod cursor_overlay;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/meme_overlay.rs"]
+// Fichier partagé avec Tauri : GPUI ne se sert que du rendu/chargement des
+// mèmes ; les lectures ffmpeg de Tauri (`Requete::lire`, `lire`, `decoder_son`,
+// `image_depuis_rgba`) restent compilées pour la même copie de source.
+#[allow(dead_code)]
 mod meme_overlay;
 #[cfg(feature = "native-voice")]
 mod memes;
@@ -44,10 +93,14 @@ mod notifications;
 #[path = "../../src-tauri/src/overlay_surface_win32.rs"]
 mod overlay_surface_win32;
 mod qr;
+#[cfg(all(target_os = "linux", feature = "native-voice"))]
+mod portal_glib;
 mod room_requests;
 mod runtime;
 mod settings_backend;
 mod shortcuts;
+mod sync_ext;
+mod tauri_import;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/speaking.rs"]
 mod speaking;
@@ -57,8 +110,13 @@ mod system_audio;
 mod tools;
 #[cfg(feature = "local-inference")]
 mod transcription;
+mod transcript_delete;
 mod ui;
+mod video_browser;
 mod video_loader;
+mod ytdlp;
+#[cfg(test)]
+mod no_external_ffmpeg;
 #[cfg(all(debug_assertions, feature = "video-integration-probe"))]
 #[path = "../../crates/sion-video/src/probe.rs"]
 mod video_probe;
@@ -67,13 +125,13 @@ mod video_probe;
 #[path = "../../src-tauri/src/video_timing.rs"]
 mod video_timing;
 #[cfg(feature = "native-voice")]
+mod video_budget;
+#[cfg(feature = "native-voice")]
+mod video_watchdog;
+#[cfg(feature = "native-voice")]
 mod voice;
 #[cfg(feature = "native-voice")]
-mod voice_native {
-    pub fn camera_failed(token: u64) {
-        crate::voice::camera_failed(token);
-    }
-}
+mod webrtc_log;
 
 pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     #[allow(unused_mut)]
@@ -87,7 +145,13 @@ pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Com
     command
 }
 
+/// Métadonnées vidéo du module partagé `meme_overlay` (inclus par `#[path]`).
+/// Le paramètre `_ffmpeg` garde la signature des appels Tauri ; GPUI lit par
+/// `sion-video`. Le seul appelant GPUI est `meme_overlay::lire`, lui-même mort
+/// dans GPUI et vivant dans Tauri : l'aide reste donc compilée pour la même
+/// copie de source, et `allow(dead_code)` couvre cette seule fonction.
 #[cfg(feature = "native-voice")]
+#[allow(dead_code)]
 fn probe_video(_ffmpeg: &str, path: &std::path::Path) -> Option<(u32, u32, f64)> {
     let info = media::info(path).ok()?;
     (info.width > 0 && info.height > 0).then_some((
@@ -98,6 +162,8 @@ fn probe_video(_ffmpeg: &str, path: &std::path::Path) -> Option<(u32, u32, f64)>
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    glibc_heap::limit_arenas();
     #[cfg(target_os = "linux")]
     // Frame generation layers target games, not a desktop chat renderer. This
     // process-local switch is declared by LSFGVK's Vulkan layer manifest.
@@ -105,7 +171,28 @@ fn main() {
     unsafe {
         std::env::set_var("DISABLE_LSFGVK", "1");
     }
+    // Hardware encode probe: run before any GPUI/audio/display initialization so
+    // a driver abort only kills this child process. See vaapi_probe.rs.
+    #[cfg(all(feature = "native-voice", target_os = "linux"))]
+    if let Some(spec) = std::env::args().find_map(|argument| {
+        argument
+            .strip_prefix("--probe-vaapi-encode=")
+            .map(str::to_owned)
+    }) {
+        std::process::exit(vaapi_probe::run_probe_child(&spec));
+    }
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    // Un puits unique pour tout le processus : les messages `[webrtc]` du
+    // portail Wayland n'apparaissaient nulle part dans le journal GPUI, ce qui
+    // rendait une capture muette indiagnosticable.
+    #[cfg(feature = "native-voice")]
+    webrtc_log::install();
+    // Le client GPUI privilégie l'interface qui porte la route par défaut :
+    // sous Linux libwebrtc ne sait pas typer les adaptateurs et peut choisir
+    // un pont Docker, qui casse les envois quand il disparaît. Le client
+    // Tauri n'active jamais cette politique.
+    #[cfg(feature = "native-voice")]
+    webrtc_sys::sion_network::ffi::set_prefer_default_route(true);
     #[cfg(not(debug_assertions))]
     if std::env::args().any(|a| a.starts_with("--check-video-")) {
         eprintln!("Les contrôles vidéo sont réservés aux compilations de développement.");
@@ -155,6 +242,36 @@ fn main() {
     if memes::check_preview() {
         return;
     }
+    #[cfg(all(debug_assertions, feature = "native-voice", target_os = "linux"))]
+    if std::env::args().any(|argument| argument == "--check-portal-screencast") {
+        // `SION_PORTAL_PROBE_LOG=1` installe le journal GPUI complet pour
+        // prouver que les lignes `[webrtc]` du portail arrivent bien dans le
+        // fichier, comme dans l'application.
+        if std::env::var_os("SION_PORTAL_PROBE_LOG").is_some() {
+            let directory = std::env::temp_dir().join("sion-gpui-portal-probe");
+            let _ = std::fs::create_dir_all(&directory);
+            if let Ok(diagnostic) = diagnostic::Diagnostic::new(&directory) {
+                let _ = std::sync::Arc::new(diagnostic).install();
+            }
+            println!("journal={}", directory.join("logs").join("sion-gpui.log").display());
+        }
+        let seconds = std::env::var("SION_PORTAL_PROBE_SECONDS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(5)
+            .max(1);
+        match voice::check_portal_screencast(std::time::Duration::from_secs(seconds)) {
+            Ok(report) => {
+                println!("{report}");
+                let ok = report["demande_sources"].as_bool().unwrap_or(false);
+                std::process::exit(if ok { 0 } else { 1 });
+            }
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::exit(2);
+            }
+        }
+    }
     #[cfg(all(debug_assertions, feature = "native-voice"))]
     if std::env::args().any(|argument| argument == "--check-audio-devices") {
         let preferences = config::Preferences::load(&config::directory().expect("dossier GPUI"));
@@ -166,6 +283,23 @@ fn main() {
             }
         }
         return;
+    }
+    #[cfg(all(debug_assertions, feature = "native-voice", target_os = "linux"))]
+    if let Some(spec) = std::env::args().find_map(|argument| {
+        argument
+            .strip_prefix("--check-vaapi-encode=")
+            .map(str::to_owned)
+    }) {
+        let Some((width, height)) = vaapi_probe::parse_probe_arg(&spec) else {
+            eprintln!("taille de sonde VAAPI invalide: {spec}");
+            std::process::exit(2);
+        };
+        let decision = vaapi_probe::decide_hardware_share(width, height);
+        println!(
+            "hardware={} notify={} reason={}",
+            decision.hardware, decision.notify, decision.reason
+        );
+        std::process::exit(if decision.hardware { 0 } else { 1 });
     }
     let preview = std::env::args()
         .find_map(|argument| argument.strip_prefix("--preview=").map(str::to_owned));
@@ -191,6 +325,21 @@ fn main() {
         return;
     }
     let mut preferences = config::Preferences::load(&directory);
+    if preview.is_none() {
+        // Premier lancement d'un profil GPUI vierge : reprend le profil Tauri
+        // (réglages, fonds, session déplacée). Un marqueur empêche de rejouer
+        // la reprise ; un échec ne touche jamais au profil Tauri.
+        match tauri_import::premier_lancement(&directory) {
+            Ok(Some(outcome)) => log::info!(
+                "[Sion][reprise] profil Tauri repris : {} réglage(s), session déplacée={}",
+                outcome.report.imported.len(),
+                outcome.report.session_moved
+            ),
+            Ok(None) => {}
+            Err(error) => log::warn!("[Sion][reprise] profil Tauri non repris : {error:#}"),
+        }
+        preferences = config::Preferences::load(&directory);
+    }
     if preview.is_some() {
         preferences.global_shortcuts = false;
     }

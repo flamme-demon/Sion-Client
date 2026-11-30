@@ -184,7 +184,16 @@ static void bitstream_put_ui(bitstream* bs, uint32_t val, int size_in_bits) {
     bs->buffer[pos] = (bs->buffer[pos] << size_in_bits | val);
   } else {
     size_in_bits -= bit_left;
-    bs->buffer[pos] = (bs->buffer[pos] << bit_left) | (val >> size_in_bits);
+    // A full word starting exactly on a 32-bit boundary used to evaluate
+    // `buffer[pos] << 32`, which is undefined behaviour. Clang >= -O1 folds it
+    // to zero and the last byte of the Annex-B start code (0x01) disappears;
+    // Mesa's packed-header parser then finds no NAL and radeonsi aborts in
+    // vlVaAddRawHeader (see docs/incident-vaapi-partage-2026-11-14.md).
+    if (bit_left == 32) {
+      bs->buffer[pos] = val;
+    } else {
+      bs->buffer[pos] = (bs->buffer[pos] << bit_left) | (val >> size_in_bits);
+    }
     bs->buffer[pos] = va_swap32(bs->buffer[pos]);
 
     if (pos + 1 == bs->max_size_in_dword) {
@@ -593,6 +602,23 @@ static int build_packed_slice_buffer(VA264Context* context,
 
   *header_buffer = (unsigned char*)bs.buffer;
   return bs.bit_offset;
+}
+
+// Mesa's VA front-end (vlVaAddRawHeader) allocates `size * 3 / 2` bytes and
+// then copies the 4/5-byte Annex-B start code without clamping it to `size`.
+// A packed header whose start code cannot be found makes Mesa allocate zero
+// bytes and abort in radeonsi_drv_video.so during vaRenderPicture. Refuse to
+// hand such a buffer to the driver.
+static bool packed_header_is_valid(const unsigned char* data,
+                                   int length_in_bits) {
+  const int size = (length_in_bits + 7) / 8;
+  if (!data || size < 5)
+    return false;
+  if (data[0] != 0 || data[1] != 0)
+    return false;
+  if (data[2] == 1)
+    return true; /* 3-byte start code */
+  return data[2] == 0 && data[3] == 1; /* 4-byte start code */
 }
 
 /*
@@ -1429,6 +1455,12 @@ static int render_packedsequence(VA264Context* context) {
   VAStatus va_status;
 
   length_in_bits = build_packed_seq_buffer(context, &packedseq_buffer);
+  if (!packed_header_is_valid(packedseq_buffer, length_in_bits)) {
+    RTC_LOG(LS_ERROR) << "refusing malformed packed sequence header ("
+                      << length_in_bits << " bits)";
+    free(packedseq_buffer);
+    return -1;
+  }
 
   packedheader_param_buffer.type = VAEncPackedHeaderSequence;
 
@@ -1476,6 +1508,12 @@ static int render_packedpicture(VA264Context* context) {
   VAStatus va_status;
 
   length_in_bits = build_packed_pic_buffer(context, &packedpic_buffer);
+  if (!packed_header_is_valid(packedpic_buffer, length_in_bits)) {
+    RTC_LOG(LS_ERROR) << "refusing malformed packed picture header ("
+                      << length_in_bits << " bits)";
+    free(packedpic_buffer);
+    return -1;
+  }
   packedheader_param_buffer.type = VAEncPackedHeaderPicture;
   packedheader_param_buffer.bit_length = length_in_bits;
   packedheader_param_buffer.has_emulation_bytes = 0;
@@ -1520,6 +1558,12 @@ static void render_packedslice(VA264Context* context) {
   VAStatus va_status;
 
   length_in_bits = build_packed_slice_buffer(context, &packedslice_buffer);
+  if (!packed_header_is_valid(packedslice_buffer, length_in_bits)) {
+    RTC_LOG(LS_ERROR) << "refusing malformed packed slice header ("
+                      << length_in_bits << " bits)";
+    free(packedslice_buffer);
+    return;
+  }
   packedheader_param_buffer.type = VAEncPackedHeaderSlice;
   packedheader_param_buffer.bit_length = length_in_bits;
   packedheader_param_buffer.has_emulation_bytes = 0;
@@ -1892,3 +1936,47 @@ bool VaapiH264EncoderWrapper::Encode(int fourcc,
 }
 
 }  // namespace livekit_ffi
+
+// Out-of-process probe used by the screen-share safety net. Encodes a few
+// synthetic frames through the same Setup/Encode path as a real share, so a
+// driver crash (SIGABRT, SIGSEGV, hang) is observed by the parent process
+// instead of killing the call UI. Runs only in the `--probe-vaapi-encode`
+// child; returns 0 on success, non-zero on a clean failure.
+extern "C" int sion_vaapi_h264_probe(int width, int height) {
+  if (width < 16 || height < 16 || width > 16384 || height > 16384) {
+    RTC_LOG(LS_ERROR) << "[Sion][partage] sonde VAAPI: taille invalide "
+                      << width << "x" << height;
+    return 2;
+  }
+  livekit_ffi::VaapiH264EncoderWrapper encoder;
+  if (!encoder.Initialize(width, height, 8000000, 30, 30, 1, 30,
+                          VAProfileH264ConstrainedBaseline, VA_RC_CBR)) {
+    RTC_LOG(LS_ERROR) << "[Sion][partage] sonde VAAPI: initialisation refusée "
+                      << width << "x" << height;
+    return 3;
+  }
+  const size_t luma = static_cast<size_t>(width) * height;
+  std::vector<uint8_t> y(luma), u(luma / 4), v(luma / 4), encoded;
+  for (int row = 0; row < height; ++row) {
+    for (int col = 0; col < width; ++col) {
+      y[static_cast<size_t>(row) * width + col] =
+          static_cast<uint8_t>((col * 3 + row * 5) & 0xff);
+    }
+  }
+  for (size_t i = 0; i < u.size(); ++i) {
+    u[i] = static_cast<uint8_t>((i * 11) & 0xff);
+    v[i] = static_cast<uint8_t>((i * 13) & 0xff);
+  }
+  for (int frame = 0; frame < 3; ++frame) {
+    encoded.clear();
+    if (!encoder.Encode(VA_FOURCC_I420, y.data(), u.data(), v.data(),
+                        frame == 0, encoded)) {
+      RTC_LOG(LS_ERROR) << "[Sion][partage] sonde VAAPI: encodage refusé à "
+                        << "l'image " << frame;
+      return 4;
+    }
+  }
+  RTC_LOG(LS_INFO) << "[Sion][partage] sonde VAAPI: OK " << width << "x"
+                   << height;
+  return 0;
+}

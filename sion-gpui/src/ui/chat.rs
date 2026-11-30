@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
 /// Reserve the Tauri thumbnail box before requesting any pixels. The decoded
 /// image must never change a cached virtual row's height (including bad or
@@ -39,9 +38,94 @@ pub(super) fn changed_rows<T: PartialEq>(
     ))
 }
 
+/// Auteurs d'une réaction, dans l'ordre fourni par Matrix : nom connu des
+/// détails du salon actif, profil courant prioritaire s'il est renseigné,
+/// sinon l'identifiant Matrix complet (comportement de `Message.tsx`, qui
+/// affiche `userIds`). Aucun nom inventé et aucune déduplication par nom :
+/// deux identifiants peuvent porter le même libellé.
+pub(super) fn reaction_author_names(
+    user_ids: &[String],
+    own_id: &str,
+    own_name: Option<&str>,
+    members: &[sion_matrix::MembreSalon],
+) -> Vec<String> {
+    user_ids
+        .iter()
+        .map(|id| {
+            if id == own_id {
+                if let Some(name) = own_name.map(str::trim).filter(|name| !name.is_empty()) {
+                    return name.to_owned();
+                }
+            }
+            members
+                .iter()
+                .find(|member| member.user_id == *id)
+                .map(|member| member.display_name.trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| id.clone())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod change_tests {
-    use super::changed_rows;
+    use super::{changed_rows, reaction_author_names};
+    use sion_matrix::MembreSalon;
+
+    fn member(id: &str, name: &str) -> MembreSalon {
+        MembreSalon {
+            user_id: id.into(),
+            display_name: name.into(),
+            avatar_url: None,
+            power_level: 0,
+            presence: None,
+        }
+    }
+
+    #[test]
+    fn reaction_authors_use_room_names_profile_then_full_ids_without_dedup() {
+        let members = vec![
+            member("@camille:sion.test", " Camille "),
+            member("@moi:sion.test", "Nom du salon"),
+            member("@vide:sion.test", "   "),
+            member("@meme-1:sion.test", "Alex"),
+            member("@meme-2:sion.test", "Alex"),
+        ];
+        let ids: Vec<String> = [
+            "@camille:sion.test",
+            "@inconnu:sion.test",
+            "@vide:sion.test",
+            "@meme-1:sion.test",
+            "@meme-2:sion.test",
+            "@moi:sion.test",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(
+            reaction_author_names(&ids, "@moi:sion.test", Some("Mon profil"), &members),
+            [
+                "Camille",
+                "@inconnu:sion.test",
+                "@vide:sion.test",
+                "Alex",
+                "Alex",
+                "Mon profil",
+            ]
+        );
+        assert_eq!(
+            reaction_author_names(&ids, "@moi:sion.test", None, &members)[5],
+            "Nom du salon",
+            "sans profil, le nom du salon reste la source"
+        );
+        assert_eq!(
+            reaction_author_names(&ids, "@moi:sion.test", Some("  "), &members)[5],
+            "Nom du salon",
+            "un profil blanc ne remplace pas le nom du salon"
+        );
+        assert!(reaction_author_names(&[], "@moi:sion.test", Some("Mon profil"), &members).is_empty());
+    }
     #[test]
     fn insertions_edits_removals_and_empty_history_reconstruct_exactly_the_new_rows() {
         let old: Vec<_> = (0..80).collect();
@@ -69,6 +153,119 @@ mod change_tests {
 }
 
 impl SionApp {
+    /// Distance peinte entre le bas du fil et le bas de la vue, l'équivalent
+    /// de `scrollHeight - scrollTop - clientHeight` chez Tauri.
+    ///
+    /// `ListAlignment::Bottom` rend `item_ix == count` **uniquement** quand la
+    /// vue est collée au bas : c'est le cas exact, sans mesure. Sinon la borne
+    /// peinte du dernier message donne la distance réelle ; le rembourrage bas
+    /// de la liste (20 px) la rend négative au repos, d'où le plancher à zéro.
+    /// Dernière ligne non mesurée alors qu'on n'est pas en bas : on n'est pas
+    /// en bas (`f32::MAX`), jamais l'inverse.
+    pub(super) fn chat_distance_from_bottom(&self) -> f32 {
+        let count = self.list.item_count();
+        if count == 0 || self.list.logical_scroll_top().item_ix >= count {
+            return 0.;
+        }
+        self.list
+            .bounds_for_item(count - 1)
+            .map(|bounds| {
+                let viewport_bottom = f32::from(self.list.viewport_bounds().bottom());
+                (f32::from(bounds.bottom()) - viewport_bottom).max(0.)
+            })
+            .unwrap_or(f32::MAX)
+    }
+
+    /// Même règle que Tauri (`atBottom = scrollHeight - scrollTop -
+    /// clientHeight < 50`) : en dessous de 50 px du bas, on est « en bas ».
+    pub(super) fn chat_at_bottom(&self) -> bool {
+        self.chat_distance_from_bottom() < 50.
+    }
+
+    /// Flèche ronde « aller tout en bas » de `MessageList.tsx` : 36 px, fond
+    /// `surface-container-high`, libellé `on-surface`, ombre portée, chevron
+    /// 18 px à 12 px du bas et 24 px de la droite de la vue. Elle n'existe que
+    /// si la vue n'est pas en bas, et porte le point rouge « nouveaux
+    /// messages plus bas » (`nonLusEnDessous`) quand un message d'un autre est
+    /// arrivé depuis.
+    fn scroll_down_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let distance = self.chat_distance_from_bottom();
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            let _ = std::fs::write(
+                self.backend.directory.join("preview-chat-scroll.json"),
+                json!({
+                    "distance_from_bottom": distance,
+                    "at_bottom": distance < 50.,
+                    "new_below": self.chat_new_below,
+                    "item_ix": self.list.logical_scroll_top().item_ix,
+                    "item_count": self.list.item_count(),
+                })
+                .to_string(),
+            );
+        }
+        if distance < 50. {
+            // Zone de taille nulle : frère absolu de la liste, il ne doit ni
+            // décaler le contenu ni participer au flex de la colonne.
+            return div().absolute().size(px(0.)).into_any_element();
+        }
+        let tip = if self.chat_new_below {
+            // Même clé que l'`aria-label` du point rouge de Tauri.
+            t("chat.unreadBelow")
+        } else {
+            t("gpui.ui.scroll_to_bottom")
+        };
+        #[cfg(debug_assertions)]
+        let tooltip_trace = self
+            .preview_mode
+            .then(|| self.backend.directory.join("preview-chat-scroll-tooltip.json"));
+        let mut button = self
+            .bare_control("chat-scroll-down", UiAction::ScrollChatToBottom, cx)
+            .absolute()
+            .bottom(px(12.))
+            .right(px(24.))
+            .size(px(36.))
+            .rounded_full()
+            .bg(p.high)
+            .text_color(p.text)
+            .shadow(vec![BoxShadow {
+                color: gpui::hsla(0., 0., 0., 0.3),
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(8.),
+                spread_radius: px(0.),
+            }])
+            .hover(move |style| style.bg(p.highest))
+            .child(Icon::new(IconName::ChevronDown).size(px(IconName::ChevronDown.pixels())))
+            .tooltip(move |window, cx| {
+                #[cfg(debug_assertions)]
+                if let Some(path) = &tooltip_trace {
+                    let _ = std::fs::write(
+                        path,
+                        json!({"id": "chat-scroll-down", "text": tip}).to_string(),
+                    );
+                }
+                gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+            });
+        if self.chat_new_below {
+            button = button.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .right(px(0.))
+                    .size(px(10.))
+                    .rounded_full()
+                    .bg(p.error)
+                    .border_2()
+                    .border_color(p.high)
+                    .child(self.record_bounds("chat-scroll-dot")),
+            );
+        }
+        button
+            .child(self.record_bounds("chat-scroll-down"))
+            .into_any_element()
+    }
+
     pub(super) fn render_chat(
         &mut self,
         window: &mut Window,
@@ -107,7 +304,7 @@ impl SionApp {
                 ))
                 .into_any_element();
         };
-        let channel_icon = self.channel_icon(&room, false);
+        let channel_icon = self.channel_icon(&room, false, false);
         let mut header = div()
             .relative()
             .px(px(18.))
@@ -151,7 +348,7 @@ impl SionApp {
         };
         let mut tabs = div().flex().flex_wrap().items_center().gap(px(4.));
         if room.has_voice || connected {
-            tabs = tabs.child(self.panel_tab("transcription", "Transcription", IconName::Mic, cx));
+            tabs = tabs.child(self.panel_tab("transcription", t("transcript.title"), IconName::Mic, cx));
         }
         if connected {
             tabs = tabs
@@ -176,44 +373,151 @@ impl SionApp {
         }
         #[cfg(feature = "native-voice")]
         if connected {
-            actions = actions
-                .child(
+            let share_tip: &'static str = if self.voice.share_starting {
+                "gpui.ui.share_starting"
+            } else if self.voice.sharing {
+                "chat.stopShare"
+            } else {
+                "chat.shareScreen"
+            };
+            // Badge « Sans son » de Tauri : le son était demandé mais la piste
+            // n'a pas pu être publiée. Le clic n'agit pas, l'aide est au
+            // survol (`screenShare.audioNotCaptured`).
+            if self.voice.sharing && self.voice.share_audio_missing {
+                actions = actions.child(
+                    div()
+                        .id("share-audio-warning")
+                        .relative()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(12.))
+                        .bg(p.error_container)
+                        .text_color(p.error)
+                        .text_size(px(12.))
+                        .child("⚠")
+                        .child(t("screenShare.noAudio"))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(t("screenShare.audioNotCaptured"))
+                                .build(window, cx)
+                        })
+                        .child(self.record_bounds("share-audio-warning")),
+                );
+            }
+            let camera_tip: &'static str = if self.voice.camera {
+                "camera.stop"
+            } else {
+                "camera.start"
+            };
+            actions = actions.child(if self.voice.camera {
+                self.bare_control("share-camera", UiAction::Camera, cx)
+                    .p(px(8.))
+                    .bg(p.error.opacity(0.2))
+                    .text_color(p.error)
+                    .hover(|style| style.bg(p.error.opacity(0.3)))
+                    .child(Icon::new(IconName::CameraOn).size(px(IconName::CameraOn.pixels())))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t(camera_tip)).build(window, cx)
+                    })
+                    .relative()
+                    .child(self.record_bounds("share-camera"))
+            } else {
+                self.icon_control("share-camera", IconName::CameraOff, UiAction::Camera, cx)
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t(camera_tip)).build(window, cx)
+                    })
+                    .relative()
+                    .child(self.record_bounds("share-camera"))
+            });
+            // ⚙ d'édition pendant le partage : rouvre la fenêtre d'options en
+            // mode « Appliquer ».
+            if self.voice.sharing {
+                actions = actions.child(
                     self.icon_control(
-                        "share-camera",
-                        if self.voice.camera {
-                            IconName::CameraOn
-                        } else {
-                            IconName::CameraOff
-                        },
-                        UiAction::Camera,
+                        "share-options-gear",
+                        IconName::Settings,
+                        UiAction::ShareOptions(true),
                         cx,
                     )
-                    .when(self.voice.camera, |d| {
-                        d.bg(p.error.opacity(0.2)).text_color(p.error)
-                    }),
-                )
-                .child(
-                    self.icon_control("share-screen", IconName::Screen, UiAction::Share, cx)
-                        .when(self.voice.sharing, |d| {
-                            d.bg(p.error.opacity(0.2)).text_color(p.error)
-                        }),
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("screenShare.title"))
+                            .build(window, cx)
+                    })
+                    .relative()
+                    .child(self.record_bounds("share-options-gear")),
                 );
+            }
+            let starting_hover = self.hover_fill(p.accent_container);
+            let mut share_button = self
+                .bare_control("share-screen", UiAction::Share, cx)
+                .p(px(8.))
+                .child(Icon::new(IconName::Screen).size(px(IconName::Screen.pixels())));
+            if self.voice.share_starting {
+                share_button = share_button
+                    .bg(p.accent_container)
+                    .text_color(p.accent)
+                    .hover(move |style| style.bg(starting_hover));
+            } else if self.voice.sharing {
+                share_button = share_button
+                    .bg(p.error.opacity(0.2))
+                    .text_color(p.error)
+                    .hover(|style| style.bg(p.error.opacity(0.3)));
+            } else {
+                share_button = share_button.hover(|style| style.bg(p.high));
+            }
+            actions = actions.child(
+                share_button
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t(share_tip)).build(window, cx)
+                    })
+                    .relative()
+                    .child(self.record_bounds("share-screen")),
+            );
         }
-        if self.can_manage() {
-            actions = actions.child(self.action_menu(
-                "room-settings",
-                vec![
-                    (
-                        t("gpui.ui.channel_settings").into(),
-                        UiAction::Page(Page::Room),
-                    ),
-                    (
-                        t("channels.invite").into(),
-                        UiAction::Form(FormKind::Invite, String::new()),
-                    ),
-                ],
-                cx,
+        #[cfg(feature = "native-voice")]
+        let sharing = self.voice.sharing;
+        #[cfg(not(feature = "native-voice"))]
+        let sharing = false;
+        let mut menu_items: Vec<(String, UiAction)> = Vec::new();
+        // Menu ⋯ de Tauri : « Options de partage d'écran » pendant le partage.
+        // L'action contextuelle du partage passe en tête ; les réglages du
+        // salon restent accessibles juste après.
+        if sharing {
+            menu_items.push((t("screenShare.title").into(), UiAction::ShareOptions(true)));
+        }
+        if !room.is_dm {
+            let settings = if self.can_manage() {
+                t("channels.settings")
+            } else {
+                t("gpui.roomMenuInfo")
+            };
+            menu_items.push((
+                settings.into(),
+                UiAction::RoomDialog(room.id.clone(), "general".into()),
             ));
+            // Tauri n'affiche « Inviter » que pour un salon sur invitation ;
+            // le menu contextuel, lui, suit les droits réels.
+            let can_invite = self
+                .details
+                .get(&room.id)
+                .is_some_and(|details| details.moi >= details.niveau_invitation);
+            if can_invite {
+                menu_items.push((
+                    t("channels.invite").into(),
+                    UiAction::RoomDialog(room.id.clone(), "members".into()),
+                ));
+            }
+        }
+        if !menu_items.is_empty() {
+            actions = actions.child(
+                div()
+                    .relative()
+                    .child(self.action_menu("room-settings", menu_items, cx))
+                    .child(self.record_bounds("room-settings")),
+            );
         }
         header = header.child(actions);
         let mut conversation = div()
@@ -232,11 +536,15 @@ impl SionApp {
             .child(self.record_bounds("chat"))
             .child(self.background_layer("chat", cx))
             .child(header);
+        // Ruban d'invitation de transcription, sous l'en-tête et au-dessus des
+        // épingles/du partage comme `TranscriptInviteBanner` dans MainArea.
+        // Il ne peint que dans le chat du vocal connecté.
+        conversation = conversation.child(self.render_transcript_invite(&room.id, cx));
         if self.can_write() && self.edit.is_none() {
             conversation = conversation
                 .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.accent))
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                    if this.overlay.is_none() && this.can_write() && this.edit.is_none() {
+                    if !this.blocking_overlay() && this.can_write() && this.edit.is_none() {
                         if let Some(room) = this.preferences.active_room.clone() {
                             this.add_attachment_paths(room, paths.paths().to_vec());
                             this.composer
@@ -246,12 +554,21 @@ impl SionApp {
                     }
                 }));
         }
+        if self.drop_paths {
+            conversation = conversation.child(self.render_drop_zone(cx));
+        }
         #[cfg(feature = "native-voice")]
-        if !self.videos.is_empty() && !self.preferences.layout.share_floating {
-            let height = (f32::from(window.viewport_size().height)
-                * self.preferences.layout.share_height_vh
-                / 100.)
-                .min((f32::from(window.viewport_size().height) - 280.).max(80.));
+        if !self.share_keys().is_empty() && !self.preferences.layout.share_floating {
+            let height = if self.share_panel_collapsed() {
+                // Replié (image masquée, ou tout est dans une fenêtre) : une
+                // barre suffit, le chat récupère le reste. Onglets (40) et
+                // bande d'explication.
+                92.
+            } else {
+                (f32::from(window.viewport_size().height) * self.preferences.layout.share_height_vh
+                    / 100.)
+                    .min((f32::from(window.viewport_size().height) - 280.).max(80.))
+            };
             conversation = conversation.child(
                 div()
                     .relative()
@@ -261,6 +578,14 @@ impl SionApp {
                     .child(self.render_shares(false, cx))
                     .child(self.resize_handle("share", "bottom", cx)),
             );
+        }
+        // Bande des caméras : au-dessus du chat, sous le panneau de partage,
+        // exactement comme `CameraStrip` dans `MainArea.tsx`. Elle ne prend de
+        // hauteur que si une caméra est réellement visible ; aucune caméra ne
+        // crée donc de panneau partage vide.
+        #[cfg(feature = "native-voice")]
+        {
+            conversation = conversation.child(self.render_camera_strip(cx));
         }
         if self.history_loading.as_ref() == Some(&room.id) {
             conversation = conversation.child(
@@ -276,6 +601,31 @@ impl SionApp {
         }
         let view = cx.entity().downgrade();
         self.list.set_scroll_handler(move |event, _, cx| {
+            // La liste garde son `RefCell` emprunté pendant ce rappel : aucune
+            // méthode de `ListState` (`item_count`, `bounds_for_item`…) n'est
+            // interrogeable ici — « RefCell already mutably borrowed ». L'état
+            // « en bas » se lit donc dans l'évènement, qui porte déjà la
+            // dernière ligne visible ; le rendu, lui, mesure au pixel.
+            if event.visible_range.end >= event.count {
+                // Revenu en bas (molette, glisser ou barre) : le point rouge
+                // « nouveaux messages plus bas » n'a plus de raison d'être.
+                let _ = view.update(cx, |this, cx| {
+                    if this.chat_new_below {
+                        this.chat_new_below = false;
+                        cx.notify();
+                    }
+                });
+            }
+            if event.is_scrolled {
+                // Le menu ⋯ de transcription est ancré au module, pas à la
+                // liste : un défilement du chat referme ce contexte flottant.
+                let _ = view.update(cx, |this, cx| {
+                    if this.transcript_end_confirm {
+                        this.cancel_transcript_end();
+                        cx.notify();
+                    }
+                });
+            }
             if event.is_scrolled && event.visible_range.start < 2 {
                 let _ = view.update(cx, |this, cx| {
                     if !this.preview_mode && this.history_loading.is_none() {
@@ -299,10 +649,17 @@ impl SionApp {
                 ![
                     "message-",
                     "markdown-",
+                    "mention-",
                     "album-",
                     "attachment-",
                     "bubble-",
                     "file-",
+                    "chat-scroll-",
+                    // Les sondes de barre sont peintes comme les autres : sans
+                    // purge, une lecture entre deux frames mélange la vue de
+                    // l'ancienne taille avec les blocs de la nouvelle, et les
+                    // assertions de borne comparent deux mises en page.
+                    "scroll-",
                 ]
                 .iter()
                 .any(|prefix| key.starts_with(prefix))
@@ -347,7 +704,11 @@ impl SionApp {
                     .absolute()
                     .inset_0(),
                 )
-                .child(message_list),
+                .child(message_list)
+                // Frère absolu de la liste, jamais enfant de la zone
+                // défilante : un overlay défilant agrandirait le contenu.
+                .child(self.scroll_down_button(cx))
+                .child(self.scrollbar_over("chat", ScrollbarAxis::Vertical, &self.list)),
         );
         if self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
             conversation = conversation.child(
@@ -421,18 +782,41 @@ impl SionApp {
                                 .map(|error| {
                                     t_args("gpui.pendingFailed", &[("error", error.clone())])
                                 })
-                                .unwrap_or_else(|| t("memeboard.sending").into()),
+                                // Même repère que Tauri (`Message.tsx`) pendant
+                                // l'envoi : sablier devant la légende.
+                                .unwrap_or_else(|| format!("⏳ {}", t("memeboard.sending"))),
                         ),
                     )
                     .when(pending.error.is_some(), |row| {
                         row.child(
-                            self.button(
-                                SharedString::from(format!("copy-pending-{}", pending.transaction)),
-                                t("gpui.ui.copy_to_try_again"),
-                                UiAction::Copy(pending.text.clone()),
-                                cx,
-                            )
-                            .ghost(),
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(
+                                    self.button(
+                                        SharedString::from(format!(
+                                            "retry-pending-{}",
+                                            pending.transaction
+                                        )),
+                                        t("gpui.ui.retry_send"),
+                                        UiAction::RetryPending(pending.transaction.clone()),
+                                        cx,
+                                    )
+                                    .ghost(),
+                                )
+                                .child(
+                                    self.button(
+                                        SharedString::from(format!(
+                                            "copy-pending-{}",
+                                            pending.transaction
+                                        )),
+                                        t("gpui.ui.copy_to_try_again"),
+                                        UiAction::Copy(pending.text.clone()),
+                                        cx,
+                                    )
+                                    .ghost(),
+                                ),
                         )
                     })
                     .into_any_element();
@@ -444,6 +828,33 @@ impl SionApp {
             .and_then(|i| self.active_messages().get(i))
             .map(|m| (m.sender_id.clone(), m.ts));
         self.render_chat_message(message, previous, index == 0, None, window, cx)
+    }
+
+    /// Emplacement d'avatar d'une ligne de message. L'avatar n'est peint
+    /// qu'au premier message d'une suite (`grouped == false`) ; les suivants
+    /// gardent exactement sa largeur, sinon le bord droit des bulles change
+    /// d'un message à l'autre. Règle Tauri : `Message.tsx` ne dessine
+    /// l'avatar que si `showHeader`, quel que soit l'auteur — mes propres
+    /// messages n'y échappent pas.
+    pub(super) fn chat_avatar_slot(
+        &mut self,
+        key: &str,
+        url: Option<&str>,
+        name: &str,
+        grouped: bool,
+    ) -> AnyElement {
+        let mut slot = div().relative().w(px(36.)).flex_shrink_0();
+        if self.preview_mode {
+            slot = slot.child(self.record_bounds(&format!("slot-avatar-{key}")));
+        }
+        if grouped {
+            return slot.into_any_element();
+        }
+        if self.preview_mode {
+            slot = slot.child(self.record_bounds(&format!("avatar-{key}")));
+        }
+        slot.child(self.avatar_tile(url, name, 36., true))
+            .into_any_element()
     }
 
     pub(super) fn render_chat_message(
@@ -465,6 +876,9 @@ impl SionApp {
             }
         });
         let mine = message.sender_id == self.user_id();
+        // Le repli texte d'un sondage contient la question : le corps ne doit
+        // pas la réafficher au-dessus de la carte.
+        let poll_message = message.msgtype.as_deref() == Some("m.poll");
         // One popup owns the whole message. The image only supplies its media
         // target, so right-clicking it cannot also open a second menu behind it.
         let image_menu = Rc::new(RefCell::new(None::<sion_matrix::PieceJointe>));
@@ -488,21 +902,27 @@ impl SionApp {
                     .format(t("gpui.dateFormat"))
                     .to_string()
             });
-        let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
-        let grouped = previous.as_ref().is_some_and(|(sender, ts)| {
-            *sender == message.sender_id
-                && message.ts.saturating_sub(*ts) < 300_000
-                && previous_date == date
-        });
-        let author = div()
+        // Même règle que Tauri (`MessageList.tsx` showHeader) : même auteur et
+        // même jour, sans fenêtre de temps — un message envoyé une heure plus
+        // tard par la même personne reste dans son groupe.
+        let grouped = previous
+            .as_ref()
+            .is_some_and(|(sender, _)| *sender == message.sender_id && previous_date == date);
+        let mut author = div()
             .px_1()
             .mb_1()
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
             .child(message.user.clone());
+        if self.preview_mode {
+            author = author
+                .relative()
+                .child(self.record_bounds(&format!("author-{}", message.id)));
+        }
         let mut body = div()
             .min_w_0()
+            .min_h_0()
             .flex_shrink_0()
             .max_w(relative(0.7))
             .when(preview, |d| d.max_w(px(available_width * 0.7)))
@@ -511,10 +931,22 @@ impl SionApp {
             .flex_col()
             .when(mine, |d| d.items_end())
             .when(!mine, |d| d.items_start())
-            .when(!grouped, |d| d.child(author));
+            .when(!grouped, |d| d.child(author))
+            .when(self.preview_mode, |d| {
+                d.relative()
+                    .child(self.record_bounds(&format!("message-body-{}", message.id)))
+            });
         let mut bubble = div()
             .relative()
             .when(preview, |d| d.w_full())
+            // Dans le fil, la bulle n'a pas de largeur imposée : un bloc de
+            // code sans retour à la ligne lui donne une largeur max-content
+            // (mesuré 1200 px pour un fil de 764 px) et le texte est alors
+            // peint sur une largeur que la hauteur de ligne mesurée ne
+            // connaît pas — d'où un vide interne de plusieurs milliers de
+            // pixels. Elle ne peut pas dépasser son corps, déjà borné à 70 %.
+            .max_w_full()
+            .min_h_0()
             .flex_shrink_0()
             .overflow_hidden()
             .line_height(relative(1.55))
@@ -562,10 +994,18 @@ impl SionApp {
                 );
         }
         let has_attachments = message.attachments.as_ref().is_some_and(|a| !a.is_empty());
-        if !has_attachments && !message.text.is_empty() {
-            bubble = bubble.child(self.message_markdown(
+        // Tauri rend le `formatted_body` même quand le corps texte est vide
+        // (`MarkdownRenderer.tsx` teste `formattedBody` en premier).
+        let has_body = !message.text.trim().is_empty()
+            || message
+                .formatted_body
+                .as_deref()
+                .is_some_and(|html| !html.trim().is_empty());
+        if !has_attachments && has_body && !poll_message {
+            bubble = bubble.child(self.message_body(
                 &format!("message-content-{}", message.id),
                 &message.text,
+                message.formatted_body.as_deref(),
                 window,
                 cx,
             ));
@@ -731,10 +1171,11 @@ impl SionApp {
                 bubble = bubble.child(file);
             }
         }
-        if has_attachments && !message.text.trim().is_empty() {
-            bubble = bubble.child(self.message_markdown(
+        if has_attachments && has_body && !poll_message {
+            bubble = bubble.child(self.message_body(
                 &format!("message-content-{}", message.id),
                 &message.text,
+                message.formatted_body.as_deref(),
                 window,
                 cx,
             ));
@@ -743,44 +1184,18 @@ impl SionApp {
             }
         }
         if let Some(poll) = &message.poll {
-            let mut card = div()
-                .rounded(px(14.))
-                .p_4()
-                .bg(p.card)
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(self.heading(poll.question.clone()));
-            for answer in &poll.answers {
-                let votes = poll.votes.get(&answer.id).map(Vec::len).unwrap_or_default();
-                card = card.child(
-                    self.button(
-                        SharedString::from(format!("vote-{}-{}", message.id, answer.id)),
-                        format!("{}  ·  {}", answer.text, votes),
-                        UiAction::Mutate(
-                            Mutation::Vote,
-                            message.event_id.clone(),
-                            json!({ "answer": answer.id }),
-                        ),
-                        cx,
-                    )
-                    .disabled(poll.ended),
-                );
-            }
-            if poll.ended {
-                card = card.child(self.caption(t("gpui.ui.poll_closed")));
-            } else if mine {
-                card = card.child(
-                    self.button(
-                        SharedString::from(format!("poll-end-{}", message.id)),
-                        t("gpui.ui.close_poll"),
-                        UiAction::Mutate(Mutation::EndPoll, message.event_id.clone(), Value::Null),
-                        cx,
-                    )
-                    .ghost(),
-                );
-            }
-            bubble = bubble.child(card);
+            // Largeur plafonnée à 420 px comme la référence, mais réduite en
+            // fenêtre étroite pour ne jamais déborder de la bulle.
+            let width = ((available_width - 54.) * 0.7 - 58.).clamp(240., 420.);
+            bubble = bubble.child(self.render_poll_card(
+                &message.id,
+                &message.event_id,
+                poll,
+                mine,
+                width,
+                window,
+                cx,
+            ));
         }
         bubble = bubble.child(
             div()
@@ -813,44 +1228,89 @@ impl SionApp {
         }
         let actions = self.chat_message_actions(&message, cx);
         body = body.child(actions);
-        if let Some(readers) = self
+        let readers = self
             .preferences
             .active_room
             .as_ref()
             .and_then(|room| self.receipts.get(room))
             .and_then(|receipts| receipts.lectures.get(&message.event_id))
-        {
-            if !readers.is_empty() {
+            .filter(|readers| !readers.is_empty() && !preview)
+            .cloned();
+        // Les avatars des lecteurs ne pendent pas à la bulle : ils se posent
+        // sur toute la largeur de la ligne de message, collés au bord droit,
+        // pour être toujours au même endroit d'un message à l'autre.
+        let readers = readers
+            .filter(|readers| !readers.is_empty())
+            .map(|readers| {
+                let shown = 4;
+                let mut stack = div().flex().items_center();
+                for (index, person) in readers.iter().take(shown).enumerate() {
+                    stack =
+                        stack.child(div().when(index > 0, |d| d.ml(px(-6.))).child(
+                            self.avatar_tile(person.avatar.as_deref(), &person.nom, 16., true),
+                        ));
+                }
+                // Survol : « Vu par a, b, c » comme `LecteursMessage.tsx` (title).
                 let names = readers
                     .iter()
-                    .take(3)
-                    .map(|person| person.nom.as_str())
+                    .map(|person| person.nom.clone())
                     .collect::<Vec<_>>()
                     .join(", ");
-                let suffix = if readers.len() > 3 {
-                    t_args(
-                        "gpui.moreReaders",
-                        &[("count", (readers.len() - 3).to_string())],
-                    )
-                } else {
-                    String::new()
-                };
-                body = body.child(
-                    self.caption(t_args(
-                        "gpui.readBy",
-                        &[("names", names), ("suffix", suffix)],
-                    ))
-                    .relative()
-                    .line_clamp(2)
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds(&format!("readers-{}", message.id)))
-                    }),
-                );
-            }
-        }
+                let seen_by = t_args("chat.seenBy", &[("noms", names)]);
+                let mut group = div()
+                    .id(SharedString::from(format!("readers-stack-{}", message.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_default()
+                    .child(stack);
+                if readers.len() > shown {
+                    group = group.child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(p.muted)
+                            .child(format!("+{}", readers.len() - shown))
+                            .when(self.preview_mode, |d| {
+                                d.relative().child(
+                                    self.record_bounds(&format!("readers-more-{}", message.id)),
+                                )
+                            }),
+                    );
+                }
+                // Sonde de test : le constructeur d'infobulle n'est appelé qu'une
+                // fois le survol reconnu (délai GPUI de 500 ms). Écrire le texte
+                // attendu prouve que le survol du groupe — avatars et « +N » —
+                // ouvre bien « Vu par … », sans comparer des pixels.
+                #[cfg(debug_assertions)]
+                let tooltip_trace = self
+                    .preview_mode
+                    .then(|| (self.backend.directory.clone(), message.id.clone()));
+                let group = group.tooltip(move |window, cx| {
+                    #[cfg(debug_assertions)]
+                    if let Some((directory, id)) = &tooltip_trace {
+                        let _ = std::fs::write(
+                            directory.join("preview-tooltip.json"),
+                            json!({"id": id, "text": seen_by.clone()}).to_string(),
+                        );
+                    }
+                    gpui_component::tooltip::Tooltip::new(seen_by.clone()).build(window, cx)
+                });
+                let slot = div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(group);
+                slot.when(self.preview_mode, |d| {
+                    d.relative()
+                        .child(self.record_bounds(&format!("readers-{}", message.id)))
+                })
+                .into_any_element()
+            });
         let row = div()
             .id(SharedString::from(format!("message-{}", message.id)))
             .relative()
+            .min_h_0()
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("message-{}", message.id)))
             })
@@ -890,24 +1350,27 @@ impl SionApp {
                     .flex()
                     .items_start()
                     .gap_2()
+                    .min_h_0()
                     .when(mine, |d| d.justify_end())
                     .when(!mine, |d| {
-                        d.child(if grouped {
-                            div().w(px(36.)).into_any_element()
-                        } else {
-                            avatar
-                        })
+                        d.child(self.chat_avatar_slot(
+                            &message.id,
+                            message.avatar_url.as_deref(),
+                            &message.user,
+                            grouped,
+                        ))
                     })
                     .child(body)
                     .when(mine, |d| {
-                        d.child(self.avatar_tile(
+                        d.child(self.chat_avatar_slot(
+                            &message.id,
                             message.avatar_url.as_deref(),
                             &message.user,
-                            36.,
-                            true,
+                            grouped,
                         ))
                     }),
-            );
+            )
+            .children(readers);
         self.message_context_menu(row, message, image_menu, cx)
     }
 
@@ -919,12 +1382,37 @@ impl SionApp {
     ) -> Option<AnyElement> {
         let p = self.palette;
         if let Some(reactions) = &message.reactions {
+            // Résolution en une passe, avant les emprunts mutables du rendu :
+            // les détails du salon actif sont la seule source de noms, sans
+            // requête ni recherche dans un autre salon.
+            let authors: Vec<String> = {
+                let members = self
+                    .preferences
+                    .active_room
+                    .as_ref()
+                    .and_then(|room| self.details.get(room))
+                    .map(|details| details.membres.as_slice())
+                    .unwrap_or(&[]);
+                let own_name = self.profile_name.as_deref();
+                reactions
+                    .iter()
+                    .map(|reaction| {
+                        reaction_author_names(
+                            &reaction.user_ids,
+                            self.user_id(),
+                            own_name,
+                            members,
+                        )
+                        .join(", ")
+                    })
+                    .collect()
+            };
             let mut row = div().flex().flex_wrap().gap_2();
-            for reaction in reactions {
+            for (reaction, authors) in reactions.iter().zip(authors) {
                 let selected = reaction.user_ids.iter().any(|id| id == self.user_id());
                 let emoji = self.reaction_emoji(&reaction.emoji, window);
-                row = row.child(
-                    self.control(
+                let mut button = self
+                    .control(
                         SharedString::from(format!("reaction-{}-{}", message.id, reaction.emoji)),
                         UiAction::React(message.event_id.clone(), reaction.emoji.clone()),
                         cx,
@@ -936,7 +1424,11 @@ impl SionApp {
                     .rounded(px(12.))
                     .border(px(1.5))
                     .border_color(if selected { p.accent } else { p.border })
-                    .bg(if selected { p.accent_container } else { p.high })
+                    .bg(if selected {
+                        p.accent_container
+                    } else {
+                        p.high
+                    })
                     .child(emoji)
                     .child(
                         div()
@@ -951,8 +1443,45 @@ impl SionApp {
                     )
                     .when(self.preview_mode, |d| {
                         d.child(self.record_bounds(&format!("reaction-{}", message.id)))
-                    }),
-                );
+                            .child(self.record_bounds(&format!(
+                                "reaction-authors-{}-{}",
+                                message.id, reaction.emoji
+                            )))
+                    });
+                // Infobulle des auteurs, comme le `title` de `Message.tsx` mais
+                // avec les noms connus du salon ; vide si Matrix ne fournit
+                // aucun identifiant.
+                if !authors.is_empty() {
+                    #[cfg(debug_assertions)]
+                    let tooltip_trace = if self.preview_mode {
+                        Some((
+                            self.backend.directory.clone(),
+                            message.id.clone(),
+                            reaction.emoji.clone(),
+                        ))
+                    } else {
+                        None
+                    };
+                    button = button.tooltip(move |window, cx| {
+                        #[cfg(debug_assertions)]
+                        if let Some((directory, message_id, emoji)) = &tooltip_trace {
+                            let _ = std::fs::write(
+                                directory.join("preview-reaction-tooltip.json"),
+                                json!({
+                                    "key": format!("{message_id}-{emoji}"),
+                                    "message": message_id,
+                                    "emoji": emoji,
+                                    "text": authors.as_str(),
+                                })
+                                .to_string(),
+                            );
+                        }
+                        gpui_component::tooltip::Tooltip::new(authors.clone())
+                            .max_w(px(420.))
+                            .build(window, cx)
+                    });
+                }
+                row = row.child(button);
             }
             return Some(
                 row.id(SharedString::from(format!("reaction-strip-{}", message.id)))
@@ -977,6 +1506,11 @@ impl SionApp {
             .p(px(1.))
             .mt(px(2.))
             .flex_shrink_0()
+            .when(self.preview_mode, |d| {
+                d.relative().child(
+                    self.record_bounds(&format!("message-actions-row-{}", message.id)),
+                )
+            })
             .on_mouse_down(MouseButton::Left,|_,_,cx|cx.stop_propagation())
             .on_mouse_up(MouseButton::Left,|_,_,cx|cx.stop_propagation())
             .child(
@@ -1011,112 +1545,23 @@ impl SionApp {
     ) -> AnyElement {
         // gpui-component's context menu checks geometric bounds, without
         // checking whether a modal occludes the row. Only the preview's own
-        // message may create a menu while an overlay is open.
-        if self.overlay.is_some() && self.preview_message(&message.event_id).is_none() {
-            return row.into_any_element();
-        }
-        let p = self.palette;
-        let mine = message.sender_id == self.user_id();
-        let mut items: Vec<(String, UiAction)> = vec![
-            (
-                t("chat.reply").into(),
-                UiAction::Reply(message.event_id.clone()),
-            ),
-            (
-                t("chat.react").into(),
-                UiAction::EmojiPicker(message.event_id.clone()),
-            ),
-            (
-                t("gpui.ui.copy").into(),
-                UiAction::Copy(message.text.clone()),
-            ),
-        ];
-        if self.can_manage() {
-            items.push((
-                t("chat.pinMessage").into(),
-                UiAction::Pin(message.event_id.clone()),
-            ));
-        }
-        if mine {
-            items.push((
-                t("chat.editMessage").into(),
-                UiAction::Edit(message.event_id.clone()),
-            ));
-        }
-        if mine
-            || self
-                .preferences
-                .active_room
-                .as_ref()
-                .and_then(|id| self.details.get(id))
-                .is_some_and(|d| d.moi >= d.niveau_suppression)
-        {
-            items.push((
-                t("chat.deleteMessage").into(),
-                UiAction::Delete(message.event_id.clone()),
-            ));
-        }
-        let view = cx.entity().downgrade();
-        row
-            .context_menu(move |mut menu, _, cx| {
-                menu = menu.min_w(px(230.)).max_w(px(340.));
-                let image = image_menu.borrow_mut().take();
-                #[cfg(debug_assertions)]
-                let _ = view.update(cx, |this, _| {
-                    if this.preview_mode {
-                        let _ = std::fs::write(
-                            this.backend.directory.join("preview-chat-menu-opened"),
-                            "message",
-                        );
-                        let _ = std::fs::write(
-                            this.backend.directory.join("preview-message-menu.json"),
-                            json!({"event":message.event_id,"image":image.as_ref().map(|i| &i.id),"labels":items.iter().map(|(label,_)| label).collect::<Vec<_>>(),"delete_color":p.error}).to_string(),
-                        );
-                    }
-                });
-                if let Some(image) = image {
-                    for (label, icon, action) in [
-                        (t("download.open"), IconName::Image, UiAction::OpenChatImage(message.event_id.clone(), image.id.clone())),
-                        (t("chat.saveImage"), IconName::Download, UiAction::Save(image.url, image.name)),
-                    ] {
-                        let owner = view.clone();
-                        menu = menu.item(PopupMenuItem::new(label).icon(icon).on_click(move |_,window,cx| {
-                            let _ = owner.update(cx,|this,cx|this.act(action.clone(),window,cx));
-                        }));
-                    }
-                    menu = menu.separator();
-                }
-                for (label, action) in &items {
-                    let view = view.clone();
-                    let action = action.clone();
-                    let icon = match &action {
-                        UiAction::Reply(_) => IconName::Reply,
-                        UiAction::EmojiPicker(_) => IconName::Emoji,
-                        UiAction::Copy(_) => IconName::Copy,
-                        UiAction::Pin(_) => IconName::Pin,
-                        UiAction::Edit(_) => IconName::Pencil,
-                        _ => IconName::Trash,
-                    };
-                    if matches!(action,UiAction::Pin(_) | UiAction::Delete(_)) {
-                        menu = menu.separator();
-                    }
-                    let item = if matches!(action,UiAction::Delete(_)) {
-                        let label = label.clone();
-                        PopupMenuItem::element(move |_,_|div().text_color(p.error).child(label.clone()))
-                            .icon(Icon::new(icon).text_color(p.error))
-                    } else {
-                        PopupMenuItem::new(label.clone()).icon(icon)
-                    };
-                    menu = menu.item(item.on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
-                }
-                menu
-            })
-            .into_any_element()
+        // message may create a menu while a modal is open; the Paramètres and
+        // Compte side panels leave the chat usable (Tauri behavior). Le menu
+        // lui-même est monté à la racine (`message_menu`) pour que sa phase de
+        // confirmation garde la même ancre sans nouvelle fenêtre.
+        row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.open_message_menu(
+                    &message,
+                    image_menu.clone(),
+                    event.position,
+                    window,
+                    cx,
+                );
+            }),
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_chat_image(
@@ -1167,7 +1612,10 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn render_composer(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // La liste suit le texte **et** le curseur, qui bouge aussi sans
+        // événement `Change` (flèches, clic, sélection).
+        self.sync_autocomplete(cx);
         let p = self.palette;
         let can_write = self.can_write();
         let available = |a| if can_write { a } else { UiAction::Noop };
@@ -1179,13 +1627,15 @@ impl SionApp {
             .flex_shrink_0()
             .child(self.record_bounds("composer"));
         let mut field = div()
+            .relative()
             .rounded(px(14.))
             .border_2()
             .border_color(Hsla::transparent_black())
             .bg(p.high)
             .overflow_hidden()
             .flex()
-            .flex_col();
+            .flex_col()
+            .child(self.record_bounds("composer-field"));
         field = field.child(self.render_pending_files(cx));
         if let Some(id) = self.reply.as_ref().or(self.edit.as_ref()) {
             let preview = self
@@ -1291,6 +1741,11 @@ impl SionApp {
                     .p(px(7.))
                     .rounded(px(8.))
                     .text_size(px(16.))
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("chat.mention")).build(window, cx)
+                    })
+                    .relative()
+                    .child(self.record_bounds("mention"))
                     .child("@"),
             )
             .child(
@@ -1329,7 +1784,7 @@ impl SionApp {
             )
             .child(div().flex_1())
             .child(
-                self.control(
+                self.filled_control(
                     "send-message",
                     if enabled {
                         UiAction::Send
@@ -1341,16 +1796,144 @@ impl SionApp {
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .bg(p.accent)
-                .text_color(p.on_accent)
                 .when(!enabled, |d| d.opacity(0.4))
                 .relative()
                 .child(self.record_bounds("send-message"))
                 .child(Icon::new(IconName::Send).size(px(18.))),
             );
         field = field.child(toolbar);
+        // Liste de mentions/smileys : ancre de hauteur nulle juste au-dessus de
+        // la carte, liste absolue qui pousse vers le haut (Tauri : `bottom:
+        // 100%`), et `deferred` pour échapper au `overflow_hidden` de la carte
+        // de conversation. La carte garde son propre contenu non rogné.
+        if let Some(list) = self.render_autocomplete(window, cx) {
+            wrapper = wrapper.child(
+                div().relative().w_full().h(px(0.)).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(4.))
+                        .child(gpui::deferred(list)),
+                ),
+            );
+        }
         wrapper = wrapper.child(field);
         wrapper.into_any_element()
+    }
+}
+
+impl SionApp {
+    /// Entrée/sortie du glisser-déposer de fichiers. `drag_over` ne fournit
+    /// aucun événement de sortie, donc la position est comparée aux limites
+    /// du module de conversation, et `render` remet le drapeau à faux dès que
+    /// le glisser n'est plus actif.
+    pub(super) fn drag_paths_move(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = self
+            .module_bounds
+            .borrow()
+            .get("chat")
+            .is_some_and(|chat| chat.contains(&event.event.position));
+        let active = inside
+            && self.can_write()
+            && !self.blocking_overlay()
+            && self.edit.is_none();
+        if self.drop_paths != active {
+            self.drop_paths = active;
+            cx.notify();
+        }
+    }
+
+    /// Grand panneau de dépôt Tauri : contour pointillé, fond de carte et les
+    /// deux textes, sans intercepter les événements (`DropZone.tsx` n'a pas
+    /// `pointerEvents`, le dépôt reste géré par la conversation).
+    pub(super) fn render_drop_zone(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let _ = cx;
+        div()
+            .absolute()
+            .inset(px(12.))
+            .rounded(px(28.))
+            .bg(p.card)
+            .opacity(0.95)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        // GPUI 0.2.2 n'a pas de bordure pointillée : le cadre
+                        // est un chemin tracé avec un motif de tirets.
+                        let mut path =
+                            gpui::PathBuilder::stroke(px(2.)).dash_array(&[px(6.), px(4.)]);
+                        let radius = px(28.);
+                        let x = bounds.origin.x;
+                        let y = bounds.origin.y;
+                        let right = x + bounds.size.width;
+                        let bottom = y + bounds.size.height;
+                        path.move_to(point(x + radius, y));
+                        path.line_to(point(right - radius, y));
+                        path.arc_to(
+                            point(radius, radius),
+                            px(0.),
+                            false,
+                            true,
+                            point(right, y + radius),
+                        );
+                        path.line_to(point(right, bottom - radius));
+                        path.arc_to(
+                            point(radius, radius),
+                            px(0.),
+                            false,
+                            true,
+                            point(right - radius, bottom),
+                        );
+                        path.line_to(point(x + radius, bottom));
+                        path.arc_to(
+                            point(radius, radius),
+                            px(0.),
+                            false,
+                            true,
+                            point(x, bottom - radius),
+                        );
+                        path.line_to(point(x, y + radius));
+                        path.arc_to(
+                            point(radius, radius),
+                            px(0.),
+                            false,
+                            true,
+                            point(x + radius, y),
+                        );
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, p.accent);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.accent)
+                    .child(t("chat.dropFiles")),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.outline)
+                    .child(t("chat.dropFilesHint")),
+            )
+            .into_any_element()
     }
 }
 

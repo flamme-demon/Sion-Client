@@ -6,8 +6,18 @@
 //! appareil de MSC4143), expiration absolue ou relative, mute / sourdine
 //! propres à Sion. Pur : l'heure du SERVEUR est passée par l'appelant — une
 //! horloge locale fausse vidait sinon la liste des participants.
+//!
+//! Y compris le **témoin de départ** (`com.sion.call.left`) : un participant
+//! coupé par LiveKit laisse sa déclaration valable jusqu'à son expiration
+//! (~1 h). Un autre membre du salon peut écrire, à la clé EXACTE de cette
+//! déclaration, un témoin qui l'invalide jusqu'à sa prochaine RÉÉCRITURE
+//! (`origin_server_ts`, et non `created_ts`, préservé aux renouvellements).
 use serde::Serialize;
 use serde_json::Value;
+
+/// Type d'état du témoin de départ (`com.sion.call.left`), à la clé d'état
+/// exacte de la déclaration `call.member` qu'il invalide.
+pub const TYPE_TEMOIN_APPEL: &str = "com.sion.call.left";
 
 /// Un événement d'état `call.member` tel que lu dans le salon.
 #[derive(Clone, Debug)]
@@ -17,6 +27,32 @@ pub(crate) struct EvenementAppel {
     pub contenu: Value,
     /// `origin_server_ts` (ms).
     pub ts: i64,
+}
+
+/// Un témoin de départ (`com.sion.call.left`) lu dans l'état du salon.
+#[derive(Clone, Debug)]
+pub(crate) struct EvenementTemoin {
+    pub expediteur: String,
+    pub cle_etat: String,
+    pub contenu: Value,
+}
+
+/// Une déclaration d'appel, telle que l'interface la lit pour écrire un témoin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclarationAppel {
+    pub state_key: String,
+    pub user_id: String,
+    pub device_id: String,
+    /// `created_ts` (jonction), informatif : préservé à chaque renouvellement.
+    pub membership_ts: i64,
+    /// `origin_server_ts` de la DERNIÈRE écriture de la déclaration : c'est
+    /// lui qui date la version courante pour un témoin de départ.
+    pub origin_server_ts: i64,
+    /// Le client a déposé un départ différé MSC4140
+    /// (`com.sion.delayed_leave`) : le serveur écrira lui-même le départ, un
+    /// témoin en plus masquerait la déclaration sans raison.
+    pub depart_differe: bool,
 }
 
 /// Miroir de `VoiceChannelUser` (src/types/matrix.ts).
@@ -47,6 +83,12 @@ pub struct AppareilVocal {
     pub deafened: bool,
     /// `sion_platform` : téléphone (android, ios).
     pub mobile: bool,
+    /// Jonction de la déclaration de cet appareil (`created_ts`, sinon date
+    /// de l'événement) : informative, préservée aux renouvellements.
+    pub membership_ts: i64,
+    /// `origin_server_ts` de la dernière écriture : un témoin local ne vaut
+    /// que tant que la déclaration n'a pas été réécrite après lui.
+    pub origin_server_ts: i64,
 }
 
 /// Vérité au sens de JavaScript : `null`, `false`, `0`, `""` sont faux.
@@ -83,6 +125,91 @@ fn valable(adhesion: &Value, ts_origine: i64, maintenant: i64) -> bool {
         return jonction + duree > maintenant;
     }
     true // aucune expiration connue : présumé actif
+}
+
+/// Horodatage de JONCTION de la déclaration (`created_ts`, sinon `ev.ts`) —
+/// informatif, et seule référence pour l'expiration (`valable`). Ne plus s'en
+/// servir pour décider d'un témoin : il est préservé à chaque renouvellement,
+/// donc une reconnexion dans le même processus gardait le même `created_ts`.
+/// L'ancien format place ces dates dans `memberships[]`.
+pub(crate) fn horodatage_declaration(ev: &EvenementAppel) -> i64 {
+    if let Some(cree) = nombre(ev.contenu.get("created_ts")) {
+        return cree;
+    }
+    if let Some(Value::Array(adhesions)) = ev.contenu.get("memberships") {
+        if let Some(cree) = adhesions.iter().filter_map(|a| nombre(a.get("created_ts"))).max() {
+            return cree;
+        }
+    }
+    ev.ts
+}
+
+/// Le témoin qui invalide `declaration`, s'il existe : même clé d'état,
+/// `left_ts` (heure serveur de la coupure) au moins aussi récent que
+/// l'`origin_server_ts` de la DERNIÈRE écriture de la déclaration, témoin
+/// distinct de la personne visée et membre rejoint du salon. `None` sinon —
+/// y compris pour un témoin mal formé (sans `left_ts`), qui ne doit jamais
+/// masquer quelqu'un.
+///
+/// On ne compare PAS `membership_ts` (`created_ts`) : il est préservé par le
+/// renouvellement périodique et par une reconnexion dans le même processus.
+/// Après une coupure réseau de 20 s, B revenait avec le même `created_ts` et
+/// restait masqué jusqu'à l'expiration (~1 h). La version qui fait foi est
+/// celle de l'événement courant (`ev.ts`) : une réécriture postérieure au
+/// témoin le rend caduc, une déclaration non réécrite reste masquée.
+pub(crate) fn temoin_invalide<'a>(
+    declaration: &EvenementAppel,
+    temoins: &'a [EvenementTemoin],
+    est_membre: impl Fn(&str) -> bool,
+) -> Option<&'a EvenementTemoin> {
+    let cible = utilisateur(declaration)?;
+    temoins.iter().find(|temoin| {
+        if temoin.cle_etat.is_empty() || temoin.cle_etat != declaration.cle_etat || temoin.expediteur.is_empty() {
+            return false;
+        }
+        // Personne ne peut témoigner contre soi-même, ni un non-membre.
+        if temoin.expediteur == cible || !est_membre(&temoin.expediteur) {
+            return false;
+        }
+        // `left_ts` absent ou illisible : témoin ignoré (jamais masquant).
+        let Some(left_ts) = nombre(temoin.contenu.get("left_ts")) else { return false };
+        if declaration.ts > left_ts {
+            return false;
+        }
+        // `user_id` est informatif : s'il est là, il doit désigner la même
+        // personne que la déclaration.
+        match temoin.contenu.get("user_id").and_then(Value::as_str) {
+            Some(u) => u == cible,
+            None => true,
+        }
+    })
+}
+
+/// Journal : une déclaration écartée par un témoin, une seule fois par clé et
+/// par version de déclaration (`origin_server_ts`) — de quoi comprendre un
+/// fantôme disparu, et sa réapparition après réécriture.
+fn signaler_invalidation(declaration: &EvenementAppel, temoin: &EvenementTemoin) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static VUS: OnceLock<Mutex<HashSet<(String, i64)>>> = OnceLock::new();
+    let nouveau = VUS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap()
+        .insert((declaration.cle_etat.clone(), declaration.ts));
+    if !nouveau {
+        return;
+    }
+    log::info!(
+        "[Sion][vocal] déclaration invalidée par témoin {} ({}) : origin_ts={} membership_ts={} left_ts={:?} reason={:?} temoin={}",
+        declaration.expediteur,
+        declaration.contenu.get("device_id").and_then(Value::as_str).unwrap_or("?"),
+        declaration.ts,
+        horodatage_declaration(declaration),
+        temoin.contenu.get("left_ts"),
+        temoin.contenu.get("reason"),
+        temoin.expediteur,
+    );
 }
 
 /// Participant actif (expiration comprise) — pour la liste des participants.
@@ -161,16 +288,44 @@ fn signaler_ecarte(ev: &EvenementAppel, maintenant: i64) {
     );
 }
 
+/// Déclarations d'appel exploitables (contenu valable, appareil et auteur
+/// connus), pour retrouver la clé et l'horodatage d'un participant observé
+/// dans LiveKit.
+pub(crate) fn declarations(evenements: &[EvenementAppel]) -> Vec<DeclarationAppel> {
+    evenements
+        .iter()
+        .filter(|ev| a_contenu_appel(ev))
+        .filter_map(|ev| {
+            let device_id = ev.contenu.get("device_id").and_then(Value::as_str).filter(|d| !d.is_empty())?;
+            Some(DeclarationAppel {
+                state_key: ev.cle_etat.clone(),
+                user_id: utilisateur(ev)?,
+                device_id: device_id.to_owned(),
+                membership_ts: horodatage_declaration(ev),
+                origin_server_ts: ev.ts,
+                depart_differe: ev.contenu.get(crate::differe::CHAMP_DEPART_DIFFERE) == Some(&Value::Bool(true)),
+            })
+        })
+        .collect()
+}
+
 /// Participants actifs, dédoublonnés par utilisateur (première occurrence).
 /// `profil(id)` donne le nom affiché et l'URL d'avatar, s'ils sont connus.
+/// Une déclaration invalidée par un témoin est écartée avant tout le reste.
 pub(crate) fn participants(
     evenements: &[EvenementAppel],
+    temoins: &[EvenementTemoin],
     maintenant: i64,
+    temoin_membre: impl Fn(&str) -> bool,
     profil: impl Fn(&str) -> (Option<String>, Option<String>),
 ) -> Vec<UtilisateurVocal> {
     let mut rang: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut liste: Vec<UtilisateurVocal> = Vec::new();
     for ev in evenements {
+        if let Some(temoin) = temoin_invalide(ev, temoins, &temoin_membre) {
+            signaler_invalidation(ev, temoin);
+            continue;
+        }
         if !est_actif(ev, maintenant) {
             signaler_ecarte(ev, maintenant);
             continue;
@@ -186,7 +341,14 @@ pub(crate) fn participants(
             .contenu
             .get("device_id")
             .and_then(Value::as_str)
-            .map(|id| AppareilVocal { id: id.to_owned(), muted, deafened, mobile });
+            .map(|id| AppareilVocal {
+                id: id.to_owned(),
+                muted,
+                deafened,
+                mobile,
+                membership_ts: horodatage_declaration(ev),
+                origin_server_ts: ev.ts,
+            });
         if let Some(&i) = rang.get(&id) {
             let deja = &mut liste[i];
             deja.devices.extend(appareil);
@@ -228,7 +390,21 @@ mod tests {
     }
 
     fn liste(evs: &[EvenementAppel]) -> Vec<UtilisateurVocal> {
-        participants(evs, NOW, |_| (None, None))
+        participants(evs, &[], NOW, |_| true, |_| (None, None))
+    }
+
+    fn temoin(cle: &str, expediteur: &str, vise: &str, membership_ts: i64, left_ts: i64, reason: &str) -> EvenementTemoin {
+        EvenementTemoin {
+            expediteur: expediteur.into(),
+            cle_etat: cle.into(),
+            contenu: json!({
+                "user_id": vise,
+                "device_id": "dev1",
+                "membership_ts": membership_ts,
+                "left_ts": left_ts,
+                "reason": reason,
+            }),
+        }
     }
 
     #[test]
@@ -243,7 +419,7 @@ mod tests {
                 speaking: false,
                 muted: false,
                 deafened: false,
-                devices: vec![AppareilVocal { id: "dev1".into(), muted: false, deafened: false, mobile: false }],
+                devices: vec![AppareilVocal { id: "dev1".into(), muted: false, deafened: false, mobile: false, membership_ts: NOW, origin_server_ts: NOW }],
                 mobile_only: false,
             }]
         );
@@ -263,8 +439,8 @@ mod tests {
         assert_eq!(
             l[0].devices,
             vec![
-                AppareilVocal { id: "PC".into(), muted: true, deafened: false, mobile: false },
-                AppareilVocal { id: "TEL".into(), muted: false, deafened: false, mobile: true },
+                AppareilVocal { id: "PC".into(), muted: true, deafened: false, mobile: false, membership_ts: NOW, origin_server_ts: NOW },
+                AppareilVocal { id: "TEL".into(), muted: false, deafened: false, mobile: true, membership_ts: NOW, origin_server_ts: NOW },
             ]
         );
         assert!(!l[0].mobile_only, "Alice est aussi sur ordinateur");
@@ -364,9 +540,193 @@ mod tests {
     fn le_profil_fournit_nom_et_avatar() {
         let l = participants(
             &[ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }))],
+            &[],
             NOW,
+            |_| true,
             |_| (Some("Alice".into()), Some("https://hs/a.png".into())),
         );
         assert_eq!((l[0].name.as_str(), l[0].avatar_url.as_deref()), ("Alice", Some("https://hs/a.png")));
+    }
+
+    // ── Témoin de départ (`com.sion.call.left`) ─────────────────────────────
+
+    #[test]
+    fn temoin_invalide_la_declaration_visee() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        let l = participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None));
+        assert!(l.is_empty(), "la déclaration visée est écartée");
+    }
+
+    #[test]
+    fn temoin_seulement_aussi_recent_que_la_declaration() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let vieux = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW - 1, NOW - 1, "timeout");
+        assert_eq!(liste(&[a.clone()]).len(), 1);
+        assert_eq!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&vieux), NOW, |_| true, |_| (None, None)).len(),
+            1,
+            "un témoin antérieur à la déclaration ne l'invalide pas"
+        );
+        let recent = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW + 1, NOW + 1, "timeout");
+        assert!(participants(std::slice::from_ref(&a), std::slice::from_ref(&recent), NOW, |_| true, |_| (None, None)).is_empty());
+        // Une déclaration réécrite après le témoin réapparaît, même à jonction
+        // égale : c'est l'`origin_server_ts` de l'écriture qui fait foi.
+        let mut nouvelle = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1", "created_ts": NOW + 2 }));
+        nouvelle.ts = NOW + 2;
+        assert_eq!(
+            participants(std::slice::from_ref(&nouvelle), std::slice::from_ref(&recent), NOW + 2, |_| true, |_| (None, None)).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn un_temoin_ne_peut_pas_viser_sa_propre_declaration() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let t = temoin(&a.cle_etat, "@alice:hs", "@alice:hs", NOW, NOW, "timeout");
+        assert_eq!(participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).len(), 1);
+    }
+
+    #[test]
+    fn un_temoin_non_membre_du_salon_est_ignore() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        assert_eq!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |u| u != "@bob:hs", |_| (None, None)).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn un_temoin_d_un_autre_appareil_n_affecte_pas_celui_ci() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let t = temoin("_@alice:hs_dev2_m.call", "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        assert_eq!(participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).len(), 1);
+    }
+
+    #[test]
+    fn un_temoin_mal_forme_ou_mensonger_est_ignore() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        // `left_ts` est la seule date qui décide : absent, le témoin ne masque pas.
+        let mut sans_left = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        sans_left.contenu.as_object_mut().unwrap().remove("left_ts");
+        assert_eq!(participants(std::slice::from_ref(&a), std::slice::from_ref(&sans_left), NOW, |_| true, |_| (None, None)).len(), 1);
+        // `membership_ts` n'est plus qu'informatif : son absence n'empêche rien.
+        let mut sans_jonction = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        sans_jonction.contenu.as_object_mut().unwrap().remove("membership_ts");
+        assert!(participants(std::slice::from_ref(&a), std::slice::from_ref(&sans_jonction), NOW, |_| true, |_| (None, None)).is_empty());
+        let autre_user = temoin(&a.cle_etat, "@bob:hs", "@carol:hs", NOW, NOW, "timeout");
+        assert_eq!(participants(std::slice::from_ref(&a), std::slice::from_ref(&autre_user), NOW, |_| true, |_| (None, None)).len(), 1);
+    }
+
+    #[test]
+    fn temoin_retracte_est_ignore() {
+        // Rétractation automatique d'un client GPUI : même clé d'état, contenu
+        // marqué `retracted` et SANS `left_ts`. Le moteur doit rendre la
+        // déclaration visible (et les clients Tauri aussi, sans auto-réparation).
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let mut t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        t.contenu = json!({
+            "retracted": true,
+            "retracted_ts": NOW + 1,
+            "retracted_by": "@bob:hs",
+            "user_id": "@alice:hs",
+            "device_id": "dev1",
+        });
+        let l = participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None));
+        assert_eq!(l.len(), 1, "un témoin rétracté ne masque plus personne");
+        assert!(temoin_invalide(&a, std::slice::from_ref(&t), |_| true).is_none());
+    }
+
+    #[test]
+    fn declaration_non_reecrite_apres_le_temoin_reste_masquee() {
+        let mut a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1", "created_ts": NOW - 5000 }));
+        a.ts = NOW - 1000;
+        let t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW - 5000, NOW, "timeout");
+        assert!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).is_empty(),
+            "la déclaration est antérieure au témoin : masquée"
+        );
+    }
+
+    #[test]
+    fn reconnexion_meme_jonction_declaration_reecrite_apres_le_temoin_est_visible() {
+        // B coupé 20 s, témoin publié à NOW, puis B se reconnecte dans le
+        // même processus : `created_ts` inchangé, mais nouvelle écriture.
+        let mut a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1", "created_ts": NOW - 5000 }));
+        a.ts = NOW + 1;
+        let t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW - 5000, NOW, "timeout");
+        assert_eq!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW + 1, |_| true, |_| (None, None)).len(),
+            1,
+            "déclaration réécrite APRÈS le témoin : visible malgré la même jonction"
+        );
+    }
+
+    #[test]
+    fn temoin_sans_left_ts_est_ignore() {
+        let a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        let mut t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        t.contenu.as_object_mut().unwrap().remove("left_ts");
+        assert_eq!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).len(),
+            1,
+            "un témoin sans left_ts ne masque jamais"
+        );
+    }
+
+    #[test]
+    fn ancien_format_memberships_et_temoin() {
+        let mut a = ev(
+            "@alice:hs",
+            json!({ "memberships": [{ "application": "m.call", "device_id": "dev1", "created_ts": NOW - 5000, "expires": 60_000 }] }),
+        );
+        a.ts = NOW - 10_000;
+        let t = temoin(&a.cle_etat, "@bob:hs", "@alice:hs", NOW - 4000, NOW, "timeout");
+        assert!(participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).is_empty());
+        // Sans `created_ts` dans l'ancien format : la date de l'événement fait foi.
+        let mut b = ev("@bob:hs", json!({ "memberships": [{ "application": "m.call", "device_id": "dev1", "expires": 60_000 }] }));
+        b.ts = NOW - 3000;
+        let tb = temoin(&b.cle_etat, "@alice:hs", "@bob:hs", NOW - 3000, NOW, "timeout");
+        assert!(participants(std::slice::from_ref(&b), std::slice::from_ref(&tb), NOW, |_| true, |_| (None, None)).is_empty());
+    }
+
+    #[test]
+    fn seul_l_appareil_vise_disparait() {
+        let mut pc = ev("@alice:hs", json!({ "application": "m.call", "device_id": "PC" }));
+        pc.cle_etat = "_@alice:hs_PC_m.call".into();
+        let mut tel = ev("@alice:hs", json!({ "application": "m.call", "device_id": "TEL" }));
+        tel.cle_etat = "_@alice:hs_TEL_m.call".into();
+        let t = temoin(&pc.cle_etat, "@bob:hs", "@alice:hs", NOW, NOW, "timeout");
+        let l = participants(&[pc, tel], std::slice::from_ref(&t), NOW, |_| true, |_| (None, None));
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].devices.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["TEL"]);
+    }
+
+    #[test]
+    fn declarations_pour_le_temoin() {
+        let mut a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1", "created_ts": NOW - 5000 }));
+        a.cle_etat = "_@alice:hs_dev1_m.call".into();
+        let mut marquee = ev(
+            "@bob:hs",
+            json!({ "application": "m.call", "device_id": "dev2", "com.sion.delayed_leave": true }),
+        );
+        marquee.cle_etat = "_@bob:hs_dev2_m.call".into();
+        let vide = ev("@carol:hs", json!({}));
+        let liste = declarations(&[a, marquee, vide]);
+        assert_eq!(liste.len(), 2);
+        assert_eq!(liste[0], DeclarationAppel {
+            state_key: "_@alice:hs_dev1_m.call".into(),
+            user_id: "@alice:hs".into(),
+            device_id: "dev1".into(),
+            membership_ts: NOW - 5000,
+            origin_server_ts: NOW,
+            depart_differe: false,
+        });
+        assert_eq!(liste[1].membership_ts, NOW, "sans created_ts, la date de l'événement");
+        assert!(liste[1].depart_differe, "marqueur de départ différé lu dans le contenu");
+        // Une valeur qui n'est pas le booléen `true` ne compte pas.
+        let faux = ev("@dave:hs", json!({ "application": "m.call", "device_id": "dev3", "com.sion.delayed_leave": "oui" }));
+        assert!(!declarations(&[faux])[0].depart_differe);
     }
 }

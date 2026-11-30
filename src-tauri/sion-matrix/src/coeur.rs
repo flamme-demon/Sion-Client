@@ -232,12 +232,18 @@ impl CoeurMatrix {
     }
 
     fn lancer_synchro(&self, client: Client) {
+        // MSC4140 : à l'ouverture de session, on relit `/versions` une fois
+        // pour savoir si le serveur sait écrire un départ différé.
+        let voix = self.voix.clone();
+        let sonde = client.clone();
+        tokio::spawn(async move { voix.detecter_differe(&sonde).await; });
         let publication = Publication {
             salons: self.salons.clone(),
             etat: self.etat.clone(),
             horloge: self.horloge.clone(),
             fils: self.fils.clone(),
             rtc: self.voix.evenements(),
+            synchronisations: self.voix.synchronisations(),
         };
         let tache = synchro::demarrer(client, self.dossier.clone(), publication);
         if let Some(ancienne) = self.synchro.lock().unwrap().replace(tache) {
@@ -355,6 +361,8 @@ impl CoeurMatrix {
     ) -> Resultat<()> {
         self.quitter_voix().await;
         self.arreter_synchro().await;
+        // Nouvelle session : la détection MSC4140 est à refaire (autre serveur).
+        self.voix.oublier_differe().await;
         let mut garde = self.client.lock().await;
         drop(garde.take()); // Release SQLite handles before deleting the stores.
         session::effacer(&self.dossier, &*self.coffre)?;

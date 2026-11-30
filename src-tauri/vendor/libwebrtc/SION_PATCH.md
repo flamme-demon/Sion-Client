@@ -24,8 +24,19 @@ PipeWire n'arrive (erreurs temporaires en boucle, partage vide).
 
 Le patch crée un `MainContext` privé, le pousse en thread-default le temps de
 `Start` (c'est ce contexte que GDBus capture pour le proxy du portail), puis
-l'itère sur son propre thread. Indépendant de GTK, donc fonctionnel quel que
-soit le runtime de la fenêtre.
+l'itère sur son propre thread. Indépendant de GTK.
+
+**Limite prouvée le 14/11 (GPUI, sans GTK)** : ce contexte privé ne couvre que
+la première moitié de la séquence. Les abonnements et appels suivants
+(`Response` de `SelectSources`, `Start`, `OpenPipeWireRemote`) sont posés
+depuis un rappel de signal, dispatché par une source idle : aucun
+thread-default n'est actif, donc GDBus les attache au contexte **global par
+défaut**. Tauri fonctionne parce que GTK itère ce contexte ; GPUI ne l'itérait
+pas, d'où un arrêt après `Requesting sources from the screen cast session` et
+zéro image. Correctif côté application :
+`sion-gpui/src/portal_glib.rs` démarre une `GMainLoop` sur le contexte par
+défaut au premier partage. `SION_CAPTURE_NO_GLIB_LOOP=1` coupe la boucle privée
+pour reproduire l'ancien comportement et comparer où la séquence s'arrête.
 
 ## SDP distant : normalisation des paramètres stéréo Opus (collision BUNDLE)
 

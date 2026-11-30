@@ -1,0 +1,7 @@
+            .when(self.server_admin(), |d| {
+                d.child(
+                    AdminMenu::new()
+                        .expanded(self.overlay.as_ref().is_some_and(|o| matches!(o.kind, OverlayKind::Page(Page::Admin)))))
+                        .into_any_element()
+                )
+            })

@@ -18,14 +18,14 @@ les versions majeures des six bibliothèques avant d'inspecter leurs structures.
 Les preuves de liaison directe et isolée sont conservées dans
 `sion-gpui/artifacts/video-native`.
 
-Le démarrage et le son de notification utilisent encore leurs parcours
-existants. Le module concerne les lecteurs de médias, fonds de panneaux et,
-depuis le 9 novembre, l'overlay des mèmes GPUI et le lecteur dans le message.
-Ce dernier est vérifié en développement et inclus dans la release applicative
-`d6198e5` reconstruite le 9 novembre après-midi. La release `006e599` préparée
-le matin ne l'incluait pas.
-FFmpeg externe reste utile aux conversions, imports, captures et autres
-fonctions : ce chantier ne supprime pas cet outil de Sion.
+Le démarrage et le son de notification passent par les mêmes entrées natives :
+depuis les lots 3 à 7 « un seul FFmpeg », le module couvre aussi la lecture
+audio bornée, l'encodage Opus, les mèmes, le remux, la conversion, les imports
+par URL et les caméras. GPUI n'exécute **plus aucun programme** `ffmpeg` ni
+`ffprobe` : l'outil a disparu des réglages et `crates/sion-video` est l'unique
+FFmpeg du processus. La seule exception hors exécution est l'outillage de
+développement décrit plus bas (comparaison de référence et génération
+d'identité visuelle), qui n'est ni livré ni lancé par les contrôles.
 
 ## Lecture et ressources
 
@@ -74,18 +74,21 @@ présentation. Les fondus n'effectuent donc pas de nouveau redimensionnement.
 Un GIF peu cadencé devient visible pendant son fondu, sans attendre la deuxième
 image. Le PCM stéréo du module est converti en mono pour le mixeur existant.
 
-L'entrée ABI `sion_video_play_vfr_v1` est optionnelle : avec un ancien module,
-un module absent/incompatible ou `SION_GPUI_VIDEO_BACKEND=process`, le parcours
-externe reste disponible. Tauri garde ce parcours externe partagé. Aucun objet
-FFmpeg ne traverse la frontière ABI ni le rendu TinySkia.
+L'entrée ABI `sion_video_play_vfr_v1` reste optionnelle pour Tauri, mais GPUI ne
+l'utilise plus comme condition de repli : depuis le lot 2 « un seul FFmpeg »,
+le lecteur, l'aperçu, les fonds animés et les mèmes exigent le module natif et
+affichent `gpui.ui.native_video_module_required` s'il manque. Tauri garde son
+parcours externe partagé. Aucun objet FFmpeg ne traverse la frontière ABI ni le
+rendu TinySkia.
 
-Quatre cas X11 isolés passent dans les deux modes : vidéo avec PCM, annulation
+Quatre cas X11 isolés passent dans le mode natif (les deux modes historiques
+avaient été mesurés avant le lot 2) : vidéo avec PCM, annulation
 à 1,2 s, GIF transparent, GIF à images de 600/800 ms. Vérification de la taille,
 des changements de pixels, de la première image après fondu, des clics traversants,
-de la fermeture et des durées. En mode intégré, les quatre rapports confirment
+de la fermeture et des durées. Les quatre rapports confirment
 `native: true` et aucun enfant FFmpeg/ffprobe observé ; l'audio est seulement
 compté, jamais joué. Rapports/captures : `artifacts/memes` et
-`artifacts/memes-process-nov9`. Compilation de la bibliothèque Tauri réussie.
+`artifacts/memes-process-nov9` (archive du mode processus, supprimé au lot 2). Compilation de la bibliothèque Tauri réussie.
 Le son en appel et l'overlay Wayland réel restent à essayer sur le compte utilisateur.
 
 ## Lecteur dans le message, 9 novembre
@@ -114,30 +117,58 @@ en pause fournit une première image ; la dernière milliseconde sélectionne
 la dernière image de la grille de cadence, y compris sur une source à 1 image/s.
 L'horloge de notification s'arrête en fin de lecture.
 
-`build-scripts/check-gpui-inline-video.py --backend native|process`, exécuté
-avec `run-gpui-headless.py`, vérifie les deux parcours sur une vidéo locale
+`build-scripts/check-gpui-inline-video.py --backend native`, exécuté
+avec `run-gpui-headless.py`, vérifie le parcours natif sur une vidéo locale
 muette : pixels, dimensions sans chevauchement, pause/recherche/fin/relecture,
 aperçu, volume, plein écran/Échap, petite fenêtre/panneau étroit, mini, clavier,
 fermeture/changement de salon, erreurs et résultats périmés. Rapports et
-captures dans `artifacts/inline-video-nov9/{native,process}`. Aucun compte ni
+captures dans `artifacts/inline-video-nov9/native`. Aucun compte ni
 périphérique audio n'est utilisé ; le son en appel et les transitions plein
 écran sur le bureau Wayland réel restent à confirmer.
 
-## Construction et repli
+## Construction, paquet et repli
 
 `bash build-scripts/run-gpui.sh --release` construit et installe d'abord le
 module dans `sion-gpui-libs`, puis l'application, successivement sous la limite
 de **4 cœurs/4 tâches**, nice 15, MemoryHigh 6G, MemoryMax 12G, IOWeight 10.
-Le SDK système `pkg-config` doit fournir avformat, avcodec, avutil, avfilter,
-swscale et swresample. Le module chargé exige les versions majeures utilisées
-à sa compilation ; les dépendances partagées FFmpeg proviennent du système.
+En développement, le SDK système `pkg-config` doit fournir avformat, avcodec,
+avutil, avfilter, avdevice, swscale et swresample ; les dépendances partagées
+FFmpeg proviennent alors du système.
 
-Le lecteur externe est conservé si le module manque, ne se charge pas, ou si
-les métadonnées natives ne sont pas prises en charge. Windows/macOS et les
-matrices de réflexion/rotation arbitraire gardent aussi ce repli. Pour forcer
-ce parcours sur Linux : `SION_GPUI_VIDEO_BACKEND=process`. Pour omettre la
-construction du module : `SION_BUILD_NATIVE_VIDEO=0` (ne désactive pas un module
-déjà présent au lancement).
+L'archive Linux, elle, ne dépend d'aucun FFmpeg installé :
+
+```sh
+build-scripts/build-ffmpeg-static.sh linux64   # FFmpeg 9.0.2 LGPL statique
+bash build-scripts/package-gpui.sh
+```
+
+`build-ffmpeg-static.sh` compile FFmpeg **et** ses tiers (dav1d, vpx, aom,
+SVT-AV1, OpenH264, opus, webp + sharpyuv) en statique, depuis des sources
+épinglées par SHA-256, avec `--enable-static --disable-shared
+--enable-version3 --disable-gpl --disable-nonfree --disable-everything
+--disable-autodetect` et la liste exacte des composants de `sion-video`.
+Mesuré : module **34,1 MiB** (linux64) / **35,7 MiB** (win64), aucune
+bibliothèque FFmpeg livrée à côté. `sion_video.dll` est cross-compilé depuis
+Linux (`build-gpui-video-win.sh`) ; la machine Windows ne compile que
+`sion-gpui.exe` et empaquette la DLL (`package-gpui.ps1 -VideoModule`).
+
+`package-gpui.sh` refuse un paquet où le module, sa licence
+(`FFMPEG-LICENSE.txt`) ou sa trace (`FFMPEG-STATIC.txt`) manque, où une
+`libav*`/`libsw*` est présente, ou si un programme `ffmpeg`/`ffprobe`/`ffplay`
+apparaît. `lancer.sh` pose `LD_LIBRARY_PATH="$here/sion-gpui-libs"` en filet
+pour les DLL ASR ; le `RUNPATH=$ORIGIN` du module suffit déjà.
+`check-gpui-package.py --no-gui` vérifie les empreintes, l'absence de
+bibliothèque FFmpeg partagée, les `NEEDED` du module (socle système
+seulement), les exports (`sion_*` uniquement), `check_v1 == 0` et un décodage
+H.264 réel.
+
+Depuis le lot 2 « un seul FFmpeg », GPUI n'a plus de lecteur externe : si le
+module manque, ne se charge pas ou est antérieur à `sion_video_play_vfr_v1`,
+la lecture, l'aperçu, les fonds animés et les mèmes échouent avec
+`gpui.ui.native_video_module_required` au lieu de lancer `ffmpeg`. Windows/macOS
+suivent le même chemin explicite jusqu'à leur portage. Pour omettre la
+construction du module : `SION_BUILD_NATIVE_VIDEO=0` (dans ce cas l'application
+n'affiche plus de médias vidéo ; elle le dit).
 
 L'archive du lot applicatif `006e599`, préparée le 9 novembre, inclut le module
 optimisé, le correctif de transferts et les mèmes intégrés. Déplacement,
@@ -151,11 +182,27 @@ le moteur vocal lié**, sans compte ni périphérique : H.264, HEVC, VP9, AV1,
 FFV1, déplacement à 500 ms, flou, rotations 90/180/270°, boucles et annulation.
 Les empreintes portent sur chaque pixel BGRA, sans le remplissage des lignes.
 Le PCM converti est comparé échantillon par échantillon à la référence FFmpeg.
+C'est le **seul** outil de développement qui invoque encore `/usr/bin/ffmpeg`
+(pour produire sa référence) ; il n'est lancé ni par la CI ni par les contrôles.
+
+Les contrôles et tests ne génèrent plus de médias avec le programme `ffmpeg` :
+les fixtures sont commitées (`build-scripts/fixtures/media`, 700 Ko pour six
+fichiers : vidéo silencieuse, vidéo avec son, vidéo longue, GOP court, deux
+tonalités AAC) ou vivent dans `crates/sion-video/tests/fixtures`. Le générateur
+de sons d'interface (`prepare-gpui-sounds.py`) décode les MP3 par
+`sion_audio_decode_v1`, et `check-gpui-video-import.py` lit durée et flux par
+`sion_video_info_v1`. La suite `run-gpui.sh --test` s'exécute d'office avec un
+`PATH` où `ffmpeg`/`ffprobe`/`ffplay` sont absents (`SION_TEST_WITH_FFMPEG=1`
+pour un diagnostic), et le test `no_gpui_site_spawns_ffmpeg_or_ffprobe` relit
+les sources pour refuser toute réintroduction de `Command::new("ffmpeg")`,
+`hidden_command("ffprobe")` ou `tools::resolve("ffmpeg")`.
 
 Les gestes GPUI sont vérifiés sur Xvfb/Lavapipe isolés : les pixels changent
 pendant la réutilisation des textures, et la fenêtre visible continue d'animer
 son fond lorsqu'elle perd le focus. Le test de lecteur vérifie pause/reprise,
-boucles et libération du thread. Dernière suite : **75 tests GPUI réussis, 2 ignorés**,
+boucles et libération du thread. Dernière suite (17 novembre, lot 11) :
+**283 tests GPUI réussis, 4 ignorés**, exécutés sous un `PATH` sans
+`ffmpeg`/`ffprobe`,
 dont l'annulation d'un téléchargement bloqué et l'image initiale d'un seek en
 pause avec sourdine déjà appliquée. Compilation sans fonctionnalités par défaut
 également réussie. Les comparaisons codec couvrent maintenant la dernière

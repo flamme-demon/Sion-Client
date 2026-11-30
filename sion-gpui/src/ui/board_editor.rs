@@ -1,4 +1,5 @@
 use super::*;
+use super::boards::tts_model_label;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 impl SionApp {
@@ -33,7 +34,18 @@ impl SionApp {
             overlay.data["original_fields"][f.key].as_str()
                 != Some(f.input.read(cx).value().as_ref())
         });
-        let valid = !name.trim().is_empty() && changed && !busy;
+        // Tauri : éditer un son peut être enregistré sans changement
+        // (`SoundboardUploadModal.tsx:161`), éditer un mème exige une
+        // modification (`MemeboardPanel.tsx:176-177`).
+        let valid = !name.trim().is_empty() && (sound || changed) && !busy;
+        let tts_model = if sound {
+            self.sounds
+                .iter()
+                .find(|s| s.event_id == overlay.target)
+                .and_then(|s| s.tts_model.clone())
+        } else {
+            None
+        };
         let mut categories: std::collections::BTreeSet<String> = if sound {
             self.sounds.iter().map(|s| s.category.clone()).collect()
         } else {
@@ -53,8 +65,8 @@ impl SionApp {
             div()
                 .relative()
                 .min_w_0()
-                .h(px(36.))
                 .px(px(10.))
+                .py(px(4.))
                 .rounded(px(10.))
                 .border_1()
                 .border_color(p.border)
@@ -206,6 +218,40 @@ impl SionApp {
                     .child(div().text_size(px(12.)).child(t("soundboard.category")))
                     .child(category),
             );
+        // Son généré : badge et modèle, comme `SoundboardUploadModal.tsx:266-277`.
+        if let Some(model) = tts_model.as_deref() {
+            body = body.child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(10.))
+                    .bg(p.card)
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .text_size(px(9.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(t("tts.badge")),
+                    )
+                    .child(t_args(
+                        "tts.generatedWith",
+                        &[("model", tts_model_label(model).to_owned())],
+                    ))
+                    .child(self.record_bounds("board-edit-tts")),
+            );
+        }
         if sound {
             body = body.child(
                 div()
@@ -249,19 +295,37 @@ impl SionApp {
         if let Some(error) = error {
             body = body.child(div().text_size(px(12.)).text_color(p.error).child(error));
         }
-        let mut button =
-            |id: &'static str, label: &'static str, action: UiAction, primary: bool| {
-                self.control(id, action, cx)
-                    .relative()
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(px(10.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .bg(if primary { p.accent } else { p.highest })
-                    .text_color(if primary { p.on_accent } else { p.text })
-                    .child(label)
-            };
+        let mut button = |id: &'static str, label: SharedString, action: UiAction, primary: bool| {
+            self.control(id, action, cx)
+                .relative()
+                .px(px(14.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(if primary { p.accent } else { p.highest })
+                .text_color(if primary { p.on_accent } else { p.text })
+                .child(label)
+        };
+        // Libellés Tauri : « Enregistrer » et « … » pour un son
+        // (`SoundboardUploadModal.tsx:333-336`), « Enregistrer » et
+        // « Enregistrement… » pour un mème (`MemeboardPanel.tsx:199-202`).
+        let cancel_label: SharedString = if sound {
+            t("auth.cancel").into()
+        } else {
+            t("memeboard.cancel").into()
+        };
+        let save_label: SharedString = if busy {
+            if sound {
+                "…".into()
+            } else {
+                t("memeboard.saving").into()
+            }
+        } else if sound {
+            t("soundboard.editBtn").into()
+        } else {
+            t("memeboard.save").into()
+        };
         body = body.child(
             div()
                 .flex()
@@ -269,18 +333,14 @@ impl SionApp {
                 .gap(px(8.))
                 .child(button(
                     "cancel-board-edit",
-                    t("camera.cancel"),
+                    cancel_label,
                     UiAction::Close,
                     false,
                 ))
                 .child(
                     button(
                         "save-board-edit",
-                        if busy {
-                            t("memeboard.saving")
-                        } else {
-                            t("channels.save")
-                        },
+                        save_label,
                         if valid {
                             UiAction::Submit
                         } else {
@@ -292,15 +352,10 @@ impl SionApp {
                     .child(self.record_bounds("save-board-edit")),
                 ),
         );
-        div()
-            .id("board-edit-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000080))
+        self.modal_backdrop("board-edit-backdrop", rgba(0x00000080), None, cx)
             .flex()
             .items_center()
             .justify_center()
-            .occlude()
             .capture_any_mouse_down(|event, _, cx| {
                 if event.button == MouseButton::Right {
                     cx.stop_propagation();

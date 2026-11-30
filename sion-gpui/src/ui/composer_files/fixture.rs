@@ -10,7 +10,10 @@ impl SionApp {
     ) {
         self.notice = None;
         if scenario.starts_with("parity-video-import") {
-            if let Ok(path) = std::env::var("SION_GPUI_TEST_YTDLP") { self.preferences.ytdlp_path = path.clone(); crate::tools::set("yt-dlp", path); }
+            if let Ok(path) = std::env::var("SION_GPUI_TEST_YTDLP") {
+                self.preferences.ytdlp_path = path.clone();
+                crate::tools::set("yt-dlp", path);
+            }
         }
         self.preferences.panels.clear();
         if let Some(details) = self
@@ -143,6 +146,17 @@ impl SionApp {
                 input.focus(window, cx);
             }),
             "scope" => self.act(UiAction::Room(room), window, cx),
+            // Ouverture d'un panneau latéral non modal sans clic dans le chat :
+            // le popover Compte se referme sur tout clic extérieur, donc le
+            // collage doit être prouvé avec le composeur déjà focalisé.
+            "page" => match value["page"].as_str().unwrap_or("") {
+                "account" => self.open_page(Page::Profile, window, cx),
+                "settings" => self.open_page(Page::Appearance, window, cx),
+                // Échap est consommé par le champ focalisé du composeur :
+                // fermer par la même action que la croix du panneau.
+                "close" => self.act(UiAction::Close, window, cx),
+                _ => {}
+            },
             "ack" | "finish" => {
                 let batch = self.files.batches.get(&room).cloned();
                 let Some(batch) = batch else {
@@ -221,7 +235,14 @@ impl SionApp {
             "drop" => {
                 let paths = paths();
                 let bounds = self.module_bounds.borrow()["chat"];
-                let position = point(bounds.left() + px(80.), bounds.top() + px(110.));
+                // `at: "center"` évite de déposer sous un panneau latéral
+                // flottant (Compte, dont le popover `.occlude()` couvre le
+                // bord gauche du chat) tout en restant un vrai `on_drop`.
+                let position = if value["at"].as_str() == Some("center") {
+                    point(bounds.center().x, bounds.center().y)
+                } else {
+                    point(bounds.left() + px(80.), bounds.top() + px(110.))
+                };
                 window.defer(cx, move |window, cx| {
                     window.dispatch_file_drop(
                         FileDropEvent::Entered {

@@ -39,9 +39,7 @@ fn shared_e2ee_store() -> KeyProvider {
         .get_or_init(|| KeyProvider::new(e2ee_key_provider_options()))
         .clone()
 }
-use livekit::options::{
-    AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding,
-};
+use livekit::options::{AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::track::VideoQuality;
 // WebRTC does not implement desktop capture on Android.
 #[cfg(not(target_os = "android"))]
@@ -420,110 +418,11 @@ pub fn connection_quality_str(q: &ConnectionQuality) -> &'static str {
     }
 }
 
-/// Match JS microphone publish options: Microphone source and dtx/red disabled.
-/// Without the source, peers report the microphone muted even when audio flows.
-pub fn mic_publish_options(max_bitrate: u64) -> TrackPublishOptions {
-    TrackPublishOptions {
-        source: TrackSource::Microphone,
-        audio_encoding: Some(AudioEncoding { max_bitrate }),
-        dtx: false,
-        red: false,
-        ..Default::default()
-    }
-}
+pub use crate::screenshare_options::{
+    ScreenShareConfig, fit_screenshare_dimensions, mic_publish_options, screenshare_config,
+    screenshare_publish_options,
+};
 
-/// Mark the local video track as Screenshare so peers classify it correctly.
-/// Encoding settings below preserve screen content quality.
-pub fn screenshare_publish_options(
-    max_bitrate: u64,
-    max_framerate: u32,
-    codec: &str,
-) -> TrackPublishOptions {
-    // Request generic hardware H264/AV1 encoding. webrtc-sys orders available
-    // platform backends (NVENC, VAAPI or VideoToolbox) and falls back to software on failure.
-    let (video_codec, video_encoder) = match codec {
-        "h264" => (VideoCodec::H264, VideoEncoderBackend::Hardware),
-        "av1" => (VideoCodec::AV1, VideoEncoderBackend::Hardware),
-        "vp8" => (VideoCodec::VP8, VideoEncoderBackend::Auto),
-        _ => (VideoCodec::VP9, VideoEncoderBackend::Auto),
-    };
-    // Log codec and available backends to distinguish a backend missing from
-    // the binary from one rejected by the driver.
-    let backends: Vec<_> = VideoEncoderBackend::list_available().into_iter().collect();
-    log::info!(
-        "[Sion][partage] codec={codec} backend demandé={video_encoder:?} disponibles={backends:?}"
-    );
-
-    TrackPublishOptions {
-        source: TrackSource::Screenshare,
-        // Disable simulcast for screen sharing. Splitting bitrate among resolutions
-        // makes small text unreadable even in the high layer. One layer receives
-        // the full budget; WebRTC congestion control still adapts bitrate to the network.
-        simulcast: false,
-        video_encoding: Some(VideoEncoding {
-            max_bitrate,
-            max_framerate: max_framerate as f64,
-        }),
-        video_codec,
-        video_encoder,
-        ..Default::default()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenShareConfig {
-    pub max_width: u32,
-    pub max_height: u32,
-    pub framerate: u32,
-    pub max_bitrate: u64,
-}
-
-/// Map menu choices to capture and encoding limits matching LiveKit JS presets.
-/// Interpolate the two 5 fps combinations missing from the JS SDK.
-pub fn screenshare_config(resolution: &str, framerate: u32) -> Result<ScreenShareConfig, String> {
-    let (max_width, max_height) = match resolution {
-        "720p" => (1280, 720),
-        "1080p" => (1920, 1080),
-        "1440p" => (2560, 1440),
-        _ => return Err(format!("résolution de partage invalide: {resolution}")),
-    };
-    // Keep a roughly constant per-frame budget near 0.1 bit/pixel for screen content.
-    // Low fixed caps permanently degrade text; WebRTC congestion control already
-    // reduces bitrate when the network cannot sustain a higher ceiling.
-    let max_bitrate = match (resolution, framerate) {
-        ("720p", 5) => 1_500_000,
-        ("720p", 15) => 3_000_000,
-        ("720p", 30) => 5_000_000,
-        ("720p", 60) => 8_000_000,
-        ("1080p", 5) => 3_000_000,
-        ("1080p", 15) => 6_000_000,
-        ("1080p", 30) => 10_000_000,
-        ("1080p", 60) => 16_000_000,
-        ("1440p", 5) => 5_000_000,
-        ("1440p", 15) => 10_000_000,
-        ("1440p", 30) => 16_000_000,
-        ("1440p", 60) => 25_000_000,
-        (_, _) => return Err(format!("cadence de partage invalide: {framerate}")),
-    };
-    Ok(ScreenShareConfig {
-        max_width,
-        max_height,
-        framerate,
-        max_bitrate,
-    })
-}
-
-fn fit_screenshare_dimensions(width: u32, height: u32, config: ScreenShareConfig) -> (u32, u32) {
-    if width <= config.max_width && height <= config.max_height {
-        return (width & !1, height & !1);
-    }
-    let by_width = config.max_width as f64 / width as f64;
-    let by_height = config.max_height as f64 / height as f64;
-    let scale = by_width.min(by_height);
-    let fitted_width = ((width as f64 * scale).floor() as u32 & !1).max(2);
-    let fitted_height = ((height as f64 * scale).floor() as u32 & !1).max(2);
-    (fitted_width, fitted_height)
-}
 
 /// Feed i16 NativeAudioStream PCM into the RMS detector without allocation.
 #[cfg(test)]
@@ -4117,47 +4016,6 @@ mod tests {
     }
 
     #[test]
-    fn screenshare_publish_options_marque_la_source() {
-        // Without Screenshare source, peers classify the track as a camera.
-        let opts = screenshare_publish_options(6_000_000, 15, "vp8");
-        assert_eq!(opts.source, TrackSource::Screenshare);
-        let encoding = opts.video_encoding.expect("encodage explicite");
-        assert_eq!(encoding.max_bitrate, 6_000_000);
-        assert_eq!(encoding.max_framerate, 15.0);
-        assert_eq!(opts.video_codec, VideoCodec::VP8);
-        // Unknown codec names use the VP9 default.
-        assert_eq!(
-            screenshare_publish_options(1, 1, "autre").video_codec,
-            VideoCodec::VP9
-        );
-        // H264 prefers hardware encoding.
-        let h264 = screenshare_publish_options(1, 1, "h264");
-        assert_eq!(h264.video_codec, VideoCodec::H264);
-        assert_eq!(h264.video_encoder, VideoEncoderBackend::Hardware);
-        // AV1 also requests hardware encoding; it improves efficiency
-        // when the participants can decode it with hardware.
-        let av1 = screenshare_publish_options(1, 1, "av1");
-        assert_eq!(av1.video_codec, VideoCodec::AV1);
-        assert_eq!(av1.video_encoder, VideoEncoderBackend::Hardware);
-    }
-
-    #[test]
-    fn screenshare_config_respecte_menu_et_ratio() {
-        let hd = screenshare_config("1080p", 30).unwrap();
-        assert_eq!(hd.max_width, 1920);
-        assert_eq!(hd.max_height, 1080);
-        // Keep a roughly constant per-frame bitrate budget across frame rates.
-        assert_eq!(hd.max_bitrate, 10_000_000);
-        assert_eq!(fit_screenshare_dimensions(2560, 1072, hd), (1920, 804));
-
-        let qhd = screenshare_config("1440p", 60).unwrap();
-        assert_eq!(fit_screenshare_dimensions(2560, 1440, qhd), (2560, 1440));
-        assert_eq!(qhd.max_bitrate, 25_000_000);
-        assert!(screenshare_config("4k", 30).is_err());
-        assert!(screenshare_config("1080p", 24).is_err());
-    }
-
-    #[test]
     fn is_screenshare_video_filtre_camera_et_audio() {
         use livekit::track::{TrackKind, TrackSource};
         assert!(is_screenshare_video(
@@ -4359,18 +4217,6 @@ mod tests {
         assert!(engine.mic_muted.load(std::sync::atomic::Ordering::Relaxed));
         assert!(engine.set_microphone_enabled(true).is_err());
         assert!(!engine.mic_muted.load(std::sync::atomic::Ordering::Relaxed));
-    }
-
-    #[test]
-    fn mic_options_advertise_microphone_source() {
-        // Without Microphone source, JS peers report isMicrophoneEnabled=false
-        // while audio still flows.
-        let opts = mic_publish_options(48_000);
-        assert_eq!(opts.source, TrackSource::Microphone);
-        assert_eq!(opts.audio_encoding.unwrap().max_bitrate, 48_000);
-        // Match JS publishDefaults.
-        assert!(!opts.dtx);
-        assert!(!opts.red);
     }
 
     #[test]

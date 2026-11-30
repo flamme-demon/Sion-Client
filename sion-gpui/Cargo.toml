@@ -11,11 +11,15 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 anyhow = "1"
 ab_glyph = "0.2"
+# Presse-papiers image (bouton « Copier l'image », menu contextuel) : GPUI ne
+# publie que du texte sous Linux, arboard sert de repli X11 après wl-clipboard-rs.
+arboard = { version = "3", features = ["wayland-data-control"] }
 async-channel = "2"
 base64 = "0.23"
 chrono = "0.4"
 cpal = "=0.18.2"
 directories = "6"
+ego-tree = "0.11"
 env_logger = "0.11"
 futures-util = "0.3"
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
@@ -26,15 +30,31 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
 libloading = "=0.8.9"
+# Reprise du profil Tauri : lecture du localStorage WebKitGTK (SQLite) sur une
+# copie. Même version que celle déjà tirée par matrix-sdk-sqlite (Cargo.lock).
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
+# Reprise du profil Tauri : lecture pure Rust du LevelDB WebView2 sur une
+# copie (aucun lien C++, aucun LOCK sur le dossier d'origine).
+rusty-leveldb = "=4.0.2"
+# Vérification hors ligne de la session déplacée : ouverture du magasin de
+# chiffrement avec sa phrase de passe, sans aucun appel réseau. Même version
+# que sion-matrix.
+matrix-sdk-sqlite = { version = "=0.19.1", default-features = false, features = ["crypto-store"] }
+# Fermeture explicite des connexions du magasin avant renommage/suppression
+# du dossier (trait `CryptoStore::close`, API de matrix-sdk-sqlite).
+matrix-sdk-crypto = { version = "=0.19.1", default-features = false }
 material-colors = "=0.5.0"
 mime_guess = "2"
 open = "5"
 qrcode = { version = "0.14", default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "cookies"] }
+scraper = "0.27"
+urlencoding = "2"
 rfd = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 markdown = "=1.0.0"
 rustybuzz = "=0.20.1"
 svgtypes = "=0.15.3"
@@ -48,7 +68,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tempfile = "3"
 tiny-skia = "0.12"
 uuid = { version = "1", features = ["v4"] }
-zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [features]
 default = ["native-voice", "local-inference"]
@@ -59,31 +79,49 @@ local-inference = ["dep:sion-asr"]
 video-integration-probe = ["dep:ffmpeg-next"]
 
 [dependencies.livekit]
-version = "0.9.5"
+version = "0.12.0"
 default-features = false
 features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"]
 optional = true
 
 [dependencies.webrtc-sys]
-version = "=0.3.49"
+version = "=0.3.55"
 features = ["sion-audio"]
 optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Allocateur global sous Linux (voir main.rs) : rend à l'OS les arènes des
+# threads de décodage vidéo que la glibc malloc laisse réservées.
+tikv-jemallocator = "0.7"
+# Portail xdg ScreenCast : libwebrtc attache la seconde moitié de ses appels
+# D-Bus au contexte GLib global (aucun thread-default pendant les rappels de
+# signal). GPUI n'ayant pas de boucle GTK, on itère ce contexte sur un fil
+# dédié (voir src/portal_glib.rs). Même version que celle de libwebrtc.
+glib = "0.21"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-x11rb = { version = "0.14", features = ["shape", "randr"] }
+# Copie d'image sur Wayland (wlr-data-control) : même crate que Tauri.
+wl-clipboard-rs = "0.9"
+x11rb = { version = "0.14", features = ["shm", "shape", "randr"] }
+rustix = { version = "1", features = ["shm", "mm", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp"] }
 windows-core = "0.62"
 
 [patch.crates-io]
+# Copie locale de livekit 0.12.0 : unpublish_track doit arrêter le transceiver (fuite d'encodeurs/VRAM au partage d'écran).
+livekit = { path = "vendor/livekit" }
 gpui = { path = "vendor/gpui" }
-webrtc-sys = { path = "../src-tauri/vendor/webrtc-sys" }
-libwebrtc = { path = "../src-tauri/vendor/libwebrtc" }
+# Copie locale de gpui-component 0.5.1 : ses liens et sa sélection ignoraient
+# la hitbox, donc un clic sur une modale ouvrait le lien peint derrière.
+gpui-component = { path = "vendor/gpui-component" }
+# Copies locales 0.3.55 / 0.4.2 : correctifs Sion encore absents de l'amont
+# (sion-audio, ADM, NVDEC, SPS VAAPI, SDP, statistiques, GLib du portail).
+webrtc-sys = { path = "vendor/webrtc-sys" }
+libwebrtc = { path = "vendor/libwebrtc" }
 # gpui's tar reader uses xattr 0.2. Modern libc removed the Linux ENOATTR
 # alias; use its actual Linux value, ENODATA, without pinning system crates.
 xattr = { path = "vendor/xattr" }

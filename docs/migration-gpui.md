@@ -2,6 +2,10 @@
 
 Branche : `feat/gpui-interface`. État au 9 novembre 2026.
 
+Version de publication prévue : **Sion 2.1.0**, selon la décision utilisateur
+du 11 novembre. La 2.0.3 reste une version de correctifs du client Tauri actuel
+et de l'application Android ; elle n'intègre pas la migration GPUI.
+
 Le nouveau client ordinateur se trouve dans `sion-gpui`, workspace Cargo
 indépendant, sans Tauri, WRY, WebKit ou moteur JavaScript. Il ne remplace
 pas le client installé en production. La parité complète et les essais
@@ -75,16 +79,18 @@ Reconstruire la version optimisée ou fabriquer l'archive :
 
 ```sh
 bash build-scripts/run-gpui.sh --release
+build-scripts/build-ffmpeg-static.sh linux64   # une fois : FFmpeg 9.0.2 LGPL statique
 bash build-scripts/package-gpui.sh
 ```
 
-Sous Linux, le client nécessite le pilote graphique, ALSA/PipeWire,
-un trousseau système et FFmpeg avec `ffprobe` dans PATH. Les imports par
-URL utilisent aussi `yt-dlp`. L'archive Linux utilise ces outils installés
-par la distribution ; `SION_BUNDLE_FFMPEG=1` inclut en option le FFmpeg
-déjà présent dans les ressources du projet. Le portail du
-bureau choisit l'écran partagé sous Wayland et confirme les raccourcis
-globaux. Le profil est dans `~/.local/share/sion-gpui` ;
+Sous Linux, le client nécessite le pilote graphique, ALSA/PipeWire et un
+trousseau système. **Aucun FFmpeg système n'est requis pour l'archive** :
+`sion-gpui-libs/` porte `libsion_video.so`, qui contient FFmpeg 9.0.2 et ses
+tiers (dav1d, vpx, aom, SVT-AV1, OpenH264, opus, webp, sharpyuv) **en
+statique** : 34,1 MiB, aucune bibliothèque FFmpeg à côté du module. Le seul
+programme externe restant est `yt-dlp`, utilisé par les imports par URL. Le
+portail du bureau choisit l'écran partagé sous Wayland et confirme
+les raccourcis globaux. Le profil est dans `~/.local/share/sion-gpui` ;
 `SION_GPUI_DATA_DIR` permet un profil séparé. Un verrou empêche deux
 instances d'ouvrir simultanément ce profil.
 

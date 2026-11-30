@@ -1,7 +1,13 @@
 use crate::backend::Event;
+#[cfg(not(windows))]
 use crate::i18n::t;
+use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+#[cfg(windows)]
+#[path = "shortcuts_windows.rs"]
+mod shortcuts_windows;
 
 static CANCEL: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -17,13 +23,11 @@ pub fn configure(
     bindings: [String; 3],
 ) {
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    if let Some(cancel) = CANCEL
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take()
-    {
+    if let Some(cancel) = CANCEL.lock_or_recover().take() {
         let _ = cancel.send(());
     }
+    #[cfg(windows)]
+    shortcuts_windows::stop();
     let _ = events.try_send(Event::ShortcutsActive(generation, false));
     // Isolated previews exercise the foreground handlers only. Never grab
     // the user's real F8/F9 keys or open the compositor's permission dialog.
@@ -36,7 +40,7 @@ pub fn configure(
     #[cfg(target_os = "linux")]
     {
         let (cancel, receiver) = tokio::sync::oneshot::channel();
-        *CANCEL.lock().unwrap_or_else(|error| error.into_inner()) = Some(cancel);
+        *CANCEL.lock_or_recover() = Some(cancel);
         runtime.spawn(async move {
             if let Err(error) = portal(events.clone(), receiver, generation, bindings).await {
                 if !is_current(generation) {
@@ -55,7 +59,17 @@ pub fn configure(
             }
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let _ = runtime;
+        if bindings.iter().any(|binding| !binding.is_empty()) {
+            shortcuts_windows::spawn(events, generation, bindings);
+        } else {
+            let _ = events.try_send(Event::ShortcutsActive(generation, true));
+        }
+    }
+    // macOS: still no global shortcut backend.
+    #[cfg(all(not(target_os = "linux"), not(windows)))]
     {
         let _ = runtime;
         let _ = events.try_send(Event::Failed {

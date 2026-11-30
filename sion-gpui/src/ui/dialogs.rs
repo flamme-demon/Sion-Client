@@ -11,6 +11,7 @@ impl SionApp {
         self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         self.emoji_picker = None;
+        self.clear_import_bounds();
         if matches!(kind, FormKind::CueUrl)
             || self
                 .overlay
@@ -26,16 +27,13 @@ impl SionApp {
             FormKind::DeleteAccount => t("account.deleteSection"),
             FormKind::CueUrl => t("soundboard.importLinkTitle"),
             FormKind::LoginQr => t("gpui.ui.connect_a_phone_with_a_qr_code"),
-            FormKind::ImportSound => t("gpui.ui.import_and_trim_a_sound"),
-            FormKind::ImportMeme => t("gpui.ui.import_and_trim_a_video"),
+            FormKind::LogoutConfirm => t("auth.logoutConfirmTitle"),
+            FormKind::ImportSound => t("soundboard.uploadTitle"),
+            FormKind::ImportMeme => t("memeboard.importTitle"),
             FormKind::CreateRoom => t("gpui.ui.new_channel"),
             FormKind::CreateSpace => t("gpui.ui.new_space"),
             FormKind::JoinRoom => t("gpui.ui.join_a_channel"),
             FormKind::DirectMessage => t("gpui.ui.new_conversation"),
-            FormKind::Invite => t("gpui.ui.invite_a_member"),
-            FormKind::Rename => t("gpui.ui.rename_the_channel"),
-            FormKind::Topic => t("gpui.ui.channel_topic"),
-            FormKind::ProfileName => t("soundboard.label"),
             FormKind::Password => t("gpui.ui.change_password"),
             FormKind::Recover => t("gpui.ui.recover_encrypted_messages"),
             FormKind::InitializeEncryption => t("gpui.ui.set_up_encrypted_backup"),
@@ -52,22 +50,12 @@ impl SionApp {
             },
             FormKind::EditSound => t("gpui.ui.edit_sound"),
             FormKind::EditMeme => t("gpui.ui.edit_meme"),
-            FormKind::DeleteMessage => t("chat.deleteMessage"),
-            FormKind::LeaveRoom => t("channels.leave"),
             FormKind::DeleteBoardEntry => t("gpui.ui.delete_this_media"),
             FormKind::Kick => t("gpui.ui.kick_the_member"),
             FormKind::VoiceKick => t("contextMenu.kickTitle"),
             FormKind::Ban => t("gpui.ui.ban_the_member"),
-            FormKind::Power => t("gpui.ui.member_permissions"),
             FormKind::GenerateVoice => t("gpui.ui.generate_a_local_voice"),
-            FormKind::Unban => t("gpui.ui.unban_a_person"),
             FormKind::RecoveryKey => t("gpui.ui.new_recovery_key"),
-            FormKind::SpaceRename => t("gpui.ui.rename_the_space"),
-            FormKind::SpaceTopic => t("gpui.ui.space_description"),
-            FormKind::SpaceInvite => t("gpui.ui.invite_to_the_space"),
-            FormKind::SpaceLeave => t("gpui.ui.leave_the_space"),
-            FormKind::SpaceAttach => t("gpui.ui.add_an_existing_channel"),
-            FormKind::SpaceDetach => t("gpui.ui.remove_a_channel_from_the_space"),
             FormKind::Conservation => t("gpui.ui.message_and_file_retention"),
         };
         let room = if matches!(kind, FormKind::Conservation) && !target.is_empty() {
@@ -78,16 +66,7 @@ impl SionApp {
                 .clone()
                 .filter(|id| id != "@dm")
                 .unwrap_or_default()
-        } else if matches!(
-            kind,
-            FormKind::CreateRoom
-                | FormKind::SpaceRename
-                | FormKind::SpaceTopic
-                | FormKind::SpaceInvite
-                | FormKind::SpaceLeave
-                | FormKind::SpaceAttach
-                | FormKind::SpaceDetach
-        ) {
+        } else if matches!(kind, FormKind::CreateRoom) {
             self.preferences
                 .active_space
                 .clone()
@@ -130,6 +109,7 @@ impl SionApp {
                 secret,
             });
         };
+        let mut placeholders: Vec<(&'static str, String)> = Vec::new();
         match kind {
             FormKind::DeleteAccount => {
                 add(
@@ -161,14 +141,6 @@ impl SionApp {
                 false,
             ),
             FormKind::ImportSound | FormKind::ImportMeme => {
-                add(
-                    "source",
-                    t("gpui.ui.selected_file"),
-                    String::new(),
-                    false,
-                    false,
-                    false,
-                );
                 add(
                     "url",
                     t("gpui.ui.or_an_http_https_address"),
@@ -223,6 +195,25 @@ impl SionApp {
                     false,
                     false,
                 );
+                // Plage de téléchargement, distincte de la découpe locale :
+                // visible seulement dans la carte lien, obligatoire au-delà de
+                // cinq minutes.
+                add(
+                    "download_start",
+                    t("extAudio.start"),
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                );
+                add(
+                    "download_end",
+                    t("extAudio.end"),
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                );
                 add("emoji", "Emoji", String::new(), false, false, false);
                 if matches!(kind, FormKind::ImportSound) {
                     add(
@@ -244,16 +235,20 @@ impl SionApp {
                     false,
                     false,
                 );
-                if matches!(kind, FormKind::CreateSpace) {
-                    add(
-                        "topic",
-                        t("spaces.description"),
-                        String::new(),
-                        false,
-                        false,
-                        true,
-                    );
-                }
+                // Le sujet manquait à la création d'un salon : Tauri l'envoie
+                // avec le salon (`topic` de `createRoom`).
+                add(
+                    "topic",
+                    t(if matches!(kind, FormKind::CreateSpace) {
+                        "spaces.description"
+                    } else {
+                        "channels.editTopic"
+                    }),
+                    String::new(),
+                    false,
+                    false,
+                    true,
+                );
             }
             FormKind::JoinRoom => add(
                 "target",
@@ -263,46 +258,10 @@ impl SionApp {
                 false,
                 false,
             ),
-            FormKind::DirectMessage
-            | FormKind::Invite
-            | FormKind::Unban
-            | FormKind::SpaceInvite => add(
+            FormKind::DirectMessage => add(
                 "target",
                 t("gpui.ui.matrix_id_person_server"),
                 target.clone(),
-                true,
-                false,
-                false,
-            ),
-            FormKind::Rename => add(
-                "name",
-                t("spaces.roomName"),
-                self.active_room()
-                    .map(|room| room.name.clone())
-                    .unwrap_or_default(),
-                true,
-                false,
-                false,
-            ),
-            FormKind::Topic => add(
-                "topic",
-                t("channels.editTopic"),
-                self.active_room()
-                    .and_then(|room| room.topic.clone())
-                    .unwrap_or_default(),
-                false,
-                false,
-                true,
-            ),
-            FormKind::ProfileName => add(
-                "name",
-                t("soundboard.label"),
-                self.user_id()
-                    .trim_start_matches('@')
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .into(),
                 true,
                 false,
                 false,
@@ -352,20 +311,28 @@ impl SionApp {
             FormKind::Poll => {
                 add(
                     "question",
-                    t("gpui.ui.question"),
+                    t("poll.questionPlaceholder"),
                     String::new(),
                     true,
                     false,
                     false,
                 );
+                placeholders.push(("question", t("poll.questionPlaceholder").to_owned()));
+                // Deux réponses au départ, comme `PollCreateModal` ; les lignes
+                // suivantes sont créées par `UiAction::PollAnswerAdd`.
+                for (rank, key) in poll::POLL_ANSWER_KEYS.iter().take(2).enumerate() {
+                    add(*key, t("poll.option"), String::new(), false, false, false);
+                    placeholders.push((key, format!("{} {}", t("poll.option"), rank + 1)));
+                }
                 add(
-                    "answers",
-                    t("gpui.ui.answers_one_per_line"),
+                    "ends",
+                    t("poll.autoEndCustom"),
                     String::new(),
-                    true,
                     false,
-                    true,
+                    false,
+                    false,
                 );
+                placeholders.push(("ends", t("gpui.ui.customPollDateFormat").to_owned()));
             }
             FormKind::AdminCommand => add(
                 "command",
@@ -374,38 +341,6 @@ impl SionApp {
                 true,
                 false,
                 true,
-            ),
-            FormKind::SpaceRename => add(
-                "name",
-                t("gpui.ui.space_name"),
-                self.rooms
-                    .iter()
-                    .find(|space| space.id == room)
-                    .map(|space| space.name.clone())
-                    .unwrap_or_default(),
-                true,
-                false,
-                false,
-            ),
-            FormKind::SpaceTopic => add(
-                "topic",
-                t("spaces.description"),
-                self.rooms
-                    .iter()
-                    .find(|space| space.id == room)
-                    .and_then(|space| space.topic.clone())
-                    .unwrap_or_default(),
-                false,
-                false,
-                true,
-            ),
-            FormKind::SpaceAttach | FormKind::SpaceDetach => add(
-                "target",
-                t("gpui.ui.channel_id_channel_server"),
-                target.clone(),
-                true,
-                false,
-                false,
             ),
             FormKind::Conservation => add(
                 "days",
@@ -472,14 +407,6 @@ impl SionApp {
                 false,
                 true,
             ),
-            FormKind::Power => add(
-                "level",
-                t("gpui.ui.permission_level_0_member_50_moderator_100_administrator"),
-                "0".into(),
-                true,
-                false,
-                false,
-            ),
             FormKind::GenerateVoice => {
                 let voice = self
                     .sounds
@@ -526,14 +453,65 @@ impl SionApp {
             _ => {}
         }
         self.form_subscriptions.clear();
+        let import_meme = matches!(kind, FormKind::ImportMeme);
+        let import_form = matches!(kind, FormKind::ImportSound | FormKind::ImportMeme);
         for field in &fields {
-            if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            if matches!(
+                kind,
+                FormKind::ImportSound
+                    | FormKind::ImportMeme
+                    | FormKind::LoginQr
+                    | FormKind::RemoveDevice
+            ) {
+                let is_url = field.key == "url";
                 self.form_subscriptions.push(cx.subscribe_in(
                     &field.input,
                     window,
-                    |this, _, event, window, cx| {
+                    move |this, _, event, window, cx| {
+                        if import_form {
+                            // Limite de nom Tauri : la saisie s'arrête à 60
+                            // (son) / 40 (mème), sans troncature silencieuse à
+                            // l'envoi.
+                            if matches!(event, InputEvent::Change) {
+                                if is_url
+                                    && this.import_draft().mode == crate::imports::SourceMode::Url
+                                {
+                                    // Changer l'URL invalide l'analyse et
+                                    // annule la sonde/téléchargement en cours.
+                                    this.import_url_changed(window, cx);
+                                }
+                                let limit = crate::imports::name_limit(import_meme);
+                                let name = this.overlay.as_ref().and_then(|overlay| {
+                                    overlay
+                                        .fields
+                                        .iter()
+                                        .find(|field| field.key == "name")
+                                });
+                                if let Some(name) = name {
+                                    let value = name.input.read(cx).value().to_string();
+                                    if value.chars().count() > limit {
+                                        let truncated: String =
+                                            value.chars().take(limit).collect();
+                                        name.input.update(cx, |input, cx| {
+                                            input.set_value(truncated, window, cx)
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         if matches!(event, InputEvent::PressEnter { secondary: false }) {
-                            this.act(UiAction::Submit, window, cx);
+                            if import_form {
+                                // Entrée dans le champ URL déclenche le même
+                                // geste que le bouton Télécharger (sonde et
+                                // gardes internes) ; ailleurs elle prépare.
+                                if is_url
+                                    && this.import_draft().mode == crate::imports::SourceMode::Url
+                                {
+                                    this.act(UiAction::ImportUrlDownload, window, cx);
+                                }
+                            } else {
+                                this.act(UiAction::Submit, window, cx);
+                            }
                         }
                         cx.notify();
                     },
@@ -557,18 +535,34 @@ impl SionApp {
             flags.insert("public", false);
         }
         if matches!(kind, FormKind::Poll) {
+            flags.insert("multiple", false);
             flags.insert("secret", false);
         }
         if matches!(kind, FormKind::Conservation) {
             flags.insert("unlimited", false);
         }
+        // Textes d'invite : la référence les porte dans le champ quand il n'y a
+        // pas de libellé au-dessus (sondage), et le minimum de deux réponses
+        // n'a pas de libellé du tout.
+        for (key, text) in placeholders {
+            if let Some(field) = fields.iter().find(|field| field.key == key) {
+                field
+                    .input
+                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            }
+        }
         let initial = if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            fields.iter().find(|f| f.key == "name")
+            // Aucun champ n'est peint tant qu'aucune source n'est choisie :
+            // focaliser le nom invisible avalerait la frappe. La modale garde
+            // donc le focus racine jusqu'à la sélection.
+            None
         } else {
             fields.first()
         };
         if let Some(field) = initial {
             field.input.update(cx, |input, cx| input.focus(window, cx));
+        } else if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            self.focus.focus(window);
         }
         let board_edit = matches!(kind, FormKind::EditSound | FormKind::EditMeme);
         if matches!(kind, FormKind::EditSound | FormKind::ImportSound) {
@@ -590,11 +584,12 @@ impl SionApp {
             })
             .collect();
         let retention = matches!(kind, FormKind::Conservation);
+        let poll_form = matches!(kind, FormKind::Poll);
         self.cancel_chat_video();
         self.overlay = Some(Overlay {
-            kind: OverlayKind::Form(kind),
+            kind: OverlayKind::Form(kind.clone()),
             title: title.into(),
-            room,
+            room: room.clone(),
             target,
             fields,
             flags,
@@ -603,8 +598,21 @@ impl SionApp {
             error: None,
             success: None,
         });
+        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            // Le formulaire ne porte que les métadonnées ; la source, les
+            // plages et le job vivent dans le brouillon, lié à ce compte et à
+            // ce salon.
+            let draft = crate::imports::ImportDraft::new(self.user_id().to_owned(), room);
+            self.store_import_draft(&draft);
+            // Comme la détection Tauri au montage : le mode lien sait s'il
+            // doit proposer « Installer yt-dlp » avant toute analyse.
+            self.start_import_url_detect();
+        }
         if board_edit {
             self.overlay.as_mut().unwrap().data = json!({"original_fields":original});
+        }
+        if poll_form {
+            self.overlay.as_mut().unwrap().data = json!({"poll_deadline": "none"});
         }
         if retention {
             self.overlay_query(Query::Conservation, String::new());
@@ -612,6 +620,20 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        // La page « Gérer l'Espace » est remplacée par la fenêtre à onglets ;
+        // tous ses points d'entrée passent par ici.
+        if page == Page::Space {
+            let space = self
+                .preferences
+                .active_space
+                .clone()
+                .filter(|id| id != "@dm")
+                .unwrap_or_default();
+            if !space.is_empty() {
+                self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
+            }
+            return;
+        }
         self.close_message_preview_if_open(window);
         self.close_image_gallery(window);
         if page == Page::Admin {
@@ -622,15 +644,7 @@ impl SionApp {
         self.opening_media = None;
         self.stop_player(window);
         self.emoji_picker = None;
-        let title = match page {
-            Page::Discover => t("gpui.ui.discover_channels"),
-            Page::People => t("gpui.ui.find_a_person"),
-            Page::Room => t("gpui.ui.manage_the_channel"),
-            Page::Space => t("gpui.ui.manage_the_space"),
-            Page::Admin => t("gpui.ui.administration"),
-            Page::Summary => t("gpui.ui.local_summary"),
-            _ => t("camera.effects.adjustments"),
-        };
+        let title = page_title(&page);
         let room = if matches!(page, Page::Space | Page::Admin) {
             self.preferences
                 .active_space
@@ -657,23 +671,20 @@ impl SionApp {
                 secret: false,
             }]
         } else if page == Page::About {
-            [
-                ("ffmpeg", self.preferences.ffmpeg_path.clone()),
-                ("yt-dlp", self.preferences.ytdlp_path.clone()),
-            ]
-            .into_iter()
-            .map(|(key, value)| Field {
-                key,
-                label: "",
-                input: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .default_value(value)
-                        .placeholder(t("gpui.advanced.automaticPath"))
-                }),
-                required: false,
-                secret: false,
-            })
-            .collect()
+            [("yt-dlp", self.preferences.ytdlp_path.clone())]
+                .into_iter()
+                .map(|(key, value)| Field {
+                    key,
+                    label: "",
+                    input: cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .default_value(value)
+                            .placeholder(t("gpui.advanced.automaticPath"))
+                    }),
+                    required: false,
+                    secret: false,
+                })
+                .collect()
         } else if page == Page::People {
             vec![Field {
                 key: "term",
@@ -723,13 +734,15 @@ impl SionApp {
             error: None,
             success: None,
         });
+        if page.account_panel() {
+            self.account_notice = None;
+        }
         let query = match page {
             Page::Profile => Some(Query::Account),
             Page::Devices => Some(Query::Devices),
             Page::Security => Some(Query::Security),
             Page::Discover => Some(Query::Discover),
             Page::Models | Page::About | Page::ChatSettings => Some(Query::Models),
-            Page::Room => Some(Query::Members),
             Page::Space => Some(Query::SpaceHierarchy),
             Page::Admin => Some(Query::Admin),
             Page::Ignored => Some(Query::Ignored),
@@ -739,7 +752,7 @@ impl SionApp {
             if self.preview_mode && matches!(page, Page::About | Page::Models | Page::ChatSettings)
             {
                 if let Some(o) = &mut self.overlay {
-                    o.data = std::fs::read(self.backend.directory.join("preview-model-inventory.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_else(||json!({"tools":{"ffmpeg":{"available":true,"version":"ffmpeg version fixture","path":"ffmpeg"},"yt-dlp":{"available":true,"version":"2026.01.01","path":"yt-dlp"}},"diagnostic":{"actif":false,"expire_a":0,"plateforme":"linux","capture_disponible":true,"rapports":1,"taille_rapports":1048576},"tts":[],"asr":[],"summary":{}}));
+                    o.data = std::fs::read(self.backend.directory.join("preview-model-inventory.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_else(||json!({"tools":{"yt-dlp":{"available":true,"version":"2026.01.01","path":"yt-dlp"}},"video_module":{"ok":true,"path":"sion-gpui-libs/libsion_video.so","libraries":{"avcodec":"63.1.102","avformat":"63.1.100","avdevice":"63.0.100"},"video":[{"name":"libsvtav1","codec":"av1","usable":true,"error":null},{"name":"mpeg4","codec":"mpeg4","usable":true,"error":null}],"audio":[{"name":"aac","codec":"aac","usable":true,"error":null},{"name":"libopus","codec":"opus","usable":true,"error":null}],"hardware":{"supported":false}},"diagnostic":{"actif":false,"expire_a":0,"plateforme":"linux","capture_disponible":true,"rapports":1,"taille_rapports":1048576},"tts":[],"asr":[],"summary":{}}));
                 }
             } else if self.preview_mode && page == Page::Admin {
                 let admins: Vec<_> = self
@@ -753,10 +766,34 @@ impl SionApp {
                 }
             } else if self.preview_mode && page.account_panel() {
                 if let Some(o) = &mut self.overlay {
+                    // Fixtures réalistes : l'appareil courant « APERCU » est
+                    // celui de`EtatConnexion` en aperçu, les autres permettent
+                    // de voir le badge et le bouton de suppression.
+                    let now = chrono::Utc::now().timestamp_millis();
                     o.data = match page {
                         Page::Profile => json!({"ignored_count":2,"server_admin":false}),
-                        Page::Security => json!({"verified":true}),
-                        Page::Devices => json!([]),
+                        Page::Security => json!({"verified":false,"needs_setup":false}),
+                        Page::Devices => json!([
+                            {
+                                "device_id":"APERCU",
+                                "display_name":"Sion de bureau",
+                                "last_seen_ts": now - 120_000,
+                                "last_seen_ip":"192.0.2.10"
+                            },
+                            {
+                                "device_id":"PHONE",
+                                "display_name":"Sion sur Pixel 8",
+                                "last_seen_ts": now - 3_600_000,
+                                "last_seen_ip":"198.51.100.4"
+                            },
+                            {
+                                "device_id":"PORTABLE",
+                                "display_name":"Portable de Camille",
+                                "last_seen_ts": now - 86_400_000,
+                                "last_seen_ip":"203.0.113.7"
+                            }
+                        ]),
+                        Page::Ignored => json!(["@camille:sion.test", "@alex:sion.test"]),
                         _ => json!([]),
                     };
                 }
@@ -797,6 +834,15 @@ impl SionApp {
     }
 
     pub(super) fn submit_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        let preview_directory = if self.preview_mode {
+            Some(self.backend.directory.clone())
+        } else {
+            None
+        };
+        // Cloné avant l'emprunt mutable de l'overlay : l'icône du salon en
+        // création part dans les champs du formulaire.
+        let new_room_avatar = self.admin.form_avatar.clone();
         let Some(overlay) = &mut self.overlay else {
             return;
         };
@@ -807,11 +853,31 @@ impl SionApp {
             return;
         }
         let kind = kind.clone();
-        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            let action = if overlay.data["import_preview"]["file"].is_string() {
-                UiAction::ImportPublish
+        if matches!(kind, FormKind::LogoutConfirm) {
+            // Tauri : la confirmation ferme la session, sans autre mutation.
+            if self.preview_mode {
+                self.preview_settings_action("account-logout", "");
+                self.overlay = self.previous_overlay.take();
             } else {
-                UiAction::ImportStage("prepare")
+                self.cancel_chat_video();
+                self.reset_admin();
+                self.stop_inline(_window);
+                self.stop_player(_window);
+                self.backend.dispatch(Action::Logout);
+                self.overlay = None;
+            }
+            return;
+        }
+        if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
+            // Clavier = souris : Entrée sur la carte fichier déclenche le même
+            // envoi en un clic ; sur la carte lien, le même geste que
+            // Télécharger (sonde et gardes internes, jamais une publication).
+            let url_mode = crate::imports::ImportDraft::from_value(&overlay.data["draft"]).mode
+                == crate::imports::SourceMode::Url;
+            let action = if url_mode {
+                UiAction::ImportUrlDownload
+            } else {
+                UiAction::ImportPublish
             };
             self.act(action, _window, cx);
             return;
@@ -834,6 +900,78 @@ impl SionApp {
         }
         for (key, value) in &overlay.flags {
             fields.insert((*key).into(), Value::Bool(*value));
+        }
+        // Icône choisie dans « Créer un canal » : elle part avec la création
+        // et le backend l'applique après coup (`changer_avatar_salon`), comme
+        // Tauri où le fichier est téléversé hors du formulaire.
+        if matches!(kind, FormKind::CreateRoom) {
+            if let Some(avatar) = &new_room_avatar {
+                use base64::Engine;
+                fields.insert(
+                    "avatar".into(),
+                    json!(base64::engine::general_purpose::STANDARD.encode(&avatar.bytes)),
+                );
+                fields.insert("avatar_mime".into(), json!(avatar.mime));
+            }
+        }
+        if matches!(kind, FormKind::Poll) {
+            let answers: Vec<String> = poll::POLL_ANSWER_KEYS
+                .iter()
+                .filter_map(|key| overlay.fields.iter().find(|field| field.key == *key))
+                .map(|field| field.input.read(cx).value().trim().to_owned())
+                .filter(|answer| !answer.is_empty())
+                .collect();
+            if !(2..=12).contains(&answers.len()) {
+                overlay.error =
+                    Some(t("gpui.ui.the_poll_must_have_between_2_and_12_answers").to_owned());
+                cx.notify();
+                return;
+            }
+            let now = chrono::Utc::now().timestamp_millis();
+            let ends = match overlay.data["poll_deadline"].as_str().unwrap_or("none") {
+                "none" => None,
+                "custom" => {
+                    let raw = overlay
+                        .fields
+                        .iter()
+                        .find(|field| field.key == "ends")
+                        .map(|field| field.input.read(cx).value().trim().to_owned())
+                        .unwrap_or_default();
+                    let parsed = chrono::NaiveDateTime::parse_from_str(&raw, "%d/%m/%Y %H:%M")
+                        .ok()
+                        .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
+                        .map(|date| date.timestamp_millis())
+                        .filter(|ends| *ends > now);
+                    let Some(parsed) = parsed else {
+                        overlay.error =
+                            Some(t("gpui.ui.use_the_format_day_month_year_hour_minute").to_owned());
+                        cx.notify();
+                        return;
+                    };
+                    Some(parsed)
+                }
+                preset => {
+                    let hours = match preset {
+                        "1h" => 1,
+                        "6h" => 6,
+                        "24h" => 24,
+                        "3d" => 72,
+                        _ => 168,
+                    };
+                    Some(now + hours * 3_600_000)
+                }
+            };
+            fields.insert("answers".into(), json!(answers));
+            fields.insert("ends_ts".into(), json!(ends));
+            // Contrôle privé : la soumission est journalisée sans session.
+            #[cfg(debug_assertions)]
+            if let Some(directory) = &preview_directory {
+                let _ = std::fs::write(
+                    directory.join("preview-poll-action.json"),
+                    json!({"kind": "poll", "event": overlay.target, "payload": Value::Object(fields.clone())}).to_string(),
+                );
+                return;
+            }
         }
         if matches!(kind, FormKind::CueUrl) {
             let id = self.next_request();
@@ -860,6 +998,14 @@ impl SionApp {
         }
         if matches!(kind, FormKind::LoginQr) {
             let password = fields["password"].as_str().unwrap_or_default().to_owned();
+            // Gardé hors affichage : « Créer un nouveau code » ne le redemande
+            // pas (ConnexionTelephoneModal.tsx, `motDePasseRef`).
+            self.login_qr_password = Some(password.clone());
+            self.login_qr_connected = None;
+            if self.preview_mode {
+                self.preview_login_qr(_window, cx);
+                return;
+            }
             let id = self.next_request();
             if let Some(overlay) = &mut self.overlay {
                 overlay.request = Some(id);
@@ -868,21 +1014,29 @@ impl SionApp {
             self.backend.dispatch(Action::LoginQr { id, password });
             return;
         }
+        if matches!(kind, FormKind::RemoveDevice) && self.preview_mode {
+            // Aperçu : l'intention (identifiant visé) est consignée, la ligne
+            // disparaît comme après un rechargement, aucun serveur n'est joint.
+            let target = self
+                .overlay
+                .as_ref()
+                .map(|overlay| overlay.target.clone())
+                .unwrap_or_default();
+            self.preview_settings_action("account-device-remove", &target);
+            let mut previous = self.previous_overlay.take();
+            if let Some(overlay) = &mut previous {
+                if let Some(devices) = overlay.data.as_array_mut() {
+                    devices.retain(|device| device["device_id"].as_str() != Some(target.as_str()));
+                }
+                overlay.request = None;
+            }
+            self.overlay = previous;
+            self.account_notice = Some((true, t("settings.sessionDeleted").to_owned()));
+            return;
+        }
         if matches!(kind, FormKind::Password) && fields.get("new") != fields.get("confirm") {
             overlay.error = Some(t("gpui.ui.the_new_passwords_do_not_match").into());
             return;
-        }
-        if matches!(kind, FormKind::Power) {
-            let Some(level) = fields
-                .get("level")
-                .and_then(Value::as_str)
-                .and_then(|text| text.parse::<i64>().ok())
-                .filter(|level| *level >= 0)
-            else {
-                overlay.error = Some(t("gpui.ui.the_level_must_be_a_non_negative_integer").into());
-                return;
-            };
-            fields.insert("level".into(), json!(level));
         }
         if matches!(kind, FormKind::Conservation) {
             let policy = if fields["unlimited"].as_bool() == Some(true) {
@@ -905,6 +1059,20 @@ impl SionApp {
             );
         }
         let room = overlay.room.clone();
+        if matches!(kind, FormKind::CreateRoom)
+            && self.admin.open
+            && room.is_empty()
+            && self.rooms.iter().any(|room| room.is_space)
+        {
+            // Comme Tauri (`matrixService.createChannel`) : des Espaces
+            // existent mais aucun n'est actif, on refuse plutôt que de créer
+            // un salon détaché.
+            if let Some(overlay) = &mut self.overlay {
+                overlay.error = Some(t("gpui.adminCreateNeedsSpace").into());
+            }
+            cx.notify();
+            return;
+        }
         let target = fields
             .get("target")
             .and_then(Value::as_str)
@@ -926,24 +1094,20 @@ impl SionApp {
             );
             return;
         }
-        if matches!(kind, FormKind::DeleteMessage) {
-            self.backend.dispatch(Action::Delete {
-                room,
-                event: target,
-            });
-            self.overlay = None;
-            return;
-        }
         let mutation = match kind {
             FormKind::DeleteAccount => Mutation::DeleteAccount,
-            FormKind::CreateRoom => Mutation::CreateRoom,
+            FormKind::CreateRoom => {
+                if self.admin.open && !room.is_empty() {
+                    // Création dans l'Espace actif : le salon y est lié et ses
+                    // membres invités (`SpaceCreateRoom`), comme Tauri.
+                    Mutation::SpaceCreateRoom
+                } else {
+                    Mutation::CreateRoom
+                }
+            }
             FormKind::CreateSpace => Mutation::CreateSpace,
             FormKind::JoinRoom => Mutation::Join,
             FormKind::DirectMessage => Mutation::DirectMessage,
-            FormKind::Invite => Mutation::Invite,
-            FormKind::Rename => Mutation::RenameRoom,
-            FormKind::Topic => Mutation::RoomTopic,
-            FormKind::ProfileName => Mutation::ProfileName,
             FormKind::Password => Mutation::Password,
             FormKind::Recover => Mutation::Recover,
             FormKind::InitializeEncryption => Mutation::InitializeEncryption,
@@ -953,20 +1117,11 @@ impl SionApp {
             FormKind::AdminAccount(_) => Mutation::AdminAccount,
             FormKind::EditSound => Mutation::EditSound,
             FormKind::EditMeme => Mutation::EditMeme,
-            FormKind::LeaveRoom => Mutation::Leave,
             FormKind::DeleteBoardEntry => Mutation::DeleteBoardEntry,
             FormKind::Kick => Mutation::Kick,
             FormKind::VoiceKick => Mutation::VoiceKick,
             FormKind::Ban => Mutation::Ban,
-            FormKind::Power => Mutation::Power,
-            FormKind::Unban => Mutation::Unban,
             FormKind::RecoveryKey => Mutation::RecoveryKey,
-            FormKind::SpaceRename => Mutation::RenameRoom,
-            FormKind::SpaceTopic => Mutation::RoomTopic,
-            FormKind::SpaceInvite => Mutation::Invite,
-            FormKind::SpaceLeave => Mutation::Leave,
-            FormKind::SpaceAttach => Mutation::SpaceAttach,
-            FormKind::SpaceDetach => Mutation::SpaceDetach,
             FormKind::Conservation => Mutation::ConservationPreview,
             _ => return,
         };
@@ -1015,6 +1170,18 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // La visionneuse d'images est une lightbox plein espace, peinte en
+        // dernier : elle ne passe pas par la carte modale générique. Elle
+        // reste affichée pendant le décodage intra-galerie (`image_gallery`
+        // survit à la requête), pour que le fil derrière reste inerte.
+        if self.image_gallery.is_some()
+            || self
+                .overlay
+                .as_ref()
+                .is_some_and(|o| matches!(o.kind, OverlayKind::Image { .. }))
+        {
+            return self.render_image_lightbox(window, cx);
+        }
         if self.overlay.as_ref().is_some_and(|o| matches!(o.kind, OverlayKind::ChatVideo)) { return self.render_chat_video(window, cx); }
         if self
             .overlay
@@ -1043,6 +1210,13 @@ impl SionApp {
         }) {
             return self.render_board_import(window, cx);
         }
+        if self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(o.kind, OverlayKind::Form(FormKind::Poll)))
+        {
+            return self.render_poll_form(window, cx);
+        }
         if self.overlay.as_ref().is_some_and(|o| {
             matches!(
                 o.kind,
@@ -1059,18 +1233,19 @@ impl SionApp {
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
-                | OverlayKind::Page(
-                    Page::Profile
-                        | Page::Layout
-                        | Page::Room
-                        | Page::People
-                        | Page::Discover
-                        | Page::Space
-                )
+                | OverlayKind::Page(Page::Profile | Page::People | Page::Discover | Page::Space)
         );
         let compact_height = if matches!(overlay.kind, OverlayKind::Form(_)) {
-            (overlay.fields.len() as f32 * 70. + overlay.flags.len() as f32 * 42. + 170.)
-                .clamp(230., 700.)
+            if matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
+                && overlay.data["qr"] == true
+            {
+                // Étapes + QR 240 + décompte + avertissement : la fenêtre du
+                // téléphone est plus haute qu'un formulaire d'une ligne.
+                640.
+            } else {
+                (overlay.fields.len() as f32 * 70. + overlay.flags.len() as f32 * 42. + 170.)
+                    .clamp(230., 700.)
+            }
         } else {
             600.
         };
@@ -1078,14 +1253,9 @@ impl SionApp {
             OverlayKind::ChatVideo | OverlayKind::MessagePreview(_) => div().into_any_element(),
             OverlayKind::Form(_) => self.render_form(cx),
             OverlayKind::Page(page) => self.render_page(page.clone(), window, cx),
-            OverlayKind::Image { image, name } => self.render_image_viewer(
-                image.clone(),
-                name,
-                &overlay.target,
-                overlay.data["zoomed"].as_bool().unwrap_or(false),
-                window,
-                cx,
-            ),
+            // Rendue par l'early return ci-dessus : la branche ne peut être
+            // atteinte que si la lightbox a cédé la place entre-temps.
+            OverlayKind::Image { .. } => div().into_any_element(),
             OverlayKind::Player(player) => {
                 let time = |ms: u64| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
                 div()
@@ -1173,14 +1343,18 @@ impl SionApp {
         };
         let mut body = div().flex_1().min_h_0().flex().gap_6();
         body = body.child(
-            div()
-                .id("overlay-content")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .pr_2()
-                .child(content),
+            self.with_scrollbar(
+                "overlay-content",
+                ScrollbarAxis::Vertical,
+                div()
+                    .id("overlay-content")
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pr_2()
+                    .child(content),
+            ),
         );
         let mut dialog = div()
             .id("dialog")
@@ -1199,6 +1373,9 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap_5()
+            // Le voile ferme sur `on_mouse_down` : un clic dans le panneau
+            // (dont la visionneuse d'images) ne doit pas le refermer.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -1234,17 +1411,17 @@ impl SionApp {
                 dialog = dialog.child(self.caption(progress.clone()));
             }
         }
-        div()
-            .id("dialog-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x000000aa))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, window, cx| this.act(UiAction::Close, window, cx)))
-            .child(dialog)
-            .into_any_element()
+        self.modal_backdrop(
+            "dialog-backdrop",
+            rgba(0x000000aa),
+            Some(|this, window, cx| this.act(UiAction::Close, window, cx)),
+            cx,
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(dialog)
+        .into_any_element()
     }
 
     fn render_form(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1271,6 +1448,13 @@ impl SionApp {
                 body = body
                     .child(self.caption(t("gpui.ui.you_cannot_change_retention_for_this_channel")));
             }
+        }
+        if matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
+            && overlay.data["qr"] != true
+        {
+            body = body
+                .child(self.caption(t("qr.passwordHint")))
+                .child(self.record_bounds("login-qr-hint"));
         }
         for field in &overlay.fields {
             let input = Input::new(&field.input).disabled(preview || field.key == "source");
@@ -1331,15 +1515,13 @@ impl SionApp {
                     ),
                     _ => t("gpui.ui.the_account_will_be_able_to_access_the_server_again"),
                 }),
-                FormKind::DeleteMessage | FormKind::DeleteBoardEntry => Some(t(
+                FormKind::DeleteBoardEntry => Some(t(
                     "gpui.ui.this_deletion_will_be_published_in_the_channel_and_cannot_be_undone",
-                )),
-                FormKind::LeaveRoom => Some(t(
-                    "gpui.ui.you_will_leave_this_channel_a_private_channel_may_require_a_new_invita",
                 )),
                 FormKind::RemoveDevice => Some(t(
                     "gpui.ui.future_connections_from_this_device_will_require_a_new_sign_in",
                 )),
+                FormKind::LogoutConfirm => Some(t("auth.logoutConfirmMessage")),
                 FormKind::RecoveryKey => Some(t(
                     "gpui.ui.the_current_key_will_be_replaced_save_the_new_key_after_creating_it",
                 )),
@@ -1353,28 +1535,110 @@ impl SionApp {
             }
         }
         if overlay.data["qr"] == true {
-            let valid = overlay.data["expires_at"]
-                .as_i64()
-                .is_some_and(|expires| chrono::Utc::now().timestamp_millis() < expires);
-            if valid {
-                if let Some(image) = &self.login_qr {
-                    body = body.child(
-                        img(image.clone())
-                            .w(px(300.))
-                            .h(px(300.))
-                            .object_fit(ObjectFit::Contain),
+            let connected = self.login_qr_connected.clone();
+            if let Some(name) = connected {
+                // Tauri : « “X” est connecté », le QR disparaît, « Fermer ».
+                body = body
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(relative(1.5))
+                            .child(t_args("qr.phoneConnected", &[("name", name)])),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(relative(1.5))
+                            .text_color(self.palette.muted)
+                            .child(t("qr.phoneConnectedHint")),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            self.button("cancel-form", t("qr.close"), UiAction::Close, cx)
+                                .child(self.record_bounds("cancel-form")),
+                        ),
+                    )
+                    .child(self.record_bounds("login-qr-connected"));
+            } else {
+                let expires_at = overlay.data["expires_at"].as_i64();
+                let now = chrono::Utc::now().timestamp_millis();
+                let expired = expires_at.is_none_or(|expires| now >= expires);
+                let remaining = account_devices::qr_remaining_seconds(expires_at, now);
+                let mut steps = div().flex().flex_col().gap(px(3.));
+                for (index, key) in account_devices::QR_STEPS.iter().enumerate() {
+                    steps = steps.child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(relative(1.6))
+                            .text_color(self.palette.muted)
+                            .child(format!("{}. {}", index + 1, t(key))),
                     );
                 }
-                body = body.child(self.caption(t("gpui.ui.scan_this_code_with_sion_on_your_phone_this_sign_in_code_is_personal_a")));
-            } else {
                 body = body
-                    .child(self.caption(t("gpui.ui.the_code_has_expired")))
-                    .child(self.button(
-                        "renew-login-qr",
-                        t("gpui.ui.create_a_new_code"),
-                        UiAction::Form(FormKind::LoginQr, String::new()),
-                        cx,
-                    ));
+                    .child(steps)
+                    .child(self.record_bounds("login-qr-steps"));
+                let mut code = div().relative().w(px(240.)).h(px(240.)).flex_shrink_0();
+                if let Some(image) = &self.login_qr {
+                    code = code
+                        .child(
+                            div().when(expired, |code| code.opacity(0.35)).child(
+                                img(image.clone())
+                                    .w(px(240.))
+                                    .h(px(240.))
+                                    .object_fit(ObjectFit::Contain),
+                            ),
+                        )
+                        .child(self.record_bounds("login-qr-code"));
+                }
+                if expired {
+                    code = code.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                self.button(
+                                    "renew-login-qr",
+                                    t("qr.newCode"),
+                                    UiAction::RegenerateLoginQr,
+                                    cx,
+                                )
+                                .primary()
+                                .child(self.record_bounds("renew-login-qr")),
+                            ),
+                    );
+                }
+                body = body
+                    .child(code)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(self.palette.muted)
+                            .child(if expired {
+                                t("qr.expired").to_owned()
+                            } else {
+                                t_args(
+                                    "qr.validFor",
+                                    &[("time", account_devices::qr_time_label(remaining))],
+                                )
+                            }),
+                    )
+                    .child(self.record_bounds("login-qr-countdown"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.45))
+                            .text_color(self.palette.error)
+                            .child(t("qr.keepPrivate")),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            self.button("cancel-form", t("auth.cancel"), UiAction::Close, cx)
+                                .child(self.record_bounds("cancel-form")),
+                        ),
+                    );
             }
         } else if let Some(preview) = overlay.data.get("conservation_preview") {
             body = body.child(self.heading(t("gpui.ui.preview_before_applying")))
@@ -1442,6 +1706,11 @@ impl SionApp {
                             "submit-form",
                             if matches!(overlay.kind, OverlayKind::Form(FormKind::Conservation)) {
                                 t("gpui.ui.see_preview")
+                            } else if matches!(
+                                overlay.kind,
+                                OverlayKind::Form(FormKind::LogoutConfirm)
+                            ) {
+                                t("auth.logout")
                             } else {
                                 if matches!(
                                     overlay.kind,
@@ -1461,7 +1730,8 @@ impl SionApp {
                                 || overlay.data.get("conservation").is_some_and(|retention| {
                                     retention["scope"]["editable"] != true
                                 }),
-                        ),
+                        )
+                        .child(self.record_bounds("submit-form")),
                     ),
             );
         }
@@ -1476,7 +1746,6 @@ impl SionApp {
     ) -> AnyElement {
         match page {
             Page::Profile
-            | Page::Layout
             | Page::ChatSettings
             | Page::Appearance
             | Page::Audio
@@ -1486,34 +1755,13 @@ impl SionApp {
             | Page::Devices
             | Page::Ignored
             | Page::Shortcuts
-            | Page::Notifications
             | Page::About => self.render_settings(page, window, cx),
-            Page::Room | Page::Space => self.render_room_management(page == Page::Space, cx),
+            #[cfg(debug_assertions)]
+            Page::Notifications => self.render_settings(page, window, cx),
+            // La page d'espace n'existe plus : `open_page` ouvre la fenêtre.
+            Page::Space => div().into_any_element(),
             Page::Discover | Page::People => self.render_directory(page == Page::People, cx),
             Page::Admin => self.render_admin_panel(window, cx),
-            Page::Summary => {
-                let summary = self
-                    .overlay
-                    .as_ref()
-                    .and_then(|overlay| overlay.data["summary_text"].as_str())
-                    .unwrap_or(t("gpui.ui.generating_summary"))
-                    .to_owned();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(
-                        TextView::markdown("local-summary", summary.clone(), window, cx)
-                            .selectable(true),
-                    )
-                    .child(self.button(
-                        "copy-summary",
-                        t("gpui.ui.copy_summary"),
-                        UiAction::Copy(summary),
-                        cx,
-                    ))
-                    .into_any_element()
-            }
         }
     }
 
@@ -1640,198 +1888,15 @@ impl SionApp {
         }
         body.into_any_element()
     }
+}
 
-    pub(super) fn render_room_management(
-        &mut self,
-        space: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut body = div().flex().flex_col().gap_4();
-        if space {
-            let current = self
-                .preferences
-                .active_space
-                .as_ref()
-                .and_then(|id| self.rooms.iter().find(|room| &room.id == id));
-            if let Some(current) = current {
-                body = body
-                    .child(self.heading(current.name.clone()))
-                    .child(self.caption(current.id.clone()));
-                let data = self
-                    .overlay
-                    .as_ref()
-                    .map(|overlay| overlay.data.clone())
-                    .unwrap_or_default();
-                if let Some(rooms) = data["rooms"].as_array() {
-                    for (index, room) in rooms.iter().enumerate() {
-                        let id = room["room_id"].as_str().unwrap_or_default().to_owned();
-                        body = body.child(
-                            div()
-                                .p_3()
-                                .rounded_lg()
-                                .bg(self.palette.card)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(room["name"].as_str().unwrap_or(&id).to_owned())
-                                .child(self.button(
-                                    SharedString::from(format!("space-room-{index}")),
-                                    t("transcript.joinShort"),
-                                    UiAction::Mutate(Mutation::Join, id, Value::Null),
-                                    cx,
-                                )),
-                        );
-                    }
-                }
-            }
-            body = body
-                .child(
-                    self.button(
-                        "space-add-room",
-                        t("gpui.ui.create_a_channel_in_this_space"),
-                        UiAction::Form(FormKind::CreateRoom, String::new()),
-                        cx,
-                    )
-                    .primary(),
-                )
-                .child(self.button(
-                    "space-attach-room",
-                    t("gpui.ui.add_an_existing_channel"),
-                    UiAction::Form(FormKind::SpaceAttach, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-detach-room",
-                    t("gpui.ui.remove_a_channel_from_this_space"),
-                    UiAction::Form(FormKind::SpaceDetach, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-rename",
-                    t("gpui.ui.rename_the_space"),
-                    UiAction::Form(FormKind::SpaceRename, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-topic",
-                    t("gpui.ui.edit_the_description"),
-                    UiAction::Form(FormKind::SpaceTopic, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-invite",
-                    t("gpui.ui.invite_a_person"),
-                    UiAction::Form(FormKind::SpaceInvite, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-link",
-                    t("gpui.ui.copy_the_invitation_link"),
-                    UiAction::Copy(format!(
-                        "https://matrix.to/#/{}",
-                        self.preferences.active_space.as_deref().unwrap_or_default()
-                    )),
-                    cx,
-                ))
-                .child(self.button(
-                    "space-leave",
-                    t("gpui.ui.leave_the_space"),
-                    UiAction::Form(FormKind::SpaceLeave, String::new()),
-                    cx,
-                ));
-            if let Some(space) = &self.preferences.active_space {
-                body = body.child(self.button(
-                    "space-conservation",
-                    t("gpui.ui.message_and_file_retention"),
-                    UiAction::Form(FormKind::Conservation, space.clone()),
-                    cx,
-                ));
-            }
-        } else if let Some(room) = self.active_room() {
-            body = body
-                .child(self.heading(room.name.clone()))
-                .child(self.caption(room.id.clone()));
-            if self.can_manage() {
-                body = body
-                    .child(self.button(
-                        "rename-room",
-                        t("gpui.ui.rename"),
-                        UiAction::Form(FormKind::Rename, String::new()),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "room-topic",
-                        t("gpui.ui.edit_the_topic"),
-                        UiAction::Form(FormKind::Topic, String::new()),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "room-public",
-                        t("gpui.ui.make_public"),
-                        UiAction::Mutate(
-                            Mutation::RoomAccess,
-                            String::new(),
-                            json!({ "public": true }),
-                        ),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "room-private",
-                        t("gpui.ui.invite_only_access"),
-                        UiAction::Mutate(
-                            Mutation::RoomAccess,
-                            String::new(),
-                            json!({ "public": false }),
-                        ),
-                        cx,
-                    ));
-                body = body.child(self.button(
-                    "room-unban",
-                    t("gpui.ui.unban_a_person"),
-                    UiAction::Form(FormKind::Unban, String::new()),
-                    cx,
-                ));
-            }
-            body = body
-                .child(self.button(
-                    "invite-member",
-                    t("gpui.ui.invite_a_person"),
-                    UiAction::Form(FormKind::Invite, String::new()),
-                    cx,
-                ))
-                .child(self.button(
-                    "leave-room",
-                    t("gpui.ui.leave_this_channel"),
-                    UiAction::Form(FormKind::LeaveRoom, String::new()),
-                    cx,
-                ));
-            body = body.child(self.button(
-                "room-client-versions",
-                t("gpui.ui.show_client_versions"),
-                UiAction::Query(Query::Versions, String::new()),
-                cx,
-            ));
-            body = body.child(self.button(
-                "room-conservation",
-                t("gpui.ui.message_and_file_retention"),
-                UiAction::Form(FormKind::Conservation, room.id.clone()),
-                cx,
-            ));
-            if let Some(versions) = self
-                .overlay
-                .as_ref()
-                .and_then(|overlay| overlay.data.as_array())
-            {
-                for version in versions {
-                    body = body.child(self.caption(format!(
-                        "{} · {} · {}",
-                        version["userId"].as_str().unwrap_or_default(),
-                        version["version"].as_str().unwrap_or_default(),
-                        version["os"].as_str().unwrap_or_default()
-                    )));
-                }
-            }
-        }
-        body.into_any_element()
+/// Titre de la surface ouverte par `UiAction::Page`.
+pub(super) fn page_title(page: &Page) -> &'static str {
+    match page {
+        Page::Discover => t("gpui.ui.discover_channels"),
+        Page::People => t("gpui.ui.find_a_person"),
+        Page::Space => t("gpui.ui.manage_the_space"),
+        Page::Admin => t("gpui.ui.administration"),
+        _ => t("camera.effects.adjustments"),
     }
 }

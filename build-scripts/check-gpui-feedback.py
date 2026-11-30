@@ -59,16 +59,42 @@ class Fixture:
 
     def click(self, name, parent=None):
         self.wait(lambda: name in self.load("preview-layout.json"), f"Contrôle absent : {name}")
+        notches = 0
         if parent:
             for _ in range(65):
-                b, p = self.bounds(name), self.bounds(parent)
+                try:
+                    b, p = self.bounds(name), self.bounds(parent)
+                except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                    time.sleep(.05)
+                    continue
                 if p[1]+12 <= b[1] and b[1]+b[3] <= p[1]+p[3]-12:
                     break
                 self.point(p[0]+p[2]/2, p[1]+p[3]-35)
                 self.xdo("click", 5 if b[1] > p[1]+12 else 4)
+                notches += 1
                 time.sleep(.08)
             else:
                 raise AssertionError(f"Contrôle inaccessible : {name}")
+        if notches:
+            # Les notches de molette continuent de défiler quelques frames
+            # après la dernière : le premier rectangle relu décrit encore
+            # l'ancien décalage. Viser avant que la géométrie ne se pose
+            # envoyait le clic à l'ancienne ordonnée (menu jamais ouvert,
+            # puis « liste des salons rattachables absente », alors que le
+            # bouton était publié 102 px plus haut).
+            previous = None
+            deadline = time.monotonic()+3
+            while time.monotonic() < deadline:
+                frame = int((self.profile/"preview-frame-count").read_text())
+                try:
+                    current = self.bounds(name)
+                except (FileNotFoundError, KeyError, json.JSONDecodeError):
+                    current = None
+                if current is not None and previous is not None \
+                        and previous[0] < frame and previous[1] == current:
+                    break
+                previous = (frame, current)
+                time.sleep(.04)
         for _ in range(20):
             # The layout trace is published by prepaint canvases; a redraw may
             # briefly clear a dynamic row before its new bounds are recorded.

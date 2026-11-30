@@ -44,6 +44,13 @@ impl AssetSource for Assets {
             "sion-real/Reply.svg" => Some(include_bytes!("../assets/icons/Reply.svg")),
             "sion-real/Crown.svg" => Some(include_bytes!("../assets/icons/Crown.svg")),
             "sion-real/Shield.svg" => Some(include_bytes!("../assets/icons/Shield.svg")),
+            "sion-real/Mouse.svg" => Some(include_bytes!("../assets/icons/Mouse.svg")),
+            "sion-real/MouseOff.svg" => Some(include_bytes!("../assets/icons/MouseOff.svg")),
+            "sion-real/PictureInPicture.svg" => {
+                Some(include_bytes!("../assets/icons/PictureInPicture.svg"))
+            }
+            "sion-real/Popout.svg" => Some(include_bytes!("../assets/icons/Popout.svg")),
+            "sion-real/LogOut.svg" => Some(include_bytes!("../assets/icons/LogOut.svg")),
             _ => None,
         };
         if let Some(bytes) = original {
@@ -86,6 +93,33 @@ impl AssetSource for Assets {
             "sion/refresh.svg" => {
                 "<path d='M20 7A9 9 0 0 0 4 6M2 2v6h6M4 17a9 9 0 0 0 16 1M22 22v-6h-6'/>"
             }
+            "sion/check.svg" => "<polyline points='4 12 9 17 20 7'/>",
+            "sion/eye.svg" => {
+                "<path d='M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z'/><circle cx='12' cy='12' r='3'/>"
+            }
+            "sion/eye-off.svg" => {
+                "<path d='M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24M1 1l22 22'/>"
+            }
+            "sion/mosaic.svg" => {
+                "<rect x='3' y='3' width='8' height='8' rx='1.5'/><rect x='13' y='3' width='8' height='8' rx='1.5'/><rect x='3' y='13' width='8' height='8' rx='1.5'/><rect x='13' y='13' width='8' height='8' rx='1.5'/>"
+            }
+            "sion/float.svg" => "<rect x='3' y='6' width='13' height='13' rx='2'/><path d='M21 3v6M15 9l6-6'/>",
+            "sion/expand.svg" => {
+                "<path d='M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3'/>"
+            }
+            "sion/native-pip.svg" => {
+                "<rect x='2' y='4' width='20' height='14' rx='2'/><rect x='12' y='11' width='9' height='6' rx='1'/><path d='M8 21h8'/>"
+            }
+            "sion/chevron-left.svg" => "<polyline points='15 18 9 12 15 6'/>",
+            "sion/chevron-right.svg" => "<polyline points='9 18 15 12 9 6'/>",
+            // Chevron de la flèche « aller tout en bas » : même trait épais que
+            // le SVG de `MessageList.tsx` (strokeWidth 3), qui écrase le 2 par
+            // défaut hérité du gabarit.
+            "sion/chevron-down.svg" => {
+                "<polyline points='6 9 12 15 18 9' stroke-width='3'/>"
+            },
+            "sion/history.svg" => "<path d='M3 12a9 9 0 1 0 3-6.7M3 4v5h5'/><path d='M12 8v4l3 2'/>",
+            "sion/link.svg" => "<path d='M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l1.7-1.7'/>",
             _ => return gpui_component_assets::Assets.load(path),
         };
         Ok(Some(Cow::Owned(format!("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{shape}</svg>").into_bytes())))

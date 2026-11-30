@@ -120,7 +120,14 @@ impl Backend {
             .await;
             let (image, player) = match result {
                 Ok(Ok(value)) => value,
-                _ => (None, None),
+                Ok(Err(error)) => {
+                    log::warn!("Fond animé indisponible : {error:#}");
+                    (None, None)
+                }
+                Err(error) => {
+                    log::warn!("Fond animé interrompu : {error:#}");
+                    (None, None)
+                }
             };
             let _ = backend
                 .events

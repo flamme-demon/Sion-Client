@@ -86,6 +86,18 @@ impl SionApp {
                 .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
             );
         }
+        // `with_scrollbar` garde un handle persistant par clé
+        // (components.rs::scroll_handle) : Audio et Caméra partageaient
+        // « settings », et l'entrée Caméra est en bas de la page Audio. Le clic
+        // ouvrait donc la page Caméra avec l'offset de l'Audio, en-tête
+        // au-dessus du clip. Un handle et un id propres à Caméra gardent
+        // l'ancrage pendant le défilement de cette page sans hériter de
+        // l'autre ; les autres pages conservent le handle « settings ».
+        let (scroll_key, scroll_id) = if page == Page::Camera {
+            ("settings-camera", "settings-camera-scroll")
+        } else {
+            ("settings", "settings-scroll")
+        };
         let content = self.render_settings(page, window, cx);
         div()
             .relative()
@@ -115,20 +127,26 @@ impl SionApp {
                     )
                     .child(
                         self.icon_control("close-settings", IconName::X, UiAction::Close, cx)
+                            .relative()
+                            .child(self.record_bounds("close-settings"))
                             .size(px(20.)),
                     ),
             )
             .child(tabs)
             .child(self.model_delete_confirmation(cx))
             .child(
-                div()
-                    .id("settings-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(16.))
-                    .pb(px(16.))
-                    .child(content),
+                self.with_scrollbar(
+                    scroll_key,
+                    ScrollbarAxis::Vertical,
+                    div()
+                        .id(scroll_id)
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(16.))
+                        .pb(px(16.))
+                        .child(content),
+                ),
             )
             .into_any_element()
     }
@@ -146,10 +164,26 @@ impl SionApp {
             }
             Page::Audio => return self.render_audio_settings(cx),
             Page::ChatSettings => return self.render_chat_settings(cx),
-            Page::Layout => return self.layout_controls(cx).into_any_element(),
             Page::Models => return self.render_models(cx),
             Page::Camera => {
-                body = body
+                let settings = self.camera_effects.editing.clone();
+                let background = settings["background"].as_str().unwrap_or("none").to_owned();
+                let filter = settings["filter"].as_str().unwrap_or("none").to_owned();
+                let accessory = settings["accessory"].as_str().unwrap_or("none").to_owned();
+                let blur = settings["blur"].as_u64().unwrap_or(12).clamp(4, 24) as u8;
+                // Même panneau que la modale (tuiles et tonalité partagées),
+                // avec trois colonnes dans les 280 px du panneau Paramètres :
+                // les libellés FR/EN restent lisibles au lieu d'être rognés
+                // sur cinq colonnes.
+                let mut pane = div()
+                    .id("camera-settings-pane")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .w_full()
+                    .min_w_0()
+                    .child(self.record_bounds("camera-settings-pane"))
                     .child(self.heading(t("camera.device")))
                     .child(self.caption(t(
                         "gpui.ui.your_camera_choice_takes_effect_the_next_time_it_is_enabled",
@@ -166,7 +200,7 @@ impl SionApp {
                 #[cfg(feature = "native-voice")]
                 if let Some(devices) = self.audio_devices["camera"].as_array() {
                     for (index, device) in devices.iter().enumerate() {
-                        body = body.child(
+                        pane = pane.child(
                             self.button(
                                 SharedString::from(format!("camera-device-{index}")),
                                 device["label"]
@@ -182,88 +216,62 @@ impl SionApp {
                         );
                     }
                 }
-                let settings = &self.preferences.camera_settings;
-                body = body.child(self.heading(t("camera.effects.background")));
-                let mut backgrounds = div().flex().flex_wrap().gap_2();
-                for (id, label) in [
-                    ("none", t("camera.effects.filters.none")),
-                    ("blur", t("layout.bgModeBlur")),
-                    ("aurora", t("camera.effects.backgrounds.aurora")),
-                    ("sion", "Sion"),
-                ] {
-                    backgrounds = backgrounds.child(
-                        self.button(
-                            SharedString::from(format!("camera-bg-{id}")),
-                            label,
-                            UiAction::CameraOption("background", json!(id)),
-                            cx,
-                        )
-                        .selected(settings["background"].as_str().unwrap_or("none") == id),
-                    );
+                pane = pane
+                    .child(self.heading(t("camera.effects.background")))
+                    .child(self.camera_effect_tiles(
+                        "background",
+                        "camera-settings-background",
+                        3,
+                        &background,
+                        cx,
+                    ));
+                if background == "blur" {
+                    pane = pane.child(self.camera_blur_row("camera-settings-blur", blur, cx));
                 }
-                body = body
-                    .child(backgrounds)
-                    .child(self.button(
-                        "camera-import-bg",
-                        t("gpui.ui.choose_an_image_or_gif"),
-                        UiAction::PickCameraBackground,
+                pane = pane.child(self.camera_effect_import("camera-settings-import", cx));
+                let name = settings["backgroundName"].as_str().unwrap_or("");
+                if background == "image" && !name.is_empty() {
+                    pane = pane.child(self.caption(name.to_owned()));
+                }
+                pane = pane
+                    .child(self.heading(t("camera.effects.filter")))
+                    .child(self.camera_effect_tiles(
+                        "filter",
+                        "camera-settings-filter",
+                        3,
+                        &filter,
                         cx,
                     ))
-                    .child(self.heading(t("camera.effects.filter")));
-                let mut filters = div().flex().flex_wrap().gap_2();
-                for (id, label) in [
-                    ("none", t("camera.effects.backgrounds.none")),
-                    ("mono", t("camera.effects.filters.mono")),
-                    ("cinema", t("camera.effects.filters.cinema")),
-                    ("vhs", "VHS"),
-                    ("pixel", "Pixel"),
-                ] {
-                    filters = filters.child(
-                        self.button(
-                            SharedString::from(format!("camera-filter-{id}")),
-                            label,
-                            UiAction::CameraOption("filter", json!(id)),
-                            cx,
-                        )
-                        .selected(settings["filter"].as_str().unwrap_or("none") == id),
-                    );
-                }
-                body = body.child(filters);
+                    .child(self.heading(t("camera.effects.adjustments")));
                 for (key, label) in [
                     ("light", t("camera.effects.light")),
-                    ("autoFrame", t("gpui.ui.auto_framing")),
-                    ("outline", t("gpui.ui.subject_outline")),
+                    ("autoFrame", t("camera.effects.autoFrame")),
+                    ("outline", t("camera.effects.outline")),
                 ] {
                     let enabled = settings[key].as_bool().unwrap_or(false);
-                    body = body.child(
-                        self.button(
-                            SharedString::from(format!("camera-toggle-{key}")),
-                            format!("{} {label}", if enabled { "☑" } else { "☐" }),
-                            UiAction::CameraOption(key, json!(!enabled)),
-                            cx,
-                        )
-                        .ghost()
-                        .selected(enabled),
-                    );
+                    pane = pane.child(self.camera_effect_toggle(
+                        &format!("camera-settings-toggle-{key}"),
+                        key,
+                        label,
+                        enabled,
+                        cx,
+                    ));
                 }
-                let mut accessories = div().flex().flex_wrap().gap_2();
-                for (id, label) in [
-                    ("none", t("gpui.ui.no_accessory")),
-                    ("glasses", t("camera.effects.accessories.glasses")),
-                    ("moustache", t("camera.effects.accessories.moustache")),
-                    ("laugh", t("gpui.ui.laughter")),
-                ] {
-                    accessories = accessories.child(
-                        self.button(
-                            SharedString::from(format!("camera-accessory-{id}")),
-                            label,
-                            UiAction::CameraOption("accessory", json!(id)),
-                            cx,
-                        )
-                        .selected(settings["accessory"].as_str().unwrap_or("none") == id),
+                pane = pane
+                    .child(self.heading(t("camera.effects.accessory")))
+                    .child(self.camera_effect_tiles(
+                        "accessory",
+                        "camera-settings-accessory",
+                        2,
+                        &accessory,
+                        cx,
+                    ))
+                    .child(
+                        self.camera_effect_reset("camera-settings-reset", cx)
+                            .w_full()
+                            .justify_start(),
                     );
-                }
-                body = body.child(accessories);
+                body = body.child(pane);
             }
             Page::Security => {
                 let data = self
@@ -407,67 +415,7 @@ impl SionApp {
                     }
                 }
             }
-            Page::Devices => {
-                body = body.child(self.heading(t("gpui.ui.connected_devices")));
-                let current = match &self.connection {
-                    EtatConnexion::Connecte { appareil, .. } => appareil.as_str(),
-                    _ => "",
-                };
-                if let Some(devices) = self
-                    .overlay
-                    .as_ref()
-                    .and_then(|overlay| overlay.data.as_array())
-                {
-                    for (index, device) in devices.iter().enumerate() {
-                        let id = device["deviceId"].as_str().unwrap_or_default();
-                        let name = device["displayName"].as_str().unwrap_or(id);
-                        let last_seen = device["lastSeenTs"]
-                            .as_u64()
-                            .and_then(|timestamp| {
-                                chrono::DateTime::from_timestamp_millis(timestamp as i64)
-                            })
-                            .map(|date| {
-                                date.with_timezone(&chrono::Local)
-                                    .format(t("gpui.fullDateTimeFormat"))
-                                    .to_string()
-                            })
-                            .unwrap_or_default();
-                        body = body.child(
-                            div()
-                                .p_4()
-                                .rounded_lg()
-                                .bg(self.palette.card)
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(format!(
-                                            "{name}{}",
-                                            if id == current {
-                                                t("gpui.currentDevice")
-                                            } else {
-                                                ""
-                                            }
-                                        ))
-                                        .child(self.caption(format!("{id} · {last_seen}"))),
-                                )
-                                .when(id != current, |row| {
-                                    row.child(self.button(
-                                        SharedString::from(format!("remove-device-{index}")),
-                                        t("voice.disconnect"),
-                                        UiAction::Form(FormKind::RemoveDevice, id.into()),
-                                        cx,
-                                    ))
-                                }),
-                        );
-                    }
-                }
-            }
+            Page::Devices => return self.render_account_devices(cx),
             Page::Ignored => {
                 body = body.child(self.heading(t("gpui.ui.blocked_people")));
                 if let Some(people) = self
@@ -510,6 +458,7 @@ impl SionApp {
                     cx,
                 ));
             }
+            #[cfg(debug_assertions)]
             Page::Notifications => {
                 body = body.child(self.heading(t("gpui.ui.system_notifications")));
                 for (mode, label) in [
@@ -544,6 +493,7 @@ impl SionApp {
         body.into_any_element()
     }
 
+    #[cfg(debug_assertions)]
     fn setting_toggle(
         &self,
         key: &'static str,
@@ -620,6 +570,24 @@ impl SionApp {
                 self.preferences.link_previews = !self.preferences.link_previews;
                 self.refresh_list();
             }
+            "video-import-auto" => {
+                // L'interrupteur vit dans le dialogue vidéo : une requête en
+                // vol le grise, une bascule concurrente est ignorée.
+                if self
+                    .chat_video
+                    .as_ref()
+                    .is_some_and(|video| video.request.is_some())
+                {
+                    return;
+                }
+                self.preferences.video_import_auto = !self.preferences.video_import_auto;
+                self.video_import_auto_changed(cx);
+            }
+            "link-previews-encrypted" => {
+                self.preferences.previews_in_encrypted_rooms =
+                    !self.preferences.previews_in_encrypted_rooms;
+                self.refresh_list();
+            }
             "auto-join-voice" => {
                 self.preferences.auto_join_voice = !self.preferences.auto_join_voice
             }
@@ -633,6 +601,18 @@ impl SionApp {
             "noise" => self.preferences.noise_suppression = !self.preferences.noise_suppression,
             "share-audio" => {
                 self.preferences.share_system_audio = !self.preferences.share_system_audio
+            }
+            "share-auto-quality" => {
+                self.preferences.share_quality_mode =
+                    if self.preferences.share_quality_mode == "auto" {
+                        "custom".into()
+                    } else {
+                        "auto".into()
+                    };
+            }
+            "share-cursor-overlay" => {
+                // Tauri bascule l'overlay immédiatement si un partage tourne.
+                self.preferences.share_cursor_overlay = !self.preferences.share_cursor_overlay;
             }
             "global-shortcuts" => {
                 self.preferences.global_shortcuts = !self.preferences.global_shortcuts;
@@ -653,7 +633,18 @@ impl SionApp {
             _ => return,
         }
         self.persist();
-        self.sync_voice_settings();
+        if key == "video-import-auto" {
+            // Réglage propre au dialogue vidéo : ni audio ni partage à
+            // resynchroniser, et le dialogue s'est déjà rafraîchi.
+            return;
+        }
+        if key.starts_with("share-") {
+            // Les réglages de partage n'ont rien à voir avec les périphériques
+            // audio : le moteur mémorise et ajuste l'overlay immédiatement.
+            self.sync_share_preferences();
+        } else {
+            self.sync_voice_settings();
+        }
     }
 
     pub(super) fn export_preferences(&self) {

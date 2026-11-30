@@ -117,7 +117,7 @@ impl Sion {
 /// noierait. Dans un salon chiffré, le serveur ne voit que
 /// `m.room.encrypted` : on le demande aussi, et le tri se fait après
 /// déchiffrement.
-async fn messages_filtres(salon: &Room, types: &[&str]) -> Resultat<Vec<EvenementBrut>> {
+pub(crate) async fn messages_filtres(salon: &Room, types: &[&str]) -> Resultat<Vec<EvenementBrut>> {
     let mut filtre = RoomEventFilter::default();
     filtre.types = Some(types.iter().map(|t| t.to_string()).chain(std::iter::once("m.room.encrypted".to_owned())).collect());
     let mut depuis: Option<String> = None;
@@ -484,6 +484,20 @@ impl CoeurMatrix {
                 })
             })
             .collect())
+    }
+
+    /// Déclarations `call.member` du salon, avec leur clé d'état exacte et
+    /// leur horodatage de jonction : de quoi écrire un témoin de départ.
+    pub async fn declarations_appel(&self, salon: &str) -> Resultat<Vec<crate::appels::DeclarationAppel>> {
+        let salon = self.salon(salon).await?;
+        let evenements = crate::synchro::evenements_appel(&salon).await?;
+        Ok(crate::appels::declarations(&evenements))
+    }
+
+    /// Heure du serveur estimée (décalage sondé par le moteur), en ms — pour
+    /// horodater un témoin de départ comme le ferait le serveur.
+    pub fn maintenant_serveur(&self) -> i64 {
+        self.horloge.maintenant_serveur()
     }
 
     /// Versions annoncées dans un salon (`getRoomClientVersions`).

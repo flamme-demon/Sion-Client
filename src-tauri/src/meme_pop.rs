@@ -247,6 +247,7 @@ fn image_a(ffmpeg: &str, chemin: &str, t_ms: u64, fin_ms: Option<u64>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meme_overlay::image_depuis_rgba;
 
     /// Fait surgir un vrai meme à l'écran — pas un test, un outil de réglage.
     ///

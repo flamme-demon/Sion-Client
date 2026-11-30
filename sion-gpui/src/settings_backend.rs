@@ -4,9 +4,7 @@ use crate::{
     config::{CueSettings, VOICE_CUES},
     i18n::t,
 };
-#[cfg(feature = "native-voice")]
-use anyhow::Context;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::{path::PathBuf, time::Duration};
 
 impl Backend {
@@ -15,7 +13,15 @@ impl Backend {
         let (tools, diagnostic) = tokio::try_join!(crate::tools::status(), async move {
             tokio::task::spawn_blocking(move || diagnostic.state()).await?
         })?;
-        let mut data = serde_json::json!({"tools":tools,"diagnostic":diagnostic,"models_supported":cfg!(feature="local-inference")});
+        // The media module is not a tool: it has no path and no update. Its
+        // state is read from the module itself (same `check_v1` gate as
+        // playback) and shown read-only in Settings > Advanced.
+        let video_module = tokio::task::spawn_blocking(crate::video_loader::status)
+            .await
+            .unwrap_or_else(|error| {
+                serde_json::json!({"ok":false,"error":format!("Video module status failed: {error}")})
+            });
+        let mut data = serde_json::json!({"tools":tools,"video_module":video_module,"diagnostic":diagnostic,"models_supported":cfg!(feature = "local-inference")});
         #[cfg(feature = "local-inference")]
         {
             let models = self.inference_status().await?;
@@ -36,7 +42,7 @@ impl Backend {
         match command {
             "settings-tool-pick" | "settings-tool-reset" | "settings-tool-set" => {
                 let tool = fields["tool"].as_str().unwrap_or_default();
-                anyhow::ensure!(matches!(tool, "ffmpeg" | "yt-dlp"), "invalid tool");
+                anyhow::ensure!(matches!(tool, "yt-dlp"), "invalid tool");
                 let path = if command == "settings-tool-pick" {
                     let Some(file) = rfd::AsyncFileDialog::new()
                         .set_title(t("tts.settings.browse"))
@@ -155,6 +161,21 @@ impl Backend {
                 data["media_cache_purged"] = true.into();
                 data["settings_message"] = t("gpui.advanced.cachePurged").into();
             }
+            "settings-tauri-import" => {
+                let outcome = crate::tauri_import::reprise_manuelle(
+                    &self.directory,
+                    self.preferences_snapshot(),
+                )
+                .await?;
+                data["tauri_import"] = serde_json::to_value(&outcome.report)?;
+                data["settings_message"] = outcome.report.banner_message().into();
+                self.events
+                    .send(Event::TauriImported {
+                        preferences: Box::new(outcome.preferences),
+                        report: outcome.report,
+                    })
+                    .await?;
+            }
             _ => anyhow::bail!("invalid local setting"),
         }
         self.events.send(Event::Completed { id, data }).await?;
@@ -198,25 +219,22 @@ impl Backend {
         gain: f32,
     ) -> Result<()> {
         let samples = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-            let job = sion_inference::MediaJob::reserve(uuid::Uuid::new_v4().to_string())
-                .map_err(anyhow::Error::msg)?;
-            let output = job
-                .run(
-                    crate::hidden_command("ffmpeg")
-                        .args(["-v", "error", "-nostdin", "-threads", "1", "-i"])
-                        .arg(source)
-                        .args([
-                            "-t", "5", "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1",
-                        ]),
-                    Duration::from_secs(20),
-                    5 * 48000 * 2 + 8192,
-                )
-                .map_err(anyhow::Error::msg)?;
-            anyhow::ensure!(
-                output.status.success() && !output.stdout.is_empty(),
-                t("gpui.ui.cannot_decode_this_sound")
-            );
-            Ok(output.stdout)
+            let module = crate::video_loader::available()
+                .context(t("gpui.ui.native_video_module_required"))?;
+            let stopped = std::sync::atomic::AtomicBool::new(false);
+            let mut pcm = Vec::new();
+            module
+                .decode_audio(&source, 0, 5_000, 1, 48_000, &stopped, |samples, _| {
+                    pcm.extend_from_slice(samples);
+                    true
+                })
+                .context(t("gpui.ui.cannot_decode_this_sound"))?;
+            anyhow::ensure!(!pcm.is_empty(), t("gpui.ui.cannot_decode_this_sound"));
+            let mut bytes = Vec::with_capacity(pcm.len() * 2);
+            for sample in pcm {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+            Ok(bytes)
         })
         .await??;
         let path = self

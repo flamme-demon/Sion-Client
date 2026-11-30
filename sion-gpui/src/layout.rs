@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const ZONES: [&str; 4] = ["left", "right", "top", "bottom"];
+/// Largeur sous laquelle Tauri replie le menu en rail et superpose les
+/// colonnes latérales (`useFenetreEtroite.ts:11`, `Sidebar.tsx:114`).
+pub const NARROW_WIDTH: f32 = 1100.;
+/// Gouttière d'une zone de modules (`--sion-bulle-ecart`, `src/index.css:589`).
+pub const PANEL_GAP: f32 = 12.;
+/// Plancher d'une carte en colonne (`grid-auto-rows: minmax(180px, 1fr)`).
+pub const PANEL_MIN_COLUMN: f32 = 180.;
+/// Plancher d'une carte en rangée (`grid-auto-columns: minmax(300px, 1fr)`).
+pub const PANEL_MIN_ROW: f32 = 300.;
 pub const PANELS: [&str; 5] = [
     "members",
     "soundboard",
@@ -51,6 +60,22 @@ pub struct DesktopLayout {
     pub share_height_vh: f32,
     pub share_floating: bool,
     pub share_rect: [f32; 4],
+    /// Partager la position de ma souris sur les partages que je regarde.
+    #[serde(default = "vrai")]
+    pub share_cursor: bool,
+    /// Tous les partages côte à côte (vrai) ou un seul à la fois avec
+    /// précédent / suivant (faux).
+    #[serde(default = "vrai")]
+    pub share_mosaic: bool,
+    /// Dernière géométrie de l'incrustation système : coin haut-gauche, taille
+    /// « normale » et état agrandi. Restaurée à l'ouverture, comme le
+    /// `pip-state.json` de Tauri.
+    #[serde(default)]
+    pub pip_origin: Option<[f32; 2]>,
+    #[serde(default)]
+    pub pip_size: Option<[f32; 2]>,
+    #[serde(default)]
+    pub pip_large: bool,
 }
 impl Default for DesktopLayout {
     fn default() -> Self {
@@ -69,8 +94,16 @@ impl Default for DesktopLayout {
             share_height_vh: 50.,
             share_floating: false,
             share_rect: [-1., -1., 440., 300.],
+            share_cursor: true,
+            share_mosaic: true,
+            pip_origin: None,
+            pip_size: None,
+            pip_large: false,
         }
     }
+}
+fn vrai() -> bool {
+    true
 }
 fn bound(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() {
@@ -168,6 +201,15 @@ impl DesktopLayout {
         }
     }
 }
+/// Taille par défaut d'une zone, celle du double-clic sur sa poignée
+/// (`ResizeHandle.tsx:136` / `PANNEAU_DEFAULT_WIDTH`, `PANNEAUX_BAS_DEFAULT_HEIGHT`).
+pub fn default_size(zone: &str) -> f32 {
+    if horizontal(zone) {
+        280.
+    } else {
+        360.
+    }
+}
 pub fn horizontal(zone: &str) -> bool {
     matches!(zone, "top" | "bottom")
 }
@@ -206,6 +248,40 @@ pub fn place(
         .unwrap_or(panels.len());
     panels.insert(index, id.into());
     positions.insert(id.into(), zone.into());
+}
+
+/// Position qu'occupera `id` dans sa zone après un dépôt devant `before` :
+/// nombre de cartes de la zone et index du module, une fois le déplacement
+/// fait. Sert à peindre l'aperçu à la taille finale du module au lieu de
+/// celle de la zone (Tauri mesure le miroir, `PanneauLateral.tsx:144-148`).
+pub fn placement_position(order: &[String], id: &str, before: Option<&str>) -> (usize, usize) {
+    let others: Vec<&String> = order.iter().filter(|other| other.as_str() != id).collect();
+    let index = before
+        .filter(|next| *next != id)
+        .and_then(|next| others.iter().position(|other| other.as_str() == next))
+        .unwrap_or(others.len());
+    (others.len() + 1, index)
+}
+
+/// Rectangle final d'un module déposé : la zone partage sa longueur en parts
+/// égales (`flex_1`), gouttière de 12 px et plancher de 180 px en colonne,
+/// 300 px en rangée. `count` et `index` viennent de `placement_position`.
+pub fn placement_rect(area: [f32; 4], horizontal: bool, count: usize, index: usize) -> [f32; 4] {
+    let [x, y, width, height] = area;
+    let count = count.max(1);
+    let index = index.min(count - 1);
+    let (start, extent, floor) = if horizontal {
+        (x, width, PANEL_MIN_ROW)
+    } else {
+        (y, height, PANEL_MIN_COLUMN)
+    };
+    let slot = ((extent - PANEL_GAP * (count as f32 - 1.)) / count as f32).max(floor);
+    let offset = index as f32 * (slot + PANEL_GAP);
+    if horizontal {
+        [start + offset, y, slot, height]
+    } else {
+        [x, start + offset, width, slot]
+    }
 }
 
 #[cfg(test)]
@@ -270,5 +346,31 @@ mod tests {
         assert_eq!(layout.size("right"), 360.);
         layout.set_size("bottom", f32::NAN);
         assert_eq!(layout.size("bottom"), 280.);
+    }
+    #[test]
+    fn a_dropped_module_preview_is_the_size_of_its_final_slot() {
+        // Colonne de 800 px avec deux cartes : 394 px chacune (gouttière 12).
+        let column = [1138., 0., 358., 800.];
+        assert_eq!(placement_rect(column, false, 2, 0), [1138., 0., 358., 394.]);
+        assert_eq!(placement_rect(column, false, 2, 1), [1138., 406., 358., 394.]);
+        // Rangée de 1138 px avec trois cartes : 371.33 px chacune.
+        let row = [0., 0., 1138., 280.];
+        let slot = placement_rect(row, true, 3, 1);
+        assert_eq!(slot[0], 383.33334);
+        assert!((slot[2] - 371.33334).abs() < 0.01, "{slot:?}");
+        // Une carte seule occupe la zone entière.
+        assert_eq!(placement_rect(column, false, 1, 0), column);
+        // Cinq cartes dans 800 px dépassent la zone : plancher de 180 px.
+        assert_eq!(placement_rect(column, false, 5, 4)[3], 180.);
+        assert_eq!(placement_rect(column, false, 5, 4)[1], 768.);
+    }
+    #[test]
+    fn the_preview_slot_index_follows_the_drop_target() {
+        let order = vec!["members".to_owned(), "soundboard".to_owned(), "pins".to_owned()];
+        assert_eq!(placement_position(&order, "pins", Some("soundboard")), (3, 1));
+        assert_eq!(placement_position(&order, "pins", None), (3, 2));
+        assert_eq!(placement_position(&order, "transcription", Some("members")), (4, 0));
+        // Déposer sur soi-même ne change ni le nombre ni la place.
+        assert_eq!(placement_position(&order, "members", Some("members")), (3, 2));
     }
 }

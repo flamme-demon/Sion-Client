@@ -480,7 +480,9 @@ pub fn cursor_overlay_shared_screen() -> Option<u64> {
     (v >= 0).then_some(v as u64)
 }
 
-#[tauri::command]
+/// Open the overlay on the shared monitor. Plain function so the same module
+/// can be included by the GPUI client; the Tauri command wrapper lives in
+/// `lib.rs`.
 pub fn cursor_overlay_open() -> bool {
     let Some(handle) = get_or_start_handle() else {
         // Log host initialization failure instead of silently hiding the overlay.
@@ -496,7 +498,7 @@ pub fn cursor_overlay_open() -> bool {
     true
 }
 
-#[tauri::command]
+/// Close the overlay. Idempotent, and safe to call when it never opened.
 pub fn cursor_overlay_close() {
     OVERLAY_OPEN.store(false, Ordering::Release);
     // The next share will select its monitor again.

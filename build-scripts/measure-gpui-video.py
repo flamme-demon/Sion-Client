@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Compare both playback backends in real GPUI on a private software display.
+"""Measure native playback in real GPUI on a private software display.
 
 PSS and CPU include Sion's complete child process tree. This is a controlled
 development benchmark, not a claim about the user's GPU or gaming workload.
 """
 import importlib.util
+import argparse
 import json
 import os
 from pathlib import Path
@@ -45,10 +46,17 @@ def snapshot(root):
 
 def main():
     assert os.environ.get("SION_GPUI_HEADLESS") == "1", "Use run-gpui-headless.py"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", type=Path,
+                        help="reel 1080p 30 im/s (défaut : artifacts/video-native/benchmark-1080p.mkv)")
+    args = parser.parse_args()
     destination = ROOT / "sion-gpui/artifacts/video-native"
     destination.mkdir(parents=True, exist_ok=True)
-    video = destination / "benchmark-1080p.mkv"
-    subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-filter_threads", "1", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-y", str(video)], check=True, timeout=60)
+    # Aucun programme ffmpeg : le reel de mesure est un artefact produit une
+    # fois (ou fourni par --fixture), comme les fixtures des contrôles.
+    video = args.fixture or destination / "benchmark-1080p.mkv"
+    if not video.is_file():
+        raise SystemExit(f"Reel de mesure absent : {video} (fournir --fixture)")
     os.environ["SION_GPUI_PREVIEW_VIDEO"] = str(video)
     report = {}
 
@@ -56,7 +64,7 @@ def main():
         def exercise(window, process, log, _):
             fixture = feedback.Fixture(window, process, log, destination)
             fixture.wait(lambda: fixture.status()["background_ticks"] >= 12, "Video did not start")
-            assert fixture.status()["native_video"] == (name == "native")
+            assert fixture.status()["native_video"] is True
             time.sleep(2)
             start = snapshot(process.pid)
             before = fixture.status()
@@ -78,10 +86,8 @@ def main():
             assert report[name]["texture_updates"] >= report[name]["presented_frames"] - 2, "GPU texture allocation not reused"
         return exercise
 
-    for backend in ("process", "native"):
-        os.environ["SION_GPUI_VIDEO_BACKEND"] = backend
-        feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination, "parity-video-performance", exercise=measure(backend))
-    (destination / "performance.json").write_text(json.dumps({"scope":"development, software Vulkan, 1080p30 source -> 1024x576 at 12 fps, no audio", **report}, indent=2)+"\n")
+    feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination, "parity-video-performance", exercise=measure("native"))
+    (destination / "performance.json").write_text(json.dumps({"scope":"development, software Vulkan, native decoder, 1080p30 source -> 1024x576 at 12 fps, no audio", **report}, indent=2)+"\n")
 
 
 if __name__ == "__main__":

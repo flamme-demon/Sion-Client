@@ -19,17 +19,17 @@ fn local_day(ts: i64) -> Option<chrono::NaiveDate> {
         .map(|date| date.with_timezone(&chrono::Local).date_naive())
 }
 
-/// Same bounds as Tauri's groupesImages: at most ten images, one minute
-/// between neighbours and three minutes overall. A caption starts an album;
-/// a second caption, reply, edit, day or author always starts a separate row.
+/// One minute between neighbours and three minutes overall; unlike Tauri there
+/// is no image-count cap, so a pasted batch stays one mosaic instead of leaving
+/// a lone 11th image in its own bubble. A caption starts an album; a second
+/// caption, reply, edit, day or author always starts a separate row.
 pub(super) fn groups(messages: &[Message]) -> Vec<Range<usize>> {
     let mut groups: Vec<Range<usize>> = vec![];
     for (index, message) in messages.iter().enumerate() {
         let extend = groups.last().is_some_and(|group| {
             let first = &messages[group.start];
             let previous = &messages[group.end - 1];
-            group.len() < 10
-                && eligible(previous)
+            eligible(previous)
                 && eligible(message)
                 && message.text.trim().is_empty()
                 && message.formatted_body.as_ref().is_none_or(|s| s.is_empty())
@@ -164,9 +164,11 @@ mod tests {
     fn day_span_count_and_edited_boundaries_never_make_unbounded_albums() {
         use chrono::{TimeZone, Timelike};
         let mut images: Vec<_> = (0..1500).map(photo).collect();
+        assert_eq!(groups(&images[..11]), vec![0..11]);
         let rows = groups(&images);
-        assert_eq!(rows.len(), 150);
-        assert!(rows.iter().all(|r| r.len() == 10));
+        assert_eq!(rows.len(), 9);
+        assert!(rows[..8].iter().all(|r| r.len() == 181));
+        assert_eq!(rows[8].len(), 52);
         for (index, image) in images[..5].iter_mut().enumerate() {
             image.ts = images_base() + index as i64 * 60_000;
         }

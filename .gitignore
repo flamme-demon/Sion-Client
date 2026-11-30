@@ -34,8 +34,9 @@ sion-release.keystore
 keystore.properties
 package-for-windows.sh
 
-# Local experiment/patch notes (not shipped)
-patches/
+# Local experiment/patch notes (not shipped). Racine seulement : les crates
+# vendorisés (webrtc-sys/libwebrtc/patches) gardent leurs correctifs.
+/patches/
 
 # Claude Code workspace (project-local skills, settings, etc.)
 .claude/
@@ -54,3 +55,7 @@ src-tauri/resources/ffmpeg.exe
 
 # Python build-script caches
 __pycache__/
+
+# Dossiers de build hors dépôt (cross Windows GPUI, cibles statiques, crate vidéo)
+/target-*/
+/crates/sion-video/target/

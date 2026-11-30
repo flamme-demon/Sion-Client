@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreerSalon, RoomPreset};
+use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::events::presence::PresenceEvent;
 use matrix_sdk::ruma::events::room::join_rules::JoinRule;
@@ -16,7 +17,7 @@ use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{Int, OwnedDeviceId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::ruma::{Int, OwnedDeviceId, OwnedUserId, RoomAliasId, RoomId, UserId};
 use matrix_sdk::{Client, Room, RoomMemberships};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -31,6 +32,71 @@ use crate::{membres, Erreur, Resultat};
 const EVENEMENT_VERSION: &str = "com.sion.client_version";
 /// Attente d'une réponse du robot d'administration (`sendAdminCommand`).
 const DELAI_COMMANDE: Duration = Duration::from_secs(15);
+/// Les commandes d'administration sont sérialisées : le robot ne met pas
+/// d'identifiant de corrélation dans sa réponse, donc deux commandes
+/// simultanées dans le même salon ne peuvent pas savoir laquelle est la leur.
+/// Une seule à la fois, et chaque réponse est lue après l'ancre du fil.
+static COMMANDES_ADMIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Message du robot arrivé **après** `ancre`, l'identifiant du dernier
+/// événement connu avant l'envoi. L'ancienne fenêtre de deux secondes laissait
+/// une commande rapprochée (uptime puis mémoire, ou `list-users` en parallèle
+/// des statistiques) lire la réponse de la précédente : un compte manquait
+/// alors dans « Gérer les permissions » selon l'ordre d'arrivée.
+pub(crate) fn reponse_robot(
+    evenements: &[Value],
+    ancre: Option<&str>,
+    robot: &str,
+    envoye: i64,
+) -> Option<String> {
+    let debut = match ancre.and_then(|id| {
+        evenements
+            .iter()
+            .position(|e| e.get("event_id").and_then(Value::as_str) == Some(id))
+    }) {
+        Some(position) => position + 1,
+        // Ancre évincée du cache : repli sur l'horodatage d'envoi, jamais sur
+        // un message antérieur à la commande.
+        None if ancre.is_some() => evenements
+            .iter()
+            .position(|e| {
+                e.get("origin_server_ts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    >= envoye
+            })
+            .unwrap_or(evenements.len()),
+        None => 0,
+    };
+    evenements[debut..].iter().find_map(|evenement| {
+        if evenement.get("type").and_then(Value::as_str) != Some("m.room.message")
+            || evenement.get("sender").and_then(Value::as_str) != Some(robot)
+        {
+            return None;
+        }
+        let contenu = evenement.get("content")?;
+        let texte = contenu
+            .get("formatted_body")
+            .or_else(|| contenu.get("body"))
+            .and_then(Value::as_str)?;
+        // Une enveloppe HTML vide (<p></p>) n'est pas une réponse : elle ne
+        // doit pas masquer le message suivant du robot.
+        let mut vide = true;
+        let mut dans_balise = false;
+        for caractere in texte.chars() {
+            match caractere {
+                '<' => dans_balise = true,
+                '>' => dans_balise = false,
+                c if !dans_balise && !c.is_whitespace() => {
+                    vide = false;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        (!vide).then(|| texte.to_owned())
+    })
+}
 
 /// Un membre rejoint (`getRoomMembers`), avec son niveau (`getMemberPowerLevel`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -80,6 +146,9 @@ pub struct DetailsSalon {
     pub peut_ecrire: bool,
     /// « public », « invite »…
     pub regle_acces: Option<String>,
+    /// Algorithme de `m.room.encryption` ; `None` si le salon n'est pas chiffré.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<String>,
 }
 
 /// Un appareil du compte, au format de l'API (`getDevices`).
@@ -285,6 +354,29 @@ impl Drop for AbonnementAdministration {
     }
 }
 
+/// Date civile UTC depuis un nombre de jours Unix (algorithme de Hinnant).
+fn jour_civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Nom d'un salon de session : date UTC seulement, jamais de texte transcrit.
+pub(crate) fn nom_salon_transcription(started_at: i64) -> String {
+    let seconds = started_at.div_euclid(1_000);
+    let (year, month, day) = jour_civil(seconds.div_euclid(86_400));
+    let hours = seconds.rem_euclid(86_400) / 3_600;
+    let minutes = seconds.rem_euclid(3_600) / 60;
+    format!("Transcription — {day:02}/{month:02}/{year} {hours:02}:{minutes:02}")
+}
+
 impl CoeurMatrix {
     /// État initial puis événements pertinents, sans lecture des membres à
     /// chaque message, variation vocale ou rendu. Abonnement libéré à la fermeture.
@@ -459,6 +551,14 @@ impl CoeurMatrix {
             })
             .collect();
         let regle = contenu_etat(&salon, StateEventType::RoomJoinRules).await;
+        let encryption = contenu_etat(&salon, StateEventType::RoomEncryption)
+            .await
+            .and_then(|contenu| {
+                contenu
+                    .get("algorithm")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
         Ok(DetailsSalon {
             membres,
             adhesions: None,
@@ -468,6 +568,7 @@ impl CoeurMatrix {
             niveau_suppression: niveaux.suppression,
             peut_ecrire: niveau(&moi) >= niveaux.message,
             regle_acces: regle.and_then(|r| r.get("join_rule").and_then(Value::as_str).map(str::to_owned)),
+            encryption,
         })
     }
 
@@ -663,6 +764,56 @@ impl CoeurMatrix {
         Ok(())
     }
 
+    /// Adresse canonique du salon (`m.room.canonical_alias`), avec son entrée
+    /// d'annuaire : `PUT /directory/room/{alias}` puis l'état. `None` retire
+    /// les deux ; un alias déjà absent n'est pas une erreur.
+    pub async fn publier_alias_salon(&self, salon: &str, alias: Option<&str>) -> Resultat<()> {
+        Box::pin(self.publier_alias_salon_(salon, alias)).await
+    }
+
+    async fn publier_alias_salon_(&self, salon: &str, alias: Option<&str>) -> Resultat<()> {
+        let client = self.client_actif().await?;
+        let room_id = RoomId::parse(salon).map_err(|e| Erreur::Autre(e.to_string()))?;
+        match alias {
+            Some(alias) => {
+                let alias_id =
+                    RoomAliasId::parse(alias).map_err(|e| Erreur::Autre(e.to_string()))?;
+                client
+                    .create_room_alias(&alias_id, &room_id)
+                    .await
+                    .map_err(matrix_sdk::Error::from)?;
+                let salon = self.salon(salon).await?;
+                Box::pin(salon.send_state_event_raw(
+                    "m.room.canonical_alias",
+                    "",
+                    json!({ "alias": alias }),
+                ))
+                .await?;
+            }
+            None => {
+                let actuel = self
+                    .etats(salon, "m.room.canonical_alias")
+                    .await?
+                    .into_iter()
+                    .find(|etat| etat.state_key.is_empty())
+                    .and_then(|etat| etat.content["alias"].as_str().map(str::to_owned));
+                if let Some(actuel) = actuel {
+                    if let Ok(alias_id) = RoomAliasId::parse(&actuel) {
+                        if let Err(error) = client.remove_room_alias(&alias_id).await {
+                            if !error.to_string().contains("M_NOT_FOUND") {
+                                return Err(matrix_sdk::Error::from(error).into());
+                            }
+                        }
+                    }
+                }
+                let salon = self.salon(salon).await?;
+                Box::pin(salon.send_state_event_raw("m.room.canonical_alias", "", json!({})))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Création d'un salon (`createChannel`) : mêmes état initial et niveaux
     /// que le JS ; public, il est ouvert à tous les utilisateurs du serveur.
     pub async fn creer_salon(&self, nom: &str, vocal: bool, publique: bool, chiffre: bool) -> Resultat<String> {
@@ -709,13 +860,119 @@ impl CoeurMatrix {
         requete.power_level_content_override = Some(brut(json!({
             "users": utilisateurs, "events_default": if bibliotheque { 50 } else { 0 },
             "state_default": 50, "invite": 50,
-            "events": { "org.matrix.msc3401.call.member": 0, EVENEMENT_VERSION: 0 },
+            "events": { "org.matrix.msc3401.call.member": 0, EVENEMENT_VERSION: 0, "com.sion.call.left": 0 },
         }))?);
         let salon = Box::pin(client.create_room(requete)).await?;
         let id = salon.room_id().to_string();
         // L'Espace sera lié avant d'inviter ses membres côté interface.
         if publique && espace.is_none() { Box::pin(self.ouvrir_a_tous(&id)).await; }
         Ok(id)
+    }
+
+    /// Requête pure de création d'un salon de session de transcription
+    /// (plan 3.2). Le `creation_content` part en JSON brut : le type typé
+    /// `CreationContent` perdrait la clé non standard `com.sion.transcript`.
+    pub(crate) fn requete_salon_transcription(
+        parent: &str,
+        session: &str,
+        started_by: &str,
+        started_at: i64,
+    ) -> Resultat<CreerSalon> {
+        let mut requete = CreerSalon::new();
+        requete.name = Some(nom_salon_transcription(started_at));
+        requete.topic = Some("Session de transcription d'un appel vocal".into());
+        requete.preset = Some(RoomPreset::PrivateChat);
+        requete.visibility = Visibility::Private;
+        requete.creation_content = Some(brut(json!({
+            "type": "com.sion.transcript",
+            "com.sion.transcript": {
+                "v": 1, "parent": parent, "session": session,
+                "started_by": started_by, "started_at": started_at
+            }
+        }))?);
+        let etat = vec![
+            json!({ "type": "m.room.encryption", "state_key": "", "content": { "algorithm": "m.megolm.v1.aes-sha2" } }),
+            json!({ "type": "m.room.history_visibility", "state_key": "", "content": { "history_visibility": "joined" } }),
+            json!({ "type": "m.room.join_rules", "state_key": "", "content": { "join_rule": "invite" } }),
+            json!({ "type": "m.room.guest_access", "state_key": "", "content": { "guest_access": "forbidden" } }),
+            json!({ "type": "com.sion.transcript.parent", "state_key": "", "content": { "parent": parent, "session": session, "v": 1 } }),
+        ];
+        requete.initial_state = etat.into_iter().map(brut).collect::<Resultat<_>>()?;
+        // L'override remplace l'objet `events` au lieu de le fusionner
+        // (Continuwuity 26.9.1) : les 100 des états sensibles sont explicites.
+        requete.power_level_content_override = Some(brut(json!({
+            "users": { started_by: 100 },
+            "users_default": 0, "events_default": 0, "state_default": 50,
+            "invite": 0, "kick": 50, "ban": 50, "redact": 50,
+            "events": {
+                "com.sion.transcript": 0,
+                "com.sion.transcript.summary": 0,
+                "com.sion.transcript.session": 0,
+                "com.sion.transcript.parent": 100,
+                "m.room.encryption": 100,
+                "m.room.history_visibility": 100,
+                "m.room.join_rules": 100,
+                "m.room.guest_access": 100,
+                "m.room.power_levels": 100,
+                "m.room.server_acl": 100,
+                "m.room.tombstone": 100,
+                "m.room.canonical_alias": 100
+            }
+        }))?);
+        Ok(requete)
+    }
+
+    /// Crée le salon de session lié à `parent`, attend qu'il soit chiffré puis
+    /// pose la règle push `dont_notify` (plan 3.2 / 4.1). Aucun texte transcrit
+    /// n'entre dans `name`, `topic` ni `creation_content`.
+    pub async fn creer_salon_transcription(
+        &self,
+        parent: &str,
+        session: &str,
+        started_at: i64,
+    ) -> Resultat<String> {
+        let client = self.client_actif().await?;
+        let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
+        let requete =
+            Self::requete_salon_transcription(parent, session, &moi, started_at)?;
+        let salon = Box::pin(client.create_room(requete)).await?;
+        let id = salon.room_id().to_string();
+        // Aucun segment ne doit partir avant que le chiffrement soit visible :
+        // sinon les premiers partiraient en clair dans un salon cru chiffré.
+        let mut chiffre = false;
+        for _ in 0..50 {
+            if Box::pin(salon.latest_encryption_state())
+                .await
+                .map(|etat| etat.is_encrypted())
+                .unwrap_or(false)
+            {
+                chiffre = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if !chiffre {
+            return Err(Erreur::Autre(
+                "salon de transcription non chiffré après création".into(),
+            ));
+        }
+        if let Err(error) = self
+            .definir_regle_push(
+                "global",
+                "room",
+                &id,
+                json!({ "actions": ["dont_notify"] }),
+            )
+            .await
+        {
+            log::warn!("[Sion][matrix] règle push du salon de transcription non posée : {error}");
+        }
+        Ok(id)
+    }
+
+    /// Vrai si le compte courant est membre effectif (`join`) du salon.
+    pub async fn est_membre(&self, salon: &str) -> Resultat<bool> {
+        Ok(self.salon(salon).await?.state() == matrix_sdk::RoomState::Joined)
     }
 
     /// MP avec un utilisateur (`createOrGetDMRoom`) : réutilise un MP
@@ -970,6 +1227,7 @@ impl CoeurMatrix {
     }
 
     async fn commande_admin_(&self, commande: &str) -> Resultat<String> {
+        let _une_a_la_fois = COMMANDES_ADMIN.lock().await;
         let client = self.client_actif().await?;
         let serveur = client.user_id().ok_or(Erreur::PasDeSession)?.server_name().to_string();
         let id = self.salon_admin().await?.ok_or_else(|| Erreur::Autre("Admin room not found".into()))?;
@@ -977,29 +1235,26 @@ impl CoeurMatrix {
         let robot = administration::robot(&serveur);
         let (cache, _poignees) = salon.event_cache().await.map_err(|e| Erreur::Autre(e.to_string()))?;
         let (_, mut abonnement) = cache.subscribe().await.map_err(|e| Erreur::Autre(e.to_string()))?;
+        // Ancre : dernier événement du fil avant l'envoi. Seul ce qui arrive
+        // ensuite peut être la réponse à cette commande.
+        let ancre = cache.events().await.unwrap_or_default().iter().rev().find_map(|ev| {
+            serde_json::from_str::<Value>(ev.raw().json().get())
+                .ok()
+                .and_then(|json| json.get("event_id").and_then(Value::as_str).map(str::to_owned))
+        });
         let envoi = maintenant_ms();
         Box::pin(salon.send_raw("m.room.message", json!({ "msgtype": "m.text", "body": commande })).into_future()).await?;
         let reponse = async {
             loop {
-                for ev in cache.events().await.unwrap_or_default().iter().rev() {
-                    let Ok(json) = serde_json::from_str::<Value>(ev.raw().json().get()) else { continue };
-                    if json.get("origin_server_ts").and_then(Value::as_i64).unwrap_or(0) < envoi - 2_000 {
-                        break;
-                    }
-                    if json.get("type").and_then(Value::as_str) != Some("m.room.message")
-                        || json.get("sender").and_then(Value::as_str) != Some(robot.as_str())
-                    {
-                        continue;
-                    }
-                    let contenu = json.get("content").cloned().unwrap_or(Value::Null);
-                    let texte = contenu
-                        .get("formatted_body")
-                        .or_else(|| contenu.get("body"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if !texte.is_empty() {
-                        return Some(texte.to_owned());
-                    }
+                let evenements: Vec<Value> = cache
+                    .events()
+                    .await
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|ev| serde_json::from_str::<Value>(ev.raw().json().get()).ok())
+                    .collect();
+                if let Some(texte) = reponse_robot(&evenements, ancre.as_deref(), &robot, envoi) {
+                    return Some(texte);
                 }
                 match abonnement.recv().await {
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
@@ -1101,6 +1356,84 @@ fn administration_etapes(r: ReponseServeur) -> EtapesInscription {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn message(id: &str, expeditrice: &str, ts: i64, texte: &str) -> Value {
+        json!({
+            "type": "m.room.message", "event_id": id, "sender": expeditrice,
+            "origin_server_ts": ts, "content": { "msgtype": "m.text", "body": texte }
+        })
+    }
+
+    /// Le robot répond en HTML : `formatted_body` fait foi, sinon `body`.
+    fn reponse_html(id: &str, robot: &str, ts: i64, texte: &str) -> Value {
+        json!({
+            "type": "m.room.message", "event_id": id, "sender": robot,
+            "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": texte, "formatted_body": format!("<p>{texte}</p>") }
+        })
+    }
+
+    /// Deux commandes rapprochées : la réponse de la première (avant l'ancre)
+    /// ne doit jamais être prise pour celle de la seconde, quel que soit
+    /// l'ordre d'arrivée des autres événements du fil.
+    #[test]
+    fn la_reponse_du_robot_est_lue_apres_l_ancre_et_jamais_avant() {
+        let robot = "@conduit:hs";
+        let ancree = message("$cmd1", "@moi:hs", 1_000, "!admin server uptime");
+        let reponse_uptime = reponse_html("$r1", robot, 1_100, "Uptime: 2 days");
+        let commande = message("$ancre", "@autre:hs", 2_000, "bruit");
+        let reponse_liste = reponse_html("$r2", robot, 2_100, "Found 1 local user account(s): @flammemob:hs");
+        // Ordre d'arrivée 1 : tout est déjà dans le cache.
+        assert_eq!(
+            reponse_robot(
+                &[ancree.clone(), reponse_uptime.clone(), commande.clone(), reponse_liste.clone()],
+                Some("$ancre"),
+                robot,
+                2_000
+            )
+            .as_deref(),
+            Some("<p>Found 1 local user account(s): @flammemob:hs</p>")
+        );
+        // Ordre d'arrivée 2 : la réponse de la commande précédente arrive
+        // après l'ancre (latence réseau) — elle ne compte pas pour autant.
+        assert_eq!(
+            reponse_robot(&[commande.clone(), reponse_liste.clone()], Some("$ancre"), robot, 2_000)
+                .as_deref(),
+            Some("<p>Found 1 local user account(s): @flammemob:hs</p>")
+        );
+        // Ordre d'arrivée 3 : rien après l'ancre encore, même si une réponse
+        // antérieure est très récente.
+        assert_eq!(
+            reponse_robot(&[reponse_uptime, commande.clone()], Some("$ancre"), robot, 2_000),
+            None
+        );
+        // Une réponse vide ne masque pas la vraie.
+        let vide = reponse_html("$vide", robot, 2_050, "");
+        assert_eq!(
+            reponse_robot(&[commande, vide, reponse_liste], Some("$ancre"), robot, 2_000).as_deref(),
+            Some("<p>Found 1 local user account(s): @flammemob:hs</p>")
+        );
+    }
+
+    /// Ancre évincée du cache : repli sur l'horodatage, jamais sur un message
+    /// antérieur à l'envoi.
+    #[test]
+    fn une_ancre_absente_replie_sur_l_horodatage_d_envoi() {
+        let robot = "@conduit:hs";
+        let ancienne = reponse_html("$ancienne", robot, 900, "Uptime: 1 day");
+        let recente = reponse_html("$recente", robot, 1_500, "Token revoked successfully.");
+        assert_eq!(
+            reponse_robot(&[ancienne.clone(), recente.clone()], Some("$disparue"), robot, 1_400)
+                .as_deref(),
+            Some("<p>Token revoked successfully.</p>")
+        );
+        assert_eq!(
+            reponse_robot(&[ancienne, recente], None, robot, 0).as_deref(),
+            Some("<p>Uptime: 1 day</p>")
+        );
+    }
+
     #[test]
     fn les_profils_des_autres_membres_ne_relisent_pas_toute_l_administration() {
         let membre = |user: &str| serde_json::from_value::<matrix_sdk::ruma::events::AnySyncStateEvent>(json!({
@@ -1114,7 +1447,6 @@ mod tests {
         })).unwrap();
         assert!(actualise_navigation_admin(&niveaux,"@moi:hs","@conduit:hs"));
     }
-    use super::*;
 
     #[tokio::test]
     async fn annuaire_vide_sans_requete_et_recherche_authentifiee() {
@@ -1152,6 +1484,118 @@ mod tests {
         assert_eq!((e.disabled, e.session.as_str(), e.flows[0]["stages"][0].as_str()), (false, "s1", Some("m.login.registration_token")));
         assert_eq!(r(200, json!({})).flows, json!([{ "stages": ["m.login.dummy"] }]));
         assert!(r(500, Value::Null).disabled);
+    }
+
+    #[test]
+    fn le_nom_de_session_ne_contient_que_la_date() {
+        assert_eq!(nom_salon_transcription(0), "Transcription — 01/01/1970 00:00");
+        assert_eq!(
+            nom_salon_transcription(1_763_812_320_000),
+            "Transcription — 22/11/2025 11:52"
+        );
+    }
+
+    #[test]
+    fn la_requete_de_session_porte_le_type_et_tous_les_pouvoirs() {
+        let requete = CoeurMatrix::requete_salon_transcription(
+            "!vocal:hs",
+            "s1",
+            "@alice:hs",
+            1_763_812_320_000,
+        )
+        .expect("requête");
+        assert_eq!(requete.preset, Some(RoomPreset::PrivateChat));
+        assert_eq!(requete.visibility, Visibility::Private);
+        let raw = |valeur: &Raw<_>| -> Value {
+            serde_json::from_str(valeur.json().get()).expect("json brut")
+        };
+        let creation = raw(
+            requete
+                .creation_content
+                .as_ref()
+                .expect("creation_content"),
+        );
+        assert_eq!(creation["type"], "com.sion.transcript");
+        assert_eq!(
+            creation["com.sion.transcript"],
+            json!({
+                "v": 1, "parent": "!vocal:hs", "session": "s1",
+                "started_by": "@alice:hs", "started_at": 1_763_812_320_000i64
+            })
+        );
+        let etats: Vec<Value> = requete
+            .initial_state
+            .iter()
+            .map(|etat| serde_json::from_str(etat.json().get()).expect("état"))
+            .collect();
+        assert_eq!(etats.len(), 5, "{etats:?}");
+        let par_type = |type_: &str| {
+            etats
+                .iter()
+                .find(|etat| etat["type"] == type_)
+                .unwrap_or_else(|| panic!("état {type_} absent : {etats:?}"))
+        };
+        assert_eq!(
+            par_type("m.room.encryption")["content"]["algorithm"],
+            "m.megolm.v1.aes-sha2"
+        );
+        assert_eq!(
+            par_type("m.room.history_visibility")["content"]["history_visibility"],
+            "joined"
+        );
+        assert_eq!(par_type("m.room.join_rules")["content"]["join_rule"], "invite");
+        assert_eq!(
+            par_type("m.room.guest_access")["content"]["guest_access"],
+            "forbidden"
+        );
+        assert_eq!(
+            par_type("com.sion.transcript.parent")["content"],
+            json!({ "parent": "!vocal:hs", "session": "s1", "v": 1 })
+        );
+    }
+
+    #[test]
+    fn l_override_des_pouvoirs_explicite_les_etats_sensibles() {
+        let requete = CoeurMatrix::requete_salon_transcription(
+            "!vocal:hs",
+            "s1",
+            "@alice:hs",
+            1_000,
+        )
+        .expect("requête");
+        let pouvoirs: Value = serde_json::from_str(
+            requete
+                .power_level_content_override
+                .as_ref()
+                .expect("override")
+                .json()
+                .get(),
+        )
+        .expect("json brut");
+        assert_eq!(pouvoirs["users"]["@alice:hs"], 100);
+        assert_eq!(pouvoirs["users_default"], 0);
+        assert_eq!(pouvoirs["events_default"], 0);
+        assert_eq!(pouvoirs["state_default"], 50);
+        assert_eq!(pouvoirs["invite"], 0);
+        for type_ in [
+            "m.room.encryption", "m.room.history_visibility", "m.room.join_rules",
+            "m.room.guest_access", "m.room.power_levels", "m.room.server_acl",
+            "m.room.tombstone", "m.room.canonical_alias", "com.sion.transcript.parent",
+        ] {
+            assert_eq!(pouvoirs["events"][type_], 100, "{type_}");
+        }
+        for type_ in [
+            "com.sion.transcript", "com.sion.transcript.summary",
+            "com.sion.transcript.session",
+        ] {
+            assert_eq!(pouvoirs["events"][type_], 0, "{type_}");
+        }
+        // Aucun texte transcrit ne doit fuiter dans le nom ou le sujet.
+        let nom = requete.name.as_deref().unwrap_or_default().to_lowercase();
+        let sujet = requete.topic.as_deref().unwrap_or_default().to_lowercase();
+        for interdit in ["segment", "bonjour", "salut"] {
+            assert!(!nom.contains(interdit) && !sujet.contains(interdit));
+        }
     }
 
     #[test]
