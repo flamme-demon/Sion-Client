@@ -249,6 +249,10 @@ mod tests {
     use super::*;
     use crate::meme_overlay::image_depuis_rgba;
 
+    /// `preparer` passe par la file unique du moteur média de sion-inference :
+    /// deux tests en parallèle s'y refuseraient l'un l'autre (« déjà en cours »).
+    static MOTEUR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Fait surgir un vrai meme à l'écran — pas un test, un outil de réglage.
     ///
     /// `SION_MEME_APERCU=video.mp4 cargo test -j4 --lib meme_pop::tests::apercu
@@ -286,6 +290,7 @@ mod tests {
             eprintln!("ffmpeg absent : test ignoré");
             return;
         };
+        let _moteur = MOTEUR.lock().unwrap_or_else(|e| e.into_inner());
         let p = preparer("ffmpeg", &source, 1_000, 60_000).expect("préparation");
         assert_eq!(p.mime, "video/mp4");
         assert!(p.duree_ms <= 10_100, "durée {}", p.duree_ms);
@@ -322,6 +327,7 @@ mod tests {
             &["-f", "lavfi", "-i", "color=c=red:s=32x32:r=60:d=2,drawbox=color=blue:t=fill:enable='gte(n,106)'",
               "-c:v", "ffv1"],
         ).expect("source à 60 images/s");
+        let _moteur = MOTEUR.lock().unwrap_or_else(|e| e.into_inner());
         let p = preparer("ffmpeg", &source, 517, 1_257).expect("coupe entre deux images");
         let pixels = |chemin: &str| {
             let sortie = crate::hidden_command("ffmpeg").args([
@@ -354,6 +360,7 @@ mod tests {
             eprintln!("ffmpeg absent : test ignoré");
             return;
         };
+        let _moteur = MOTEUR.lock().unwrap_or_else(|e| e.into_inner());
         let p = preparer("ffmpeg", &source, 0, 5_000).expect("préparation");
         assert_eq!(p.mime, "image/gif");
         for f in [Some(&p.video), p.apercu.as_ref()].into_iter().flatten() {
