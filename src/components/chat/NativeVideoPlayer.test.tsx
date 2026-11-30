@@ -38,6 +38,9 @@ it("sort le mini-lecteur du fil contenu et conserve le canvas et la lecture au r
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   mocks.inscrire.mockResolvedValue(mocks.liberer);
   mocks.ouvrir.mockResolvedValue({ actif: true, largeur: 1920, hauteur: 1080, duree_ms: 10_000, en_pause: false });
+  // Le lecteur actif relit son état toutes les 250 ms : un test plus long
+  // que ce délai doit trouver une promesse, pas `undefined`.
+  mocks.etat.mockResolvedValue({ actif: true, largeur: 1920, hauteur: 1080, duree_ms: 10_000, en_pause: false });
   vue.container.style.cssText = "overflow-y: auto; contain: strict; height: 400px";
   vi.spyOn(vue.container, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 200, 600, 400));
   const fermer = vi.fn();
@@ -72,6 +75,7 @@ it("rejoint le curseur avant de rétablir le son et transmet sa position au déc
   const ouvert = { actif: true, largeur: 640, hauteur: 360, duree_ms: 20_000, position_ms: 0, en_pause: false, a_du_son: true };
   mocks.ouvrir.mockResolvedValue(ouvert);
   mocks.seek.mockResolvedValue({ ...ouvert, position_ms: 7_000 });
+  mocks.etat.mockResolvedValue({ ...ouvert, position_ms: 7_000 });
   const suivre = vi.fn();
   await vue.render(<NativeVideoPlayer source="clip.mp4" departMs={7_000} onClose={() => {}} onEtatChange={suivre} />);
   expect(mocks.seek).toHaveBeenCalledWith(7_000);
