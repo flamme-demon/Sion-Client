@@ -1,9 +1,11 @@
 name: Release
 
-# Triggered when we push a `v*` tag (e.g. `v1.1.0`). Builds Linux AppImage,
-# Windows NSIS installer (.exe) and Android APK in parallel, then publishes a
-# GitHub Release with the artifacts attached. The version string is derived from the tag itself
-# so we don't have to keep the workflow in sync with package.json.
+# Triggered when we push a `v*` tag (e.g. `v1.1.0`). Builds the GPUI desktop
+# client (Linux .tar.gz, Windows .zip) and the Android APK in parallel, then
+# publishes a GitHub Release with the artifacts attached. Since 2.1 the Tauri
+# desktop packages (AppImage, NSIS) are only built on request
+# (workflow_dispatch, `tauri_desktop`). The version string is derived from the
+# tag itself so we don't have to keep the workflow in sync with package.json.
 
 on:
   push:
@@ -19,6 +21,10 @@ on:
         description: 'Publish a release from the requested tag (tag pushes always publish).'
         type: boolean
         default: false
+      tauri_desktop:
+        description: 'Also build the legacy Tauri desktop packages (AppImage, NSIS, updater.json).'
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # needed to create a GitHub Release
@@ -30,6 +36,9 @@ jobs:
   # bun + rust + the WRY/WebKitGTK and audio system libs.
   # -------------------------------------------------------------------------
   build-linux:
+    # Client Tauri bureau : remplacé par GPUI depuis la 2.1, construit sur
+    # demande seulement (un push de tag n'a pas d'inputs → job sauté).
+    if: ${{ inputs.tauri_desktop }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -206,6 +215,7 @@ jobs:
   # binary.
   # -------------------------------------------------------------------------
   build-windows:
+    if: ${{ inputs.tauri_desktop }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -434,6 +444,219 @@ jobs:
           if-no-files-found: error
 
   # -------------------------------------------------------------------------
+  # GPUI Linux : FFmpeg 9.0.2 STATIQUE compilé ici pour linux64 et win64
+  # (sources épinglées par SHA-256 dans build-ffmpeg-static.sh), archive
+  # autonome .tar.gz, puis sion_video.dll cross-compilé pour le job Windows,
+  # qui ne compile plus le module. Mêmes étapes que `gpui-linux-video` (ci.yml).
+  # -------------------------------------------------------------------------
+  build-gpui-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # FFmpeg statique ×2, libwebrtc et le build release : le disque du
+      # runner (~14 Go libres) est juste.
+      - name: Libérer de la place
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell \
+            /usr/local/lib/android
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config nasm curl patchelf python3 meson \
+            ninja-build cmake xz-utils unzip wine64 \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            libc6-dev linux-libc-dev libasound2-dev libudev-dev libpulse-dev \
+            libxcb1-dev libva-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev
+
+      - name: Install clang 21 (libwebrtc hermetic libc++)
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
+
+      # Même chaîne que sion-gpui/ et crates/sion-video/ (rust-toolchain.toml).
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          components: rustfmt, clippy
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, x86_64-pc-windows-msvc
+
+      - name: Cache FFmpeg statique (sources + prefixe)
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+          restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
+
+      - name: Cache cargo registry + release build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            sion-gpui/target-release
+          key: ${{ runner.os }}-cargo-gpui-release-${{ hashFiles('sion-gpui/Cargo.lock', 'crates/sion-video/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-gpui-release-
+
+      - name: Build FFmpeg 9.0.2 statique (linux64 + win64)
+        run: |
+          bash build-scripts/build-ffmpeg-static.sh linux64
+          bash build-scripts/build-ffmpeg-static.sh win64
+
+      - name: Composants FFmpeg (filtres, codecs, conteneurs, indev)
+        run: |
+          python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
+          python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+
+      - name: Build the Linux package
+        env:
+          CC: clang-21
+          CXX: clang++-21
+        run: bash build-scripts/package-gpui.sh
+
+      - name: Verify the package without ffmpeg on PATH
+        run: |
+          set -euo pipefail
+          shim="$RUNNER_TEMP/no-ffmpeg-path"
+          mkdir -p "$shim"
+          IFS=':' read -r -a entries <<< "$PATH"
+          for entry in "${entries[@]}"; do
+            [ -d "$entry" ] || continue
+            for file in "$entry"/*; do
+              [ -e "$file" ] || continue
+              case "$(basename "$file")" in ffmpeg|ffprobe|ffplay) continue ;; esac
+              ln -sf "$file" "$shim/$(basename "$file")" || true
+            done
+          done
+          export PATH="$shim"
+          if command -v ffmpeg >/dev/null 2>&1 || command -v ffprobe >/dev/null 2>&1; then
+            echo "ffmpeg/ffprobe encore joignable dans le PATH de verification" >&2
+            exit 1
+          fi
+          python3 build-scripts/check-gpui-package.py --no-gui
+
+      - name: Cross-build sion_video.dll and run the Wine smoke test
+        run: bash build-scripts/build-gpui-video-win.sh --smoke
+
+      - name: Upload the Linux package
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpui-linux
+          path: |
+            dist/gpui/sion-gpui-linux-*.tar.gz
+            dist/gpui/sion-gpui-linux-*.tar.gz.sha256
+          if-no-files-found: error
+
+      # Fichiers d'un même dossier : l'artefact est plat (sion_video.dll et
+      # ses traces à la racine), ce que le job Windows attend.
+      - name: Upload the Windows video module for the native job
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpui-video-win64
+          path: |
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/sion_video.dll
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-LICENSE.txt
+            target-win64/x86_64-pc-windows-gnu/release/sion-gpui-libs/FFMPEG-STATIC.txt
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # GPUI Windows : sion-gpui.exe (MSVC) avec les codecs NVIDIA, le module
+  # vidéo du job Linux et les DLL de transcription ; package-gpui.ps1 vérifie
+  # le contenu et produit sion-gpui-windows-x64.zip.
+  # -------------------------------------------------------------------------
+  build-gpui-windows:
+    needs: build-gpui-linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
+
+      - name: Cache cargo registry + build artifacts
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-gpui-${{ hashFiles('sion-gpui/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-gpui-
+
+      # Même archive épinglée que le job Tauri Windows : webrtc-sys compile
+      # NVENC/NVDEC dès qu'il trouve <CUDA_HOME>\include\cuda.h et lib\x64\cuda.lib.
+      - name: En-têtes CUDA (NVENC)
+        shell: pwsh
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $archive = "cuda_cudart-windows-x86_64-13.3.29-archive.zip"
+          $zip = "$env:RUNNER_TEMP\$archive"
+          Invoke-WebRequest -Uri "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/$archive" -OutFile $zip -UseBasicParsing
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "1feb7dd266813ffe8dbc24e115183a5ac35a4795c8d34aca0df85ab616b64d9c") {
+            Write-Error "empreinte inattendue de $archive : $hash"
+            exit 1
+          }
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\cuda" -Force
+          $racine = (Get-ChildItem "$env:RUNNER_TEMP\cuda" -Directory | Select-Object -First 1).FullName
+          foreach ($f in @("include\cuda.h", "lib\x64\cuda.lib")) {
+            if (-not (Test-Path "$racine\$f")) { Write-Error "$f absent de $archive"; exit 1 }
+          }
+          "CUDA_HOME=$racine" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "CUDA_HOME = $racine"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: gpui-video-win64
+          path: ${{ runner.temp }}\gpui-video-win64
+
+      - name: Build and package sion-gpui.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "CUDA_HOME = $env:CUDA_HOME"
+          .\build-scripts\package-gpui.ps1 -VideoModule "$env:RUNNER_TEMP\gpui-video-win64\sion_video.dll"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify NVIDIA codecs in the binary
+        shell: pwsh
+        run: |
+          $bin = "src-tauri/target/release/sion-gpui.exe"
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($bin))
+          $count = ([regex]::Matches($text, "NvEncoderCuda|nvEncodeAPI|libnvidia-encode|NvDecoder")).Count
+          Write-Host "marqueurs NVIDIA dans le binaire : $count (attendu >= 5)"
+          if ($count -lt 5) {
+            Write-Error "NVENC/NVDEC absents de sion-gpui.exe : build sans CUDA ?"
+            exit 1
+          }
+
+      - name: Upload the Windows package
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpui-windows
+          path: |
+            dist/gpui/sion-gpui-windows-x64.zip
+            dist/gpui/sion-gpui-windows-x64.zip.sha256
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
   # Android (APK arm64). Même script qu'en local (build-scripts/build-android.sh
   # build) : moteur Matrix Rust, voix Rust (libwebrtc Android précompilée,
   # libwebrtc.jar). Signé avec la clé des 1.x — secrets ANDROID_* — sans quoi
@@ -570,10 +793,11 @@ jobs:
   # release post-publish to add a curated changelog.
   # -------------------------------------------------------------------------
   release:
-    needs: [build-linux, build-windows, build-android]
-    # Stable releases require all three advertised platforms. Prereleases may
-    # publish desktop artifacts while Android is repaired separately.
-    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.publish) && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' && (contains(inputs.tag || github.ref_name, '-') || needs.build-android.result == 'success') }}
+    needs: [build-linux, build-windows, build-android, build-gpui-linux, build-gpui-windows]
+    # GPUI Linux + Windows are always required. Stable releases also require
+    # Android; prereleases may publish while Android is repaired separately.
+    # The Tauri desktop packages are required only when requested.
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.publish) && needs.build-gpui-linux.result == 'success' && needs.build-gpui-windows.result == 'success' && (contains(inputs.tag || github.ref_name, '-') || needs.build-android.result == 'success') && (!inputs.tauri_desktop || (needs.build-linux.result == 'success' && needs.build-windows.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -581,17 +805,38 @@ jobs:
           fetch-depth: 0   # need history to compute "since previous tag"
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Download Linux artifact
+      - name: Download Tauri Linux artifact
+        if: ${{ needs.build-linux.result == 'success' }}
         uses: actions/download-artifact@v8
         with:
           name: linux-appimage
           path: ./artifacts
 
-      - name: Download Windows artifact
+      - name: Download Tauri Windows artifact
+        if: ${{ needs.build-windows.result == 'success' }}
         uses: actions/download-artifact@v8
         with:
           name: windows-nsis
           path: ./artifacts
+
+      - name: Download GPUI packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: gpui-*
+          merge-multiple: true
+          path: ./gpui
+
+      # Noms versionnés pour la page de release ; les .sha256 de chaque
+      # script nomment l'ancien fichier, d'où un SHA256SUMS recalculé.
+      - name: Name GPUI packages after the version
+        run: |
+          set -euo pipefail
+          VERSION="${{ inputs.tag || github.ref_name }}"
+          VERSION="${VERSION#v}"
+          mv ./gpui/sion-gpui-linux-x86_64.tar.gz "./artifacts/Sion-GPUI-${VERSION}-linux-x86_64.tar.gz"
+          mv ./gpui/sion-gpui-windows-x64.zip "./artifacts/Sion-GPUI-${VERSION}-windows-x64.zip"
+          (cd ./artifacts && sha256sum Sion-GPUI-*.tar.gz Sion-GPUI-*.zip > SHA256SUMS-GPUI.txt)
+          cat ./artifacts/SHA256SUMS-GPUI.txt
 
       - name: Download Android artifact
         if: ${{ needs.build-android.result == 'success' }}
@@ -600,7 +845,10 @@ jobs:
           name: android-apk
           path: ./artifacts
 
+      # Manifeste du programme de mise à jour Tauri : seulement si ses
+      # paquets bureau sont publiés. Android n'en dépend pas (updateService.ts).
       - name: Create signed update manifest
+        if: ${{ needs.build-linux.result == 'success' && needs.build-windows.result == 'success' }}
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: python3 build-scripts/create-updater-manifest.py ./artifacts "$RELEASE_TAG" --require-desktop
@@ -626,9 +874,10 @@ jobs:
           fi
           # APK présent seulement si le job Android a réussi.
           shopt -s nullglob
-          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater.json)
+          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater.json \
+            ./artifacts/Sion-GPUI-*.tar.gz ./artifacts/Sion-GPUI-*.zip ./artifacts/SHA256SUMS-GPUI.txt)
           gh release create "$TAG" \
-            --title "Sion Client $TAG" \
+            --title "Sion $TAG" \
             "${NOTES_ARGS[@]}" \
             $PRERELEASE \
             "${FICHIERS[@]}" 2>/dev/null || {

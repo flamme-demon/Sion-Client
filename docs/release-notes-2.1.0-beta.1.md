@@ -1,0 +1,60 @@
+# Sion 2.1.0-beta.1
+
+Première beta de la 2.1. Sur ordinateur, Sion passe à un **nouveau client
+natif**, écrit en Rust avec GPUI, sans navigateur intégré. Il garde les
+moteurs Matrix, voix et vidéo de la 2.0. Android continue avec son
+application, qui reçoit les corrections de la 2.0.3.
+
+Cette beta sert à trouver ce qui casse encore avant la version finale.
+
+## Téléchargements
+
+| Système | Fichier | Lancement |
+|---|---|---|
+| Linux x86_64 | `Sion-GPUI-2.1.0-beta.1-linux-x86_64.tar.gz` | décompresser, puis `sion-gpui/lancer.sh` |
+| Windows x64 | `Sion-GPUI-2.1.0-beta.1-windows-x64.zip` | décompresser, puis `sion-gpui\lancer.cmd` |
+| Android arm64 | `.apk` | s'installe par-dessus la 2.0 |
+
+Les empreintes SHA-256 des paquets ordinateur sont dans `SHA256SUMS-GPUI.txt`.
+
+Les paquets ordinateur sont **portables** : pas d'installeur et pas encore de
+mise à jour automatique. La prochaine beta se télécharge à la main. Le paquet
+Windows n'est pas signé : SmartScreen peut demander une confirmation.
+
+Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Une installation
+existante continue de fonctionner à côté du nouveau client.
+
+## Nouveau client ordinateur
+
+- **Même disposition que la 2.0** : espaces, salons, discussion, appels
+  vocaux et vidéo, partage d'écran, mèmes, boards, transcription et
+  administration.
+- **Reprise du profil 2.0** : session, réglages, fonds de panneaux et de
+  caméra, modèles de transcription. La session est **déplacée**, pas copiée :
+  deux clients sur la même base de chiffrement la casseraient. Après la
+  reprise, le client 2.0 demande une nouvelle connexion.
+- **Vidéo intégrée** : FFmpeg 9.0.2 est embarqué dans le module vidéo. Aucun
+  programme `ffmpeg` n'est à installer, sous Linux comme sous Windows.
+- **Transcription des appels** : une session partagée par appel, même quand
+  plusieurs participants la démarrent en même temps. L'interrupteur « Ma
+  voix » choisit si sa propre voix est transcrite. « Terminer » demande une
+  confirmation sur place. Le résumé s'ouvre dans une vraie fenêtre, avec
+  Copier et Exporter.
+- **Sobriété** : mémoire stable sur plusieurs jours d'ouverture, environ
+  130 Mo de mémoire vidéo.
+
+## Android
+
+- Les messages privés et les pokes reçus en privé ne sont plus perdus en
+  modes « Mentions » et « Minimal » quand les conversations se chargent
+  après la connexion.
+- Les noms des conversations, leur statut privé et les réglages de
+  notifications restent à jour dans le service en arrière-plan.
+- Le bandeau de mise à jour respecte la zone de sécurité de l'écran (encoche,
+  paysage).
+
+## Limites connues
+
+- Les essais vocaux à plusieurs sur le nouveau client restent à élargir :
+  signalez tout écart de son, de partage ou de transcription.
+- Pas de version macOS.
