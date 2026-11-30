@@ -6,9 +6,10 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  // Build outputs — src-tauri/target holds CMake/codegen artifacts that
-  // happen to end in .ts/.js and must never be linted.
-  globalIgnores(['dist', 'dist-appimage', 'src-tauri/target', 'src-tauri/gen']),
+  // Build outputs — every Cargo target dir (src-tauri/target, sion-gpui/target*,
+  // crates/*/target, /target-*) holds CMake/codegen artifacts that happen to
+  // end in .ts/.js and must never be linted.
+  globalIgnores(['dist', 'dist-appimage', '**/target', '**/target-*', 'src-tauri/gen']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
