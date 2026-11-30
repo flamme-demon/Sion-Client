@@ -774,7 +774,7 @@
     "update": {
       "megabytes": "{{value}} MB",
       "notPackaged": "In-place update unavailable: this Sion is not running from its package (or its folder is read-only). “Download” opens the release page.",
-      "badSignature": "invalid signature, package rejected",
+      "badSignature": "Invalid signature, package rejected",
       "readOnly": "Sion folder is read-only:"
     }
   }

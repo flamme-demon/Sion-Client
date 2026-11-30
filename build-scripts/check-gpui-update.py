@@ -165,7 +165,7 @@ def main():
                                    env=dict(environment, SION_GPUI_UPDATE_KEY=generate(work / "other.key")),
                                    stdout=(work / "foreign.log").open("w"), stderr=subprocess.STDOUT)
         try:
-            wait(lambda: any(text in logs() for text in ("signature invalide", "invalid signature")),
+            wait(lambda: any(text in logs() for text in ("Signature invalide", "Invalid signature")),
                  120, "le paquet signé par une autre clé n'a pas été refusé")
             time.sleep(1)
             capture("update-banner-refused", foreign.pid)

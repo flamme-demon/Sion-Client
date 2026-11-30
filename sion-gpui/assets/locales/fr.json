@@ -774,7 +774,7 @@
     "update": {
       "megabytes": "{{value}} Mo",
       "notPackaged": "Mise à jour en place indisponible : ce Sion ne tourne pas depuis son paquet (ou son dossier n’est pas modifiable). « Télécharger » ouvre la page de la version.",
-      "badSignature": "signature invalide, paquet refusé",
+      "badSignature": "Signature invalide, paquet refusé",
       "readOnly": "Dossier de Sion non modifiable :"
     }
   }

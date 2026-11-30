@@ -3,7 +3,7 @@ use super::*;
 impl SionApp {
     /// Géométrie commune à la carte et à son témoin de clic (aperçu) : centre
     /// de la zone de contenu, sous l'en-tête du salon, largeur bornée.
-    fn error_banner_geometry(&self, window: &Window) -> (f32, f32, f32) {
+    pub(super) fn error_banner_geometry(&self, window: &Window) -> (f32, f32, f32) {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
         let viewport_height = f32::from(viewport.height);

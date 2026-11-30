@@ -313,13 +313,18 @@ impl SionApp {
             return div().into_any_element();
         };
         let p = self.palette;
-        let viewport = f32::from(window.viewport_size().width);
-        let width = (viewport - 24.).clamp(240., 560.);
-        let left = ((viewport - width) / 2.).max(12.);
+        // Même place que le bandeau d'erreur (centre de la zone de contenu,
+        // sous l'en-tête du salon), et juste sous lui quand il est affiché.
+        let (left, mut top, width) = self.error_banner_geometry(window);
+        if self.error.is_some() {
+            if let Some(error) = self.module_bounds.borrow().get("global-error") {
+                top = top.max(f32::from(error.bottom()) + 8.);
+            }
+        }
         let mut card = div()
             .id("update-banner")
             .absolute()
-            .top(px(12.))
+            .top(px(top))
             .left(px(left))
             .w(px(width))
             .rounded(px(14.))
