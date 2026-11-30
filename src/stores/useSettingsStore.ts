@@ -428,7 +428,6 @@ export const useSettingsStore = create<SettingsState>()(
       },
       setNotificationMode: (v) => {
         set({ notificationMode: v });
-        import("../services/androidVoiceService").then(({ setNotificationMode: syncMode }) => syncMode(v)).catch(() => {});
         import("../services/pushService").then(({ syncPushRules }) => syncPushRules(v)).catch(() => {});
       },
     }),

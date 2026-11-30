@@ -7501,7 +7501,7 @@ dependencies = [
 
 [[package]]
 name = "sion-client"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -7580,6 +7580,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "windows",
 ]

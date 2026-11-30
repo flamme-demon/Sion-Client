@@ -358,9 +358,17 @@ export function NativeVideoPlayer({ source, onClose, ratio, hauteurMax = 340, de
   }, []);
   const flottant = horsChamp && actif && !pleinEcran && !pleinFenetre;
   useLayoutEffect(() => {
-    (flottant || pleinFenetre ? document.body : placeRef.current)?.appendChild(hote);
+    const parent = flottant || pleinFenetre ? document.body : placeRef.current;
+    // appendChild détache puis réinsère même chez le même parent : le
+    // navigateur quitte alors le plein écran du lecteur. Une nouvelle
+    // résolution change `mesurer`, sans nécessiter de déplacer son hôte.
+    // Depuis le mini-lecteur, on garde aussi l'hôte en place jusqu'à la
+    // sortie du plein écran, puis seulement on le rend à sa bulle.
+    if (parent && hote.parentElement !== parent && !hote.contains(document.fullscreenElement)) {
+      parent.appendChild(hote);
+    }
     mesurer(true);
-  }, [hote, flottant, pleinFenetre, mesurer]);
+  }, [hote, flottant, pleinFenetre, pleinEcran, mesurer]);
   useLayoutEffect(() => () => hote.remove(), [hote]);
   // Coin bas droit de la liste des messages, recalculé si la fenêtre change.
   const [coin, setCoin] = useState({ droite: MINI_MARGE, bas: MINI_MARGE, largeurMax: MINI_LARGEUR });

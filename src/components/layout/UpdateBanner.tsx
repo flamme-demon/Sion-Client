@@ -55,12 +55,7 @@ export function UpdateBanner() {
     status === "installing" ? t("update.installing") : status === "permission" ? t("update.permission") :
     stagedPath ? t("update.ready", { version: update.version }) : t("update.available", { version: update.version });
   return <>
-    <div className="sion-update-banner" role="region" aria-label={t("update.title")} style={{
-      position: "fixed", top: 0, left: 0, right: 0, zIndex: 9999, display: "flex", flexWrap: "wrap",
-      alignItems: "center", justifyContent: "center", gap: 8, padding: "8px 16px",
-      background: "var(--color-primary)", color: "var(--color-on-primary)", fontSize: 12,
-      boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
-    }}>
+    <div className="sion-update-banner" role="region" aria-label={t("update.title")}>
       {channel && <strong>{channel}</strong>}
       <span role="status">{message}</span>
       {status === "downloading" && <div className="sion-update-transfer">

@@ -20,18 +20,17 @@ static const char CUDA_DYNAMIC_LIBRARY[] = "libcuda.so.1";
 
 namespace livekit_ffi {
 
-#define __CUCTX_CUDA_CALL(call, ret)                        \
-  CUresult err__ = call;                                    \
-  if (err__ != CUDA_SUCCESS) {                              \
-    const char* szErrName = NULL;                           \
-    cuGetErrorName(err__, &szErrName);                      \
-    RTC_LOG(LS_ERROR) << "CudaContext error " << szErrName; \
-    return ret;                                             \
-  }
-
-#define CUCTX_CUDA_CALL_ERROR(call) \
-  do {                              \
-    __CUCTX_CUDA_CALL(call, err__); \
+// All callers return bool. Returning a nonzero CUresult here would turn an
+// initialization failure (including out-of-memory) into a false success.
+#define CUCTX_CUDA_CALL_ERROR(call)                          \
+  do {                                                     \
+    const CUresult cuda_result = call;                      \
+    if (cuda_result != CUDA_SUCCESS) {                      \
+      const char* error_name = nullptr;                     \
+      cuGetErrorName(cuda_result, &error_name);             \
+      RTC_LOG(LS_ERROR) << "CudaContext error " << error_name; \
+      return false;                                        \
+    }                                                      \
   } while (0)
 
 static void* s_module_ptr = nullptr;

@@ -93,19 +93,26 @@ object PushRecus {
         val vivante = MainActivity.vivante || auPremierPlan(context)
         val temps = avis.optLong("time", 0)
         val age = if (temps > 0) System.currentTimeMillis() / 1000 - temps else 0
-        android.util.Log.i(TAG, "avis : salon=$salon vivante=$vivante âge=${age}s")
+        android.util.Log.i(TAG, "avis : salon=$salon événement=$evenement vivante=$vivante âge=${age}s")
         if (vivante || age > AVIS_PERIME_S) return
 
         val mode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("notification_mode", "all") ?: "all"
         val mp = context.getSharedPreferences("sion_rooms", Context.MODE_PRIVATE)
-            .getString("${salon}_dm", null) == "true"
+            .getString("${salon}_dm", null)
         // Chiffré, l'avis ne dit pas s'il nous mentionne : hors « all »,
-        // seuls les messages privés passent.
-        if (mode != "all" && !mp) return
+        // seuls les messages privés passent. Sans métadonnées (première
+        // synchro encore en cours), ne pas perdre un MP ou un poke : seul
+        // un salon explicitement connu comme non privé est filtré.
+        if (!doitNotifier(mode, mp)) {
+            android.util.Log.i(TAG, "avis filtré : événement=$evenement mode=$mode mp=$mp")
+            return
+        }
 
         afficher(context, salon, evenement)
     }
+
+    internal fun doitNotifier(mode: String, mp: String?): Boolean = mode == "all" || mp != "false"
 
     private fun auPremierPlan(context: Context): Boolean {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -154,6 +161,7 @@ object PushRecus {
             .addExtras(Bundle().apply { putInt(COMPTE, compte) })
             .build()
         manager.notify(id, notification)
+        android.util.Log.i(TAG, "notification affichée : salon=$salon événement=$evenement")
     }
 
     /** Retire les notifications de messages posées ici. */

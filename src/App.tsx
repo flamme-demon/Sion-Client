@@ -289,18 +289,16 @@ export default function App() {
   useEffect(() => {
     if (connectionStatus !== "connected" || !credentials) return;
 
-    // Sync room info and notification mode to Android
-    import("./services/androidVoiceService").then(({ setNotificationMode }) => {
-      const allChannels = useMatrixStore.getState().channels;
-      const bridge = (window as unknown as Record<string, unknown>).__SION__ as
-        { saveRoomInfo?: (id: string, name: string, isDM: boolean) => void } | undefined;
-      if (bridge?.saveRoomInfo) {
-        allChannels.forEach((ch) => bridge.saveRoomInfo!(ch.id, ch.name, ch.isDM ?? false));
-      }
-      setNotificationMode(useSettingsStore.getState().notificationMode);
-    }).catch(() => {});
+    let annule = false;
+    let arreterNotifications: (() => void) | undefined;
+    if (SUR_ANDROID) {
+      void import("./services/notificationsAndroid").then(({ synchroniserNotificationsAndroid }) => {
+        if (!annule) arreterNotifications = synchroniserNotificationsAndroid();
+      }).catch(console.error);
+    }
 
     import("./services/pushService").then(({ registerPusher, syncPushRules }) => {
+      if (annule) return;
       registerPusher();
       syncPushRules(useSettingsStore.getState().notificationMode);
       // Note: SSE push subscription is NOT used on desktop — the Matrix sync
@@ -308,6 +306,10 @@ export default function App() {
       // filtering (mentions, DMs, etc.) and access to decrypted content.
       // SSE push is only used by the Android NtfyListenerService when the app is closed.
     }).catch(() => {});
+    return () => {
+      annule = true;
+      arreterNotifications?.();
+    };
   }, [connectionStatus, credentials]);
 
   // Fetch admin data early to know if user is admin
