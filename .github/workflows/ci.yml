@@ -144,7 +144,9 @@ jobs:
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
             libc6-dev linux-libc-dev libasound2-dev libudev-dev libpulse-dev \
             libxcb1-dev libva-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev
+            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev \
+            libdbus-1-dev libxkbcommon-x11-dev libxcb-xkb-dev zlib1g-dev \
+            libfontconfig1-dev libfreetype-dev
 
       - name: Install clang 21 (libwebrtc hermetic libc++)
         run: |

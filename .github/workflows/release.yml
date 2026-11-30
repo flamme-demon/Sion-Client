@@ -474,7 +474,9 @@ jobs:
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
             libc6-dev linux-libc-dev libasound2-dev libudev-dev libpulse-dev \
             libxcb1-dev libva-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev
+            libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libglib2.0-dev \
+            libdbus-1-dev libxkbcommon-x11-dev libxcb-xkb-dev zlib1g-dev \
+            libfontconfig1-dev libfreetype-dev
 
       - name: Install clang 21 (libwebrtc hermetic libc++)
         run: |
@@ -493,15 +495,19 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, x86_64-pc-windows-msvc
 
-      - name: Cache FFmpeg statique (sources + prefixe)
-        uses: actions/cache@v5
+      # Caches restaurés ici et sauvés juste après leur étape : un échec plus
+      # loin (paquet, Windows) ne force pas à recompiler FFmpeg (~25 min).
+      - name: Restore FFmpeg statique (sources + prefixe)
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v5
         with:
           path: ~/.cache/sion-gpui/ffmpeg-static
           key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
           restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
 
-      - name: Cache cargo registry + release build
-        uses: actions/cache@v5
+      - name: Restore cargo registry + release build
+        id: cargo-cache
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry
@@ -515,6 +521,13 @@ jobs:
           bash build-scripts/build-ffmpeg-static.sh linux64
           bash build-scripts/build-ffmpeg-static.sh win64
 
+      - name: Save FFmpeg statique
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+
       - name: Composants FFmpeg (filtres, codecs, conteneurs, indev)
         run: |
           python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/linux64/prefix
@@ -525,6 +538,17 @@ jobs:
           CC: clang-21
           CXX: clang++-21
         run: bash build-scripts/package-gpui.sh
+
+      # Même après un échec : la compilation faite resservira au prochain essai.
+      - name: Save cargo registry + release build
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            sion-gpui/target-release
+          key: ${{ runner.os }}-cargo-gpui-release-${{ hashFiles('sion-gpui/Cargo.lock', 'crates/sion-video/Cargo.lock') }}
 
       - name: Verify the package without ffmpeg on PATH
         run: |
@@ -590,8 +614,9 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
 
-      - name: Cache cargo registry + build artifacts
-        uses: actions/cache@v5
+      - name: Restore cargo registry + build artifacts
+        id: cargo-cache
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry
@@ -634,6 +659,16 @@ jobs:
           Write-Host "CUDA_HOME = $env:CUDA_HOME"
           .\build-scripts\package-gpui.ps1 -VideoModule "$env:RUNNER_TEMP\gpui-video-win64\sion_video.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save cargo registry + build artifacts
+        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-gpui-${{ hashFiles('sion-gpui/Cargo.lock') }}
 
       - name: Verify NVIDIA codecs in the binary
         shell: pwsh
