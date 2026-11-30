@@ -838,6 +838,29 @@ jobs:
           (cd ./artifacts && sha256sum Sion-GPUI-*.tar.gz Sion-GPUI-*.zip > SHA256SUMS-GPUI.txt)
           cat ./artifacts/SHA256SUMS-GPUI.txt
 
+      # Le client GPUI n'installe une mise à jour qu'avec une signature
+      # minisign valide de la clé des mises à jour (la même que Tauri) : le
+      # `.sig` de chaque paquet est publié à côté (updater.rs).
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.0'
+
+      - name: Install JS dependencies (tauri signer)
+        run: bun install --frozen-lockfile
+
+      - name: Sign GPUI packages for in-place updates
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./build-scripts/sign-update.sh ./artifacts/Sion-GPUI-*.tar.gz ./artifacts/Sion-GPUI-*.zip
+          ls -la ./artifacts/Sion-GPUI-*.sig
+
       - name: Download Android artifact
         if: ${{ needs.build-android.result == 'success' }}
         uses: actions/download-artifact@v8

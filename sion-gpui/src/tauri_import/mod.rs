@@ -46,6 +46,8 @@ pub struct TauriProfile {
 }
 
 impl TauriProfile {
+    /// Profil fictif des tests ; l'application passe par `locate`.
+    #[cfg(test)]
     pub fn new(data_dir: PathBuf, webview_dir: PathBuf) -> Self {
         Self {
             data_dir,

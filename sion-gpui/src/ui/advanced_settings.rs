@@ -180,7 +180,7 @@ impl SionApp {
                         "update.current",
                         &[("version", env!("CARGO_PKG_VERSION").into())],
                     )))
-                    .child(self.caption(t("gpui.advanced.updateUnavailable")))
+                    .child(self.render_update_card_body(cx))
                     .child(self.record_bounds("advanced-update-card")),
             )
             .child(self.render_diagnostic_card(&data, busy, cx))

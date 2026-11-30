@@ -112,6 +112,7 @@ mod tools;
 mod transcription;
 mod transcript_delete;
 mod ui;
+mod updater;
 mod video_browser;
 mod video_loader;
 mod ytdlp;
@@ -164,6 +165,9 @@ fn probe_video(_ffmpeg: &str, path: &std::path::Path) -> Option<(u32, u32, f64)>
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     glibc_heap::limit_arenas();
+    // Relancé par une mise à jour : attendre la fin de l'ancienne version et
+    // effacer ses fichiers remplacés, avant tout autre thread.
+    updater::finish_previous_update();
     #[cfg(target_os = "linux")]
     // Frame generation layers target games, not a desktop chat renderer. This
     // process-local switch is declared by LSFGVK's Vulkan layer manifest.
@@ -325,7 +329,10 @@ fn main() {
         return;
     }
     let mut preferences = config::Preferences::load(&directory);
-    if preview.is_none() {
+    // Un profil imposé par SION_GPUI_DATA_DIR (essais, contrôles release du
+    // harnais) ne prend jamais la session Tauri tout seul : la reprise reste
+    // possible depuis Réglages › Avancé.
+    if preview.is_none() && std::env::var_os("SION_GPUI_DATA_DIR").is_none() {
         // Premier lancement d'un profil GPUI vierge : reprend le profil Tauri
         // (réglages, fonds, session déplacée). Un marqueur empêche de rejouer
         // la reprise ; un échec ne touche jamais au profil Tauri.

@@ -548,6 +548,10 @@ fn map_settings(state: &Value, prefs: &mut Preferences, report: &mut ImportRepor
         prefs.mute_sounds_when_deafened = value;
         set!("muteSoundsWhenDeafened", "mute_sounds_when_deafened");
     }
+    if let Some(value) = object.get("experimentalUpdates").and_then(Value::as_bool) {
+        prefs.beta_updates = value;
+        set!("experimentalUpdates", "beta_updates");
+    }
 
     // Clés explicitement sans équivalent (raisons reprises dans la doc).
     for (name, reason) in [
@@ -567,7 +571,6 @@ fn map_settings(state: &Value, prefs: &mut Preferences, report: &mut ImportRepor
             "extraits avec plage start/end : réencodage non repris",
         ),
         ("hiddenCategories", "masquage local des catégories soundboard, pas de champ GPUI"),
-        ("experimentalUpdates", "mises à jour Tauri, hors GPUI"),
         (
             "ffmpegPath",
             "GPUI lie FFmpeg dans son module vidéo et n'appelle aucun binaire",

@@ -5867,6 +5867,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8967,6 +8973,7 @@ dependencies = [
  "ego-tree",
  "env_logger",
  "ffmpeg-next",
+ "flate2",
  "futures-util",
  "glib",
  "gpui",
@@ -8982,6 +8989,7 @@ dependencies = [
  "matrix-sdk-crypto",
  "matrix-sdk-sqlite",
  "mime_guess",
+ "minisign-verify",
  "open",
  "qrcode",
  "reqwest 0.13.5",
@@ -8992,6 +9000,7 @@ dependencies = [
  "rusty-leveldb",
  "rustybuzz 0.20.1",
  "scraper",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -9002,6 +9011,7 @@ dependencies = [
  "sion-native-audio",
  "svgtypes",
  "sys-locale",
+ "tar",
  "tempfile",
  "tikv-jemallocator",
  "tiny-skia 0.12.0",

@@ -175,6 +175,8 @@ pub struct Preferences {
     pub push_shortcut: String,
     pub voice_channel_sounds: bool,
     pub mute_sounds_when_deafened: bool,
+    /// Proposer aussi les préversions (alpha, bêta, rc) : `experimentalUpdates` de Tauri.
+    pub beta_updates: bool,
     pub recent_emojis: Vec<String>,
     pub emoji_counts: BTreeMap<String, u64>,
     pub enable_gifs: bool,
@@ -275,6 +277,9 @@ impl Default for Preferences {
             push_shortcut: "f10".into(),
             voice_channel_sounds: true,
             mute_sounds_when_deafened: false,
+            // Une préversion installée propose les suivantes tant que
+            // l'utilisateur (ou la reprise Tauri) n'a rien choisi.
+            beta_updates: env!("CARGO_PKG_VERSION").contains('-'),
             recent_emojis: vec![],
             emoji_counts: BTreeMap::new(),
             enable_gifs: false,

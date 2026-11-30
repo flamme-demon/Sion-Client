@@ -22,6 +22,11 @@ directories = "6"
 ego-tree = "0.11"
 env_logger = "0.11"
 futures-util = "0.3"
+# Mise à jour en place (updater.rs) : paquet .tar.gz Linux, signature minisign.
+flate2 = "1"
+minisign-verify = "0.3"
+semver = "1"
+tar = "0.4"
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
 gpui = "=0.2.2"
 gpui-component = { version = "=0.5.1", default-features = false }

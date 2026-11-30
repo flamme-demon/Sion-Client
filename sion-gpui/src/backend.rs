@@ -162,6 +162,11 @@ pub enum Mutation {
 
 pub enum Action {
     ChatVideo { id: u64, owner: String, step: crate::chat_video::Step },
+    /// Recherche d'une version plus récente (updater.rs). `manual` : demandée
+    /// depuis Paramètres → Avancé, qui affiche aussi « à jour » et les erreurs.
+    UpdateCheck { beta: bool, manual: bool },
+    /// Téléchargement signé, remplacement en place puis relance.
+    UpdateInstall(crate::updater::UpdateInfo),
     CancelChatVideo(u64),
     /// Import d'un son ou d'un mème depuis une URL : mêmes étapes que le chat
     /// (détection, installation, analyse), puis téléchargement borné et copie
@@ -384,6 +389,16 @@ pub enum Action {
 }
 
 pub enum Event {
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<crate::updater::UpdateInfo>, String>,
+    },
+    UpdateProgress {
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    /// `Ok` : nouvelle version en place et lancée, l'interface doit quitter.
+    UpdateInstalled(Result<(), String>),
     /// Reprise du profil Tauri terminée : l'interface applique les réglages
     /// repris et affiche le compte rendu.
     TauriImported {
@@ -986,6 +1001,48 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        if let Action::UpdateCheck { beta, manual } = action {
+            let events = self.events.clone();
+            self.runtime.spawn(async move {
+                let result = crate::updater::check(beta).await.map_err(|e| format!("{e:#}"));
+                if let Err(error) = &result {
+                    log::warn!("[Sion][mise-a-jour] recherche impossible : {error}");
+                }
+                let _ = events.send(Event::UpdateChecked { manual, result }).await;
+            });
+            return;
+        }
+        if let Action::UpdateInstall(info) = action {
+            let events = self.events.clone();
+            self.runtime.spawn(async move {
+                let result = async {
+                    let root = crate::updater::install_root()
+                        .ok_or_else(|| anyhow::anyhow!(t("gpui.update.notPackaged")))?;
+                    let progress = events.clone();
+                    let staged = crate::updater::download(&info, &root, move |downloaded, total| {
+                        let _ = progress.try_send(Event::UpdateProgress { downloaded, total });
+                    })
+                    .await?;
+                    tokio::task::spawn_blocking(move || -> Result<()> {
+                        crate::updater::apply(&root, &staged)?;
+                        log::info!(
+                            "[Sion][mise-a-jour] {} installée dans {}, relance",
+                            info.version,
+                            root.display()
+                        );
+                        crate::updater::relaunch(&root)
+                    })
+                    .await?
+                }
+                .await
+                .map_err(|e: anyhow::Error| format!("{e:#}"));
+                if let Err(error) = &result {
+                    log::warn!("[Sion][mise-a-jour] installation échouée : {error}");
+                }
+                let _ = events.send(Event::UpdateInstalled(result)).await;
+            });
+            return;
+        }
         if let Action::CancelChatVideo(id) = &action {
             self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             sion_inference::cancel_media(format!("gpui-chat-video-{id}"));
@@ -1236,6 +1293,7 @@ impl Backend {
             Action::DiscardAttachment(file) => self.discard_draft_file(&file).await,
             Action::ChatVideo { .. } | Action::CancelChatVideo(_) => unreachable!(),
             Action::BoardUrl { .. } => unreachable!(),
+            Action::UpdateCheck { .. } | Action::UpdateInstall(_) => unreachable!(),
             Action::SendDraft(batch) => {
                 let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
                 self.events

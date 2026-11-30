@@ -17,9 +17,18 @@ Cette beta sert à trouver ce qui casse encore avant la version finale.
 
 Les empreintes SHA-256 des paquets ordinateur sont dans `SHA256SUMS-GPUI.txt`.
 
-Les paquets ordinateur sont **portables** : pas d'installeur et pas encore de
-mise à jour automatique. La prochaine beta se télécharge à la main. Le paquet
-Windows n'est pas signé : SmartScreen peut demander une confirmation.
+Les paquets ordinateur sont **portables** : pas d'installeur, il suffit de
+décompresser le dossier là où l'on peut écrire (dossier personnel, pas
+`Program Files`). Le paquet Windows n'est pas signé : SmartScreen peut demander
+une confirmation.
+
+**Mises à jour depuis l'application** : à partir de cette beta, Sion cherche
+les nouvelles versions au démarrage puis toutes les heures, et propose
+« Installer et relancer » dans une bannière et dans Paramètres → Avancé →
+Mises à jour. Le paquet est vérifié (signature de la clé des mises à jour
+Sion) avant de remplacer quoi que ce soit, puis Sion se relance. Les bêtas
+suivent l'option « Recevoir les mises à jour expérimentales », activée par
+défaut sur une bêta et reprise du client 2.0 si elle y était réglée.
 
 Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Une installation
 existante continue de fonctionner à côté du nouveau client.

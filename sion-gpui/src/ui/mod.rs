@@ -65,6 +65,7 @@ mod transcript_export;
 mod transcript_summary;
 mod transcripts;
 mod unread;
+mod update_banner;
 mod verification_banner;
 mod voice_panel;
 
@@ -450,6 +451,12 @@ enum UiAction {
     /// « Terminer pour tous » confirmé : fin de session pour tous les
     /// participants, revérifiée au clic.
     TranscriptEndForAll,
+    /// Mises à jour du client (update_banner.rs).
+    UpdateCheck,
+    UpdateInstall,
+    UpdateLater,
+    UpdateNotes,
+    UpdateBeta(bool),
     /// Intention micro du module Transcription, revérifiée au clic.
     TranscriptMic(bool),
     /// « Rejoindre » du ruban du chat : la cible est revérifiée avant
@@ -917,6 +924,7 @@ pub struct SionApp {
     transcript_ui_room: Option<String>,
     transcript_end_confirm: bool,
     transcript_end_room: Option<String>,
+    update: update_banner::UpdateState,
     /// Session visée par « Terminer » : une fin ou un changement de session
     /// referme la confirmation, même quand le salon vocal n'a pas changé.
     transcript_end_session: Option<String>,
@@ -1538,6 +1546,7 @@ impl SionApp {
             transcript_ui_room: None,
             transcript_end_confirm: false,
             transcript_end_room: None,
+            update: update_banner::UpdateState::detect(),
             transcript_end_session: None,
             transcript_banner_dismissed: None,
             transcription_ready: std::cell::RefCell::new(None),
@@ -1702,10 +1711,14 @@ impl SionApp {
         }
         backend.dispatch(Action::Restore);
         app.refresh_language(window, cx);
+        Self::start_update_checks(cx);
         app
     }
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if self.receive_update(&event, cx) {
+            return;
+        }
         // Volet Voix : ses requêtes (catalogue, génération, publication) sont
         // routées avant toute logique d'overlay. Une génération n'ouvre aucun
         // overlay ; sans ce routage sa réponse retomberait dans `Completed`.
@@ -1977,6 +1990,8 @@ impl SionApp {
             // formulaire de création de salon).
             Event::AdminRoomAvatar { .. } => {}
             Event::ChatVideo { id, result } => self.chat_video_result(id, result, window, cx),
+            // Traités par receive_update avant ce match.
+            Event::UpdateChecked { .. } | Event::UpdateProgress { .. } | Event::UpdateInstalled(_) => {}
             Event::ChatVideoProgress { id, phase, percent } => self.chat_video_progress(id, phase, percent),
             Event::BoardUrl { id, result } => self.board_url_result(id, result, window, cx),
             Event::BoardUrlProgress { id, phase, percent } => self.board_url_progress(id, phase, percent),
@@ -6064,6 +6079,23 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::TranscriptEndForAll => self.transcript_end_for_all(cx),
+            UiAction::UpdateCheck => {
+                self.check_updates(true);
+                cx.notify();
+            }
+            UiAction::UpdateInstall => {
+                self.install_update();
+                cx.notify();
+            }
+            UiAction::UpdateLater => {
+                self.dismiss_update();
+                cx.notify();
+            }
+            UiAction::UpdateNotes => self.open_update_notes(),
+            UiAction::UpdateBeta(enabled) => {
+                self.set_beta_updates(enabled);
+                cx.notify();
+            }
             UiAction::TranscriptMic(want_armed) => {
                 self.transcript_mic(want_armed, window, cx)
             }
@@ -7491,6 +7523,7 @@ impl Render for SionApp {
         // Peinte après le panneau Compte : une demande de vérification ne doit
         // jamais être masquée par le panneau qu'elle vient justement alerter.
         root = root.child(self.render_verification_banner(window, cx));
+        root = root.child(self.render_update_banner(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
         if self.admin.dialog.is_some() && self.overlay.is_none() {
             root = root.child(self.render_admin_dialog(window, cx));

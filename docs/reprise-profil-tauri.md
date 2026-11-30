@@ -110,6 +110,7 @@ Chaque conversion non triviale a un test unitaire.
 | `volumesParticipants` | `participant_volumes` | `{volume, coupe}` → `{volume, muted}` |
 | `voiceChannelSounds` | `voice_channel_sounds` | bool |
 | `muteSoundsWhenDeafened` | `mute_sounds_when_deafened` | bool |
+| `experimentalUpdates` | `beta_updates` | bool (préversions proposées par la mise à jour GPUI) |
 
 Conversions de raccourcis : modificateurs `Ctrl/Shift/Alt/Meta` →
 `ctrl/shift/alt/cmd`, touches nommées (F1–F24, espace, entrée, échap, tab,
@@ -174,7 +175,7 @@ raison dans le compte rendu.
 | `ttsModel` | GPUI choisit le modèle TTS par génération. |
 | `voiceSounds` | Extraits avec `start`/`end` : un réencodage serait nécessaire ; les sons par défaut restent. |
 | `hiddenCategories` | Masquage local des catégories soundboard, pas de champ GPUI. |
-| `experimentalUpdates`, `ffmpegPath` | Réglages Tauri (mises à jour, binaire FFmpeg) ; GPUI lie son module vidéo. |
+| `ffmpegPath` | Binaire FFmpeg de Tauri ; GPUI lie son module vidéo. |
 | `partagesVideoReseauMobile` | Réglage mobile. |
 
 Toute clé inconnue est ajoutée à `ImportReport.ignored` avec

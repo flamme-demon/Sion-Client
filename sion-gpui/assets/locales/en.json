@@ -656,7 +656,6 @@
     "trimFixNeedsCursor": "Click in the waveform first",
     "trimDecodeFailed": "Cannot decode this audio",
     "advanced": {
-      "updateUnavailable": "The GPUI update channel is not available yet.",
       "cacheHint": "Remove media downloaded for playback. Working imports, your session, models, backgrounds and custom sounds are kept.",
       "cachePurged": "Media cache cleared.",
       "automaticPath": "Automatic detection",
@@ -771,6 +770,12 @@
       "myVoiceWaiting": "waiting…",
       "end": "End",
       "endConfirm": "End the transcript for everyone?"
+    },
+    "update": {
+      "megabytes": "{{value}} MB",
+      "notPackaged": "In-place update unavailable: this Sion is not running from its package (or its folder is read-only). “Download” opens the release page.",
+      "badSignature": "invalid signature, package rejected",
+      "readOnly": "Sion folder is read-only:"
     }
   }
 }
