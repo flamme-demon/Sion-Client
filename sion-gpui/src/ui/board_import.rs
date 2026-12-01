@@ -308,9 +308,10 @@ impl SionApp {
         self.clear_import_bounds();
     }
 
-    /// Son depuis un lien : l'analyse puis le téléchargement partent seuls
-    /// dès qu'un lien est collé, ou 700 ms après la dernière frappe. Le
-    /// bouton « Télécharger l'audio » reste pour relancer à la main.
+    /// Son ou mème depuis un lien : l'analyse puis le téléchargement partent
+    /// seuls dès qu'un lien est collé, ou 700 ms après la dernière frappe (un
+    /// mème dans la meilleure qualité sous la limite, comme le clic direct).
+    /// Le bouton « Télécharger » reste pour relancer à la main.
     fn schedule_board_auto_download(
         &mut self,
         url: String,
@@ -318,7 +319,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.import_meme() || !is_http_url(&url) {
+        if !is_http_url(&url) {
             return;
         }
         let delay = if pasted { 0 } else { 700 };
@@ -340,8 +341,7 @@ impl SionApp {
             return;
         }
         let draft = self.import_draft();
-        if self.import_meme()
-            || draft.mode != SourceMode::Url
+        if draft.mode != SourceMode::Url
             || draft.installed != Some(true)
             || draft.info.is_some()
             || draft.login_required
@@ -799,16 +799,11 @@ impl SionApp {
                 };
                 self.store_import_draft(&draft);
                 self.clear_import_bounds();
-                // yt-dlp à jour : ce qui avait échoué repart de soi-même (un son
-                // se télécharge, un mème s'analyse). Sinon, un lien saisi
-                // pendant la détection part maintenant qu'elle a répondu.
-                if let Some(url) = retry {
-                    if self.import_meme() {
-                        self.prepare_url_probe(&url);
-                        self.dispatch_board_url(BoardUrlStep::Probe { url }, ImportPhase::Analyzing);
-                    } else {
-                        self.import_url_download(cx);
-                    }
+                // yt-dlp à jour : le téléchargement qui avait échoué repart de
+                // lui-même. Sinon, un lien saisi pendant la détection part
+                // maintenant qu'elle a répondu.
+                if retry.is_some() {
+                    self.import_url_download(cx);
                 } else if let (true, Some(url)) = (installed, draft.url.clone()) {
                     self.board_auto_download(&url, cx);
                 }

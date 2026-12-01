@@ -748,14 +748,20 @@ def exercise(window, process, log, destination):
         open_dialog()
         card = to_url_card()
         f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté")
-        enter("board-url-input", "url", "http://a/short", card)
+        link = "http://a/oneclick" if meme else "http://a/short"
+        enter("board-url-input", "url", link, card)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not draft().get("source_staged"):
             time.sleep(.1)
         assert draft().get("source_staged"), ("Le lien saisi ne s’est pas téléchargé seul", draft())
-        probes = probe_calls("http://a/short")
-        downloads = download_calls("http://a/short")
-        assert len(probes) == 1 and len(downloads) == 1, ("Une sonde puis un téléchargement", calls())
+        probes = probe_calls(link)
+        downloads = download_calls(link)
+        assert len(probes) == 1 and downloads, ("Une sonde puis le téléchargement", calls())
+        if meme:
+            assert any("height<=1080" in str(arg) for arg in downloads[0]["args"]), (
+                "Le mème automatique ne prend pas la meilleure qualité sous la limite", downloads[0])
+        else:
+            assert len(downloads) == 1, ("Un seul téléchargement audio", calls())
         assert draft().get("origin") == "link", draft()
         f.wait(lambda: "board-import-dialog" in layout() and "board-import-url-dialog" not in layout(),
                "La source téléchargée ne revient pas à la carte fichier")
@@ -1166,6 +1172,7 @@ if __name__ == "__main__":
         "parity-import-url-meme",
         "parity-import-url-missing",
         "parity-import-url-sound-auto",
+        "parity-import-url-meme-auto",
     ]
     for scenario in scenarios:
         # Les parcours historiques cliquent « Télécharger » eux-mêmes : seul
