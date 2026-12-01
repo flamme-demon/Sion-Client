@@ -868,6 +868,8 @@ jobs:
           set -euo pipefail
           VERSION="${{ inputs.tag || github.ref_name }}"
           VERSION="${VERSION#v}"
+          # Sans paquets Tauri, aucun téléchargement n'a encore créé le dossier.
+          mkdir -p ./artifacts
           mv ./gpui/sion-gpui-linux-x86_64.tar.gz "./artifacts/Sion-GPUI-${VERSION}-linux-x86_64.tar.gz"
           mv ./gpui/sion-gpui-windows-x64.zip "./artifacts/Sion-GPUI-${VERSION}-windows-x64.zip"
           (cd ./artifacts && sha256sum Sion-GPUI-*.tar.gz Sion-GPUI-*.zip > SHA256SUMS-GPUI.txt)
