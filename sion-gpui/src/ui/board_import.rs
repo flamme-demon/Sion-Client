@@ -1075,19 +1075,24 @@ impl SionApp {
             overlay.data["import_preview"] = Value::Null;
             overlay.error = None;
         }
-        // Nom : prérempli seulement s'il est vide (Tauri), tronqué à la limite
-        // de la board (60 son / 40 mème).
-        if let Some(name) = metadata["name"].as_str() {
-            let field = self
-                .overlay
-                .as_ref()
-                .and_then(|o| o.fields.iter().find(|f| f.key == "name"));
-            if let Some(field) = field {
-                if field.input.read(cx).value().trim().is_empty() {
+        // Nom : un fichier local le préremplit (vide seulement, tronqué à la
+        // limite de la board : 60 son / 40 mème). Le titre d'une vidéo en
+        // ligne, souvent long et criard, n'est jamais repris : le champ reste
+        // vide et prend le focus, le nom est à choisir.
+        let field = self
+            .overlay
+            .as_ref()
+            .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
+            .map(|field| field.input.clone());
+        if let Some(field) = field {
+            if metadata["origin"] == "link" {
+                if field.read(cx).value().trim().is_empty() {
+                    field.update(cx, |input, cx| input.focus(window, cx));
+                }
+            } else if let Some(name) = metadata["name"].as_str() {
+                if field.read(cx).value().trim().is_empty() {
                     let name = auto_name(name, meme);
-                    field
-                        .input
-                        .update(cx, |input, cx| input.set_value(name, window, cx));
+                    field.update(cx, |input, cx| input.set_value(name, window, cx));
                 }
             }
         }
