@@ -1026,6 +1026,11 @@ pub struct SionApp {
     sounds: Vec<Son>,
     memes: Vec<Meme>,
     board: Option<String>,
+    /// Salon effectivement lu pour la board affichée, et rechargement déjà
+    /// programmé : un ajout ou une suppression faits ailleurs y arrivent par
+    /// la synchro (fil du salon), pas par l'événement Sion de l'ajout local.
+    board_room: Option<String>,
+    board_reload_pending: bool,
     board_scope: Option<Option<String>>,
     emoji_images: HashMap<String, Option<Arc<RenderImage>>>,
     emoji_decode_count: u64,
@@ -1618,6 +1623,8 @@ impl SionApp {
             sounds: vec![],
             memes: vec![],
             board: None,
+            board_room: None,
+            board_reload_pending: false,
             board_scope: None,
             emoji_images: HashMap::new(),
             emoji_decode_count: 0,
@@ -2525,6 +2532,18 @@ impl SionApp {
             }
             Event::Timeline(timeline) => {
                 self.admin_notice(&timeline, window, cx);
+                // Son ou mème ajouté, modifié ou supprimé ailleurs (autre
+                // membre, autre appareil) : la board ouverte se relit.
+                if !self.preview_mode
+                    && self.board_room.as_deref() == Some(timeline.salon.as_str())
+                    && self
+                        .preferences
+                        .panels
+                        .iter()
+                        .any(|panel| panel == "soundboard" || panel == "memeboard")
+                {
+                    self.schedule_board_reload(cx);
+                }
                 if !self.preview_mode && self.preferences.active_room.as_deref()==Some(timeline.salon.as_str())
                     && self.preferences.panels.iter().any(|p|p=="pins")
                     && (self.pins.get(&timeline.salon).is_none() || self.timelines.get(&timeline.salon).is_some_and(|t|t.epingles!=timeline.epingles)) {
@@ -2878,10 +2897,12 @@ impl SionApp {
             }
             Event::Boards {
                 board,
+                room,
                 sounds,
                 memes,
                 can_upload,
             } if board == self.board => {
+                self.board_room = room;
                 self.sounds = sounds;
                 self.memes = memes;
                 self.board_can_upload = can_upload;
@@ -3790,6 +3811,7 @@ impl SionApp {
         if self.board_scope.as_ref() != Some(&board) {
             self.board_scope = Some(board.clone());
             self.board = board;
+            self.board_room = None;
             self.sounds.clear();
             self.memes.clear();
             self.board_can_upload = false;
@@ -3804,6 +3826,31 @@ impl SionApp {
                 term: String::new(),
             });
         }
+    }
+
+    /// Relit la board affichée 400 ms plus tard : une rafale de changements
+    /// (plusieurs ajouts, une suppression et sa rédaction) ne coûte qu'une
+    /// lecture.
+    fn schedule_board_reload(&mut self, cx: &mut Context<Self>) {
+        if self.board_reload_pending {
+            return;
+        }
+        self.board_reload_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                this.board_reload_pending = false;
+                this.backend.dispatch(Action::Query {
+                    id: 0,
+                    kind: Query::Boards,
+                    room: this.board.clone().unwrap_or_default(),
+                    term: String::new(),
+                });
+            });
+        })
+        .detach();
     }
 
     fn button(

@@ -604,6 +604,9 @@ pub enum Event {
     },
     Boards {
         board: Option<String>,
+        /// Salon réellement lu (celui de la soundboard historique quand
+        /// `board` est `None`) : l'interface y repère les changements.
+        room: Option<String>,
         sounds: Vec<Son>,
         memes: Vec<Meme>,
         can_upload: bool,
@@ -3999,9 +4002,11 @@ impl Backend {
             self.core.sons_dans(board.as_deref()),
             self.core.memes_dans(board.as_deref())
         )?;
+        let room = board.clone().or(legacy);
         self.events
             .send(Event::Boards {
                 board,
+                room,
                 sounds,
                 memes,
                 can_upload,
