@@ -103,6 +103,81 @@ pub async fn latest_ytdlp() -> anyhow::Result<serde_json::Value> {
     Ok(response.json().await?)
 }
 
+/// yt-dlp utilisé plus ancien que la dernière version publiée.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YtdlpUpdate {
+    pub installed: String,
+    pub latest: String,
+}
+
+/// `Some` quand le yt-dlp utilisé est en retard sur la dernière version :
+/// l'installer dans le profil (`install_ytdlp`) le remplace, puisque la copie
+/// gérée passe avant celle du système. Rien quand un chemin personnalisé est
+/// réglé (Sion n'utiliserait pas la copie installée), quand la version est
+/// illisible ou quand GitHub ne répond pas.
+pub async fn ytdlp_update() -> Option<YtdlpUpdate> {
+    let explicit = !paths().read().unwrap_or_else(|e| e.into_inner())[0]
+        .trim()
+        .is_empty();
+    if explicit {
+        return None;
+    }
+    let executable = resolve("yt-dlp");
+    let installed = tokio::task::spawn_blocking(move || {
+        let output = sion_inference::decode_media(
+            crate::hidden_command(executable).arg("--version"),
+            std::time::Duration::from_secs(5),
+            4096,
+        )
+        .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .filter(|version| !version.is_empty())
+    })
+    .await
+    .ok()??;
+    let latest = latest_ytdlp_tag().await?;
+    (version_key(&installed) < version_key(&latest)).then_some(YtdlpUpdate { installed, latest })
+}
+
+/// Dernière version publiée, mémorisée une heure : l'API GitHub sans jeton
+/// est limitée à 60 requêtes par heure.
+async fn latest_ytdlp_tag() -> Option<String> {
+    static LATEST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(tag) = std::env::var("SION_GPUI_TEST_YTDLP_LATEST") {
+            return Some(tag);
+        }
+        // Essais hors ligne : jamais d'appel réseau sous un yt-dlp factice.
+        if std::env::vars_os().any(|(name, _)| {
+            name.to_string_lossy().starts_with("SION_GPUI_TEST_YTDLP")
+        }) {
+            return None;
+        }
+    }
+    if let Some((at, tag)) = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        if at.elapsed() < std::time::Duration::from_secs(3600) {
+            return Some(tag);
+        }
+    }
+    let tag = latest_ytdlp().await.ok()?["tag_name"].as_str()?.to_owned();
+    *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), tag.clone()));
+    Some(tag)
+}
+
+/// « 2026.11.23 » ou « 2026.11.23.1 » en nombres comparables.
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
 /// Install into our own profile, leaving an explicit system override untouched.
 pub async fn install_ytdlp(
     directory: &std::path::Path,
@@ -228,6 +303,14 @@ pub async fn status() -> anyhow::Result<serde_json::Value> {
 
 #[cfg(all(test, unix))]
 mod tests {
+
+    #[test]
+    fn yt_dlp_versions_compare_as_dates() {
+        assert!(super::version_key("2026.10.26") < super::version_key("2026.11.23"));
+        assert!(super::version_key("2026.11.23") < super::version_key("2026.11.23.1"));
+        assert!(super::version_key("2026.11.10-test") < super::version_key("2026.11.23"));
+        assert!(super::version_key("2026.11.23") == super::version_key("2026.11.23"));
+    }
     use super::*;
     use std::io::{Read, Write};
 

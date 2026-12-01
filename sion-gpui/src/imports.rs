@@ -271,6 +271,22 @@ pub struct ImportDraft {
     pub progress: Option<u8>,
     /// Requête annulable du job en cours (`CancelOperation`).
     pub cancel: Option<u64>,
+    /// Instagram a refusé la sonde anonyme : le choix du navigateur s'affiche.
+    pub login_required: bool,
+    /// Navigateur choisi (identifiant yt-dlp) et URL canonique pour laquelle
+    /// il a été consenti ; `browser_verified` quand sa sonde a abouti. Un
+    /// téléchargement ne réutilise le navigateur que pour cette même URL.
+    pub browser: Option<String>,
+    pub browser_url: Option<String>,
+    pub browser_verified: bool,
+    pub browser_probe: Option<u64>,
+    /// « Avancé » déplié dans le panneau navigateur (profil).
+    pub browser_advanced: bool,
+    /// yt-dlp en retard (installé, dernière) après un échec ordinaire.
+    pub ytdlp_update: Option<(String, String)>,
+    pub freshness_job: Option<u64>,
+    /// Sonde à relancer quand la mise à jour de yt-dlp aura abouti.
+    pub retry_after_install: Option<String>,
 }
 
 impl ImportDraft {
@@ -284,6 +300,19 @@ impl ImportDraft {
 
     pub fn from_value(value: &Value) -> Self {
         serde_json::from_value(value.clone()).unwrap_or_default()
+    }
+
+    /// Oublie le refus Instagram, le navigateur consenti et la mise à jour
+    /// proposée : ils ne valaient que pour l'adresse précédente.
+    pub fn clear_link_recovery(&mut self) {
+        self.login_required = false;
+        self.browser = None;
+        self.browser_url = None;
+        self.browser_verified = false;
+        self.browser_probe = None;
+        self.ytdlp_update = None;
+        self.freshness_job = None;
+        self.retry_after_install = None;
     }
 
     pub fn value(&self) -> Value {
@@ -651,13 +680,21 @@ fn create_private_folder(folder: &Path) -> Result<()> {
 pub enum BoardUrlStep {
     Detect,
     Install,
+    /// yt-dlp en retard sur la dernière version ? Ne bloque pas le dialogue.
+    Freshness,
     Probe {
         url: String,
+    },
+    /// Sonde Instagram consentie d'un clic sur un navigateur, comme le chat.
+    ProbeBrowser {
+        url: String,
+        browser: crate::video_browser::BrowserAccess,
     },
     DownloadAudio {
         url: String,
         title: String,
         range: Option<TimeRange>,
+        browser: Option<crate::video_browser::BrowserAccess>,
     },
     DownloadVideo {
         url: String,
@@ -665,6 +702,7 @@ pub enum BoardUrlStep {
         range: Option<TimeRange>,
         title: String,
         duration: f64,
+        browser: Option<crate::video_browser::BrowserAccess>,
     },
 }
 
@@ -979,6 +1017,7 @@ impl ImportTemps {
 
 pub enum BoardUrlOutcome {
     Ready { installed: bool },
+    Freshness(Option<crate::tools::YtdlpUpdate>),
     Info(crate::chat_video::Info),
     Source(BoardSource),
 }
@@ -1032,6 +1071,7 @@ pub fn local_import_file(folder: &Path, path: &str) -> Result<PathBuf> {
 /// garde 40 Mo sur le fichier réel, puis découpe la plage demandée avec le
 /// module natif. Aucun `--download-sections` : le coût est le téléchargement
 /// complet, jamais une section réseau.
+#[allow(clippy::too_many_arguments)]
 fn download_audio_source(
     job: &MediaJob,
     folder: &Path,
@@ -1039,6 +1079,7 @@ fn download_audio_source(
     url: &str,
     title: &str,
     range: Option<TimeRange>,
+    browser: Option<&crate::video_browser::BrowserAccess>,
     progress: impl Fn(&'static str, u64) + Send + Sync + Clone + 'static,
 ) -> Result<BoardSource> {
     create_private_folder(folder)?;
@@ -1049,13 +1090,14 @@ fn download_audio_source(
     let callback: crate::ytdlp::PercentCallback =
         std::sync::Arc::new(move |percent| send("download", percent));
     progress("download", 0);
-    let audio = crate::ytdlp::audio(
+    let audio = crate::ytdlp::audio_with(
         job,
         executable,
         url,
         work.path(),
         "40M",
         Some(callback),
+        browser,
     )
     .map_err(|error| {
         let text = error.to_string();
@@ -1135,14 +1177,25 @@ fn download_video_source(
     range: Option<TimeRange>,
     title: &str,
     duration: f64,
+    browser: Option<crate::video_browser::BrowserAccess>,
     progress: impl Fn(&'static str, u64) + Send + Sync + Clone + 'static,
 ) -> Result<BoardSource> {
-    let step = crate::chat_video::Step::Download {
-        url: url.to_owned(),
-        height,
-        range: range.map(|range| (range.start, range.end)),
-        title: title.to_owned(),
-        duration,
+    let step = match browser {
+        Some(browser) => crate::chat_video::Step::DownloadBrowser {
+            url: url.to_owned(),
+            height,
+            range: range.map(|range| (range.start, range.end)),
+            title: title.to_owned(),
+            duration,
+            browser,
+        },
+        None => crate::chat_video::Step::Download {
+            url: url.to_owned(),
+            height,
+            range: range.map(|range| (range.start, range.end)),
+            title: title.to_owned(),
+            duration,
+        },
     };
     let owned = crate::chat_video::download(
         job,
@@ -1657,6 +1710,9 @@ impl Backend {
                     .await?;
                     Ok(BoardUrlOutcome::Ready { installed: true })
                 }
+                BoardUrlStep::Freshness => {
+                    Ok(BoardUrlOutcome::Freshness(crate::tools::ytdlp_update().await))
+                }
                 BoardUrlStep::Probe { url } => {
                     let job = MediaJob::reserve(format!("gpui-native-{id}"))
                         .map_err(anyhow::Error::msg)?;
@@ -1667,10 +1723,21 @@ impl Backend {
                     .await??;
                     Ok(BoardUrlOutcome::Info(info))
                 }
+                BoardUrlStep::ProbeBrowser { url, browser } => {
+                    let job = MediaJob::reserve(format!("gpui-native-{id}"))
+                        .map_err(anyhow::Error::msg)?;
+                    let executable = crate::tools::resolve("yt-dlp");
+                    let info = tokio::task::spawn_blocking(move || {
+                        crate::chat_video::probe_with(&job, &url, &executable, Some(&browser))
+                    })
+                    .await??;
+                    Ok(BoardUrlOutcome::Info(info))
+                }
                 BoardUrlStep::DownloadAudio {
                     url,
                     title,
                     range,
+                    browser,
                 } => {
                     anyhow::ensure!(
                         reqwest::Url::parse(&url)
@@ -1691,6 +1758,7 @@ impl Backend {
                             &url,
                             &title,
                             range,
+                            browser.as_ref(),
                             move |phase, percent| {
                                 let _ = progress_events.try_send(Event::BoardUrlProgress {
                                     id,
@@ -1713,6 +1781,7 @@ impl Backend {
                     range,
                     title,
                     duration,
+                    browser,
                 } => {
                     anyhow::ensure!(
                         reqwest::Url::parse(&url)
@@ -1738,6 +1807,7 @@ impl Backend {
                             range,
                             &title,
                             duration,
+                            browser,
                             move |phase, percent| {
                                 let _ = progress_events.try_send(Event::BoardUrlProgress {
                                     id,
@@ -2393,6 +2463,7 @@ mod tests {
                             start: 10.,
                             end: 12.,
                         }),
+                        browser: None,
                     },
                 )
                 .await
@@ -2429,6 +2500,7 @@ mod tests {
                         url: "https://sion.test/clip".into(),
                         title: "Extrait court".into(),
                         range: None,
+                        browser: None,
                     },
                 )
                 .await

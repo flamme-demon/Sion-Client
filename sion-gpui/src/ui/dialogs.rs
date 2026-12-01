@@ -149,6 +149,16 @@ impl SionApp {
                     false,
                     false,
                 );
+                // Profil du navigateur, sous « Avancé » quand Instagram
+                // demande une connexion.
+                add(
+                    "browser_profile",
+                    t("extVideo.browserProfilePlaceholder"),
+                    String::new(),
+                    false,
+                    false,
+                    false,
+                );
                 add(
                     "name",
                     t("gpui.ui.name_in_the_library"),

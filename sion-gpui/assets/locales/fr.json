@@ -642,6 +642,8 @@
     "importSourceRangeRequired": "Indique une plage (début/fin) pour cette source.",
     "importSourceRangeHint": "Piste longue ({{dur}}) — indique la plage à découper après le téléchargement complet.",
     "importChooseQuality": "Choisir la qualité…",
+    "ytdlpOutdated": "yt-dlp {{installed}} est plus ancien que la dernière version ({{latest}}) : la mise à jour corrige souvent ce genre d’échec.",
+    "ytdlpUpdateRetry": "Mettre à jour yt-dlp et réessayer",
     "urlSoundTooLarge": "Piste audio trop lourde (40 Mo maximum) : le média entier est téléchargé, une plage ne réduit pas ce téléchargement. Utilise un lien plus court.",
     "urlSoundEstimate": "Piste audio entière : ≈ {{size}}, téléchargée puis découpée sur cet appareil (40 Mo maximum).",
     "trimOverviewHint": "Vue d’ensemble — clique pour positionner, glisse la zone",

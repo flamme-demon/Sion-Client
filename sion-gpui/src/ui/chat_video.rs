@@ -694,16 +694,18 @@ impl SionApp {
 
     /// Tuile d'un navigateur présent : son icône système (ou son initiale)
     /// et son nom. Un clic relance l'analyse avec ce navigateur.
-    fn browser_tile(
+    pub(super) fn browser_tile(
         &self,
+        prefix: &str,
         present: &crate::browser_presence::PresentBrowser,
+        action: UiAction,
         selected: bool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.palette;
         let browser = present.browser;
-        let id = SharedString::from(format!("video-browser-{}", browser.id()));
+        let id = SharedString::from(format!("{prefix}-{}", browser.id()));
         let icon = match &present.icon {
             Some(path) => img(path.clone()).size(px(32.)).into_any_element(),
             None => div()
@@ -720,11 +722,7 @@ impl SionApp {
         };
         self.control(
             id.clone(),
-            if enabled {
-                UiAction::VideoBrowser(browser)
-            } else {
-                UiAction::Noop
-            },
+            if enabled { action } else { UiAction::Noop },
             cx,
         )
         .relative()
@@ -1039,7 +1037,9 @@ impl SionApp {
             let mut choices = div().flex().flex_wrap().gap(px(8.));
             for present in &browsers {
                 choices = choices.child(self.browser_tile(
+                    "video-browser",
                     present,
+                    UiAction::VideoBrowser(present.browser),
                     selected == Some(present.browser),
                     !busy,
                     cx,

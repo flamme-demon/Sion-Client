@@ -298,12 +298,106 @@ impl SionApp {
         draft.height = None;
         draft.download_range = None;
         draft.download_intent = None;
+        draft.clear_link_recovery();
         self.store_import_draft(&draft);
         if let Some(overlay) = &mut self.overlay {
             overlay.data["import_preview"] = Value::Null;
             overlay.error = None;
         }
         self.clear_import_bounds();
+    }
+
+    /// Instagram : relance consentie d'un clic sur un navigateur, pour l'URL
+    /// affichée seulement (même règle que l'import vidéo du chat).
+    pub(super) fn import_url_browser(
+        &mut self,
+        browser: crate::ytdlp::Browser,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.import_scope_valid()
+            || self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some())
+        {
+            return;
+        }
+        let url = self.import_field("url", cx).trim().to_owned();
+        let profile = self.import_field("browser_profile", cx);
+        let fail = |this: &mut Self, key: &str| {
+            if let Some(overlay) = &mut this.overlay {
+                overlay.error = Some(t(key).to_owned());
+            }
+        };
+        let Ok(address) = crate::video_browser::instagram_video_url(&url) else {
+            fail(self, "gpui.invalidVideoUrl");
+            return cx.notify();
+        };
+        let Ok(access) = crate::ytdlp::BrowserAccess::new(browser, Some(profile.as_str())) else {
+            fail(self, "extVideo.browserProfileInvalid");
+            return cx.notify();
+        };
+        let mut draft = self.import_draft();
+        draft.info = None;
+        draft.title = None;
+        draft.duration = None;
+        draft.height = None;
+        draft.download_intent = None;
+        draft.browser = Some(browser.id().to_owned());
+        draft.browser_url = Some(address.clone());
+        draft.browser_verified = false;
+        self.store_import_draft(&draft);
+        if let Some(id) = self.dispatch_board_url(
+            BoardUrlStep::ProbeBrowser {
+                url: address,
+                browser: access,
+            },
+            ImportPhase::Analyzing,
+        ) {
+            let mut draft = self.import_draft();
+            draft.browser_probe = Some(id);
+            self.store_import_draft(&draft);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn import_url_browser_advanced(&mut self) {
+        let mut draft = self.import_draft();
+        draft.browser_advanced = !draft.browser_advanced;
+        self.store_import_draft(&draft);
+    }
+
+    /// Met yt-dlp à jour dans le profil puis relance la sonde du lien.
+    pub(super) fn import_url_update_ytdlp(&mut self, cx: &mut Context<Self>) {
+        let url = self.import_field("url", cx).trim().to_owned();
+        if url.is_empty() {
+            return;
+        }
+        if self
+            .dispatch_board_url(BoardUrlStep::Install, ImportPhase::Installing)
+            .is_some()
+        {
+            let mut draft = self.import_draft();
+            draft.ytdlp_update = None;
+            draft.retry_after_install = Some(url);
+            self.store_import_draft(&draft);
+        }
+        cx.notify();
+    }
+
+    /// Accès navigateur consenti et vérifié pour l'URL affichée, sinon `None`.
+    fn import_browser_access(&self, cx: &App) -> Option<crate::ytdlp::BrowserAccess> {
+        let draft = self.import_draft();
+        if !draft.browser_verified {
+            return None;
+        }
+        let address =
+            crate::video_browser::instagram_video_url(self.import_field("url", cx).trim()).ok()?;
+        if draft.browser_url.as_deref() != Some(address.as_str()) {
+            return None;
+        }
+        let browser = crate::ytdlp::Browser::ALL
+            .into_iter()
+            .find(|browser| Some(browser.id()) == draft.browser.as_deref())?;
+        crate::ytdlp::BrowserAccess::new(browser, Some(self.import_field("browser_profile", cx).as_str()))
+            .ok()
     }
 
     /// Analyse manuelle : consulte formats et poids sans jamais télécharger.
@@ -426,7 +520,11 @@ impl SionApp {
         let mut draft = self.import_draft();
         draft.download_range = range;
         self.store_import_draft(&draft);
-        let url = self.import_field("url", cx).trim().to_owned();
+        let browser = self.import_browser_access(cx);
+        let url = match (&browser, &draft.browser_url) {
+            (Some(_), Some(address)) => address.clone(),
+            _ => self.import_field("url", cx).trim().to_owned(),
+        };
         let step = if meme {
             let Some(height) = draft.height else {
                 return false;
@@ -437,12 +535,14 @@ impl SionApp {
                 range,
                 title: info.title.clone(),
                 duration: info.duration,
+                browser,
             }
         } else {
             BoardUrlStep::DownloadAudio {
                 url,
                 title: info.title.clone(),
                 range,
+                browser,
             }
         };
         self.dispatch_board_url(step, ImportPhase::Downloading).is_some()
@@ -466,6 +566,7 @@ impl SionApp {
         draft.info = None;
         draft.height = None;
         draft.download_range = None;
+        draft.clear_link_recovery();
         self.store_import_draft(&draft);
         if let Some(overlay) = &mut self.overlay {
             overlay.request = None;
@@ -494,6 +595,9 @@ impl SionApp {
         let stale = draft.info.is_some()
             || draft.title.is_some()
             || draft.duration.is_some()
+            || draft.login_required
+            || draft.ytdlp_update.is_some()
+            || draft.browser.is_some()
             || self.overlay.as_ref().is_some_and(|overlay| {
                 overlay.request.is_some() || overlay.error.is_some()
             });
@@ -514,6 +618,7 @@ impl SionApp {
         draft.duration = None;
         draft.height = None;
         draft.download_range = None;
+        draft.clear_link_recovery();
         self.store_import_draft(&draft);
         if let Some(overlay) = &mut self.overlay {
             overlay.request = None;
@@ -569,11 +674,43 @@ impl SionApp {
         let current = self.overlay.as_ref().and_then(|overlay| overlay.request) == Some(id);
         match result {
             Err(message) => {
+                if draft.freshness_job == Some(id) {
+                    return;
+                }
                 if current || draft.job == Some(id) {
+                    let probing = draft.phase == ImportPhase::Analyzing;
+                    let browser_probe = draft.browser_probe == Some(id);
+                    let refusal = probing
+                        && !browser_probe
+                        && draft.url.as_deref().is_some_and(|url| {
+                            crate::video_browser::instagram_video_url(url).is_ok()
+                        })
+                        && crate::video_browser::instagram_login_required(&message);
+                    // Une relance navigateur rend déjà un message localisé et
+                    // sans détail ; le refus anonyme ouvre le choix du
+                    // navigateur ; le reste perd le jargon de yt-dlp.
+                    let shown = if browser_probe || draft.phase == ImportPhase::Installing {
+                        Some(message.clone())
+                    } else if refusal {
+                        draft.login_required = true;
+                        None
+                    } else {
+                        Some(crate::ytdlp::readable_error(&message))
+                    };
                     if let Some(overlay) = &mut self.overlay {
                         overlay.request = None;
-                        overlay.error = Some(message);
+                        overlay.error = shown;
                     }
+                    if probing && !refusal && !browser_probe {
+                        let freshness = self.next_request();
+                        draft.freshness_job = Some(freshness);
+                        self.backend.dispatch(Action::BoardUrl {
+                            id: freshness,
+                            owner: self.user_id().into(),
+                            step: BoardUrlStep::Freshness,
+                        });
+                    }
+                    draft.retry_after_install = None;
                     draft.phase = ImportPhase::Idle;
                     draft.progress = None;
                     draft.job = None;
@@ -585,9 +722,17 @@ impl SionApp {
                     cx.notify();
                 }
             }
+            Ok(BoardUrlOutcome::Freshness(update)) => {
+                if draft.freshness_job == Some(id) {
+                    draft.freshness_job = None;
+                    draft.ytdlp_update = update.map(|update| (update.installed, update.latest));
+                    self.store_import_draft(&draft);
+                    cx.notify();
+                }
+            }
             Ok(BoardUrlOutcome::Ready { installed }) => {
                 draft.installed = Some(installed);
-                if current {
+                let retry = if current {
                     if let Some(overlay) = &mut self.overlay {
                         overlay.request = None;
                     }
@@ -595,9 +740,17 @@ impl SionApp {
                     draft.progress = None;
                     draft.job = None;
                     draft.cancel = None;
-                }
+                    draft.retry_after_install.take().filter(|_| installed)
+                } else {
+                    None
+                };
                 self.store_import_draft(&draft);
                 self.clear_import_bounds();
+                // yt-dlp à jour : la sonde qui avait échoué repart d'elle-même.
+                if let Some(url) = retry {
+                    self.prepare_url_probe(&url);
+                    self.dispatch_board_url(BoardUrlStep::Probe { url }, ImportPhase::Analyzing);
+                }
                 cx.notify();
             }
             Ok(BoardUrlOutcome::Info(info)) => {
@@ -607,6 +760,9 @@ impl SionApp {
                 if let Some(overlay) = &mut self.overlay {
                     overlay.request = None;
                     overlay.error = None;
+                }
+                if draft.browser_probe == Some(id) {
+                    draft.browser_verified = true;
                 }
                 draft.info = Some(info.clone());
                 draft.title = Some(info.title.clone());
@@ -1776,6 +1932,136 @@ impl SionApp {
     /// Carte « Depuis un lien » (500 px, comme les deux modales URL de Tauri) :
     /// installation, analyse, formats/qualités, plage source, progression.
     /// Elle remplace la carte fichier ; Annuler revient au mode fichier.
+    /// Instagram demande une connexion : même panneau que l'import vidéo du
+    /// chat, un clic sur un navigateur présent relance l'analyse avec lui.
+    fn render_board_browser_panel(
+        &self,
+        draft: &ImportDraft,
+        error: Option<String>,
+        busy: bool,
+        profile: Option<Entity<InputState>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let selected = draft.browser.as_deref().and_then(|id| {
+            crate::ytdlp::Browser::ALL
+                .into_iter()
+                .find(|browser| browser.id() == id)
+        });
+        let probing = busy && draft.phase == ImportPhase::Analyzing && draft.browser_probe.is_some();
+        let mut choices = div().flex().flex_wrap().gap(px(8.));
+        for present in crate::browser_presence::present() {
+            choices = choices.child(self.browser_tile(
+                "board-browser",
+                &present,
+                UiAction::ImportUrlBrowser(present.browser),
+                selected == Some(present.browser),
+                !busy,
+                cx,
+            ));
+        }
+        let mut panel = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(12.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.highest)
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("extVideo.browserRetryTitle")),
+            )
+            .child(div().text_size(px(12.)).child(t("extVideo.browserPick")))
+            .child(choices);
+        if let (true, Some(browser)) = (probing, selected) {
+            panel = panel.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
+                "extVideo.browserProbing",
+                &[("browser", browser.label().to_owned())],
+            )));
+        }
+        if let Some(message) = error {
+            panel = panel.child(
+                div()
+                    .relative()
+                    .text_size(px(11.))
+                    .text_color(p.error)
+                    .child(message)
+                    .child(self.record_bounds("board-browser-error")),
+            );
+        }
+        panel = panel
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(p.muted)
+                    .child(t("extVideo.browserPrivacy")),
+            )
+            .child(
+                self.control("board-browser-advanced", UiAction::ImportUrlBrowserAdvanced, cx)
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .gap(px(4.))
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(
+                        Icon::new(if draft.browser_advanced {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(px(12.)),
+                    )
+                    .child(t("extVideo.browserAdvanced"))
+                    .child(self.record_bounds("board-browser-advanced")),
+            );
+        if let (true, Some(profile)) = (draft.browser_advanced, profile) {
+            panel = panel
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().text_size(px(11.)).child(t("extVideo.browserProfileLabel")))
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(12.))
+                                .py(px(4.))
+                                .border_1()
+                                .border_color(p.border)
+                                .rounded(px(10.))
+                                .bg(p.high)
+                                .child(
+                                    Input::new(&profile)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .disabled(busy)
+                                        .text_size(px(13.)),
+                                )
+                                .child(self.record_bounds("board-browser-profile")),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.muted)
+                        .child(t("extVideo.browserDefaultProfile")),
+                );
+        }
+        panel
+            .child(self.record_bounds("board-browser-panel"))
+            .into_any_element()
+    }
+
     pub(super) fn render_board_url_card(
         &mut self,
         window: &mut Window,
@@ -2112,7 +2398,15 @@ impl SionApp {
                         .child(self.record_bounds("board-url-progress")),
                 );
         }
-        if let Some(error) = error {
+        if draft.login_required {
+            body = body.child(self.render_board_browser_panel(
+                &draft,
+                error.clone(),
+                busy,
+                fields.get("browser_profile").cloned(),
+                cx,
+            ));
+        } else if let Some(error) = error {
             body = body.child(
                 div()
                     .relative()
@@ -2125,6 +2419,29 @@ impl SionApp {
                     .child(error)
                     .child(self.record_bounds("board-url-error")),
             );
+            if let (Some((installed, latest)), false) = (&draft.ytdlp_update, busy) {
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(t_args(
+                                    "gpui.ytdlpOutdated",
+                                    &[("installed", installed.clone()), ("latest", latest.clone())],
+                                )),
+                        )
+                        .child(self.import_button(
+                            "board-url-update-ytdlp",
+                            t("gpui.ytdlpUpdateRetry"),
+                            UiAction::ImportUrlUpdateYtdlp,
+                            cx,
+                        )),
+                );
+            }
         }
         let footer = div()
             .relative()
@@ -2139,7 +2456,9 @@ impl SionApp {
                 UiAction::ImportUrlBack,
                 cx,
             ))
-            .when(installed != Some(false), |d| {
+            // Connexion demandée : le choix du navigateur relance l'analyse,
+            // un « Télécharger » anonyme ne ferait que reprendre le refus.
+            .when(installed != Some(false) && !(draft.login_required && info.is_none()), |d| {
                 d.child(self.import_filled_button(
                     "board-url-download",
                     if busy {

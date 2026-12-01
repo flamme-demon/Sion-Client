@@ -16,9 +16,15 @@ pub(crate) struct PresentBrowser {
     pub icon: Option<PathBuf>,
 }
 
-/// Navigateurs installés dont le dossier de données existe. Si aucun n'est
+/// Navigateurs installés dont le dossier de données existe, relevés une fois
+/// par lancement (le rendu les redemande à chaque image). Si aucun n'est
 /// trouvé (installation atypique), tous restent proposés plutôt qu'aucun.
 pub(crate) fn present() -> Vec<PresentBrowser> {
+    static PRESENT: std::sync::OnceLock<Vec<PresentBrowser>> = std::sync::OnceLock::new();
+    PRESENT.get_or_init(detect).clone()
+}
+
+fn detect() -> Vec<PresentBrowser> {
     #[cfg(debug_assertions)]
     if let Some(list) = std::env::var("SION_GPUI_TEST_BROWSERS").ok().filter(|list| !list.is_empty()) {
         return list

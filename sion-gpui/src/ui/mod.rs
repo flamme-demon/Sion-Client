@@ -279,6 +279,9 @@ enum UiAction {
     ImportUrlAnalyze,
     ImportUrlInstall,
     ImportUrlDownload,
+    ImportUrlBrowser(crate::ytdlp::Browser),
+    ImportUrlBrowserAdvanced,
+    ImportUrlUpdateYtdlp,
     ImportUrlQuality(u32),
     ImportUrlBack,
     AdminDialog(admin_menu::AdminDialog),
@@ -4100,6 +4103,9 @@ impl SionApp {
                 self.import_url_install(cx);
             }
             UiAction::ImportUrlDownload => self.import_url_download(cx),
+            UiAction::ImportUrlBrowser(browser) => self.import_url_browser(browser, cx),
+            UiAction::ImportUrlBrowserAdvanced => self.import_url_browser_advanced(),
+            UiAction::ImportUrlUpdateYtdlp => self.import_url_update_ytdlp(cx),
             UiAction::ImportUrlQuality(height) => {
                 let mut draft = self.import_draft();
                 draft.height = Some(height);

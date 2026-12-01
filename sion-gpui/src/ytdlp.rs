@@ -300,6 +300,19 @@ pub fn audio(
     max_size: &str,
     progress: Option<PercentCallback>,
 ) -> Result<PathBuf> {
+    audio_with(job, executable, address, work, max_size, progress, None)
+}
+
+/// Like [`audio`], with an explicitly consented browser (Instagram).
+pub(crate) fn audio_with(
+    job: &MediaJob,
+    executable: &str,
+    address: &str,
+    work: &Path,
+    max_size: &str,
+    progress: Option<PercentCallback>,
+    browser: Option<&BrowserAccess>,
+) -> Result<PathBuf> {
     run(
         job,
         stream_command(
@@ -309,10 +322,10 @@ pub fn audio(
             &work.join("audio.%(ext)s"),
             max_size,
             progress.is_some(),
-            None,
+            browser,
         ),
         progress,
-        None,
+        browser,
     )?;
     let audio = written(work, "audio.")?;
     anyhow::ensure!(
@@ -323,9 +336,65 @@ pub fn audio(
     Ok(audio)
 }
 
+/// Message d'erreur yt-dlp lisible : la première ligne `ERROR:`, sans son
+/// préfixe d'extracteur ni les conseils destinés aux développeurs (FAQ,
+/// rapport de bogue, `yt-dlp -U`) que l'interface remplace par ses actions.
+pub(crate) fn readable_error(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("ERROR:"))
+        .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()))
+        .unwrap_or_default();
+    let mut message = line.trim_start_matches("ERROR:").trim();
+    // « [Instagram] DdUOy2HRo4L: … » : l'extracteur et l'identifiant.
+    if message.starts_with('[') {
+        if let Some((_, rest)) = message.split_once("]") {
+            message = rest.trim_start();
+            if let Some((head, rest)) = message.split_once(": ") {
+                if !head.contains(' ') {
+                    message = rest;
+                }
+            }
+        }
+    }
+    let mut end = message.len();
+    for marker in [
+        " Check if ",
+        " If it is not",
+        " See https://",
+        " See  https://",
+        " please report",
+        " Please report",
+        " Confirm you are on",
+        "; please report",
+    ] {
+        if let Some(index) = message.find(marker) {
+            end = end.min(index);
+        }
+    }
+    let message = message[..end].trim();
+    if message.chars().count() > 240 {
+        format!("{}…", message.chars().take(240).collect::<String>())
+    } else {
+        message.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readable_error_keeps_the_cause_without_developer_advice() {
+        let instagram = "ERROR: [Instagram] DdUOy2HRo4L: Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Otherwise, if the post is accessible in browser without being logged-in, please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U";
+        assert_eq!(readable_error(instagram), "Instagram sent an empty media response.");
+        assert_eq!(
+            readable_error("WARNING: x\nERROR: [youtube] abc123: Video unavailable. This video is private"),
+            "Video unavailable. This video is private"
+        );
+        assert_eq!(readable_error("ERROR: Unsupported URL: https://example.com/"), "Unsupported URL: https://example.com/");
+    }
 
     fn arguments(command: &std::process::Command) -> Vec<String> {
         command
