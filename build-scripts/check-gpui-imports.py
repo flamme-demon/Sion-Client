@@ -440,6 +440,11 @@ def exercise(window, process, log, destination):
                 "Champs numériques du mème encore visibles"
             assert "board-import-gain" not in layout(), "Le mème montre le volume des sons"
             f.wait(lambda: "board-trim-frames" in layout(), "Frise d’images du mème absente")
+            # La vidéo elle-même : zone de 240 px, figée au début de la
+            # sélection au repos (la lecture y peint ses images).
+            f.wait(lambda: "board-meme-video" in layout(), "Zone vidéo du mème absente")
+            f.wait(lambda: trim().get("video_still") is True, "Image fixe du mème absente")
+            assert trim().get("frames") == 8, ("Frise incomplète", trim())
             drag("board-trim-right-overview", 900)
             assert trim()["end"] <= 10.001, ("Sélection au-delà de 10 s", trim())
             time.sleep(.3)
