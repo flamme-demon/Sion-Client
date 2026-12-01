@@ -1,13 +1,18 @@
-; Installeur Windows de Sion GPUI. Construit par package-gpui-installer.sh,
-; qui fournit VERSION, VERSION_NUM, OUTFILE, ICON et les listes générées
-; INSTALL_LIST / UNINSTALL_LIST (fichiers du paquet, un par un).
+; Installeur Windows de Sion Client 2.1 (client GPUI). Construit par
+; package-gpui-installer.sh, qui fournit VERSION, VERSION_NUM, OUTFILE, ICON et
+; les listes générées INSTALL_LIST / UNINSTALL_LIST (fichiers, un par un).
 ;
 ; Installation par utilisateur, sans droits administrateur, dans
-; %LOCALAPPDATA%\Programs\Sion GPUI. Les données (%APPDATA%\sion\sion-gpui)
+; %LOCALAPPDATA%\Programs\Sion Client. Les données (%APPDATA%\sion\sion-gpui)
 ; ne sont jamais touchées, désinstallation comprise.
 ;
+; Sion Client 2.0 (Tauri) est désinstallé avant la copie, ses données
+; gardées : le client 2.1 reprend sa session au premier lancement
+; (tauri_import). Installé pour l'utilisateur, en silence ; pour tous, avec
+; l'élévation que Windows demande à l'utilisateur.
+;
 ; Mise à jour depuis le client (sion-gpui/src/updater.rs) :
-;   Sion-GPUI-<version>-x64-setup.exe /S /PID=<pid du client>
+;   Sion.Client_<version>_x64-setup.exe /S /PID=<pid du client>
 ; attend la fin de ce processus, réinstalle au même endroit puis relance Sion.
 
 Unicode true
@@ -20,10 +25,13 @@ SetCompressorDictSize 64
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 
-!define PRODUCT "Sion GPUI"
+!define PRODUCT "Sion Client"
 !define EXE "sion-gpui.exe"
-!define APP_KEY "Software\Sion GPUI"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SionGPUI"
+; Clés distinctes de celles du client 2.0 (« …\Uninstall\Sion Client »,
+; « Software\sion\Sion Client ») : son désinstalleur ne touche pas aux nôtres.
+!define APP_KEY "Software\Sion Client 2"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SionClient"
+!define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
@@ -52,6 +60,8 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "MIT / Apache-2.0"
 
 LangString StillRunning ${LANG_FRENCH} "${PRODUCT} est ouvert. Fermez-le puis cliquez sur Réessayer."
 LangString StillRunning ${LANG_ENGLISH} "${PRODUCT} is running. Close it, then click Retry."
+LangString MachineWide ${LANG_FRENCH} "Sion Client 2.0 est installé pour tous les utilisateurs de ce PC. Windows va demander l'autorisation de le désinstaller ; ses données et la session sont gardées."
+LangString MachineWide ${LANG_ENGLISH} "Sion Client 2.0 is installed for all users of this PC. Windows will ask for permission to uninstall it; its data and session are kept."
 
 Var UpdatePid
 
@@ -87,6 +97,58 @@ FunctionEnd
 !insertmacro EnsureClosed ""
 !insertmacro EnsureClosed "un."
 
+; Désinstalle en silence une installation par utilisateur repérée par sa clé
+; de désinstallation : le désinstalleur tourne sur place (_?=) pour qu'ExecWait
+; l'attende vraiment, puis on retire ce qu'il ne peut effacer de lui-même.
+; Les désinstalleurs NSIS ne suppriment les données qu'à la demande explicite
+; (case de la page de confirmation, jamais affichée en silencieux).
+!macro RemovePrevious KEY
+  ReadRegStr $R2 HKCU "${UNINSTALL_ROOT}\${KEY}" "UninstallString"
+  ${If} $R2 != ""
+    ; La valeur est entre guillemets : « "C:\…\uninstall.exe" ».
+    StrCpy $R3 $R2 1
+    ${If} $R3 == '"'
+      StrCpy $R2 $R2 "" 1
+      StrCpy $R2 $R2 -1
+    ${EndIf}
+    ${GetParent} $R2 $R3
+    ${If} ${FileExists} $R2
+      DetailPrint "Désinstallation de ${KEY} ($R3)"
+      ExecWait '"$R2" /S _?=$R3'
+      Delete $R2
+      RMDir $R3
+    ${EndIf}
+    DeleteRegKey HKCU "${UNINSTALL_ROOT}\${KEY}"
+  ${EndIf}
+!macroend
+
+Function RemovePrevious
+  !insertmacro RemovePrevious "Sion Client"
+  ; Première publication de la 2.1.0-beta.1, sous le nom « Sion GPUI ».
+  !insertmacro RemovePrevious "SionGPUI"
+  ; Une mise à jour automatique ne demande jamais d'élévation.
+  ${If} $UpdatePid != ""
+    Return
+  ${EndIf}
+  ; 2.0 installée pour tous : c'est le choix par défaut de son installeur
+  ; (MultiUser, niveau « Highest ») pour un administrateur. Son désinstalleur
+  ; demande l'élévation à Windows ; refusée, la 2.0 reste en place.
+  SetRegView 64
+  ReadRegStr $R2 HKLM "${UNINSTALL_ROOT}\Sion Client" "UninstallString"
+  SetRegView lastused
+  ${If} $R2 != ""
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(MachineWide)" /SD IDOK IDCANCEL machine_done
+    StrCpy $R3 $R2 1
+    ${If} $R3 == '"'
+      StrCpy $R2 $R2 "" 1
+      StrCpy $R2 $R2 -1
+    ${EndIf}
+    DetailPrint "Désinstallation de Sion Client 2.0 (tous les utilisateurs)"
+    ExecShellWait "runas" "$R2" "/S"
+    machine_done:
+  ${EndIf}
+FunctionEnd
+
 Function .onInit
   ${GetParameters} $R0
   ClearErrors
@@ -106,6 +168,7 @@ FunctionEnd
 
 Section "Install"
   Call EnsureClosed
+  Call RemovePrevious
   ; Le module vidéo et les DLL changent d'une version à l'autre : le dossier
   ; est repris à neuf plutôt que de garder d'anciens fichiers.
   RMDir /r "$INSTDIR\sion-gpui-libs"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mise à jour en place de Sion GPUI, de bout en bout, sous Linux (AppImage).
+"""Mise à jour en place de Sion Client 2.1 (GPUI), de bout en bout, sous Linux (AppImage).
 
 Une AppImage faite par package-gpui-appimage.sh, lancée pour de vrai (montage
 FUSE), trouve une version 9.9.9 sur un flux local, la télécharge à côté
@@ -104,7 +104,7 @@ def main():
         applications, serve, data = work / "Applications", work / "serve", work / "data"
         applications.mkdir()
         serve.mkdir()
-        installed = applications / "Sion-GPUI.AppImage"
+        installed = applications / "Sion_Client.AppImage"
         appimage(args.package, installed)
         original = digest(installed)
 
@@ -117,7 +117,7 @@ def main():
         with tarfile.open(newer, "w:gz", compresslevel=1) as archive:
             archive.add(staging / "sion-gpui", arcname="sion-gpui")
         shutil.rmtree(staging)
-        name = "Sion-GPUI-9.9.9-x86_64.AppImage"
+        name = "Sion_Client-9.9.9-x86_64.AppImage"
         package = serve / name
         appimage(newer, package)
         expected = digest(package)

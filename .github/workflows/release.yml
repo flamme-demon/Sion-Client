@@ -876,11 +876,19 @@ jobs:
           VERSION="${VERSION#v}"
           # Sans paquets Tauri, aucun téléchargement n'a encore créé le dossier.
           mkdir -p ./artifacts
-          mv ./gpui/sion-gpui-x86_64.AppImage "./artifacts/Sion-GPUI-${VERSION}-x86_64.AppImage"
+          # Le client 2.1 reprend les noms des paquets 2.0 (Sion Client) : les
+          # deux ne peuvent pas sortir dans la même release.
+          shopt -s nullglob
+          TAURI=(./artifacts/*.AppImage ./artifacts/*.exe)
+          if (( ${#TAURI[@]} > 0 )); then
+            echo "::error::Paquets bureau Tauri et GPUI dans la même release : ils portent les mêmes noms (${TAURI[*]})."
+            exit 1
+          fi
+          mv ./gpui/sion-gpui-x86_64.AppImage "./artifacts/Sion_Client-${VERSION}-x86_64.AppImage"
           sudo apt-get update -qq
           sudo apt-get install -y -qq nsis
           ./build-scripts/package-gpui-installer.sh ./gpui/sion-gpui-windows-x64.zip "$VERSION" \
-            "./artifacts/Sion-GPUI-${VERSION}-x64-setup.exe"
+            "./artifacts/Sion.Client_${VERSION}_x64-setup.exe"
           rm -f ./artifacts/*.sha256
           ls -la ./artifacts
 
@@ -904,8 +912,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./build-scripts/sign-update.sh ./artifacts/Sion-GPUI-*.AppImage ./artifacts/Sion-GPUI-*-setup.exe
-          ls -la ./artifacts/Sion-GPUI-*.sig
+          ./build-scripts/sign-update.sh ./artifacts/Sion_Client-*.AppImage ./artifacts/Sion.Client_*_x64-setup.exe
+          ls -la ./artifacts/*.sig
 
       - name: Download Android artifact
         if: ${{ needs.build-android.result == 'success' }}
@@ -953,7 +961,7 @@ jobs:
             echo "Release $TAG déjà existante — remplacement des artefacts."
             gh release upload "$TAG" "${FICHIERS[@]}" --clobber
             # Paquets GPUI d'une construction précédente qui ne sont plus
-            # publiés (anciennes archives .tar.gz/.zip) : retirés.
+            # publiés (archives .tar.gz/.zip, noms « Sion-GPUI-… ») : retirés.
             PUBLIES=$(printf '%s\n' "${FICHIERS[@]}" | xargs -n1 basename)
             gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r NOM; do
               case "$NOM" in

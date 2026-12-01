@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installeur Windows de Sion GPUI (NSIS), fait à partir du .zip de
+# Installeur Windows de Sion Client 2.1 (client GPUI, NSIS), fait à partir du .zip de
 # package-gpui.ps1. Tourne sous Linux (makensis du paquet `nsis`), comme dans
 # le job de release.
 #
@@ -9,7 +9,7 @@ repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 (( $# >= 2 )) || { printf 'Usage : %s <archive.zip> <version> [sortie.exe]\n' "$0" >&2; exit 2; }
 archive="$1"
 version="${2#v}"
-output="${3:-$repo_dir/dist/gpui/sion-gpui-x64-setup.exe}"
+output="${3:-$repo_dir/dist/gpui/Sion.Client_${version}_x64-setup.exe}"
 command -v makensis >/dev/null || { printf 'makensis absent (paquet nsis)\n' >&2; exit 1; }
 [[ -f "$archive" ]] || { printf 'Archive absente : %s\n' "$archive" >&2; exit 1; }
 
@@ -83,4 +83,4 @@ nice -n 15 makensis -V2 -INPUTCHARSET UTF8 \
   "-DINSTALL_LIST=$staging/install.nsh" "-DUNINSTALL_LIST=$staging/uninstall.nsh" \
   "$repo_dir/build-scripts/gpui-installer.nsi"
 sha256sum "$output" > "$output.sha256"
-printf 'Installeur GPUI : %s (%s)\n' "$output" "$(du -h "$output" | cut -f1)"
+printf 'Installeur Sion Client : %s (%s)\n' "$output" "$(du -h "$output" | cut -f1)"

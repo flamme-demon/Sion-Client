@@ -1,7 +1,7 @@
 # Sion 2.1.0-beta.1
 
-Première beta de la 2.1. Sur ordinateur, Sion passe à un **nouveau client
-natif**, écrit en Rust avec GPUI, sans navigateur intégré. Il garde les
+Première beta de la 2.1. Sur ordinateur, Sion Client passe à un **nouveau
+client natif**, écrit en Rust avec GPUI, sans navigateur intégré. Il garde les
 moteurs Matrix, voix et vidéo de la 2.0. Android continue avec son
 application, qui reçoit les corrections de la 2.0.3.
 
@@ -11,19 +11,22 @@ Cette beta sert à trouver ce qui casse encore avant la version finale.
 
 | Système | Fichier | Installation |
 |---|---|---|
-| Windows x64 | `Sion-GPUI-2.1.0-beta.1-x64-setup.exe` | installeur, sans droits administrateur |
-| Linux x86_64 | `Sion-GPUI-2.1.0-beta.1-x86_64.AppImage` | rendre exécutable, puis lancer |
+| Windows x64 | `Sion.Client_2.1.0-beta.1_x64-setup.exe` | installeur, sans droits administrateur |
+| Linux x86_64 | `Sion_Client-2.1.0-beta.1-x86_64.AppImage` | rendre exécutable, puis lancer |
 | Android arm64 | `.apk` | s'installe par-dessus la 2.0 |
 
-L'installeur Windows place Sion GPUI dans `%LOCALAPPDATA%\Programs\Sion GPUI`,
-avec un raccourci dans le menu Démarrer et sur le bureau. Il se désinstalle
-depuis « Applications installées » ; les données et la session restent. Il
-n'est pas signé : SmartScreen peut demander une confirmation (« Informations
-complémentaires » puis « Exécuter quand même »).
+L'installeur Windows place Sion Client dans `%LOCALAPPDATA%\Programs\Sion Client`,
+avec un raccourci dans le menu Démarrer et sur le bureau. **Il remplace la
+2.0** : elle est désinstallée, ses données gardées, et la 2.1 reprend sa
+session au premier lancement. Il se désinstalle depuis « Applications
+installées » ; les données et la session restent. Il n'est pas signé :
+SmartScreen peut demander une confirmation (« Informations complémentaires »
+puis « Exécuter quand même »).
 
 L'AppImage se range où l'on veut, dans un dossier où l'on peut écrire
 (`~/Applications` par exemple) : c'est ce fichier que les mises à jour
-remplacent.
+remplacent. L'AppImage 2.0 peut être supprimée une fois la 2.1 lancée : la
+session y a été reprise.
 
 **Mises à jour depuis l'application** : à partir de cette beta, Sion cherche
 les nouvelles versions au démarrage puis toutes les heures, et propose
@@ -35,8 +38,9 @@ silence avant de rouvrir Sion. Les bêtas suivent l'option « Recevoir les
 mises à jour expérimentales », activée par défaut sur une bêta et reprise du
 client 2.0 si elle y était réglée.
 
-Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Une installation
-existante continue de fonctionner à côté du nouveau client.
+Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Ses utilisateurs
+en canal bêta se voient proposer cette version, qui s'ouvre dans le
+navigateur pour le téléchargement.
 
 ## Nouveau client ordinateur
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# AppImage de Sion GPUI, faite à partir de l'archive de package-gpui.sh.
+# AppImage de Sion Client 2.1 (client GPUI), faite à partir de l'archive de
+# package-gpui.sh.
 #
 #   build-scripts/package-gpui-appimage.sh [archive.tar.gz] [sortie.AppImage]
 #
@@ -50,7 +51,7 @@ ln -s sion-gpui.png "$appdir/.DirIcon"
 cat > "$appdir/sion-gpui.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Sion GPUI
+Name=Sion Client
 Comment=Voice and text chat on Matrix
 Comment[fr]=Salons vocaux et discussions sur Matrix
 Exec=sion-gpui
@@ -86,4 +87,4 @@ for required in AppRun sion-gpui.desktop usr/lib/sion-gpui/sion-gpui \
   [[ -e "$check/squashfs-root/$required" ]] || { printf 'AppImage incomplète : %s absent\n' "$required" >&2; exit 1; }
 done
 sha256sum "$output" > "$output.sha256"
-printf 'AppImage GPUI : %s (%s)\n' "$output" "$(du -h "$output" | cut -f1)"
+printf 'AppImage Sion Client : %s (%s)\n' "$output" "$(du -h "$output" | cut -f1)"
