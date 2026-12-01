@@ -145,10 +145,11 @@ fn main() {
         // import de libwinpthread-1.dll constate.
         //
         // Groupe relu jusqu'a resolution : avec le MinGW « win32 » d'Ubuntu
-        // (GCC 13), libstdc++ appelle __gthr_win32_* et __emutls_get_address
-        // de libgcc.a, et libmingw32 appelle signal() de msvcrt. En liste
-        // simple ces references, posees apres -lgcc/-lmsvcrt, restaient
-        // indefinies ; le MinGW posix d'Arch ne les produisait pas.
+        // (GCC 13), libstdc++ appelle __gthr_win32_* (libgcc.a) et
+        // __emutls_get_address (libgcc_eh.a), et libmingw32 appelle signal()
+        // de msvcrt. En liste simple, ces references posees apres
+        // -lgcc/-lmsvcrt restaient indefinies ; le MinGW posix d'Arch ne les
+        // produisait pas.
         println!("cargo:rustc-link-arg=-Wl,--start-group");
         println!("cargo:rustc-link-arg=-l:libstdc++.a");
         println!("cargo:rustc-link-arg=-l:libwinpthread.a");
@@ -156,6 +157,9 @@ fn main() {
         println!("cargo:rustc-link-arg=-lmsvcrt");
         println!("cargo:rustc-link-arg=-lmingw32");
         println!("cargo:rustc-link-arg=-l:libgcc.a");
+        // __emutls_get_address (TLS emule de libstdc++) : libgcc_eh.a chez
+        // MinGW, pas libgcc.a (verifie sur le paquet Ubuntu 24.04).
+        println!("cargo:rustc-link-arg=-l:libgcc_eh.a");
         println!("cargo:rustc-link-arg=-lkernel32");
         println!("cargo:rustc-link-arg=-luser32");
         println!("cargo:rustc-link-arg=-Wl,--end-group");
