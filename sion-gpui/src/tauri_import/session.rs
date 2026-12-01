@@ -378,13 +378,28 @@ fn copier_arbre(source: &Path, destination: &Path) -> Result<()> {
     {
         let entry = entry?;
         let chemin = entry.path();
-        let metadata = std::fs::symlink_metadata(&chemin)?;
+        // Un fichier listé puis disparu est transitoire : SQLite efface ses
+        // `-wal`/`-shm` en fermant la dernière connexion, ce qui peut croiser
+        // la copie juste après la fermeture du client 2.0. La vérification
+        // hors ligne qui suit rouvre de toute façon le magasin copié.
+        let metadata = match std::fs::symlink_metadata(&chemin) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("lecture de {}", chemin.display()));
+            }
+        };
         let cible = destination.join(entry.file_name());
         if metadata.is_dir() {
             copier_arbre(&chemin, &cible)?;
         } else if metadata.is_file() {
-            std::fs::copy(&chemin, &cible)
-                .with_context(|| format!("copie de {}", chemin.display()))?;
+            match std::fs::copy(&chemin, &cible) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error).with_context(|| format!("copie de {}", chemin.display()));
+                }
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
