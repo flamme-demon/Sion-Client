@@ -254,7 +254,7 @@ impl SionApp {
                     self.preview_settings_action("account-qr", "");
                     cx.notify();
                 }
-                Err(error) => self.error = Some(error.to_string()),
+                Err(error) => self.set_error(error.to_string()),
             }
         }
         #[cfg(not(debug_assertions))]

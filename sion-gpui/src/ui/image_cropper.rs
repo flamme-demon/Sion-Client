@@ -302,7 +302,7 @@ impl SionApp {
         let jpeg = match image_crop::final_jpeg(&source, rect) {
             Ok(jpeg) => jpeg,
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.set_error(error.to_string());
                 self.release_crop(window);
                 self.focus.focus(window);
                 cx.notify();

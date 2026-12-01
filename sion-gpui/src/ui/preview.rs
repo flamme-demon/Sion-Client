@@ -12,7 +12,7 @@ impl SionApp {
         if scenario == "parity-admin-error-banner" {
             // Message synthétique volontairement long : il exerce le retour à
             // la ligne et la hauteur bornée du bandeau, sans donnée privée.
-            self.error = Some(
+            self.set_error(
                 "La synchronisation avec le serveur a échoué : la réponse reçue \
                  est incomplète. Vérifiez votre connexion puis réessayez. Les \
                  messages déjà envoyés restent dans le fil et aucune pièce \
@@ -36,9 +36,14 @@ impl SionApp {
                     };
                     let _ = std::fs::remove_file(&command);
                     let message = value["message"].as_str().map(str::to_owned);
+                    let dismiss_ms = value["dismiss_ms"].as_u64();
                     if view
                         .update_in(cx, move |this, _window, cx| {
-                            this.error = message;
+                            this.error_dismiss_ms = dismiss_ms;
+                            match message {
+                                Some(message) => this.set_error(message),
+                                None => this.dismiss_error(),
+                            }
                             cx.notify();
                         })
                         .is_err()

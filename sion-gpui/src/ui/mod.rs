@@ -1047,7 +1047,19 @@ pub struct SionApp {
     /// Aperçus de lien en échec récents (TTL court, comme Tauri).
     link_preview_failed: crate::image_cache::Failures,
     notice: Option<(String, Instant)>,
+    /// Bandeau d'erreur global. Le poser par `set_error`, qui ouvre une
+    /// nouvelle génération : le même message reposé relance son minuteur.
     error: Option<String>,
+    error_generation: u64,
+    /// Génération et message que le minuteur de disparition suit déjà.
+    error_timer: Option<(u64, String)>,
+    /// Souris sur la carte : la disparition est suspendue le temps de lire.
+    error_hovered: bool,
+    /// Aperçu : la disparition n'a lieu que si le harnais fixe un délai.
+    #[cfg(debug_assertions)]
+    error_dismiss_ms: Option<u64>,
+    /// Notice dont le repaint de fin (5 s) est déjà programmé.
+    notice_repaint: Option<Instant>,
     last_typing: Instant,
     opening_media: Option<u64>,
     player_gain: f32,
@@ -1651,6 +1663,12 @@ impl SionApp {
             ),
             notice: None,
             error: None,
+            error_generation: 0,
+            error_timer: None,
+            error_hovered: false,
+            #[cfg(debug_assertions)]
+            error_dismiss_ms: None,
+            notice_repaint: None,
             last_typing: Instant::now() - Duration::from_secs(10),
             opening_media: None,
             player_gain: 0.7,
@@ -2033,10 +2051,10 @@ impl SionApp {
                 } else if self.overlay.as_ref().is_some_and(|o|matches!(&o.kind,OverlayKind::Player(p) if p.id==id)) {
                     self.stop_player(window);
                     self.overlay = self.previous_overlay.take();
-                    self.error = Some(message);
+                    self.set_error(message);
                 } else if let Some(player) = self.background_players.values().find(|p|p.id==id) {
                     player.stop();
-                    self.error = Some(message);
+                    self.set_error(message);
                 }
             },
             Event::InlinePreview {session,request,position,image} => self.inline_preview(session,request,position,image,window),
@@ -2058,7 +2076,7 @@ impl SionApp {
                 self.banner_uploading = false;
                 if let Some(error) = error {
                     self.account_notice = Some((false, t("account.bannerError").to_owned()));
-                    self.error = Some(error);
+                    self.set_error(error);
                 } else if let Some(overlay) = &mut self.overlay {
                     if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
                         overlay.data["banner"] = json!(banner);
@@ -2077,7 +2095,7 @@ impl SionApp {
                         self.account_notice =
                             Some((false, t("settings.errorProfile").to_owned()));
                     }
-                    self.error = Some(message);
+                    self.set_error(message);
                 }
                 cx.notify();
             }
@@ -2094,7 +2112,7 @@ impl SionApp {
                     Err(message) => {
                         self.account_notice =
                             Some((false, t("settings.errorProfile").to_owned()));
-                        self.error = Some(message);
+                        self.set_error(message);
                     }
                 }
             }
@@ -2112,7 +2130,7 @@ impl SionApp {
                 if self.history_loading.as_ref() == Some(&room) {
                     self.history_loading = None;
                     if let Some(error) = error {
-                        self.error = Some(error);
+                        self.set_error(error);
                     }
                 }
             }
@@ -2455,7 +2473,7 @@ impl SionApp {
                         restauration,
                         self.session_ouverte,
                     ) {
-                        self.error = Some(message.clone());
+                        self.set_error(message.clone());
                     }
                 }
                 self.connection = state;
@@ -2700,7 +2718,7 @@ impl SionApp {
                         #[cfg(feature = "native-voice")]
                         self.sync_voice_display_names();
                     }
-                    Err(error) => self.error = Some(error),
+                    Err(error) => self.set_error(error),
                 }
             }
             Event::Typing(typing) => {
@@ -3185,10 +3203,10 @@ impl SionApp {
                             message
                         });
                     } else {
-                        self.error = Some(message);
+                        self.set_error(message);
                     }
                 } else {
-                    self.error = Some(message);
+                    self.set_error(message);
                 }
                 if failed_import {
                     self.import_failed(cx);
@@ -3213,7 +3231,7 @@ impl SionApp {
                 message,
             } => {
                 if !note_send_failed(&mut self.pending, &room, &transaction, &message) {
-                    self.error = Some(message);
+                    self.set_error(message);
                 }
             }
             Event::Notice(message) => {
@@ -3362,7 +3380,7 @@ impl SionApp {
                         self.overlay = self.previous_overlay.take();
                     }
                 }
-                self.error = Some(message);
+                self.set_error(message);
             }
             Event::PlayerOpened { request, player } => {
                 if self.inline_opened(request,player.clone()) {self.inline_tick(player.id,window);cx.notify();return }
@@ -4217,7 +4235,7 @@ impl SionApp {
                         self.popouts.insert(key, handle);
                         self.sync_video_view();
                     }
-                    Err(error) => self.error = Some(error.to_string()),
+                    Err(error) => self.set_error(error.to_string()),
                 }
                 cx.notify();
             }
@@ -4793,7 +4811,7 @@ impl SionApp {
                         }
                         self.sync_video_view();
                     }
-                    Err(error) => self.error = Some(error.to_string()),
+                    Err(error) => self.set_error(error.to_string()),
                 }
             }
             UiAction::Room(room) => {
@@ -5304,7 +5322,7 @@ impl SionApp {
                 let username = self.username.read(cx).value().trim().to_owned();
                 let password = self.password.read(cx).value().to_string();
                 if server.is_empty() || username.is_empty() || password.is_empty() {
-                    self.error = Some(t("gpui.ui.enter_your_server_username_and_password").into());
+                    self.set_error(t("gpui.ui.enter_your_server_username_and_password").into());
                 } else {
                     self.preferences.server = server.clone();
                     self.persist();
@@ -5845,11 +5863,7 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::DismissError => {
-                self.error = None;
-                self.forget_preview_bounds("global-error");
-                self.forget_preview_bounds("error-message");
-                self.forget_preview_bounds("dismiss-error");
-                self.forget_preview_bounds("error-banner-witness");
+                self.dismiss_error();
                 cx.notify();
             }
             UiAction::OpenTranscriptionSettings => {
@@ -6645,7 +6659,7 @@ impl SionApp {
         #[cfg(not(feature = "native-voice"))]
         {
             let _ = action;
-            self.error = Some(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
+            self.set_error(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
         }
     }
 
@@ -6934,7 +6948,7 @@ impl SionApp {
                 self.notice = Some((t("settings.mutedSpeakWarning").into(), Instant::now()))
             }
             VoiceEvent::Error(error) => {
-                self.error = Some(error);
+                self.set_error(error);
             }
             VoiceEvent::Played { event, meme } => {
                 let counts = if meme {
@@ -7428,7 +7442,7 @@ impl Render for SionApp {
                     if conflict
                         || matches!(value.as_str(), "ctrl-q" | "ctrl-b" | "ctrl-k" | "ctrl-,")
                     {
-                        this.error = Some(
+                        this.set_error(
                             t("gpui.ui.this_combination_is_already_in_use_choose_another_key")
                                 .into(),
                         );
@@ -7661,8 +7675,19 @@ impl Render for SionApp {
         }
         if self.error.is_some() {
             root = root.child(self.render_error_banner(window, cx));
-        } else if let Some((message, since)) = &self.notice {
-            if since.elapsed() < Duration::from_secs(5) {
+        } else if let Some((message, since)) = self.notice.clone() {
+            let left = Duration::from_secs(5).saturating_sub(since.elapsed());
+            if !left.is_zero() {
+                // Sans repaint à l'échéance, la notice resterait affichée
+                // jusqu'au prochain événement de l'interface.
+                if self.notice_repaint != Some(since) {
+                    self.notice_repaint = Some(since);
+                    cx.spawn(async move |view, cx| {
+                        cx.background_executor().timer(left).await;
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }
                 root = root.child(
                     div()
                         .absolute()
@@ -7673,7 +7698,7 @@ impl Render for SionApp {
                         .bg(self.palette.card)
                         .border_1()
                         .border_color(self.palette.border)
-                        .child(message.clone()),
+                        .child(message),
                 );
             }
         }

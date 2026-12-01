@@ -117,7 +117,7 @@ impl SionApp {
             }
             Err(message) => {
                 self.image_copy = None;
-                self.error = Some(message.clone());
+                self.set_error(message.clone());
             }
         }
         true

@@ -254,6 +254,30 @@ def exercise(window, process, log, destination):
     assert state()["open"] is False, "Fermer a rouvert l'administration"
     assert f.status()["blocking_overlay"] is False, "Fermer admin fermé a créé un voile"
 
+    # Disparition automatique (délai court fixé par le harnais) : suspendue
+    # tant que la souris est sur la carte, puis le bandeau part seul.
+    short = "Attends quelques secondes avant de relancer un mème."
+    (f.profile / "preview-error-command.json").write_text(
+        json.dumps({"message": short, "dismiss_ms": 1200})
+    )
+    f.wait(lambda: state()["global_error"] == short and probes_present(), "Message court absent")
+    card = read("error-message")
+    f.point(card[0] + 10., card[1] + card[3] / 2.)
+    time.sleep(2.4)
+    assert state()["global_error"] == short, "Le bandeau a disparu sous la souris"
+    away = read("workspace")
+    f.point(away[0] + 6., away[1] + away[3] - 6.)
+    started = time.monotonic()
+    f.wait(lambda: state()["global_error"] is None and not probes_present(), "Le bandeau ne disparaît pas seul")
+    waited = time.monotonic() - started
+    assert waited > .8, f"Le bandeau est parti avant la fin du délai ({waited:.2f} s)"
+    # Le même message reposé repart pour un délai complet.
+    (f.profile / "preview-error-command.json").write_text(
+        json.dumps({"message": short, "dismiss_ms": 1200})
+    )
+    f.wait(lambda: state()["global_error"] == short, "Message reposé absent")
+    f.wait(lambda: state()["global_error"] is None, "Le message reposé ne disparaît pas seul")
+
     assert "[panic]" not in log.read_text(errors="replace"), "Panique pendant le scénario"
     (destination / "report.json").write_text(json.dumps({
         "top_under_header": True,
@@ -266,11 +290,13 @@ def exercise(window, process, log, destination):
         "witness_not_clicked": True,
         "outside_click_still_closes": True,
         "probes_purged": True,
+        "auto_dismiss_paused_on_hover": True,
         "dismissal_attempts_after_outside": dismissal_attempts,
     }, indent=2) + "\n")
     print(
         "OK bandeau d'erreur : carte opaque en haut sous l'en-tête, Fermer réel "
-        f"sans fermer l'admin, clic extérieur toujours actif (essais fermeture finale : {dismissal_attempts})",
+        f"sans fermer l'admin, clic extérieur toujours actif, disparition seule après "
+        f"le délai et en pause au survol (essais fermeture finale : {dismissal_attempts})",
         flush=True,
     )
 

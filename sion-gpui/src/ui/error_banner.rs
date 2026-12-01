@@ -42,6 +42,72 @@ impl SionApp {
     /// Bandeau d'erreur global : une carte compacte, opaque et non modale,
     /// posée en haut de la zone de contenu sous l'en-tête du salon.
     ///
+    /// Pose le message du bandeau. Chaque appel ouvre une génération : un
+    /// même message reposé (deuxième clic trop tôt) repart pour un délai
+    /// complet au lieu d'hériter du reste de l'ancien.
+    pub(super) fn set_error(&mut self, message: String) {
+        self.error = Some(message);
+        self.error_generation += 1;
+    }
+
+    /// Retire le bandeau (Fermer ou fin du délai) et ses sondes d'aperçu.
+    pub(super) fn dismiss_error(&mut self) {
+        self.error = None;
+        self.error_hovered = false;
+        self.forget_preview_bounds("global-error");
+        self.forget_preview_bounds("error-message");
+        self.forget_preview_bounds("dismiss-error");
+        self.forget_preview_bounds("error-banner-witness");
+    }
+
+    /// Minuteur de disparition, armé une fois par message affiché. Il
+    /// décompte par pas de 100 ms hors survol et s'arrête de lui-même si le
+    /// message change ou est fermé entre-temps.
+    fn schedule_error_dismissal(&mut self, error: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = (self.error_generation, error.to_owned());
+        if self.error_timer.as_ref() == Some(&key) {
+            return;
+        }
+        self.error_timer = Some(key);
+        let delay = error_display_time(error);
+        #[cfg(debug_assertions)]
+        let delay = match (self.preview_mode, self.error_dismiss_ms) {
+            (false, _) => delay,
+            (true, Some(ms)) => Duration::from_millis(ms),
+            (true, None) => return,
+        };
+        let generation = self.error_generation;
+        let message = error.to_owned();
+        cx.spawn_in(window, async move |view, cx| {
+            let step = Duration::from_millis(100);
+            let mut remaining = delay;
+            loop {
+                cx.background_executor().timer(step).await;
+                let alive = view.update(cx, |this, cx| {
+                    if this.error_generation != generation
+                        || this.error.as_deref() != Some(message.as_str())
+                    {
+                        return false;
+                    }
+                    if this.error_hovered {
+                        return true;
+                    }
+                    remaining = remaining.saturating_sub(step);
+                    if !remaining.is_zero() {
+                        return true;
+                    }
+                    this.dismiss_error();
+                    cx.notify();
+                    false
+                });
+                if !matches!(alive, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Le clic dans la carte est intercepté au `mouse_down` avant le
     /// gestionnaire racine qui referme l'administration hors de son panneau :
     /// fermer l'erreur ne doit ni fermer une surface ouverte ni annuler une
@@ -54,6 +120,7 @@ impl SionApp {
         let Some(error) = self.error.clone() else {
             return div().into_any_element();
         };
+        self.schedule_error_dismissal(&error, window, cx);
         let p = self.palette;
         let (left, top, width) = self.error_banner_geometry(window);
         div()
@@ -75,6 +142,7 @@ impl SionApp {
             // dans la carte d'atteindre ce listener ou un ancêtre équivalent.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_hover(cx.listener(|this, hovered: &bool, _, _| this.error_hovered = *hovered))
             .flex()
             .items_start()
             .gap_3()
@@ -136,5 +204,27 @@ impl SionApp {
             })
             .child(self.record_bounds("error-banner-witness"))
             .into_any_element()
+    }
+}
+
+/// Temps de lecture du bandeau : 6 s pour un message court, 60 ms par
+/// caractère au-delà, 15 s au plus. Le survol suspend le décompte.
+pub(super) fn error_display_time(message: &str) -> Duration {
+    let chars = message.chars().count() as u64;
+    Duration::from_millis((4_000 + chars * 60).clamp(6_000, 15_000))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_display_time;
+    use std::time::Duration;
+
+    #[test]
+    fn short_messages_stay_six_seconds_and_long_ones_at_most_fifteen() {
+        assert_eq!(error_display_time("Erreur."), Duration::from_secs(6));
+        let cooldown = "Attends quelques secondes avant de relancer un mème.";
+        let time = error_display_time(cooldown);
+        assert!(time > Duration::from_secs(6) && time < Duration::from_secs(8), "{time:?}");
+        assert_eq!(error_display_time(&"x".repeat(2_000)), Duration::from_secs(15));
     }
 }
