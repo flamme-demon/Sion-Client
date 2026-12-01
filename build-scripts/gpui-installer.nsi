@@ -14,6 +14,10 @@
 ; Mise à jour depuis le client (sion-gpui/src/updater.rs) :
 ;   Sion.Client_<version>_x64-setup.exe /S /PID=<pid du client>
 ; attend la fin de ce processus, réinstalle au même endroit puis relance Sion.
+;
+; Mise à jour depuis le client 2.0 (tauri-plugin-updater, mode « passive ») :
+;   … /P /UPDATE /R /ARGS
+; /P : progression affichée, sans page de fin ; /R : relancer Sion à la fin.
 
 Unicode true
 ManifestDPIAware true
@@ -52,6 +56,7 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "MIT / Apache-2.0"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipFinishWhenPassive
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -64,6 +69,14 @@ LangString MachineWide ${LANG_FRENCH} "Sion Client 2.0 est installé pour tous l
 LangString MachineWide ${LANG_ENGLISH} "Sion Client 2.0 is installed for all users of this PC. Windows will ask for permission to uninstall it; its data and session are kept."
 
 Var UpdatePid
+Var Passive
+Var Relaunch
+
+Function SkipFinishWhenPassive
+  ${If} $Passive == 1
+    Abort
+  ${EndIf}
+FunctionEnd
 
 ; Le client ouvert verrouille son exécutable : on attend qu'il soit libre.
 ; En silencieux (mise à jour), quelques secondes de patience puis abandon.
@@ -156,6 +169,19 @@ Function .onInit
   ${If} ${Errors}
     StrCpy $UpdatePid ""
   ${EndIf}
+  ; « /P » et « /R » seuls : « /PID=… » commence aussi par « /P ».
+  ClearErrors
+  ${GetOptions} $R0 "/P" $R1
+  ${IfNot} ${Errors}
+  ${AndIf} $R1 == ""
+    StrCpy $Passive 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/R" $R1
+  ${IfNot} ${Errors}
+  ${AndIf} $R1 == ""
+    StrCpy $Relaunch 1
+  ${EndIf}
   ${If} $UpdatePid != ""
     ; SYNCHRONIZE (0x00100000) : attendre la fin du client qui nous a lancé.
     System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePid) p.r1'
@@ -167,6 +193,9 @@ Function .onInit
 FunctionEnd
 
 Section "Install"
+  ${If} $Passive == 1
+    SetAutoClose true
+  ${EndIf}
   Call EnsureClosed
   Call RemovePrevious
   ; Le module vidéo et les DLL changent d'une version à l'autre : le dossier
@@ -198,6 +227,7 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 
   ${If} $UpdatePid != ""
+  ${OrIf} $Relaunch == 1
     Exec '"$INSTDIR\${EXE}"'
   ${EndIf}
 SectionEnd

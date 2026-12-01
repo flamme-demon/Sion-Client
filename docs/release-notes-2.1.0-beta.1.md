@@ -38,9 +38,10 @@ silence avant de rouvrir Sion. Les bêtas suivent l'option « Recevoir les
 mises à jour expérimentales », activée par défaut sur une bêta et reprise du
 client 2.0 si elle y était réglée.
 
-Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Ses utilisateurs
-en canal bêta se voient proposer cette version, qui s'ouvre dans le
-navigateur pour le téléchargement.
+Le client 2.0 (Tauri) n'est plus construit pour ordinateur. En canal bêta,
+il propose cette version : « Installer » la met en place à sa place
+(l'AppImage est remplacée ; sous Windows, l'installeur 2.1 s'exécute) et la
+2.1 reprend la session au premier lancement.
 
 ## Nouveau client ordinateur
 

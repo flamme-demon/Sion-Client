@@ -922,10 +922,12 @@ jobs:
           name: android-apk
           path: ./artifacts
 
-      # Manifeste du programme de mise à jour Tauri : seulement si ses
-      # paquets bureau sont publiés. Android n'en dépend pas (updateService.ts).
+      # Manifeste du programme de mise à jour du client 2.0 (Tauri) : sans
+      # lui, il n'offre que « Télécharger ». Il pointe sur l'AppImage et
+      # l'installeur de la 2.1, signés de la même clé : « Installer »
+      # remplace l'AppImage, ou lance l'installeur en mode passif (/P /R).
+      # Android n'en dépend pas (updateService.ts).
       - name: Create signed update manifest
-        if: ${{ needs.build-linux.result == 'success' && needs.build-windows.result == 'success' }}
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: python3 build-scripts/create-updater-manifest.py ./artifacts "$RELEASE_TAG" --require-desktop
