@@ -54,6 +54,9 @@ Binaire optimisé compilé sur cette machine, prêt pour les essais :
 Depuis l'archive Linux extraite, lancer `./lancer.sh` dans le dossier
 `sion-gpui`. L'archive se trouve dans
 `dist/gpui/sion-gpui-linux-x86_64.tar.gz`, avec son empreinte `.sha256`.
+Les releases publient l'AppImage qu'en fait `build-scripts/package-gpui-appimage.sh`
+et l'installeur Windows de `build-scripts/package-gpui-installer.sh` (depuis
+le zip de `package-gpui.ps1`, avec `makensis`).
 Le paquet inclut les bibliothèques ASR nécessaires ; les modèles sont
 téléchargés à la demande et FFmpeg reste fourni par le système.
 

@@ -30,15 +30,15 @@ pub(super) struct UpdateState {
     pub(super) phase: UpdatePhase,
     /// Version dont la bannière a été écartée (« Plus tard »).
     pub(super) dismissed: Option<String>,
-    /// Lancé depuis un paquet modifiable : installation en place possible.
-    /// Sinon, « Télécharger » ouvre la release.
+    /// Lancé depuis son AppImage ou son installation Windows : mise à jour en
+    /// place possible. Sinon, « Télécharger » ouvre la release.
     pub(super) installable: bool,
 }
 
 impl UpdateState {
     pub(super) fn detect() -> Self {
         Self {
-            installable: crate::updater::install_root().is_some(),
+            installable: crate::updater::installation().is_some(),
             ..Self::default()
         }
     }

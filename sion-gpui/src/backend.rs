@@ -1016,21 +1016,17 @@ impl Backend {
             let events = self.events.clone();
             self.runtime.spawn(async move {
                 let result = async {
-                    let root = crate::updater::install_root()
+                    let installation = crate::updater::installation()
                         .ok_or_else(|| anyhow::anyhow!(t("gpui.update.notPackaged")))?;
                     let progress = events.clone();
-                    let staged = crate::updater::download(&info, &root, move |downloaded, total| {
-                        let _ = progress.try_send(Event::UpdateProgress { downloaded, total });
-                    })
-                    .await?;
-                    tokio::task::spawn_blocking(move || -> Result<()> {
-                        crate::updater::apply(&root, &staged)?;
-                        log::info!(
-                            "[Sion][mise-a-jour] {} installée dans {}, relance",
-                            info.version,
-                            root.display()
-                        );
-                        crate::updater::relaunch(&root)
+                    let package =
+                        crate::updater::download(&info, &installation, move |downloaded, total| {
+                            let _ = progress.try_send(Event::UpdateProgress { downloaded, total });
+                        })
+                        .await?;
+                    log::info!("[Sion][mise-a-jour] {} téléchargée et vérifiée", info.version);
+                    tokio::task::spawn_blocking(move || {
+                        crate::updater::install(&installation, &package)
                     })
                     .await?
                 }

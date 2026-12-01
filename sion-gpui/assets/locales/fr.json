@@ -773,9 +773,9 @@
     },
     "update": {
       "megabytes": "{{value}} Mo",
-      "notPackaged": "Mise à jour en place indisponible : ce Sion ne tourne pas depuis son paquet (ou son dossier n’est pas modifiable). « Télécharger » ouvre la page de la version.",
+      "notPackaged": "Mise à jour en place indisponible : ce Sion n’a été lancé ni depuis son installeur ni depuis son AppImage. « Télécharger » ouvre la page de la version.",
       "badSignature": "Signature invalide, paquet refusé",
-      "readOnly": "Dossier de Sion non modifiable :"
+      "readOnly": "Dossier non modifiable :"
     }
   }
 }

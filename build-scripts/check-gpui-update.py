@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Mise à jour en place de Sion GPUI, de bout en bout, sous Linux.
+"""Mise à jour en place de Sion GPUI, de bout en bout, sous Linux (AppImage).
 
-Un paquet installé (binaire courant, lanceur, sion-gpui-libs) trouve une
-version 9.9.9 sur un flux local, la télécharge, vérifie sa signature (clé de
-test jetable produite par `tauri signer`), remplace ses fichiers, se relance
-et quitte ; la nouvelle instance attend sa fin puis efface les `*.sion-old`.
+Une AppImage faite par package-gpui-appimage.sh, lancée pour de vrai (montage
+FUSE), trouve une version 9.9.9 sur un flux local, la télécharge à côté
+d'elle, vérifie sa signature (clé de test jetable produite par `tauri
+signer`), se remplace d'un renommage, relance la nouvelle et quitte ; la
+nouvelle attend sa fin. Un paquet signé par une autre clé est refusé sans
+toucher au fichier.
 
-À lancer sous Xvfb privé :
+À lancer sous Xvfb privé, après package-gpui.sh :
     python3 build-scripts/run-gpui-headless.py -- python3 build-scripts/check-gpui-update.py
 Le profil est temporaire : aucun compte, aucun réseau hors 127.0.0.1.
 """
 import argparse
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -45,16 +48,14 @@ def alive(pid):
     return not stat.rsplit(")", 1)[1].lstrip().startswith("Z")
 
 
-def bundle(binary, libs, destination):
-    destination.mkdir(parents=True)
-    shutil.copy2(binary, destination / "sion-gpui")
-    shutil.copytree(libs, destination / "sion-gpui-libs")
-    static = destination / "sion-gpui-libs/FFMPEG-STATIC.txt"
-    if not static.exists():
-        static.write_text("essai de mise à jour\n")
-    launcher = destination / "lancer.sh"
-    launcher.write_text('#!/bin/sh\nexec "$(dirname "$0")/sion-gpui" "$@"\n')
-    launcher.chmod(0o755)
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def appimage(archive, output):
+    subprocess.run(["bash", str(ROOT / "build-scripts/package-gpui-appimage.sh"), str(archive), str(output)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    Path(f"{output}.sha256").unlink()
 
 
 def generate(key):
@@ -72,31 +73,54 @@ def sign(work, package):
     return (work / "test.key.pub").read_text().strip()
 
 
+def ours(data):
+    """Processus sion-gpui de cet essai (jamais un Sion ouvert sur le bureau)."""
+    marker = f"SION_GPUI_DATA_DIR={data}".encode()
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if Path(os.readlink(proc / "exe")).name != "sion-gpui":
+                continue
+            if marker in (proc / "environ").read_bytes().split(b"\0") and alive(int(proc.name)):
+                found.append(int(proc.name))
+        except OSError:
+            continue
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "src-tauri/target/debug/sion-gpui")
+    parser.add_argument("--package", type=Path, default=ROOT / "dist/gpui/sion-gpui-linux-x86_64.tar.gz",
+                        help="archive de package-gpui.sh")
     parser.add_argument("--captures", type=Path, help="dossier des captures (bannière proposée et refusée)")
     args = parser.parse_args()
     assert os.environ.get("SION_GPUI_HEADLESS"), "lancer via run-gpui-headless.py (Xvfb privé)"
-    libs = args.binary.parent / "sion-gpui-libs"
-    assert args.binary.is_file() and libs.is_dir(), f"binaire ou sion-gpui-libs absent près de {args.binary}"
+    assert args.package.is_file(), f"archive absente : {args.package} (lancer package-gpui.sh)"
 
     with tempfile.TemporaryDirectory(prefix="sion-gpui-update-") as temporary:
         work = Path(temporary)
-        installed, serve, data = work / "install", work / "serve", work / "data"
-        bundle(args.binary, libs, installed)
-
-        # Nouvelle version : mêmes fichiers, lanceur modifié, un fichier en plus.
-        staging = work / "staging/sion-gpui"
-        shutil.copytree(installed, staging)
-        (staging / MARKER).write_text("9.9.9\n")
-        with (staging / "lancer.sh").open("a") as launcher:
-            launcher.write("# 9.9.9\n")
+        applications, serve, data = work / "Applications", work / "serve", work / "data"
+        applications.mkdir()
         serve.mkdir()
-        name = "Sion-GPUI-9.9.9-linux-x86_64.tar.gz"
+        installed = applications / "Sion-GPUI.AppImage"
+        appimage(args.package, installed)
+        original = digest(installed)
+
+        # Nouvelle version : même paquet, un fichier en plus.
+        staging = work / "staging"
+        with tarfile.open(args.package) as archive:
+            archive.extractall(staging, filter="tar")
+        (staging / "sion-gpui" / MARKER).write_text("9.9.9\n")
+        newer = work / "newer.tar.gz"
+        with tarfile.open(newer, "w:gz", compresslevel=1) as archive:
+            archive.add(staging / "sion-gpui", arcname="sion-gpui")
+        shutil.rmtree(staging)
+        name = "Sion-GPUI-9.9.9-x86_64.AppImage"
         package = serve / name
-        with tarfile.open(package, "w:gz", compresslevel=1) as archive:
-            archive.add(staging, arcname="sion-gpui")
+        appimage(newer, package)
+        expected = digest(package)
         public_key = sign(work, package)
 
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=serve)
@@ -122,8 +146,13 @@ def main():
                            SION_TAURI_WEBVIEW_DIR=str(work / "tauri-webview"),
                            SION_GPUI_UPDATE_FEED=f"{base}/releases.json",
                            SION_GPUI_UPDATE_KEY=public_key,
-                           SION_GPUI_UPDATE_AUTOINSTALL="1")
+                           SION_GPUI_UPDATE_AUTOINSTALL="1",
+                           # AppImageLauncher (binfmt) ouvrirait sa fenêtre
+                           # d'intégration à chaque lancement et à la relance.
+                           APPIMAGELAUNCHER_DISABLE="1")
         environment.pop("WAYLAND_DISPLAY", None)
+        for inherited in ("APPIMAGE", "APPDIR", "ARGV0", "OWD"):
+            environment.pop(inherited, None)
 
         def capture(name, pid):
             if args.captures:
@@ -146,67 +175,74 @@ def main():
         def logs():
             return "".join(p.read_text(errors="replace") for p in data.rglob("*.log"))
 
-        # Sans installation automatique : la bannière propose la version.
-        if args.captures:
-            shown = subprocess.Popen([str(installed / "sion-gpui")],
-                                     env={k: v for k, v in environment.items() if k != "SION_GPUI_UPDATE_AUTOINSTALL"},
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                wait(lambda: "proposée=9.9.9" in logs(), 60, "la version 9.9.9 n'a pas été proposée")
-                time.sleep(2)
-                capture("update-banner-available", shown.pid)
-            finally:
-                shown.kill()
-                shown.wait()
+        def running(seconds, message, exclude=()):
+            """PID du sion-gpui de l'essai : le processus lancé est le runtime
+            AppImage, qui sert le montage FUSE pendant que son fils exécute AppRun."""
+            found = []
+            wait(lambda: found.extend(p for p in ours(data) if p not in exclude) or found, seconds, message)
+            return found[0]
 
-        # Paquet signé par une autre clé : refusé, rien ne bouge.
-        before = sorted(str(p.relative_to(installed)) for p in installed.rglob("*"))
-        foreign = subprocess.Popen([str(installed / "sion-gpui")],
-                                   env=dict(environment, SION_GPUI_UPDATE_KEY=generate(work / "other.key")),
-                                   stdout=(work / "foreign.log").open("w"), stderr=subprocess.STDOUT)
-        try:
-            wait(lambda: any(text in logs() for text in ("Signature invalide", "Invalid signature")),
-                 120, "le paquet signé par une autre clé n'a pas été refusé")
-            time.sleep(1)
-            capture("update-banner-refused", foreign.pid)
-            assert foreign.poll() is None, "le client a quitté malgré une signature refusée"
-            after = sorted(str(p.relative_to(installed)) for p in installed.rglob("*") if ".sion-update" not in p.parts)
-            assert after == before and not (installed / MARKER).exists(), "le dossier installé a changé"
-        finally:
-            foreign.kill()
-            foreign.wait()
-        log = (work / "first.log").open("w")
-        first = subprocess.Popen([str(installed / "sion-gpui")], env=environment, stdout=log, stderr=log)
-        relaunched = None
-        try:
-            # Recherche 1 s après le démarrage, puis téléchargement et relance.
-            wait(lambda: first.poll() is not None, 240, "l'ancienne version n'a pas quitté après l'installation")
-            assert (installed / MARKER).read_text() == "9.9.9\n", "fichier ajouté par la mise à jour absent"
-            assert (installed / "lancer.sh").read_text().endswith("# 9.9.9\n"), "lanceur non remplacé"
-
-            def find():
-                nonlocal relaunched
-                pids = subprocess.run(["pgrep", "-f", str(installed / "sion-gpui")],
-                                      capture_output=True, text=True).stdout.split()
-                relaunched = next((int(pid) for pid in pids if int(pid) != first.pid), None)
-                return relaunched is not None
-            wait(find, 20, "la nouvelle version n'a pas été lancée")
-            wait(lambda: not any(installed.rglob("*.sion-old*")) and not (installed / ".sion-update").exists(),
-                 40, "la nouvelle version n'a pas effacé les fichiers remplacés")
-            time.sleep(3)
-            assert alive(relaunched), "la nouvelle version s'est arrêtée"
-            logs = "\n".join(path.read_text(errors="replace") for path in data.rglob("*.log"))
-            assert "installée dans" in logs, "journal d'installation absent"
-            print(f"OK mise à jour en place : paquet {package.stat().st_size // 1_000_000} Mo vérifié, "
-                  f"fichiers remplacés, relance PID {first.pid} → {relaunched}, anciens fichiers effacés")
-        finally:
-            for pid in (first.pid, relaunched):
+        def stop(*pids):
+            for pid in pids:
                 if pid and alive(pid):
                     os.kill(pid, signal.SIGTERM)
-            time.sleep(1)
-            for pid in (first.pid, relaunched):
+            deadline = time.monotonic() + 10
+            while any(pid and alive(pid) for pid in pids) and time.monotonic() < deadline:
+                time.sleep(0.2)
+            for pid in pids:
                 if pid and alive(pid):
                     os.kill(pid, signal.SIGKILL)
+
+        try:
+            # Sans installation automatique : la bannière propose la version.
+            if args.captures:
+                shown = subprocess.Popen([str(installed)],
+                                         env={k: v for k, v in environment.items() if k != "SION_GPUI_UPDATE_AUTOINSTALL"},
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    wait(lambda: "proposée=9.9.9" in logs(), 60, "la version 9.9.9 n'a pas été proposée")
+                    time.sleep(2)
+                    capture("update-banner-available", running(10, "sion-gpui introuvable"))
+                finally:
+                    stop(shown.pid, *ours(data))
+                    shown.wait()
+
+            # Paquet signé par une autre clé : refusé, l'AppImage ne bouge pas.
+            foreign = subprocess.Popen([str(installed)],
+                                       env=dict(environment, SION_GPUI_UPDATE_KEY=generate(work / "other.key")),
+                                       stdout=(work / "foreign.log").open("w"), stderr=subprocess.STDOUT)
+            try:
+                wait(lambda: any(text in logs() for text in ("Signature invalide", "Invalid signature")),
+                     120, "le paquet signé par une autre clé n'a pas été refusé")
+                time.sleep(1)
+                client = running(10, "le client a quitté malgré une signature refusée")
+                capture("update-banner-refused", client)
+                assert digest(installed) == original, "l'AppImage a changé malgré la signature refusée"
+                left = sorted(p.name for p in applications.iterdir() if p != installed)
+                assert not left, f"fichiers laissés à côté de l'AppImage (refusé) : {left}"
+            finally:
+                stop(foreign.pid, *ours(data))
+                foreign.wait()
+
+            log = (work / "first.log").open("w")
+            subprocess.Popen([str(installed)], env=environment, stdout=log, stderr=log)
+            first = running(30, "l'AppImage installée n'a pas démarré")
+            # Recherche 1 s après le démarrage, puis téléchargement et relance.
+            wait(lambda: not alive(first), 240, "l'ancienne version n'a pas quitté après l'installation")
+            assert digest(installed) == expected, "l'AppImage n'a pas été remplacée par la 9.9.9"
+            assert os.access(installed, os.X_OK), "l'AppImage remplacée n'est pas exécutable"
+            left = sorted(p.name for p in applications.iterdir() if p != installed)
+            assert not left, f"fichiers laissés à côté de l'AppImage (après installation) : {left}"
+            pid = running(30, "la nouvelle version n'a pas été lancée", exclude=(first,))
+            exe = Path(os.readlink(f"/proc/{pid}/exe"))
+            assert (exe.parent / MARKER).read_text() == "9.9.9\n", f"la relance ne vient pas de la 9.9.9 ({exe})"
+            time.sleep(3)
+            assert alive(pid), "la nouvelle version s'est arrêtée"
+            assert "remplacée, relance" in logs(), "journal d'installation absent"
+            print(f"OK mise à jour AppImage : paquet {package.stat().st_size // 1_000_000} Mo vérifié, "
+                  f"fichier remplacé, relance PID {first} → {pid} depuis {exe.parent}")
+        finally:
+            stop(*ours(data))
             server.shutdown()
 
 
