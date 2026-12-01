@@ -323,6 +323,15 @@ def exercise(window,process,log,destination):
     assert "page-disposition" not in initial,"La disposition est encore rendue dans Général"
     assert "settings-disposition-card" not in initial,"La carte Disposition est encore dans Général"
     assert "settings-disposition-advanced" not in initial,"« Disposition avancée » n'appartient pas à Général"
+    # Survol de la couleur personnalisée : la roue reste entière. Le bouton du
+    # sélecteur, plus petit et calé en haut à gauche, y peignait un carré
+    # sombre au survol tant que la roue était dessous.
+    wheel=show("accent-custom");point(wheel[0]+wheel[2]*.35,wheel[1]+wheel[3]*.35);time.sleep(.4)
+    shot=Image.open(capture("custom-accent-hover")).convert("RGB")
+    cx,cy,radius=wheel[0]+wheel[2]/2,wheel[1]+wheel[3]/2,wheel[2]*.3
+    dark=[(x,y) for x in range(int(cx-radius),int(cx+radius)+1) for y in range(int(cy-radius),int(cy+radius)+1)
+          if (x-cx)**2+(y-cy)**2<=radius**2 and max(shot.getpixel((x,y)))<90]
+    assert not dark,f"Zone sombre dans la roue au survol : {len(dark)} pixels"
     click("accent-custom");capture("custom-accent");key("Escape")
     ensure("theme-sion-light",lambda:prefs()["theme_id"]=="sion-light","Le thème clair n’est pas mémorisé")
     ensure("theme-sion-dark",lambda:prefs()["theme_id"]=="sion-dark","Le thème sombre n’est pas mémorisé")

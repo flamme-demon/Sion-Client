@@ -149,8 +149,14 @@ impl SionApp {
             }
         }
         let picker_focus = self.accent_picker.read(cx).focus_handle(cx);
+        // La roue est peinte PAR-DESSUS le sélecteur : le bouton fantôme de
+        // celui-ci (plus petit, calé en haut à gauche) montrait au survol un
+        // carré sombre au milieu des couleurs. La roue n'a pas de zone de
+        // clic : survol et clic atteignent le sélecteur, qui couvre les 28 px.
         accents = accents.child(
             div()
+                .id("accent-custom-wheel")
+                .group("accent-custom-wheel")
                 .relative()
                 .size(px(28.))
                 .capture_any_mouse_down(move |event, window, _| {
@@ -159,6 +165,13 @@ impl SionApp {
                     }
                 })
                 .child(self.record_bounds("accent-custom"))
+                .child(
+                    ColorPicker::new(&self.accent_picker)
+                        .icon(Icon::new(IconName::Plus).text_color(gpui::transparent_black()))
+                        .xsmall()
+                        .w(px(28.))
+                        .h(px(28.)),
+                )
                 .child(
                     canvas(
                         |_, _, _| {},
@@ -195,11 +208,13 @@ impl SionApp {
                     .size_full(),
                 )
                 .child(
-                    ColorPicker::new(&self.accent_picker)
-                        .icon(Icon::new(IconName::Plus).text_color(gpui::transparent_black()))
-                        .xsmall()
-                        .w(px(28.))
-                        .h(px(28.)),
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .group_hover("accent-custom-wheel", |style| style.border_color(p.text)),
                 ),
         );
         let appearance = self
