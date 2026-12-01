@@ -932,15 +932,14 @@ jobs:
           else
             NOTES_ARGS=(--generate-notes)
           fi
-          # APK présent seulement si le job Android a réussi.
+          # APK présent seulement si le job Android a réussi, manifeste
+          # updater*.json seulement avec les paquets Tauri : nullglob ne
+          # retire un fichier absent que s'il est écrit comme un motif.
           shopt -s nullglob
-          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater.json \
+          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater*.json \
             ./artifacts/Sion-GPUI-*.tar.gz ./artifacts/Sion-GPUI-*.zip ./artifacts/SHA256SUMS-GPUI.txt)
-          gh release create "$TAG" \
-            --title "Sion $TAG" \
-            "${NOTES_ARGS[@]}" \
-            $PRERELEASE \
-            "${FICHIERS[@]}" 2>/dev/null || {
+          printf '%s\n' "${FICHIERS[@]}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
             # Rebuilds of an existing release replace its assets and refresh
             # curated notes from the same source revision as the binaries.
             echo "Release $TAG déjà existante — remplacement des artefacts."
@@ -948,4 +947,10 @@ jobs:
             if [ -f "$NOTES_FILE" ]; then
               gh release edit "$TAG" --notes-file "$NOTES_FILE"
             fi
-          }
+          else
+            gh release create "$TAG" \
+              --title "Sion $TAG" \
+              "${NOTES_ARGS[@]}" \
+              $PRERELEASE \
+              "${FICHIERS[@]}"
+          fi
