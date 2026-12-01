@@ -9,26 +9,31 @@ Cette beta sert à trouver ce qui casse encore avant la version finale.
 
 ## Téléchargements
 
-| Système | Fichier | Lancement |
+| Système | Fichier | Installation |
 |---|---|---|
-| Linux x86_64 | `Sion-GPUI-2.1.0-beta.1-linux-x86_64.tar.gz` | décompresser, puis `sion-gpui/lancer.sh` |
-| Windows x64 | `Sion-GPUI-2.1.0-beta.1-windows-x64.zip` | décompresser, puis `sion-gpui\lancer.cmd` |
+| Windows x64 | `Sion-GPUI-2.1.0-beta.1-x64-setup.exe` | installeur, sans droits administrateur |
+| Linux x86_64 | `Sion-GPUI-2.1.0-beta.1-x86_64.AppImage` | rendre exécutable, puis lancer |
 | Android arm64 | `.apk` | s'installe par-dessus la 2.0 |
 
-Les empreintes SHA-256 des paquets ordinateur sont dans `SHA256SUMS-GPUI.txt`.
+L'installeur Windows place Sion GPUI dans `%LOCALAPPDATA%\Programs\Sion GPUI`,
+avec un raccourci dans le menu Démarrer et sur le bureau. Il se désinstalle
+depuis « Applications installées » ; les données et la session restent. Il
+n'est pas signé : SmartScreen peut demander une confirmation (« Informations
+complémentaires » puis « Exécuter quand même »).
 
-Les paquets ordinateur sont **portables** : pas d'installeur, il suffit de
-décompresser le dossier là où l'on peut écrire (dossier personnel, pas
-`Program Files`). Le paquet Windows n'est pas signé : SmartScreen peut demander
-une confirmation.
+L'AppImage se range où l'on veut, dans un dossier où l'on peut écrire
+(`~/Applications` par exemple) : c'est ce fichier que les mises à jour
+remplacent.
 
 **Mises à jour depuis l'application** : à partir de cette beta, Sion cherche
 les nouvelles versions au démarrage puis toutes les heures, et propose
 « Installer et relancer » dans une bannière et dans Paramètres → Avancé →
 Mises à jour. Le paquet est vérifié (signature de la clé des mises à jour
-Sion) avant de remplacer quoi que ce soit, puis Sion se relance. Les bêtas
-suivent l'option « Recevoir les mises à jour expérimentales », activée par
-défaut sur une bêta et reprise du client 2.0 si elle y était réglée.
+Sion) avant de remplacer quoi que ce soit, puis Sion se relance : l'AppImage
+se remplace elle-même, et sous Windows le nouvel installeur s'exécute en
+silence avant de rouvrir Sion. Les bêtas suivent l'option « Recevoir les
+mises à jour expérimentales », activée par défaut sur une bêta et reprise du
+client 2.0 si elle y était réglée.
 
 Le client 2.0 (Tauri) n'est plus construit pour ordinateur. Une installation
 existante continue de fonctionner à côté du nouveau client.

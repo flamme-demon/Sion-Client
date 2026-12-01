@@ -1,8 +1,8 @@
 name: Release
 
 # Triggered when we push a `v*` tag (e.g. `v1.1.0`). Builds the GPUI desktop
-# client (Linux .tar.gz, Windows .zip) and the Android APK in parallel, then
-# publishes a GitHub Release with the artifacts attached. Since 2.1 the Tauri
+# client (Linux AppImage, Windows NSIS installer) and the Android APK in
+# parallel, then publishes a GitHub Release with the artifacts attached. Since 2.1 the Tauri
 # desktop packages (AppImage, NSIS) are only built on request
 # (workflow_dispatch, `tauri_desktop`). The version string is derived from the
 # tag itself so we don't have to keep the workflow in sync with package.json.
@@ -446,7 +446,7 @@ jobs:
   # -------------------------------------------------------------------------
   # GPUI Linux : FFmpeg 9.0.2 STATIQUE compilé ici pour linux64 et win64
   # (sources épinglées par SHA-256 dans build-ffmpeg-static.sh), archive
-  # autonome .tar.gz, puis sion_video.dll cross-compilé pour le job Windows,
+  # autonome .tar.gz vérifiée puis AppImage, et sion_video.dll cross-compilé pour le job Windows,
   # qui ne compile plus le module. Mêmes étapes que `gpui-linux-video` (ci.yml).
   # -------------------------------------------------------------------------
   build-gpui-linux:
@@ -574,13 +574,18 @@ jobs:
       - name: Cross-build sion_video.dll and run the Wine smoke test
         run: bash build-scripts/build-gpui-video-win.sh --smoke
 
+      # L'archive vérifiée ci-dessus reste interne : la release publie
+      # l'AppImage, qui se met à jour en se remplaçant (updater.rs).
+      - name: Build the AppImage
+        run: bash build-scripts/package-gpui-appimage.sh
+
       - name: Upload the Linux package
         uses: actions/upload-artifact@v7
         with:
           name: gpui-linux
           path: |
-            dist/gpui/sion-gpui-linux-*.tar.gz
-            dist/gpui/sion-gpui-linux-*.tar.gz.sha256
+            dist/gpui/sion-gpui-x86_64.AppImage
+            dist/gpui/sion-gpui-x86_64.AppImage.sha256
           if-no-files-found: error
 
       # Fichiers d'un même dossier : l'artefact est plat (sion_video.dll et
@@ -861,19 +866,23 @@ jobs:
           merge-multiple: true
           path: ./gpui
 
-      # Noms versionnés pour la page de release ; les .sha256 de chaque
-      # script nomment l'ancien fichier, d'où un SHA256SUMS recalculé.
-      - name: Name GPUI packages after the version
+      # La release publie l'AppImage et l'installeur, nommés d'après la
+      # version. L'installeur NSIS est fait ici, sous Linux, à partir du zip
+      # vérifié par le job Windows (même commande qu'en local).
+      - name: Name the AppImage and build the Windows installer
         run: |
           set -euo pipefail
           VERSION="${{ inputs.tag || github.ref_name }}"
           VERSION="${VERSION#v}"
           # Sans paquets Tauri, aucun téléchargement n'a encore créé le dossier.
           mkdir -p ./artifacts
-          mv ./gpui/sion-gpui-linux-x86_64.tar.gz "./artifacts/Sion-GPUI-${VERSION}-linux-x86_64.tar.gz"
-          mv ./gpui/sion-gpui-windows-x64.zip "./artifacts/Sion-GPUI-${VERSION}-windows-x64.zip"
-          (cd ./artifacts && sha256sum Sion-GPUI-*.tar.gz Sion-GPUI-*.zip > SHA256SUMS-GPUI.txt)
-          cat ./artifacts/SHA256SUMS-GPUI.txt
+          mv ./gpui/sion-gpui-x86_64.AppImage "./artifacts/Sion-GPUI-${VERSION}-x86_64.AppImage"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis
+          ./build-scripts/package-gpui-installer.sh ./gpui/sion-gpui-windows-x64.zip "$VERSION" \
+            "./artifacts/Sion-GPUI-${VERSION}-x64-setup.exe"
+          rm -f ./artifacts/*.sha256
+          ls -la ./artifacts
 
       # Le client GPUI n'installe une mise à jour qu'avec une signature
       # minisign valide de la clé des mises à jour (la même que Tauri) : le
@@ -895,7 +904,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./build-scripts/sign-update.sh ./artifacts/Sion-GPUI-*.tar.gz ./artifacts/Sion-GPUI-*.zip
+          ./build-scripts/sign-update.sh ./artifacts/Sion-GPUI-*.AppImage ./artifacts/Sion-GPUI-*-setup.exe
           ls -la ./artifacts/Sion-GPUI-*.sig
 
       - name: Download Android artifact
@@ -936,14 +945,25 @@ jobs:
           # updater*.json seulement avec les paquets Tauri : nullglob ne
           # retire un fichier absent que s'il est écrit comme un motif.
           shopt -s nullglob
-          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater*.json \
-            ./artifacts/Sion-GPUI-*.tar.gz ./artifacts/Sion-GPUI-*.zip ./artifacts/SHA256SUMS-GPUI.txt)
+          FICHIERS=(./artifacts/*.AppImage ./artifacts/*.exe ./artifacts/*.apk ./artifacts/*.sig ./artifacts/updater*.json)
           printf '%s\n' "${FICHIERS[@]}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Rebuilds of an existing release replace its assets and refresh
             # curated notes from the same source revision as the binaries.
             echo "Release $TAG déjà existante — remplacement des artefacts."
             gh release upload "$TAG" "${FICHIERS[@]}" --clobber
+            # Paquets GPUI d'une construction précédente qui ne sont plus
+            # publiés (anciennes archives .tar.gz/.zip) : retirés.
+            PUBLIES=$(printf '%s\n' "${FICHIERS[@]}" | xargs -n1 basename)
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r NOM; do
+              case "$NOM" in
+                Sion-GPUI-*|SHA256SUMS-GPUI.txt)
+                  if ! grep -qxF "$NOM" <<< "$PUBLIES"; then
+                    echo "Retrait de l'ancien fichier $NOM"
+                    gh release delete-asset "$TAG" "$NOM" -y
+                  fi ;;
+              esac
+            done
             if [ -f "$NOTES_FILE" ]; then
               gh release edit "$TAG" --notes-file "$NOTES_FILE"
             fi
