@@ -591,19 +591,22 @@ impl Trimmer {
 
     /// Fenêtre de zoom, présente seulement sur un fichier plus long que la
     /// sélection + 20 s (règle `showZoom` de Tauri).
+    /// Le zoom (sélection ± 10 s) n'existe que si cette fenêtre, avant son
+    /// rognage aux bords du fichier, est plus courte que le fichier. Sa
+    /// présence dépend donc de la longueur de la sélection, jamais de sa
+    /// position : faire glisser la sélection ne fait plus apparaître puis
+    /// disparaître la piste (ni sauter la fenêtre, dont la hauteur changeait).
     pub fn zoom(&self) -> Option<ZoomWindow> {
-        if self.duration <= 0.0 {
+        if self.duration <= 0.0
+            || self.region.length() + 2.0 * ZOOM_PAD_SECONDS >= self.duration - 0.5
+        {
             return None;
         }
         let start = (self.region.start - ZOOM_PAD_SECONDS).floor().max(0.0);
         let end = (self.region.end + ZOOM_PAD_SECONDS)
             .ceil()
             .min(self.duration);
-        if end - start < self.duration - 0.5 {
-            Some(ZoomWindow { start, end })
-        } else {
-            None
-        }
+        Some(ZoomWindow { start, end })
     }
 
     pub fn begin_drag(&mut self, mode: DragMode, x: f32, lane: Lane) {
@@ -1119,6 +1122,27 @@ mod tests {
         let zoom = trimmer.zoom().expect("fenêtre plus courte que le fichier");
         assert!(close(zoom.start, 10.0));
         assert!(close(zoom.end, 45.0));
+    }
+
+    #[test]
+    fn sliding_the_selection_never_toggles_the_zoom() {
+        // Cas réel : 36,3 s, sélection de 20 s glissée de bout en bout. La
+        // fenêtre (± 10 s) couvrait tout au milieu et se rognait aux bords :
+        // le zoom clignotait pendant le glisser.
+        let mut trimmer = Trimmer::sound(36.3);
+        let mut start = 0.0;
+        while start + 20.0 <= 36.3 {
+            trimmer.set_region(start, start + 20.0);
+            assert!(trimmer.zoom().is_none(), "zoom à {start}");
+            start += 0.7;
+        }
+        let mut trimmer = Trimmer::sound(90.0);
+        let mut start = 0.0;
+        while start + 20.0 <= 90.0 {
+            trimmer.set_region(start, start + 20.0);
+            assert!(trimmer.zoom().is_some(), "zoom absent à {start}");
+            start += 0.7;
+        }
     }
 
     #[test]
