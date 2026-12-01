@@ -296,9 +296,35 @@ pub async fn status() -> anyhow::Result<serde_json::Value> {
         let tool="yt-dlp";
         let output=sion_inference::decode_media(crate::hidden_command(tool).arg("--version"),std::time::Duration::from_secs(3),32*1024).map_err(anyhow::Error::msg);
         let version=output.ok().filter(|o|o.status.success()).and_then(|o|String::from_utf8(o.stdout).ok()).and_then(|s|s.lines().next().map(|line|line.chars().take(160).collect::<String>()));
-        result.insert(tool.into(),serde_json::json!({"path":resolve(tool),"available":version.is_some(),"version":version}));
+        // D'où vient l'exécutable utilisé, dans l'ordre de `resolve`.
+        let explicit=!paths().read().unwrap_or_else(|e|e.into_inner())[0].trim().is_empty();
+        let source=if explicit {"custom"} else if managed().is_some_and(|p|p.is_file()) {"managed"} else if locate(tool).is_some() {"system"} else {"missing"};
+        result.insert(tool.into(),serde_json::json!({"path":resolve(tool),"available":version.is_some(),"version":version,"source":source}));
         serde_json::Value::Object(result)
     }).await.map_err(Into::into)
+}
+
+/// État de yt-dlp pour Réglages › Avancé : exécutable utilisé, sa source, sa
+/// version et la dernière publiée (mémorisée une heure, 4 s d'attente au
+/// plus), pour dire d'un coup d'œil s'il est installé et à jour.
+pub async fn settings_status() -> anyhow::Result<serde_json::Value> {
+    let latest = async {
+        tokio::time::timeout(std::time::Duration::from_secs(4), latest_ytdlp_tag())
+            .await
+            .ok()
+            .flatten()
+    };
+    let (tools, latest) = tokio::join!(status(), latest);
+    let mut tools = tools?;
+    let entry = &mut tools["yt-dlp"];
+    let outdated = entry["version"]
+        .as_str()
+        .zip(latest.as_deref())
+        .is_some_and(|(installed, latest)| version_key(installed) < version_key(latest));
+    entry["latest"] = latest.into();
+    entry["checked"] = true.into();
+    entry["outdated"] = outdated.into();
+    Ok(tools)
 }
 
 #[cfg(all(test, unix))]

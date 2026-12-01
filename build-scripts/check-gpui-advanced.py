@@ -87,7 +87,9 @@ def exercise(window, process, log, destination):
 
     f.click("settings-tab-advanced")
     f.wait(lambda: advanced() is not None and not advanced()["busy"], "Avancé ne s’ouvre pas")
-    cards = ["update", "diagnostic", "video-module", "tts", "yt-dlp", "summary", "purge"]
+    # Le module vidéo n'a de carte qu'en panne, la reprise 2.0 que si un profil
+    # 2.0 reste à reprendre, et les comptes-rendus vivent sur la page Modèles.
+    cards = ["update", "diagnostic", "tts", "yt-dlp", "models", "purge"]
     f.wait(lambda: all(f"advanced-{card}-card" in f.load("preview-layout.json") for card in cards),
            "La géométrie des cartes Avancé n’est pas encore disponible")
     geometry = f.load("preview-layout.json")
@@ -111,12 +113,44 @@ def exercise(window, process, log, destination):
     click("advanced-diagnostic-mode")
     completed()
     assert not advanced()["data"]["diagnostic"]["actif"], "Diagnostic non désactivé"
-    # Carte « Module vidéo intégré » : lecture seule, aucun champ ni bouton.
-    assert "advanced-path-ffmpeg" not in f.load("preview-layout.json"), "Champ ffmpeg encore tracé"
-    assert "settings-pick-ffmpeg" not in f.load("preview-layout.json"), "Bouton Parcourir ffmpeg encore tracé"
+    # Module vidéo en état de marche : aucune carte, ni champ ffmpeg.
+    layout = f.load("preview-layout.json")
+    assert "advanced-video-module-card" not in layout, "Carte du module vidéo affichée alors qu’il fonctionne"
+    assert "advanced-tauri-import-card" not in layout, "Reprise 2.0 proposée sans profil 2.0 à reprendre"
+    assert "advanced-summary-card" not in layout, "Doublon des comptes-rendus encore dans Avancé"
+    assert "advanced-path-ffmpeg" not in layout, "Champ ffmpeg encore tracé"
+    assert "settings-pick-ffmpeg" not in layout, "Bouton Parcourir ffmpeg encore tracé"
     assert "ffmpeg" not in f.status()["fields"], "Champ ffmpeg encore exposé"
-    show("advanced-video-module-state")
-    f.capture("advanced-video-module")
+
+    # yt-dlp lisible d'un coup d'œil : un état, l'origine, une seule action.
+    # Le chemin personnalisé est replié tant qu'il est vide.
+    assert advanced()["ytdlp_state"] == "installed", advanced()["data"]["tools"]
+    assert "advanced-path-yt-dlp" not in layout, "Chemin personnalisé déplié par défaut"
+    assert "advanced-ytdlp-install" not in layout, "Installer proposé sans savoir s’il manque une mise à jour"
+    show("advanced-ytdlp-state")
+    f.capture("advanced-ytdlp-installed")
+    click("advanced-ytdlp-versions")
+    completed()
+    assert advanced()["data"]["tools"]["yt-dlp"]["latest"] == "2026.02.01"
+    f.wait(lambda: advanced()["ytdlp_state"] == "outdated", "Retard de version non annoncé")
+    show("advanced-ytdlp-install")
+    f.capture("advanced-ytdlp-outdated")
+    click("advanced-ytdlp-install")
+    completed()
+    assert "simulée" in advanced()["error"], "Échec d’installation non affiché"
+    assert advanced()["ytdlp_state"] == "outdated", "Un échec annonce une version à jour"
+    show("advanced-feedback-yt-dlp")
+    f.capture("advanced-install-error")
+    click("advanced-ytdlp-install")
+    completed()
+    assert advanced()["error"] is None, "Erreur non effacée après nouvel essai"
+    assert advanced()["data"]["settings_message"], "Succès absent"
+    f.wait(lambda: advanced()["ytdlp_state"] == "current", "Mise à jour sans état « À jour »")
+    assert advanced()["data"]["tools"]["yt-dlp"]["source"] == "managed"
+    assert f.load("preferences.json")["ytdlp_path"] == "", "Installation modifie le chemin"
+    assert advanced()["data"]["diagnostic"]["rapports"] == 1, "Installation efface le diagnostic"
+    show("advanced-ytdlp-state")
+    f.capture("advanced-installed")
 
     def apply_ytdlp():
         # Saisie + bouton forment une seule action observable : sous Lavapipe,
@@ -134,30 +168,17 @@ def exercise(window, process, log, destination):
                     raise
                 time.sleep(.2)
 
+    # Chemin personnalisé : se déplie à la demande et reste ouvert tant qu'il
+    # est réglé.
+    click("advanced-ytdlp-custom")
+    f.wait(lambda: advanced()["flags"].get("ytdlp-custom") is True, "Chemin personnalisé non déplié")
     apply_ytdlp()
     completed()
     assert f.load("preferences.json")["ytdlp_path"] == "/fixture/yt-dlp", "Chemin non enregistré par le bouton"
-
-    click("advanced-ytdlp-versions")
-    completed()
-    assert advanced()["data"]["tools"]["yt-dlp"]["latest"] == "2026.02.01"
-    click("advanced-ytdlp-install")
-    completed()
-    assert "simulée" in advanced()["error"], "Échec d’installation non affiché"
-    show("advanced-feedback-yt-dlp")
-    f.capture("advanced-install-error")
-    click("advanced-ytdlp-install")
-    completed()
-    assert advanced()["error"] is None, "Erreur non effacée après nouvel essai"
-    assert advanced()["data"]["settings_message"], "Succès absent"
-    assert f.load("preferences.json")["ytdlp_path"] == "/fixture/yt-dlp", "Installation modifie le chemin choisi"
-    assert advanced()["data"]["diagnostic"]["rapports"] == 1, "Installation efface le diagnostic"
-    show("advanced-feedback-yt-dlp")
-    f.capture("advanced-installed")
-
-    click("advanced-llama-versions")
-    completed()
-    assert advanced()["data"]["llama_versions"]["latest"] == "b10001"
+    f.wait(lambda: f.status()["fields"].get("yt-dlp") == "/fixture/yt-dlp", "Le champ perd le chemin enregistré")
+    show("settings-reset-yt-dlp")
+    time.sleep(.3)
+    f.capture("advanced-ytdlp-custom")
     # Only the cache operation is real; all files belong to the fixture.
     preserve = ["matrix/keep", "models/keep", "voice-cues/keep", "backgrounds/keep", "cache/imports/keep"]
     for name in preserve+["cache/media/remove"]:
@@ -238,7 +259,7 @@ def exercise(window, process, log, destination):
     f.capture("advanced-disposition")
     f.xdo("windowsize", window, 950, 650)
     f.wait(lambda: f.bounds("settings-panel")[3] < 650, "La fenêtre étroite n’a pas été rendue")
-    for name in ["advanced-diagnostic-mode", "advanced-diagnostic", "advanced-video-module-state", "advanced-ytdlp-install", "advanced-purge",
+    for name in ["advanced-diagnostic-mode", "advanced-diagnostic", "advanced-ytdlp-state", "advanced-models", "advanced-purge",
                  "settings-disposition-sidebar-mode", "module-members-toggle", "size-right-plus"]:
         show(name)
         b, p = f.bounds(name), f.bounds("settings-panel")

@@ -93,6 +93,9 @@ impl SionApp {
                         data["tools"] = overlay.data["tools"].clone();
                         data["tools"]["yt-dlp"]["latest"] = "2026.02.01".into();
                         data["tools"]["yt-dlp"]["checked"] = true.into();
+                        data["tools"]["yt-dlp"]["outdated"] = (data["tools"]["yt-dlp"]["version"]
+                            != "2026.02.01")
+                            .into();
                     }
                 }
                 "settings-ytdlp-install" => {
@@ -100,6 +103,12 @@ impl SionApp {
                     failure = !*retried;
                     *retried = true;
                     data["settings_message"] = t("gpui.advanced.toolInstalled").into();
+                    // Copie gérée à jour : la carte doit passer à « À jour ».
+                    data["tools"] = overlay.data["tools"].clone();
+                    data["tools"]["yt-dlp"]["version"] = "2026.02.01".into();
+                    data["tools"]["yt-dlp"]["latest"] = "2026.02.01".into();
+                    data["tools"]["yt-dlp"]["outdated"] = false.into();
+                    data["tools"]["yt-dlp"]["source"] = "managed".into();
                 }
                 "settings-diagnostic-export" => {
                     data["settings_message"] = "ZIP — aperçu simulé".into();
@@ -184,7 +193,12 @@ impl SionApp {
                     .child(self.record_bounds("advanced-update-card")),
             )
             .child(self.render_diagnostic_card(&data, busy, cx))
-            .child(self.render_video_module_card(&data));
+            // Le module vidéo ne se montre que en panne : quand tout marche,
+            // ses versions de bibliothèques n'apprennent rien à personne.
+            .when(
+                !data["video_module"].is_null() && data["video_module"]["ok"] != true,
+                |body| body.child(self.render_video_module_card(&data)),
+            );
         let mut tts = self
             .settings_card()
             .gap(px(8.))
@@ -246,17 +260,13 @@ impl SionApp {
         }
         body = body.child(tts.child(self.record_bounds("advanced-tts-card")).child(self.advanced_feedback_for("tts")))
             .child(self.render_tool_card("yt-dlp", &data, busy, cx)).child(
+            // Les modèles s'installent, se mettent à jour et se suppriment sur
+            // leur page : ici, seulement le chemin pour y aller.
             self.settings_card()
                 .gap(px(8.))
-                .child(self.advanced_title("gpui.ui.summaries"))
-                .child(self.record_bounds("advanced-summary-card"))
-                .child(self.advanced_feedback_for("summary"))
-                .child(self.render_tool_versions("llama", &data["llama_versions"], busy, cx))
-                .child(self.caption(t(
-                    "gpui.ui.the_summary_model_uses_about_2_5_gb_generation_runs_on_this_computer",
-                )))
-                .child(self.asset_control("advanced-summary-engine", "summary-engine", "", cx))
-                .child(self.asset_control("advanced-summary-model", "summary-model", "", cx))
+                .child(self.advanced_title("gpui.advanced.modelsTitle"))
+                .child(self.record_bounds("advanced-models-card"))
+                .child(self.caption(t("gpui.advanced.modelsHint")))
                 .child(self.settings_small_button(
                     "advanced-models",
                     t("gpui.ui.manage_models"),
@@ -290,7 +300,7 @@ impl SionApp {
                 )
                 .child(self.advanced_button(
                     "advanced-purge-cancel",
-                    "common.cancel",
+                    "camera.cancel",
                     UiAction::Check("purge-confirm"),
                     busy,
                     cx,
@@ -308,8 +318,10 @@ impl SionApp {
                 .text_color(p.error),
             );
         }
+        if data["tauri_import_offered"] == true {
+            body = body.child(self.render_tauri_import_card(busy, cx));
+        }
         body = body
-            .child(self.render_tauri_import_card(busy, cx))
             .child(purge.child(self.advanced_feedback_for("purge")))
             // « Disposition avancée » : les trois cartes de l'ancienne page
             // Disposition, repliées en bas de l'onglet, état gardé pour la
@@ -657,6 +669,9 @@ impl SionApp {
         }
         card.child(self.advanced_feedback_for("tauri-import"))
     }
+    /// yt-dlp en un coup d'œil : un état (installé, à jour, à mettre à jour,
+    /// absent), d'où vient l'exécutable, et une seule action selon l'état.
+    /// Le chemin personnalisé, rarement utile, est replié dessous.
     fn render_tool_card(
         &self,
         tool: &'static str,
@@ -664,13 +679,149 @@ impl SionApp {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (title, hint, path) = (
-            "gpui.settings.ytdlpPath",
-            "gpui.settings.ytdlpHint",
-            &self.preferences.ytdlp_path,
-        );
-        let status = &data["tools"][tool];
         let p = self.palette;
+        let status = &data["tools"][tool];
+        let path = &self.preferences.ytdlp_path;
+        let custom = !path.trim().is_empty();
+        let state = ytdlp_state(status);
+        let version = status["version"].as_str().unwrap_or_default().to_owned();
+        let latest = status["latest"].as_str().map(str::to_owned);
+        let (color, headline) = match state {
+            YtdlpState::Checking => (p.muted, t("gpui.advanced.ytdlpChecking").to_owned()),
+            YtdlpState::Missing => (p.error, t("gpui.advanced.ytdlpMissing").to_owned()),
+            YtdlpState::Outdated => (p.orange, t("gpui.advanced.ytdlpOutdated").to_owned()),
+            YtdlpState::Current => (
+                p.green,
+                t_args("gpui.advanced.ytdlpUpToDate", &[("version", version.clone())]),
+            ),
+            YtdlpState::Installed => (
+                p.text,
+                t_args("gpui.advanced.ytdlpInstalled", &[("version", version.clone())]),
+            ),
+        };
+        let mut card = self
+            .settings_card()
+            .gap(px(8.))
+            .child(self.record_bounds(&format!("advanced-{tool}-card")))
+            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("yt-dlp"))
+            .child(self.caption(t("gpui.advanced.ytdlpPurpose")))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_shrink_0().size(px(8.)).rounded_full().bg(color))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(headline),
+                    )
+                    .child(self.record_bounds("advanced-ytdlp-state")),
+            );
+        // Détail de l'état, puis l'origine de l'exécutable utilisé.
+        match state {
+            YtdlpState::Missing => {
+                card = card.child(self.caption(t(if custom {
+                    "gpui.advanced.ytdlpCustomMissing"
+                } else {
+                    "gpui.advanced.ytdlpMissingDetail"
+                })));
+            }
+            YtdlpState::Outdated => {
+                card = card.child(self.caption(t_args(
+                    "gpui.advanced.ytdlpOutdatedDetail",
+                    &[
+                        ("installed", version.clone()),
+                        ("latest", latest.clone().unwrap_or_default()),
+                    ],
+                )));
+            }
+            YtdlpState::Installed if status["checked"] == true => {
+                card = card.child(self.caption(t("gpui.advanced.ytdlpLatestUnknown")));
+            }
+            _ => {}
+        }
+        let used = status["path"].as_str().unwrap_or_default().to_owned();
+        let origin = if custom {
+            Some(t_args("gpui.advanced.ytdlpSourceCustom", &[("path", path.clone())]))
+        } else {
+            match (state, status["source"].as_str()) {
+                (YtdlpState::Missing | YtdlpState::Checking, _) => None,
+                (_, Some("managed")) => Some(t("gpui.advanced.ytdlpSourceManaged").to_owned()),
+                _ => Some(t_args("gpui.advanced.ytdlpSourceSystem", &[("path", used)])),
+            }
+        };
+        if let Some(origin) = origin {
+            card = card.child(self.caption(origin));
+        }
+        // Une seule action, celle que l'état demande. Avec un chemin
+        // personnalisé, Sion n'utiliserait pas sa copie : pas d'installation.
+        match (state, custom) {
+            (YtdlpState::Missing | YtdlpState::Outdated, false) => {
+                let label = if state == YtdlpState::Missing {
+                    "gpui.advanced.ytdlpInstall"
+                } else {
+                    "gpui.advanced.ytdlpUpdate"
+                };
+                card = card.child(
+                    self.filled_button(
+                        "advanced-ytdlp-install",
+                        t(label),
+                        if busy {
+                            UiAction::Noop
+                        } else {
+                            UiAction::Native("settings-ytdlp-install", Value::Null)
+                        },
+                        cx,
+                    )
+                    .relative()
+                    .w_full()
+                    .justify_center()
+                    .when(busy, |d| d.opacity(0.5))
+                    .child(self.record_bounds("advanced-ytdlp-install")),
+                );
+            }
+            (YtdlpState::Outdated, true) => {
+                card = card.child(self.caption(t("gpui.advanced.ytdlpCustomOutdated")));
+            }
+            (YtdlpState::Installed, _) => {
+                card = card.child(self.advanced_button(
+                    "advanced-ytdlp-versions",
+                    "gpui.advanced.ytdlpCheck",
+                    UiAction::Native("settings-tool-versions", json!({"tool":tool})),
+                    busy,
+                    cx,
+                ));
+            }
+            _ => {}
+        }
+        card = card.child(self.advanced_feedback_for(tool));
+        // Chemin personnalisé : replié, sauf quand il est réglé.
+        let open = custom
+            || self
+                .overlay
+                .as_ref()
+                .is_some_and(|o| o.flags.get("ytdlp-custom") == Some(&true));
+        card = card.child(
+            self.control("advanced-ytdlp-custom", UiAction::Check("ytdlp-custom"), cx)
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .py(px(4.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child(if open { "▾" } else { "▸" })
+                .child(t("gpui.advanced.ytdlpCustomToggle"))
+                .child(self.record_bounds("advanced-ytdlp-custom")),
+        );
+        if !open {
+            return card;
+        }
         let field = self
             .overlay
             .as_ref()
@@ -678,21 +829,44 @@ impl SionApp {
         let value = field
             .map(|f| f.input.read(cx).value().to_string())
             .unwrap_or_else(|| path.clone());
-        let path_input = div()
-            .relative()
-            .h(px(36.))
-            .w_full()
-            .child(self.record_bounds(&format!("advanced-path-{tool}")))
-            .when_some(field, |d, f| {
-                d.child(Input::new(&f.input).disabled(busy).w_full())
-            });
-        let mut card = self
-            .settings_card()
-            .gap(px(8.))
-            .child(self.record_bounds(&format!("advanced-{tool}-card")))
-            .child(div().text_size(px(13.)).child(t(title)))
-            .child(path_input)
-            .child(self.settings_small_button(
+        let path_width = self
+            .module_bounds
+            .borrow()
+            .get(format!("advanced-path-{tool}").as_str())
+            .map(|bounds| f32::from(bounds.size.width) - 20.)
+            .filter(|width| *width > 40.)
+            .unwrap_or(190.);
+        card = card
+            .child(
+                // Largeur explicite : dans cette carte, la largeur à 100 % du
+                // champ se résolvait à 0 px, sa zone de texte était rognée et
+                // rien ne s'y peignait (ni le chemin, ni l'indication
+                // « Détection automatique »). Elle suit la largeur mesurée de
+                // son cadre à la trame précédente.
+                div()
+                    .relative()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(p.outline_variant)
+                    .bg(p.high)
+                    .child(self.record_bounds(&format!("advanced-path-{tool}")))
+                    .when_some(field, |d, f| {
+                        d.child(
+                            Input::new(&f.input)
+                                .appearance(false)
+                                .bordered(false)
+                                .disabled(busy)
+                                .text_size(px(12.))
+                                .w(px(path_width)),
+                        )
+                    }),
+            )
+            .child(self.caption(t("gpui.advanced.ytdlpCustomHint")));
+        let mut actions = div().flex().flex_wrap().gap(px(8.)).child(
+            self.settings_small_button(
                 SharedString::from(format!("settings-pick-{tool}")),
                 t("tts.settings.browse"),
                 if busy {
@@ -701,98 +875,40 @@ impl SionApp {
                     UiAction::Native("settings-tool-pick", json!({"tool":tool}))
                 },
                 cx,
-            ))
-            .child(self.caption(t(hint)));
+            )
+            .flex_1(),
+        );
         if value != *path {
-            card = card.child(self.settings_small_button(
-                SharedString::from(format!("settings-apply-{tool}")),
-                t("common.save"),
-                if busy {
-                    UiAction::Noop
-                } else {
-                    UiAction::Native("settings-tool-set", json!({"tool":tool,"path":value}))
-                },
-                cx,
-            ));
-        }
-        if !path.is_empty() {
-            card = card.child(self.settings_small_button(
-                SharedString::from(format!("settings-reset-{tool}")),
-                t("common.reset"),
-                if busy {
-                    UiAction::Noop
-                } else {
-                    UiAction::Native("settings-tool-reset", json!({"tool":tool}))
-                },
-                cx,
-            ));
-        }
-        if let Some(available) = status["available"].as_bool() {
-            card = card.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(if available { p.green } else { p.error })
-                    .child(if available {
-                        format!(
-                            "{} — {}",
-                            status["path"].as_str().unwrap_or(tool),
-                            status["version"].as_str().unwrap_or(tool)
-                        )
+            actions = actions.child(
+                self.settings_small_button(
+                    SharedString::from(format!("settings-apply-{tool}")),
+                    t("channels.save"),
+                    if busy {
+                        UiAction::Noop
                     } else {
-                        t("gpui.settings.toolMissing").into()
-                    }),
-            );
-        }
-        if tool == "yt-dlp" {
-            card = card
-                .child(self.render_tool_versions(tool, status, busy, cx))
-                .child(self.advanced_button(
-                    "advanced-ytdlp-install",
-                    "gpui.advanced.installYtdlp",
-                    UiAction::Native("settings-ytdlp-install", Value::Null),
-                    busy,
+                        UiAction::Native("settings-tool-set", json!({"tool":tool,"path":value}))
+                    },
                     cx,
-                ));
-            if !path.is_empty() {
-                card = card.child(self.caption(t("gpui.advanced.overrideKept")));
-            }
-        }
-        card.child(self.advanced_feedback_for(tool))
-    }
-    fn render_tool_versions(
-        &self,
-        tool: &'static str,
-        status: &Value,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let mut body = div().flex().flex_col().gap(px(8.));
-        if status["checked"] == true {
-            body = body.child(
-                self.caption(if let Some(latest) = status["latest"].as_str() {
-                    t_args("gpui.advanced.latestVersion", &[("version", latest.into())])
-                } else {
-                    t("gpui.advanced.latestUnavailable").into()
-                }),
+                )
+                .flex_1(),
             );
-            if let Some(current) = status["current"].as_str() {
-                body = body.child(self.caption(t_args(
-                    "gpui.advanced.localVersion",
-                    &[("version", current.into())],
-                )));
-            }
         }
-        body.child(self.advanced_button(
-            if tool == "llama" {
-                "advanced-llama-versions"
-            } else {
-                "advanced-ytdlp-versions"
-            },
-            "gpui.advanced.checkVersions",
-            UiAction::Native("settings-tool-versions", json!({"tool":tool})),
-            busy,
-            cx,
-        ))
+        if custom {
+            actions = actions.child(
+                self.settings_small_button(
+                    SharedString::from(format!("settings-reset-{tool}")),
+                    t("hotkey.clear"),
+                    if busy {
+                        UiAction::Noop
+                    } else {
+                        UiAction::Native("settings-tool-reset", json!({"tool":tool}))
+                    },
+                    cx,
+                )
+                .flex_1(),
+            );
+        }
+        card.child(actions)
     }
 }
 
@@ -856,5 +972,73 @@ mod module_card_tests {
         );
         assert!(usable_encoders(&json!({"ok": false})).is_empty());
         assert!(usable_encoders(&json!({"ok": true, "video": [], "audio": []})).is_empty());
+    }
+}
+
+/// État de yt-dlp tel que la carte l'annonce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum YtdlpState {
+    /// Données de la page pas encore reçues.
+    Checking,
+    /// Aucun exécutable ne répond.
+    Missing,
+    /// Plus ancien que la dernière version publiée.
+    Outdated,
+    /// Égal à la dernière version publiée.
+    Current,
+    /// Installé, dernière version inconnue (hors ligne ou pas encore vérifiée).
+    Installed,
+}
+
+impl YtdlpState {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Checking => "checking",
+            Self::Missing => "missing",
+            Self::Outdated => "outdated",
+            Self::Current => "current",
+            Self::Installed => "installed",
+        }
+    }
+}
+
+pub(super) fn ytdlp_state(status: &Value) -> YtdlpState {
+    if status.is_null() {
+        YtdlpState::Checking
+    } else if status["available"] != true {
+        YtdlpState::Missing
+    } else if status["outdated"] == true {
+        YtdlpState::Outdated
+    } else if status["latest"].is_string() {
+        YtdlpState::Current
+    } else {
+        YtdlpState::Installed
+    }
+}
+
+#[cfg(test)]
+mod ytdlp_card_tests {
+    use super::{ytdlp_state, YtdlpState};
+    use serde_json::json;
+
+    #[test]
+    fn the_card_names_one_state_for_each_situation() {
+        assert_eq!(ytdlp_state(&serde_json::Value::Null), YtdlpState::Checking);
+        assert_eq!(
+            ytdlp_state(&json!({"available": false, "source": "missing"})),
+            YtdlpState::Missing
+        );
+        assert_eq!(
+            ytdlp_state(&json!({"available": true, "version": "2026.10.26", "latest": "2026.11.23", "outdated": true})),
+            YtdlpState::Outdated
+        );
+        assert_eq!(
+            ytdlp_state(&json!({"available": true, "version": "2026.11.23", "latest": "2026.11.23", "outdated": false})),
+            YtdlpState::Current
+        );
+        assert_eq!(
+            ytdlp_state(&json!({"available": true, "version": "2026.11.23", "latest": null, "checked": true})),
+            YtdlpState::Installed
+        );
     }
 }

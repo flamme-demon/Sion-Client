@@ -7737,7 +7737,7 @@ impl Render for SionApp {
                 "frame":self.preview_render_count,
                 "reply":self.reply,"edit":self.edit,"composer_target":self.pin_ui.composer_target,
                 "audio_settings_active":self.audio_settings_active,
-                "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags})),
+                "advanced":self.overlay.as_ref().filter(|o|matches!(o.kind,OverlayKind::Page(Page::About))).map(|o|json!({"data":o.data,"busy":o.request.is_some(),"error":o.error,"progress":o.success,"flags":o.flags,"ytdlp_state":advanced_settings::ytdlp_state(&o.data["tools"]["yt-dlp"]).as_str()})),
                 "background_ticks":self.preview_background_ticks,"texture_reuses":self.preview_texture_reuses,
                 "background_frames":self.background_frames.len(),
                 "inline":self.inline_status(),

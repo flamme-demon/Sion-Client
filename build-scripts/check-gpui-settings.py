@@ -55,10 +55,9 @@ CARD_CONTROLS={
         "advanced-update-card":[],
         "advanced-diagnostic-card":["advanced-diagnostic-mode","advanced-diagnostic-reports","advanced-diagnostic","advanced-diagnostic-label","advanced-diagnostic-folder","advanced-diagnostic-folder-label","advanced-feedback-diagnostic"],
         "advanced-tts-card":["advanced-tts-pick","advanced-tts-pick-label","advanced-tts-engine","advanced-tts-engine-label"],
-        # Carte en lecture seule : elle n'a ni champ ni bouton Parcourir.
-        "advanced-video-module-card":["advanced-video-module-state"],
-        "advanced-yt-dlp-card":["settings-pick-yt-dlp","settings-pick-yt-dlp-label","advanced-path-yt-dlp","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-install","advanced-ytdlp-install-label","advanced-feedback-yt-dlp"],
-        "advanced-summary-card":["advanced-summary-engine","advanced-summary-engine-label","advanced-summary-model","advanced-summary-model-label","advanced-models","advanced-models-label","advanced-llama-versions","advanced-llama-versions-label","advanced-feedback-summary"],
+        # Chemin personnalisé replié par défaut : état, vérification et repli.
+        "advanced-yt-dlp-card":["advanced-ytdlp-state","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-custom","advanced-feedback-yt-dlp"],
+        "advanced-models-card":["advanced-models","advanced-models-label"],
         "advanced-purge-card":["advanced-purge","advanced-purge-label","advanced-feedback-purge"],
         # « Disposition avancée », section repliée en bas de l'onglet : une fois
         # dépliée, ses trois cartes vivent dans la colonne de 280 px.
@@ -74,7 +73,7 @@ REQUIRED={
     "audio":["settings-audio-input","settings-audio-output","settings-audio-quality"],
     "channel":["settings-share-codec","settings-share-codec-label","share-dock-inline","share-dock-floating","settings-transcription-model","setting-link-previews"],
     "shortcuts":["record-shortcut-mute","setting-global-shortcuts","setting-push-to-talk"],
-    "advanced":["advanced-video-module-state","advanced-diagnostic","advanced-purge","settings-disposition-sidebar-mode","module-members","size-right"],
+    "advanced":["advanced-ytdlp-state","advanced-models","advanced-diagnostic","advanced-purge","settings-disposition-sidebar-mode","module-members","size-right"],
 }
 
 def contains(outer,inner):
@@ -436,9 +435,11 @@ def exercise(window,process,log,destination):
     assert set(data["tools"])=={"yt-dlp"},"Outil non supprimé des réglages"
     assert data["video_module"]["ok"],"Module vidéo intégré absent"
     assert "advanced-path-ffmpeg" not in read("preview-layout.json"),"Champ ffmpeg encore présent"
-    card=bounds("advanced-video-module-card")
-    assert contains(card,bounds("advanced-video-module-state")),"État du module hors de sa carte"
-    show("advanced-video-module-state");capture("advanced-module")
+    # Module en état de marche : pas de carte (elle n'apparaît qu'en panne).
+    assert "advanced-video-module-card" not in read("preview-layout.json"),"Carte du module affichée sans panne"
+    card=bounds("advanced-yt-dlp-card")
+    assert contains(card,bounds("advanced-ytdlp-state")),"État de yt-dlp hors de sa carte"
+    show("advanced-ytdlp-state");capture("advanced-ytdlp")
     ensure("advanced-diagnostic",lambda:read("preview-settings-action.json")["action"]=="settings-diagnostic-export","Diagnostic non raccordé")
     capture("advanced-bottom")
     # « Disposition avancée » : repliée par défaut, tout en bas de l'onglet,
@@ -541,19 +542,19 @@ def exercise_english(window,process,log,destination):
     # dans la colonne de 280 px, libellés anglais plus longs compris.
     audit_tabs(f,destination)
 
-    # Carte du module vidéo : même contenu qu'en français, libellés plus longs.
+    # Carte yt-dlp : même contenu qu'en français, libellés plus longs.
     f.click("settings-tab-advanced")
     p=f.bounds("settings-panel")
     for _ in range(120):
         try:
-            b=f.bounds("advanced-video-module-state")
+            b=f.bounds("advanced-ytdlp-state")
         except (FileNotFoundError,KeyError,json.JSONDecodeError):
             time.sleep(.1);continue
         if p[1]+115<b[1] and b[1]+b[3]<p[1]+p[3]-12:break
         f.point(p[0]+p[2]/2,p[1]+p[3]-80)
         f.xdo("click",5 if b[1]>p[1]+115 else 4);time.sleep(.08)
-    else:raise AssertionError("Carte du module vidéo inaccessible en anglais")
-    f.capture("advanced-module-en")
+    else:raise AssertionError("Carte yt-dlp inaccessible en anglais")
+    f.capture("advanced-ytdlp-en")
     assert "could not find asset" not in log.read_text(),"Icône absente dans les paramètres EN"
     print("OK paramètres EN : ordre de Général, liste des canaux avec logos, « Disposition avancée » repliée/dépliée",flush=True)
 

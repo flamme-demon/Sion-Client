@@ -234,7 +234,7 @@ impl SionApp {
                 .child(
                     self.settings_small_button(
                         "model-delete-cancel",
-                        t("common.cancel"),
+                        t("camera.cancel"),
                         UiAction::CancelModelDelete,
                         cx,
                     )

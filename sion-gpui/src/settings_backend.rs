@@ -10,7 +10,7 @@ use std::{path::PathBuf, time::Duration};
 impl Backend {
     pub async fn local_settings_status(&self) -> Result<serde_json::Value> {
         let diagnostic = self.diagnostic.clone();
-        let (tools, diagnostic) = tokio::try_join!(crate::tools::status(), async move {
+        let (tools, diagnostic) = tokio::try_join!(crate::tools::settings_status(), async move {
             tokio::task::spawn_blocking(move || diagnostic.state()).await?
         })?;
         // The media module is not a tool: it has no path and no update. Its
@@ -21,7 +21,16 @@ impl Backend {
             .unwrap_or_else(|error| {
                 serde_json::json!({"ok":false,"error":format!("Video module status failed: {error}")})
             });
-        let mut data = serde_json::json!({"tools":tools,"video_module":video_module,"diagnostic":diagnostic,"models_supported":cfg!(feature = "local-inference")});
+        // La reprise 2.0 ne s'offre que tant qu'un profil 2.0 existe ici sans
+        // avoir jamais été repris (automatiquement ou à la main).
+        let directory = self.directory.clone();
+        let tauri_import_offered = tokio::task::spawn_blocking(move || {
+            crate::tauri_import::TauriProfile::locate().is_some()
+                && !directory.join(crate::tauri_import::MARQUEUR).is_file()
+        })
+        .await
+        .unwrap_or(false);
+        let mut data = serde_json::json!({"tools":tools,"video_module":video_module,"diagnostic":diagnostic,"models_supported":cfg!(feature = "local-inference"),"tauri_import_offered":tauri_import_offered});
         #[cfg(feature = "local-inference")]
         {
             let models = self.inference_status().await?;
@@ -75,7 +84,7 @@ impl Backend {
                         path,
                     })
                     .await?;
-                data["tools"] = crate::tools::status().await?;
+                data["tools"] = crate::tools::settings_status().await?;
             }
             "settings-ytdlp-install" => {
                 let events = self.events.clone();
@@ -87,16 +96,12 @@ impl Backend {
                     });
                 })
                 .await?;
-                data["tools"] = crate::tools::status().await?;
+                data["tools"] = crate::tools::settings_status().await?;
                 data["settings_message"] = t("gpui.advanced.toolInstalled").into();
             }
             "settings-tool-versions" => match fields["tool"].as_str() {
                 Some("yt-dlp") => {
-                    data["tools"] = crate::tools::status().await?;
-                    let release = crate::tools::latest_ytdlp().await.ok();
-                    data["tools"]["yt-dlp"]["latest"] =
-                        release.as_ref().and_then(|r| r["tag_name"].as_str()).into();
-                    data["tools"]["yt-dlp"]["checked"] = true.into();
+                    data["tools"] = crate::tools::settings_status().await?;
                 }
                 #[cfg(feature = "local-inference")]
                 Some("llama") => {
@@ -134,7 +139,7 @@ impl Backend {
                     .save_file()
                     .await
                 {
-                    let tools = crate::tools::status().await?;
+                    let tools = crate::tools::settings_status().await?;
                     let mut path = file.path().to_path_buf();
                     if !path
                         .extension()
