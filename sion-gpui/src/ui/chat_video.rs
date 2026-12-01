@@ -17,6 +17,10 @@ struct BrowserRetry {
     browser: Option<Browser>,
     error: Option<String>,
     authorized: Option<AuthorizedBrowser>,
+    /// Navigateurs présents sur l'appareil, relevés à l'ouverture du panneau.
+    browsers: Vec<crate::browser_presence::PresentBrowser>,
+    /// « Avancé » déplié : champ du profil de navigateur.
+    advanced: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -428,6 +432,12 @@ impl SionApp {
         cx.notify();
     }
 
+    pub(super) fn toggle_chat_video_browser_advanced(&mut self) {
+        if let Some(retry) = self.chat_video.as_mut().and_then(|video| video.retry.as_mut()) {
+            retry.advanced = !retry.advanced;
+        }
+    }
+
     pub(super) fn select_chat_video_browser(&mut self, browser: Browser) {
         let Some(video) = &mut self.chat_video else {
             return;
@@ -577,6 +587,8 @@ impl SionApp {
                                 browser: None,
                                 error: None,
                                 authorized: None,
+                                browsers: crate::browser_presence::present(),
+                                advanced: false,
                             });
                         } else if let Some(retry) = &mut video.retry {
                             retry.error = None;
@@ -680,15 +692,32 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    fn browser_button(
+    /// Tuile d'un navigateur présent : son icône système (ou son initiale)
+    /// et son nom. Un clic relance l'analyse avec ce navigateur.
+    fn browser_tile(
         &self,
-        browser: Browser,
+        present: &crate::browser_presence::PresentBrowser,
         selected: bool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.palette;
+        let browser = present.browser;
         let id = SharedString::from(format!("video-browser-{}", browser.id()));
+        let icon = match &present.icon {
+            Some(path) => img(path.clone()).size(px(32.)).into_any_element(),
+            None => div()
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(p.high)
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(browser.label().chars().next().unwrap_or('?').to_string())
+                .into_any_element(),
+        };
         self.control(
             id.clone(),
             if enabled {
@@ -699,22 +728,28 @@ impl SionApp {
             cx,
         )
         .relative()
-        .px(px(10.))
-        .py(px(6.))
-        .rounded(px(8.))
+        .w(px(84.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(6.))
+        .px(px(6.))
+        .py(px(10.))
+        .rounded(px(10.))
         .border_1()
         .border_color(if selected { p.accent } else { p.border })
-        .bg(if selected {
-            p.accent_container
-        } else {
-            p.highest
-        })
-        .text_size(px(12.))
-        .text_color(p.text)
+        .bg(if selected { p.accent_container } else { p.high })
         .opacity(if enabled { 1. } else { 0.5 })
-        .child(browser.label())
+        .child(icon)
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(p.text)
+                .child(browser.label()),
+        )
         .child(self.record_bounds(&id))
     }
+
     /// Interrupteur du dialogue : automatique = sonde et téléchargement dès le
     /// lien, manuel = bouton « Analyser » comme avant. Grisé pendant une
     /// requête, et la bascule elle-même est alors refusée.
@@ -779,6 +814,8 @@ impl SionApp {
                     .authorized
                     .as_ref()
                     .is_some_and(|authorized| authorized.verified),
+                retry.browsers.clone(),
+                retry.advanced,
             )
         });
         let retry_visible = retry.is_some() && (error.is_some() || info.is_none());
@@ -882,7 +919,7 @@ impl SionApp {
                     info.title,
                     format_duration(info.duration)
                 )));
-                if let Some((Some(browser), _, true)) = &retry {
+                if let Some((Some(browser), _, true, _, _)) = &retry {
                     content =
                         content.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
                             "extVideo.browserUsing",
@@ -975,7 +1012,9 @@ impl SionApp {
                     );
             }
         }
-        if let Some(error) = error {
+        // Avec le panneau de connexion, l'erreur y est affichée : le refus
+        // d'Instagram ne s'affiche pas deux fois (bandeau puis titre).
+        if let Some(error) = error.clone().filter(|_| !retry_visible) {
             content = content.child(
                 div()
                     .relative()
@@ -990,46 +1029,85 @@ impl SionApp {
             );
         }
         if retry_visible {
-            let (selected, retry_error, _verified) = retry.unwrap();
-            let mut choices = div().flex().flex_wrap().gap(px(6.));
-            for browser in Browser::ALL {
-                choices = choices.child(self.browser_button(
-                    browser,
-                    selected == Some(browser),
+            let (selected, retry_error, _verified, browsers, advanced) = retry.unwrap();
+            let refusal = t("extVideo.instagramLoginRequired");
+            let panel_error =
+                retry_error.or_else(|| error.clone().filter(|message| message != refusal));
+            let probing = busy && phase == "probe";
+            // Un clic sur un navigateur relance l'analyse avec lui : c'est le
+            // consentement, donné pour ce lien et ce navigateur seulement.
+            let mut choices = div().flex().flex_wrap().gap(px(8.));
+            for present in &browsers {
+                choices = choices.child(self.browser_tile(
+                    present,
+                    selected == Some(present.browser),
                     !busy,
                     cx,
                 ));
             }
-            content = content.child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .p(px(10.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.highest)
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("extVideo.browserRetryTitle")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t("extVideo.browserRetryHelp")),
-                    )
-                    .child(choices)
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t("extVideo.browserDefaultProfile")),
-                    )
+            let mut panel = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(12.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.highest)
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t("extVideo.browserRetryTitle")),
+                )
+                .child(div().text_size(px(12.)).child(t("extVideo.browserPick")))
+                .child(choices);
+            if let (true, Some(browser)) = (probing, selected) {
+                panel = panel.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
+                    "extVideo.browserProbing",
+                    &[("browser", browser.label().to_owned())],
+                )));
+            }
+            if let Some(message) = panel_error {
+                panel = panel.child(
+                    div()
+                        .relative()
+                        .text_size(px(11.))
+                        .text_color(p.error)
+                        .child(message)
+                        .child(self.record_bounds("video-browser-error")),
+                );
+            }
+            panel = panel
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(p.muted)
+                        .child(t("extVideo.browserPrivacy")),
+                )
+                .child(
+                    self.control("video-browser-advanced", UiAction::VideoBrowserAdvanced, cx)
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_start()
+                        .gap(px(4.))
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(
+                            Icon::new(if advanced {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .size(px(12.)),
+                        )
+                        .child(t("extVideo.browserAdvanced"))
+                        .child(self.record_bounds("video-browser-advanced")),
+                );
+            if advanced {
+                panel = panel
                     .child(
                         div()
                             .flex()
@@ -1046,47 +1124,16 @@ impl SionApp {
                         div()
                             .text_size(px(10.))
                             .text_color(p.muted)
-                            .child(t("extVideo.browserProfileHint")),
-                    )
-                    .when_some(retry_error, |dialog, message| {
-                        dialog.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(p.error)
-                                .child(message)
-                                .child(self.record_bounds("video-browser-error")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(self.video_button(
-                                "video-browser-retry",
-                                t("extVideo.browserRetryAction"),
-                                UiAction::VideoBrowserRetry,
-                                selected.is_some() && !busy,
-                                false,
-                                cx,
-                            ))
-                            .child(self.video_button(
-                                "video-attach-local",
-                                t("extVideo.browserAttachLocal"),
-                                UiAction::VideoAttachLocal,
-                                !busy,
-                                false,
-                                cx,
-                            )),
+                            .child(t("extVideo.browserDefaultProfile")),
                     )
                     .child(
                         div()
                             .text_size(px(10.))
                             .text_color(p.muted)
-                            .child(t("extVideo.browserLocalHelp")),
-                    )
-                    .child(self.record_bounds("video-browser-panel")),
-            );
+                            .child(t("extVideo.browserProfileHint")),
+                    );
+            }
+            content = content.child(panel.child(self.record_bounds("video-browser-panel")));
         }
         if matches!(phase, "download" | "convert" | "install") {
             let label = match phase {
@@ -1215,48 +1262,77 @@ impl SionApp {
                         &handle,
                     )),
             );
+        // « Importer » n'apparaît qu'avec quelque chose à importer : une
+        // analyse affichée, un import en cours ou, en automatique, un échec
+        // ordinaire à relancer. Le panneau de connexion a ses propres choix.
+        let import_visible = ready != Some(false)
+            && (info.is_some()
+                || matches!(phase, "download" | "convert")
+                || (auto && error.is_some() && !retry_visible && !address_empty));
         let footer = div()
             .relative()
             .flex_shrink_0()
             .flex()
             .flex_wrap()
-            .justify_end()
+            .items_center()
+            .justify_between()
             .gap(px(8.))
             .px(px(20.))
             .pt(px(12.))
             .pb(px(20.))
             .border_t_1()
             .border_color(p.border)
-            .child(self.video_button(
-                "video-cancel",
-                t("poll.cancel"),
-                UiAction::Close,
-                true,
-                false,
-                cx,
-            ))
-            .when(ready != Some(false), |d| {
-                // Sans analyse affichée, le bouton lance directement la sonde
-                // automatique : c'est le même geste que coller un lien.
-                let automatic = info.is_none() && auto;
-                d.child(self.video_button(
-                    "video-download",
-                    if matches!(phase, "download" | "convert") {
-                        t("extVideo.downloading")
-                    } else {
-                        t("extVideo.download")
-                    },
-                    if automatic {
-                        UiAction::VideoAutoImport
-                    } else {
-                        UiAction::VideoDownload
-                    },
-                    (info.is_some() && height.is_some() && !busy)
-                        || (automatic && ready == Some(true) && !address_empty && !busy),
-                    true,
+            .child(if retry_visible {
+                self.control(
+                    "video-attach-local",
+                    if busy { UiAction::Noop } else { UiAction::VideoAttachLocal },
                     cx,
-                ))
+                )
+                .relative()
+                .text_size(px(12.))
+                .text_color(p.accent)
+                .opacity(if busy { 0.5 } else { 1. })
+                .child(t("extVideo.browserAttachDevice"))
+                .child(self.record_bounds("video-attach-local"))
+                .into_any_element()
+            } else {
+                div().into_any_element()
             })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(self.video_button(
+                        "video-cancel",
+                        t("poll.cancel"),
+                        UiAction::Close,
+                        true,
+                        false,
+                        cx,
+                    ))
+                    .when(import_visible, |d| {
+                        // Sans analyse affichée, le bouton relance la sonde
+                        // automatique : c'est le même geste que coller un lien.
+                        let automatic = info.is_none() && auto;
+                        d.child(self.video_button(
+                            "video-download",
+                            if matches!(phase, "download" | "convert") {
+                                t("extVideo.downloading")
+                            } else {
+                                t("extVideo.download")
+                            },
+                            if automatic {
+                                UiAction::VideoAutoImport
+                            } else {
+                                UiAction::VideoDownload
+                            },
+                            (info.is_some() && height.is_some() && !busy)
+                                || (automatic && ready == Some(true) && !address_empty && !busy),
+                            true,
+                            cx,
+                        ))
+                    }),
+            )
             .child(self.record_bounds("video-import-footer"));
         self.modal_backdrop(
             "video-import-backdrop",

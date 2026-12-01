@@ -15,6 +15,7 @@ mod assets;
 mod audio_controls;
 mod backend;
 mod backgrounds;
+mod browser_presence;
 mod cache;
 mod call_witness;
 #[cfg(feature = "native-voice")]

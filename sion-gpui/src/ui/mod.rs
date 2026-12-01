@@ -274,7 +274,7 @@ enum UiAction {
     VideoDownload,
     VideoQuality(u32),
     VideoBrowser(crate::ytdlp::Browser),
-    VideoBrowserRetry,
+    VideoBrowserAdvanced,
     VideoAttachLocal,
     ImportUrlAnalyze,
     ImportUrlInstall,
@@ -5476,8 +5476,12 @@ impl SionApp {
                     }
                 }
             }
-            UiAction::VideoBrowser(browser) => self.select_chat_video_browser(browser),
-            UiAction::VideoBrowserRetry => self.retry_chat_video_browser(cx),
+            // Choisir un navigateur, c'est relancer avec lui (un seul clic).
+            UiAction::VideoBrowser(browser) => {
+                self.select_chat_video_browser(browser);
+                self.retry_chat_video_browser(cx);
+            }
+            UiAction::VideoBrowserAdvanced => self.toggle_chat_video_browser_advanced(),
             UiAction::VideoAttachLocal => self.attach_local_chat_video(window, cx),
             UiAction::Upload => self.pick_attachments(),
             UiAction::RemoveAttachment(id) => self.remove_attachment(&id,window),

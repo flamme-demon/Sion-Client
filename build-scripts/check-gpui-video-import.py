@@ -49,7 +49,15 @@ def exercise(window, process, log, destination):
             except (FileNotFoundError,KeyError,json.JSONDecodeError):
                 pass
             time.sleep(.05)
-        raise AssertionError(message)
+        try:
+            state=json.dumps(video(),ensure_ascii=False,default=str)[:600]
+        except (FileNotFoundError,KeyError,json.JSONDecodeError):
+            state='indisponible'
+        try:
+            f.capture('wait-failed')
+        except Exception as error:  # fenêtre disparue (plantage) : le message prime
+            state+=f' ; capture impossible : {error!r}'
+        raise AssertionError(f'{message} ; état : {state}')
     def click(name, parent=None, effect=None, error='Contrôle sans effet : '):
         if not name.startswith('video-'):
             return f.click(name, parent)
@@ -412,8 +420,9 @@ def exercise(window, process, log, destination):
     click('remove-attachment-'+oversized['id']);wait(lambda:not files(),'Retrait sans effet')
 
     # Instagram : première analyse anonyme, refus réel, puis relance consentie
-    # avec un navigateur et un profil explicites. Les deux flux de
-    # téléchargement doivent recevoir exactement la même source.
+    # d'un clic sur un navigateur, avec un profil explicite saisi sous
+    # « Avancé ». Les deux flux de téléchargement doivent recevoir exactement
+    # la même source.
     refusal={'Instagram demande une connexion pour cette publication.',
              'Instagram requires a login for this post.'}
     access_denied={'Instagram a refusé l’accès même avec ce navigateur. Vérifie que tu y es connecté, puis réessaie.',
@@ -425,14 +434,23 @@ def exercise(window, process, log, destination):
     assert video()['browser_authorized'] is False,video()
     no_cookie_before_opt_in()
     assert url_arguments(instagram_calls()[-1])==[instagram],instagram_calls()[-1]
-    snapshot('video-browser-panel','video-browser-chrome','video-browser-profile')
+    snapshot('video-browser-panel','video-browser-chrome','video-browser-advanced')
+    layout=f.load('preview-layout.json')
+    # Un seul message (le titre du panneau), le profil replié sous « Avancé »,
+    # et pas de bouton « Importer » sans rien à importer.
+    assert 'video-error' not in layout,'Refus affiché deux fois'
+    assert 'video-browser-profile' not in layout,'Profil déplié sans « Avancé »'
+    assert 'video-download' not in layout,'« Importer » sans analyse'
+    assert 'video-attach-local' in layout,'Repli local absent du pied'
     f.capture('instagram-retry')
-    click('video-browser-chrome', effect=lambda:(video() or {}).get('browser')=='chrome')
+    click('video-browser-advanced', effect=lambda:'video-browser-profile' in f.load('preview-layout.json'))
     click('video-browser-profile', effect=focused('profile'))
     f.key('ctrl+a');f.xdo('type','--clearmodifiers','--delay',20,'Profil 1')
     wait(lambda:bool(video()) and video()['profile_set'] is True,'Profil navigateur non saisi')
     mark=len(calls())
-    click('video-browser-retry', effect=analyze_started)
+    # Le clic sur le navigateur est le consentement : il relance aussitôt.
+    click('video-browser-chrome', effect=analyze_started)
+    assert video()['browser']=='chrome',video()
     wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse navigateur absente')
     assert video()['browser_authorized'] is True,video()
     probes=[c for c in calls()[mark:] if is_probe(c)]
@@ -461,9 +479,8 @@ def exercise(window, process, log, destination):
     open_dialog();fill('video-url',marked);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
     assert video()['error'] in refusal,video()['error']
-    click('video-browser-vivaldi', effect=lambda:(video() or {}).get('browser')=='vivaldi')
     mark=len(calls())
-    click('video-browser-retry', effect=analyze_started)
+    click('video-browser-vivaldi', effect=analyze_started)
     wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse navigateur absente')
     probes=[c for c in calls()[mark:] if is_probe(c)]
     assert probes and cookie_source(probes[-1])=='vivaldi',probes
@@ -476,9 +493,8 @@ def exercise(window, process, log, destination):
     open_dialog();fill('video-url','https://www.instagram.com/reels/denied/')
     click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
-    click('video-browser-edge', effect=lambda:(video() or {}).get('browser')=='edge')
     mark=len(calls())
-    click('video-browser-retry', effect=analyze_started)
+    click('video-browser-edge', effect=analyze_started)
     wait(lambda:video() and video()['request'] is None and video()['error'] in access_denied,'Échec authentifié illisible')
     assert video()['browser_retry'] is True and video()['browser_authorized'] is False,video()
     attempts=[c for c in calls()[mark:] if is_probe(c)]
@@ -494,8 +510,7 @@ def exercise(window, process, log, destination):
     open_dialog();fill('video-url','https://www.instagram.com/reels/delayed-probe')
     click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
-    click('video-browser-firefox', effect=lambda:(video() or {}).get('browser')=='firefox')
-    click('video-browser-retry', effect=analyze_started)
+    click('video-browser-firefox', effect=analyze_started)
     wait(lambda:video() and video()['request'] is not None and video()['phase']=='probe','Relance non démarrée')
     observed=time.monotonic()
     click('video-url', effect=focused('url'));time.sleep(.1);f.key('End');f.xdo('type','--clearmodifiers','--delay',1,'x')
@@ -655,6 +670,9 @@ if __name__=='__main__':
     calls=fake.with_suffix('.calls');calls.write_text('')
     fake.with_suffix('.json').write_text(json.dumps({'video':str(source_vp9),'audio':str(tone),'long_video':str(long),'long_audio':str(long_tone),'log':str(calls)}))
     os.environ['SION_GPUI_TEST_VIDEO']=str(source);os.environ['SION_GPUI_TEST_YTDLP']=str(fake)
+    # Tous les navigateurs « présents », quelle que soit la machine de test.
+    # (Une valeur vide déjà posée garde la vraie détection, pour une capture.)
+    os.environ.setdefault('SION_GPUI_TEST_BROWSERS','firefox,chrome,brave,vivaldi,chromium,edge')
     for scenario in ['parity-video-import','parity-video-import-en']:
         destination=root/scenario;destination.mkdir(parents=True,exist_ok=True)
         (destination/'report.json').unlink(missing_ok=True)

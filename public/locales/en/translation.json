@@ -454,7 +454,12 @@
     "browserAccessDenied": "Instagram denied access even with this browser. Check that you are logged in there, then try again.",
     "browserImportFailed": "The browser import failed. Try again or attach a video from this device.",
     "browserAttachLocal": "Attach a video",
-    "browserLocalHelp": "You can also download the video from your browser, then attach it from this device."
+    "browserLocalHelp": "You can also download the video from your browser, then attach it from this device.",
+    "browserPick": "Choose the browser where you are signed in to Instagram: Sion reads that sign-in on this device only.",
+    "browserProbing": "Signing in through {{browser}}…",
+    "browserPrivacy": "yt-dlp reads this browser’s profile on this device; Sion never exports, stores or sends its cookies.",
+    "browserAdvanced": "Advanced: browser profile",
+    "browserAttachDevice": "Attach a video from this device…"
   },
   "members": {
     "title": "Members",

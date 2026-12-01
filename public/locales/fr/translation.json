@@ -454,7 +454,12 @@
     "browserAccessDenied": "Instagram a refusé l’accès même avec ce navigateur. Vérifie que tu y es connecté, puis réessaie.",
     "browserImportFailed": "L’import via le navigateur a échoué. Réessaie ou joins une vidéo depuis ton appareil.",
     "browserAttachLocal": "Joindre une vidéo",
-    "browserLocalHelp": "Tu peux aussi télécharger la vidéo depuis ton navigateur, puis la joindre depuis cet appareil."
+    "browserLocalHelp": "Tu peux aussi télécharger la vidéo depuis ton navigateur, puis la joindre depuis cet appareil.",
+    "browserPick": "Choisis le navigateur où tu es connecté à Instagram : Sion y lit ta connexion, sur cet appareil uniquement.",
+    "browserProbing": "Connexion via {{browser}}…",
+    "browserPrivacy": "yt-dlp lit le profil de ce navigateur sur cet appareil ; Sion n’exporte, ne stocke et ne transmet pas ses cookies.",
+    "browserAdvanced": "Avancé : profil du navigateur",
+    "browserAttachDevice": "Joindre une vidéo depuis l’appareil…"
   },
   "members": {
     "title": "Membres",
