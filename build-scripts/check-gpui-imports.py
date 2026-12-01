@@ -739,6 +739,30 @@ def exercise(window, process, log, destination):
         f.capture("import-sound-trimmer-done"+lang)
         print(f"OK {scenario}: découpeur son (pistes, zoom, poignée→payload, préécoute locale, clip périmé, original conservé)", flush=True)
 
+    if scenario.endswith("-auto"):
+        # Son depuis un lien : saisir le lien suffit, l'analyse puis le
+        # téléchargement partent seuls, sans clic sur « Télécharger ». Le
+        # titre de la vidéo n'est jamais repris comme nom.
+        open_dialog()
+        card = to_url_card()
+        f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté")
+        enter("board-url-input", "url", "http://a/short", card)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not draft().get("source_staged"):
+            time.sleep(.1)
+        assert draft().get("source_staged"), ("Le lien saisi ne s’est pas téléchargé seul", draft())
+        probes = probe_calls("http://a/short")
+        downloads = download_calls("http://a/short")
+        assert len(probes) == 1 and len(downloads) == 1, ("Une sonde puis un téléchargement", calls())
+        assert draft().get("origin") == "link", draft()
+        f.wait(lambda: "board-import-dialog" in layout() and "board-import-url-dialog" not in layout(),
+               "La source téléchargée ne revient pas à la carte fichier")
+        assert fields()["name"] == "", ("Le titre de la vidéo est repris comme nom", fields())
+        time.sleep(.4)
+        f.capture("import-url-auto-staged")
+        print(f"OK {scenario}: lien saisi → analyse et téléchargement seuls, nom laissé à saisir", flush=True)
+        return
+
     if not url_mode:
         if trimmer:
             exercise_trimmer()
@@ -1137,8 +1161,15 @@ if __name__ == "__main__":
         "parity-import-url-sound-en",
         "parity-import-url-meme",
         "parity-import-url-missing",
+        "parity-import-url-sound-auto",
     ]
     for scenario in scenarios:
+        # Les parcours historiques cliquent « Télécharger » eux-mêmes : seul
+        # le scénario « -auto » laisse partir le téléchargement automatique.
+        if scenario.endswith("-auto"):
+            os.environ.pop("SION_GPUI_TEST_BOARD_MANUAL", None)
+        else:
+            os.environ["SION_GPUI_TEST_BOARD_MANUAL"] = "1"
         if "missing" in scenario:
             os.environ["SION_GPUI_TEST_YTDLP"] = str(missing)
         else:

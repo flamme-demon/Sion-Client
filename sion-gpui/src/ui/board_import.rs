@@ -307,6 +307,54 @@ impl SionApp {
         self.clear_import_bounds();
     }
 
+    /// Son depuis un lien : l'analyse puis le téléchargement partent seuls
+    /// dès qu'un lien est collé, ou 700 ms après la dernière frappe. Le
+    /// bouton « Télécharger l'audio » reste pour relancer à la main.
+    fn schedule_board_auto_download(
+        &mut self,
+        url: String,
+        pasted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.import_meme() || !is_http_url(&url) {
+            return;
+        }
+        let delay = if pasted { 0 } else { 700 };
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(delay))
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| this.board_auto_download(&url, cx));
+        })
+        .detach();
+    }
+
+    /// Ne part que si rien n'a bougé : même lien affiché, yt-dlp détecté,
+    /// aucune analyse, aucun job, aucune erreur ni refus à lire d'abord.
+    fn board_auto_download(&mut self, url: &str, cx: &mut Context<Self>) {
+        // Parcours d'essai historiques : ils cliquent « Télécharger » eux-mêmes.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("SION_GPUI_TEST_BOARD_MANUAL").is_some() {
+            return;
+        }
+        let draft = self.import_draft();
+        if self.import_meme()
+            || draft.mode != SourceMode::Url
+            || draft.installed != Some(true)
+            || draft.info.is_some()
+            || draft.login_required
+            || self
+                .overlay
+                .as_ref()
+                .is_none_or(|overlay| overlay.request.is_some() || overlay.error.is_some())
+            || self.import_field("url", cx).trim() != url
+        {
+            return;
+        }
+        self.import_url_download(cx);
+    }
+
     /// Instagram : relance consentie d'un clic sur un navigateur, pour l'URL
     /// affichée seulement (même règle que l'import vidéo du chat).
     pub(super) fn import_url_browser(
@@ -591,6 +639,10 @@ impl SionApp {
             return;
         }
         let url = self.import_field("url", cx).trim().to_owned();
+        // Un lien arrivé d'un bloc (collage) part sans attendre la frappe.
+        let previous = draft.url.as_deref().map_or(0, |url| url.chars().count());
+        let pasted = url.chars().count() >= previous + 8;
+        self.schedule_board_auto_download(url.clone(), pasted, window, cx);
         draft.url = (!url.is_empty()).then_some(url);
         let stale = draft.info.is_some()
             || draft.title.is_some()
@@ -746,10 +798,18 @@ impl SionApp {
                 };
                 self.store_import_draft(&draft);
                 self.clear_import_bounds();
-                // yt-dlp à jour : la sonde qui avait échoué repart d'elle-même.
+                // yt-dlp à jour : ce qui avait échoué repart de soi-même (un son
+                // se télécharge, un mème s'analyse). Sinon, un lien saisi
+                // pendant la détection part maintenant qu'elle a répondu.
                 if let Some(url) = retry {
-                    self.prepare_url_probe(&url);
-                    self.dispatch_board_url(BoardUrlStep::Probe { url }, ImportPhase::Analyzing);
+                    if self.import_meme() {
+                        self.prepare_url_probe(&url);
+                        self.dispatch_board_url(BoardUrlStep::Probe { url }, ImportPhase::Analyzing);
+                    } else {
+                        self.import_url_download(cx);
+                    }
+                } else if let (true, Some(url)) = (installed, draft.url.clone()) {
+                    self.board_auto_download(&url, cx);
                 }
                 cx.notify();
             }
