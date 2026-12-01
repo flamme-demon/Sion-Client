@@ -432,16 +432,18 @@ def exercise(window, process, log, destination):
         clip = f.profile/"cache/imports"/("preview-clip.mp4" if meme else "preview-clip.ogg")
         published = f.profile/"preview-import-publish.json"
         if meme:
-            # Une plage hors limite ne prépare ni ne publie : Envoyer est
-            # désactivé, un clic ne change rien.
-            enter("board-import-end", "end", clip_duration)
-            click("publish-import", "board-import-dialog")
-            time.sleep(.25)
-            assert not clip.exists(), "Un extrait au-delà de la limite peut être préparé"
-            assert not published.exists(), "Une plage invalide a publié"
-            enter("board-import-start", "start", "0")
-            enter("board-import-end", "end", "2.5")
+            # Le mème a lui aussi le découpeur visuel : une frise d'images de la
+            # vidéo, les pistes, et une sélection bornée à 10 s. Plus de champs
+            # numériques, ni le volume propre aux sons.
+            f.wait(lambda: "board-sound-trimmer" in layout(), "Découpeur du mème absent")
+            assert "board-import-start" not in layout() and "board-import-end" not in layout(), \
+                "Champs numériques du mème encore visibles"
+            assert "board-import-gain" not in layout(), "Le mème montre le volume des sons"
+            f.wait(lambda: "board-trim-frames" in layout(), "Frise d’images du mème absente")
+            drag("board-trim-right-overview", 900)
+            assert trim()["end"] <= 10.001, ("Sélection au-delà de 10 s", trim())
             time.sleep(.3)
+            f.capture("import-memeboard-trimmer")
         else:
             # Le découpeur remplace les champs numériques : la sélection doit
             # être réelle (forme d'onde décodée) et bornée par la poignée.
@@ -1149,6 +1151,8 @@ if __name__ == "__main__":
     missing = destination/"absent"/"yt-dlp"
     missing.parent.mkdir(parents=True, exist_ok=True)
     os.environ["SION_GPUI_TEST_YTDLP_INSTALL_SOURCE"] = str(fake)
+    # Vraie vidéo pour le découpeur des mèmes (frise d'images, 40 s > 10 s).
+    os.environ["SION_GPUI_TEST_IMPORT_VIDEO"] = str(ROOT/"build-scripts/fixtures/media/inline-320x180-40s.mkv")
     os.environ["SION_GPUI_TEST_YTDLP_CONFIG"] = str(fake.with_suffix(".json"))
     scenarios = [
         "parity-import-sound",

@@ -4,7 +4,8 @@ use crate::imports::{
     BoardUrlOutcome, BoardUrlStep, ImportDraft, ImportIntent, ImportOrigin, ImportPending,
     ImportPhase, SourceMode, TimeRange, UrlDownloadIntent, auto_name, clip_range,
     import_fields_fingerprint, import_fingerprint, name_limit, published_name, url_download_range,
-    url_format_size, url_needs_range, url_sound_size_allowed, SOUND_MAX_SECONDS, SOUND_MIN_SECONDS,
+    url_format_size, url_needs_range, url_sound_size_allowed, MEME_MAX_SECONDS, MEME_MIN_SECONDS,
+    SOUND_MAX_SECONDS, SOUND_MIN_SECONDS,
 };
 use audio_trim::{
     DragMode, Lane, Peak, PeakEnvelope, PlaySpan, Region, Trimmer, decode_bounds, format_time,
@@ -1110,11 +1111,14 @@ impl SionApp {
                 }
             }
         }
-        if !meme {
-            self.open_import_trimmer(window, cx);
-        } else if let Some(duration) = draft.duration {
-            let end = self.clip_end(duration);
-            self.set_import_bounds(window, cx, "0", &end);
+        // Son comme mème : le découpeur visuel. Sans durée connue, il n'y en
+        // a pas et les bornes texte du mème restent le recours.
+        self.open_import_trimmer(window, cx);
+        if meme && self.import_trim.is_none() {
+            if let Some(duration) = draft.duration {
+                let end = self.clip_end(duration);
+                self.set_import_bounds(window, cx, "0", &end);
+            }
         }
         cx.notify();
     }
@@ -1130,13 +1134,69 @@ impl SionApp {
         if !duration.is_finite() || duration <= 0.0 {
             return;
         }
-        self.import_trim = Some(Trimmer::new(
-            duration,
-            SOUND_MIN_SECONDS,
-            SOUND_MAX_SECONDS,
-        ));
+        let meme = self.import_meme();
+        self.import_trim = Some(if meme {
+            Trimmer::new(duration, MEME_MIN_SECONDS, MEME_MAX_SECONDS)
+        } else {
+            Trimmer::new(duration, SOUND_MIN_SECONDS, SOUND_MAX_SECONDS)
+        });
         self.sync_import_trim_fields(window, cx);
-        self.start_import_trim_peaks(PathBuf::from(path), duration, window, cx);
+        self.start_import_trim_peaks(PathBuf::from(&path), duration, window, cx);
+        if meme {
+            self.start_import_trim_frames(PathBuf::from(path), duration, window, cx);
+        }
+    }
+
+    /// Huit images réparties sur la vidéo, décodées hors du fil de l'interface
+    /// avec le même arrêt que l'enveloppe : changer de source les abandonne.
+    fn start_import_trim_frames(
+        &mut self,
+        path: PathBuf,
+        duration: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const FRAMES: usize = 8;
+        let Some(stop) = self.import_trim_stop.clone() else {
+            return;
+        };
+        let key = path.to_string_lossy().into_owned();
+        if let Some((_, old)) = self.import_trim_frames.take() {
+            for image in old {
+                let _ = window.drop_image(image);
+            }
+        }
+        let (sender, receiver) = async_channel::bounded(1);
+        let decoder_stop = stop.clone();
+        self.backend.runtime.spawn_blocking(move || {
+            let frames: Vec<_> = (0..FRAMES)
+                .map_while(|index| {
+                    let at = duration * (index as f64 + 0.5) / FRAMES as f64;
+                    crate::media::preview_frame(&path, (at * 1000.0) as u64, &decoder_stop).ok()
+                })
+                .collect();
+            let _ = sender.send_blocking(frames);
+        });
+        let view = cx.entity().downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(frames) = receiver.recv().await else {
+                return;
+            };
+            let _ = view.update_in(cx, |this, window, cx| {
+                if stop.load(Ordering::Acquire)
+                    || this.import_trim_source.as_deref() != Some(key.as_str())
+                    || frames.is_empty()
+                {
+                    for image in frames {
+                        let _ = window.drop_image(image);
+                    }
+                    return;
+                }
+                this.import_trim_frames = Some((key, frames));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Jette un résultat de préparation refusé (jamais adopté, jamais publié).
@@ -1310,6 +1370,7 @@ impl SionApp {
         self.import_trim_peaks = None;
         self.import_trim_source = None;
         self.import_trim_error = None;
+        self.import_trim_frames = None;
     }
 
     /// Coupe la préécoute : le drapeau d'arrêt est armé et le curseur reste là
@@ -2806,6 +2867,29 @@ impl SionApp {
         if zoom.is_some() {
             zone = zone.child(self.caption(t("gpui.trimOverviewHint")));
         }
+        // Mème : une frise d'images au-dessus de la vue d'ensemble, pour voir
+        // quelle partie de la vidéo la sélection couvre.
+        if let Some((key, frames)) = &self.import_trim_frames {
+            if self.import_trim_source.as_deref() == Some(key.as_str()) {
+                let mut strip = div()
+                    .relative()
+                    .w_full()
+                    .h(px(44.))
+                    .flex()
+                    .overflow_hidden()
+                    .rounded(px(6.));
+                for frame in frames {
+                    strip = strip.child(
+                        img(frame.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .object_fit(ObjectFit::Cover),
+                    );
+                }
+                zone = zone.child(strip.child(self.record_bounds("board-trim-frames")));
+            }
+        }
         zone = zone.child(self.trim_lane(
             TrimLaneView {
                 key: "board-trim-overview",
@@ -2935,31 +3019,35 @@ impl SionApp {
                     }),
                 ),
         );
-        zone = zone
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .child(t("soundboard.gain.label"))
-                    .child(format!("{}%", gain_percent(gain))),
-            )
-            .child(
-                div()
-                    .relative()
-                    .h(px(28.))
-                    .child(Slider::new(&self.edit_gain).disabled(busy))
-                    .child(self.record_bounds("board-import-gain")),
-            )
-            .child(self.trim_button(
-                "board-trim-test",
-                t("soundboard.gain.test"),
-                UiAction::ImportTrimTest,
-                !busy,
-                TrimTone::Neutral,
-                cx,
-            ))
-            .child(self.record_bounds("board-sound-trimmer"));
+        // Le volume et son essai sont propres aux sons : un mème garde
+        // « Tester chez moi » au pied, qui joue l'extrait vidéo préparé.
+        if !self.import_meme() {
+            zone = zone
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .child(t("soundboard.gain.label"))
+                        .child(format!("{}%", gain_percent(gain))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(28.))
+                        .child(Slider::new(&self.edit_gain).disabled(busy))
+                        .child(self.record_bounds("board-import-gain")),
+                )
+                .child(self.trim_button(
+                    "board-trim-test",
+                    t("soundboard.gain.test"),
+                    UiAction::ImportTrimTest,
+                    !busy,
+                    TrimTone::Neutral,
+                    cx,
+                ));
+        }
+        zone = zone.child(self.record_bounds("board-sound-trimmer"));
         zone.into_any_element()
     }
 
@@ -3309,7 +3397,7 @@ impl SionApp {
                 );
         }
         if has_source {
-            if meme {
+            if meme && self.import_trim.is_none() {
                 body = body.child(
                     div()
                         .flex()
@@ -3982,9 +4070,15 @@ impl SionApp {
             // Le découpeur a besoin d'un vrai fichier audio : la fixture peut
             // fournir une source réelle (WAV généré par le check), l'original
             // restant intact hors de la copie privée.
-            let original = std::env::var_os("SION_GPUI_TEST_IMPORT_AUDIO")
-                .map(PathBuf::from)
-                .filter(|path| !meme && path.is_file());
+            // Un mème a lui aussi son découpeur : une vraie vidéo de fixture
+            // (`SION_GPUI_TEST_IMPORT_VIDEO`) donne frise et enveloppe.
+            let original = std::env::var_os(if meme {
+                "SION_GPUI_TEST_IMPORT_VIDEO"
+            } else {
+                "SION_GPUI_TEST_IMPORT_AUDIO"
+            })
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
             let (duration, source_name, source_size) = if let Some(original) = original {
                 let bytes = std::fs::read(&original).unwrap_or_default();
                 let _ = crate::config::private_write(&staged, &bytes);
@@ -3994,10 +4088,14 @@ impl SionApp {
                     .filter(|duration| *duration > 0.0);
                 (
                     probed.unwrap_or(25.),
-                    original
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| format!("controle.{extension}")),
+                    if meme {
+                        format!("controle{suffix}.mp4")
+                    } else {
+                        original
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| format!("controle.{extension}"))
+                    },
                     bytes.len() as u64,
                 )
             } else {

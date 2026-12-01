@@ -1088,6 +1088,9 @@ pub struct SionApp {
     import_trim_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Erreur de décodage de la forme d'onde (l'audio reste publiable).
     import_trim_error: Option<String>,
+    /// Frise d'images d'une vidéo de mème (source, images à intervalles
+    /// réguliers), au-dessus de la vue d'ensemble du découpeur.
+    import_trim_frames: Option<(String, Vec<Arc<RenderImage>>)>,
     /// Préécoute locale en cours : plage, horloge et drapeau d'arrêt.
     import_audition: Option<board_import::ImportAudition>,
     import_audition_seq: u64,
@@ -1668,6 +1671,7 @@ impl SionApp {
             import_trim_source: None,
             import_trim_stop: None,
             import_trim_error: None,
+            import_trim_frames: None,
             import_audition: None,
             import_audition_seq: 0,
             board_voice_tab: false,
