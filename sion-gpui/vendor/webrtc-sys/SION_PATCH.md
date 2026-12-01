@@ -94,12 +94,17 @@ marqué `Sion`/`// Sion:` dans les sources.
   (et non un `CUresult` non nul) quand l'initialisation échoue.
   **Retirer quand** l'amont encapsule NvDecoder/NVDEC de la même façon.
 
+- **Portage NVIDIA Windows** (reporté le 2026-12-01, quand GPUI a eu son
+  paquet Windows) : bloc CUDA de `build.rs` (branche `windows`),
+  `LoadLibraryA`/`GetProcAddress` dans `nvidia_{encoder,decoder}_factory.cpp`,
+  `src/nvidia/nvcuvid_windows.cpp`, `cuda.lib`, `WIN32_LEAN_AND_MEAN`. Copie
+  conforme de la version Tauri. Le `cuda.lib` de l'archive cudart charge
+  `nvcuda.dll` à la demande : l'exe ne l'importe pas et démarre sans pilote
+  NVIDIA (vérifié sur `sion-client.exe` 2.0.2). Sans ce bloc, `sion-gpui.exe`
+  sortait sans NVENC/NVDEC et le contrôle de la release échouait.
+
 ## Non reportés (GPUI ne les compile pas)
 
-- **Portage NVIDIA Windows** : bloc CUDA de `build.rs` (branche `windows`),
-  `LoadLibraryA`/`GetProcAddress` dans `nvidia_{encoder,decoder}_factory.cpp`,
-  `src/nvidia/nvcuvid_windows.cpp`, `cuda.lib`, `WIN32_LEAN_AND_MEAN`.
-  GPUI ne construit que Linux ici ; à reporter le jour où GPUI cible Windows.
 - **Android** : rien de spécifique n'était nécessaire sur cette base. Le JAR
   `libwebrtc` vient du même artefact que le `.a` (géré par
   `webrtc-sys-build`).
