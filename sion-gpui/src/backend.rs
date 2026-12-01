@@ -20,13 +20,17 @@ pub(crate) use espaces::{adresse_espace, AdresseEspace};
 /// Nom de cet appareil dans la liste des sessions du compte, au format du
 /// client 2.0 (`deviceDisplayName`) : « Sion Client 2.1.0 — Desktop (Linux) ».
 fn device_name() -> String {
-    let os = match std::env::consts::OS {
+    format!("Sion Client {} — Desktop ({})", env!("CARGO_PKG_VERSION"), operating_system())
+}
+
+/// Système au format du client 2.0 (`deviceOperatingSystem`).
+fn operating_system() -> &'static str {
+    match std::env::consts::OS {
         "windows" => "Windows",
         "macos" => "macOS",
         "linux" => "Linux",
         _ => "Unknown",
-    };
-    format!("Sion Client {} — Desktop ({os})", env!("CARGO_PKG_VERSION"))
+    }
 }
 
 #[cfg(test)]
@@ -880,6 +884,25 @@ impl Backend {
                                 if n > 0 {
                                     log::info!("[Sion][vocal] droits d'annonce ouverts dans {n} salon(s)");
                                 }
+                            }
+                            // Puis la version de ce client dans chaque salon
+                            // (`com.sion.client_version`), comme la 2.0
+                            // (`publishClientVersion`) : sans elle, les membres
+                            // voient la dernière version annoncée par la 2.0.
+                            // Seuls les salons où elle a changé sont écrits.
+                            let ts = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_millis() as i64);
+                            match migration
+                                .publier_version(env!("CARGO_PKG_VERSION"), operating_system(), ts)
+                                .await
+                            {
+                                Ok(0) => {}
+                                Ok(n) => log::info!(
+                                    "[Sion][session] version {} annoncée dans {n} salon(s)",
+                                    env!("CARGO_PKG_VERSION")
+                                ),
+                                Err(error) => log::warn!("[Sion][session] version non annoncée : {error}"),
                             }
                         });
                         let core = core.clone();
