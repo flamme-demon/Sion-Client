@@ -519,7 +519,6 @@ enum UiAction {
     NotificationMode(String),
     ImportStage(&'static str),
     ImportMode(crate::imports::SourceMode),
-    ImportReset,
     ImportListen,
     ImportPublish,
     /// Découpeur audio du formulaire d'ajout de son (lot 3B).
@@ -4131,7 +4130,6 @@ impl SionApp {
                 }
                 self.persist();
             }
-            UiAction::ImportReset => self.reset_import_preview(window, cx),
             UiAction::ImportMode(mode) => self.set_import_mode(mode, window, cx),
             UiAction::ImportListen => self.listen_import(window, cx),
             UiAction::ImportPublish => self.send_board_import(window, cx),

@@ -474,6 +474,7 @@ impl SionApp {
                     | FormKind::RemoveDevice
             ) {
                 let is_url = field.key == "url";
+                let is_range = matches!(field.key, "start" | "end");
                 self.form_subscriptions.push(cx.subscribe_in(
                     &field.input,
                     window,
@@ -489,6 +490,9 @@ impl SionApp {
                                     // Changer l'URL invalide l'analyse et
                                     // annule la sonde/téléchargement en cours.
                                     this.import_url_changed(window, cx);
+                                }
+                                if is_range {
+                                    this.import_range_edited(window, cx);
                                 }
                                 let limit = crate::imports::name_limit(import_meme);
                                 let name = this.overlay.as_ref().and_then(|overlay| {

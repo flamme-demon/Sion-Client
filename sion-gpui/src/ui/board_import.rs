@@ -954,52 +954,6 @@ impl SionApp {
         paths
     }
 
-    /// Supprime les temporaires mais garde la modale et la source stagée pour
-    /// un nouvel essai (bouton « Modifier l'extrait »).
-    pub(super) fn reset_import_preview(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.stop_import_audition("reset");
-        let (prepared, thumbnail, duration) = {
-            let Some(overlay) = &self.overlay else { return };
-            let draft = ImportDraft::from_value(&overlay.data["draft"]);
-            (
-                draft.prepared_key.clone(),
-                overlay.data["import_preview"]["thumbnail"]
-                    .as_str()
-                    .map(str::to_owned),
-                draft.duration,
-            )
-        };
-        for path in prepared.into_iter().chain(thumbnail) {
-            self.backend.dispatch(Action::DiscardImport(path.into()));
-        }
-        let mut draft = self.import_draft();
-        draft.clear_prepared();
-        self.store_import_draft(&draft);
-        if let Some(overlay) = &mut self.overlay {
-            overlay.data["import_preview"] = Value::Null;
-            overlay.error = None;
-        }
-        if self.import_meme() {
-            if let Some(duration) = duration {
-                let end = self.clip_end(duration);
-                self.set_import_bounds(window, cx, "0", &end);
-            }
-        } else {
-            // Le découpeur reste ouvert : « Modifier l'extrait » n'existe plus
-            // pour le son, la fenêtre visible reprend la main.
-            if let (Some(trim), Some(duration)) = (self.import_trim.as_mut(), duration) {
-                trim.set_region(0.0, duration.min(SOUND_MAX_SECONDS));
-                trim.clear_cursor();
-            }
-            self.sync_import_trim_fields(window, cx);
-        }
-        self.clear_import_bounds();
-        cx.notify();
-    }
 
     fn clip_end(&self, duration: f64) -> String {
         let (_, maximum) = crate::imports::clip_limits(self.import_meme());
@@ -1640,6 +1594,16 @@ impl SionApp {
             );
         }
         cx.notify();
+    }
+
+    /// Bornes texte d'un mème modifiées : l'extrait déjà préparé ne
+    /// correspond plus, il est jeté et refait au prochain « Tester » ou
+    /// « Envoyer ». (Le son a son découpeur, qui invalide lui-même.)
+    pub(super) fn import_range_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.import_meme() {
+            self.invalidate_import_prepared(window, cx);
+            cx.notify();
+        }
     }
 
     /// Un clip déjà préparé ne correspond plus à la fenêtre visible : il est
@@ -3253,7 +3217,19 @@ impl SionApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(self.caption(t("gpui.ui.name_in_the_library")))
+                                // Le compteur suit le champ qu'il compte (il
+                                // était sur la ligne « Catégorie »).
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .child(self.caption(t("gpui.ui.name_in_the_library")))
+                                        .child(self.caption(format!(
+                                            "{}/{}",
+                                            name.chars().count(),
+                                            limit
+                                        ))),
+                                )
                                 .child(field("name", false)),
                         )
                         .child(
@@ -3327,9 +3303,7 @@ impl SionApp {
                         .flex_col()
                         .gap(px(4.))
                         .child(
-                            div().flex().justify_between().child(self.caption(t("soundboard.category"))).child(
-                                self.caption(format!("{}/{}", name.chars().count(), limit)),
-                            ),
+                            div().child(self.caption(t("soundboard.category"))),
                         )
                         .child(category),
                 );
@@ -3345,14 +3319,14 @@ impl SionApp {
                                 .flex_1()
                                 .min_w_0()
                                 .child(self.caption(t("gpui.ui.start_seconds_or_mm_ss")))
-                                .child(field("start", prepared)),
+                                .child(field("start", false)),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .child(self.caption(t("gpui.ui.end_seconds_or_mm_ss")))
-                                .child(field("end", prepared)),
+                                .child(field("end", false)),
                         ),
                 );
             } else {
@@ -3444,18 +3418,8 @@ impl SionApp {
             // Un seul geste : « Envoyer » prépare (si nécessaire) puis publie
             // dans le même clic, comme `handleSubmit`/`envoyer` de Tauri.
             if meme {
-                if prepared {
-                    footer = footer.child(self.import_button(
-                        "change-import-range",
-                        t("gpui.ui.edit_the_clip"),
-                        if busy {
-                            UiAction::Noop
-                        } else {
-                            UiAction::ImportReset
-                        },
-                        cx,
-                    ));
-                }
+                // Plus de « Modifier l'extrait » : les bornes restent
+                // modifiables, et les changer jette l'extrait préparé.
                 // « Tester chez moi » reste au pied : prépare ou réutilise le
                 // clip puis l'écoute en local, sans rien publier.
                 footer = footer.child(self.import_button(

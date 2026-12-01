@@ -568,6 +568,7 @@ impl Trimmer {
         self.drag.is_some()
     }
 
+    #[cfg(test)]
     pub fn set_region(&mut self, start: f64, end: f64) -> Region {
         self.region = Region::normalised(
             start,
@@ -585,6 +586,7 @@ impl Trimmer {
         self.cursor = Some(sanitize(seconds).min(self.duration));
     }
 
+    #[cfg(test)]
     pub fn clear_cursor(&mut self) {
         self.cursor = None;
     }
