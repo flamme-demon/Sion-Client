@@ -46,6 +46,8 @@ def note(value):
         stream.write(json.dumps(value)+'\n')
 note(record)
 if '--version' in args:
+    # Premier lancement réel de yt-dlp : 1 à 2 s avant de répondre.
+    time.sleep(float(config.get('version_delay', 0)))
     print('2026.11.10-test')
     sys.exit(0)
 url = args[-1]

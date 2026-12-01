@@ -370,6 +370,29 @@ def exercise(window, process, log, destination):
     f.capture('auto-imported-draft')
     click('remove-attachment-'+auto_file['id']);wait(lambda:not files(),'Retrait sans effet')
 
+    # Lien saisi aussitôt la modale ouverte, pendant la détection de yt-dlp
+    # (lente au premier lancement) : le champ l'accepte, la détection n'est
+    # pas annulée, et l'import automatique part dès qu'elle répond.
+    config_file=Path(os.environ['SION_GPUI_TEST_YTDLP']).with_suffix('.json')
+    config=json.loads(config_file.read_text())
+    config_file.write_text(json.dumps({**config,'version_delay':4}))
+    try:
+        mark=len(calls())
+        click('attach-video')
+        wait(lambda:video() and video()['phase']=='detect','Détection non lancée')
+        fill('video-url','https://sion.test/video',closes=True)
+        current=video()
+        typed_while_detecting=current is not None and current['ready'] is None
+        wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready',
+             'Import absent après la détection',30)
+    finally:
+        config_file.write_text(json.dumps(config))
+    assert typed_while_detecting,'Lien saisi seulement après la détection : essai non probant'
+    early=calls()[mark:]
+    assert len([c for c in early if '--version' in c['args']])==1,('détection relancée ou annulée',early)
+    assert len([c for c in early if is_probe(c)])==1,('une sonde attendue',early)
+    click('remove-attachment-'+files()[0]['id']);wait(lambda:not files(),'Retrait sans effet')
+
     # Au-delà du plafond, l'automatique rend la main : la liste reste et aucun
     # téléchargement ne part avant le clic sur « Importer ».
     open_dialog(manual=False)

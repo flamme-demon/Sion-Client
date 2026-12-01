@@ -51,6 +51,9 @@ pub(super) struct VideoImport {
     /// Jeton de la frappe en cours : chaque changement d'URL l'incrémente,
     /// ce qui invalide la relance différée déjà programmée.
     auto_generation: u64,
+    /// Longueur de l'URL au changement précédent : un lien arrivé d'un bloc
+    /// (collage) se sonde sans attendre la fin d'une frappe.
+    url_len: usize,
     _subscriptions: Vec<Subscription>,
     pub request: Option<u64>,
     ready: Option<bool>,
@@ -127,31 +130,41 @@ impl SionApp {
                             {
                                 video.changes += 1;
                             }
-                            if let Some(id) = video.request.take() {
-                                this.backend.dispatch(Action::CancelChatVideo(id));
+                            // Seule une requête sur l'ancien lien (sonde,
+                            // téléchargement) est périmée. La détection de
+                            // yt-dlp continue : elle reprendra le lien saisi
+                            // pendant qu'elle tournait (`auto_resume_detect`).
+                            if matches!(video.phase, "probe" | "download") {
+                                if let Some(id) = video.request.take() {
+                                    this.backend.dispatch(Action::CancelChatVideo(id));
+                                }
+                                video.progress = None;
+                                video.phase = "idle";
+                                video.probe_browser = false;
+                                video.pending = None;
                             }
                             video.info = None;
                             video.height = None;
                             video.error = None;
-                            video.progress = None;
-                            video.phase = "idle";
                             video.retry = None;
-                            video.probe_browser = false;
-                            video.pending = None;
                             video.auto = false;
                             // Une frappe invalide la relance programmée, même
                             // quand cette URL-ci est inutilisable.
                             video.auto_generation = video.auto_generation.wrapping_add(1);
                             let generation = video.auto_generation;
                             let value = video.url.read(cx).value().trim().to_owned();
+                            let length = value.chars().count();
+                            let pasted = length >= video.url_len + 8;
+                            video.url_len = length;
                             if this.preferences.video_import_auto
                                 && crate::chat_video::url(&value).is_ok()
                             {
-                                // 700 ms : le temps de coller un lien ou de
-                                // finir de le taper sans lancer de sonde.
+                                // 700 ms : le temps de finir de taper un lien
+                                // sans lancer de sonde. Collé, il est complet.
+                                let delay = if pasted { 0 } else { 700 };
                                 cx.spawn_in(window, async move |this, cx| {
                                     cx.background_executor()
-                                        .timer(Duration::from_millis(700))
+                                        .timer(Duration::from_millis(delay))
                                         .await;
                                     let _ = this.update_in(cx, |this, _, cx| {
                                         this.auto_import_debounced(generation, value, cx)
@@ -224,6 +237,7 @@ impl SionApp {
             pending: None,
             auto: false,
             auto_generation: 0,
+            url_len: 0,
             _subscriptions: subscriptions,
             request: None,
             ready: None,
@@ -591,7 +605,7 @@ impl SionApp {
                     installed,
                     self.preferences.video_import_auto,
                     video.request.is_none(),
-                    video.info.is_none(),
+                    video.info.is_some(),
                     video.url.read(cx).value().trim(),
                 );
             }
@@ -795,7 +809,10 @@ impl SionApp {
                     Input::new(&inputs[index])
                         .appearance(false)
                         .bordered(false)
-                        .disabled(disabled || (busy && phase != "probe"))
+                        // Pendant la détection de yt-dlp (1 à 2 s au premier
+                        // lancement), le lien se colle déjà : il est sondé
+                        // dès qu'elle répond.
+                        .disabled(disabled || (busy && !matches!(phase, "probe" | "detect")))
                         .text_size(px(13.)),
                 )
                 .child(self.record_bounds(id))
