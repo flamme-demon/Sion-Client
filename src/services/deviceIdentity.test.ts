@@ -18,7 +18,7 @@ describe("session device identity", () => {
   });
 
   it.each([
-    undefined, null, "", "Sion Android", "Sion (moteur Rust)",
+    undefined, null, "", "Sion Android", "Sion (moteur Rust)", "Sion GPUI",
     "Sion Client 2.0.0 (Linux)", "Sion Client 2.0.0-beta.9 (Android) — moteur Rust",
     "Sion Client 2.0.1 — Desktop (Windows)", "Sion Client 2.0.1 — Mobile (Android)",
   ])("migrates generated label %s", (name) => {

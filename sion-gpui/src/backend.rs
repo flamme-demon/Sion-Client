@@ -16,6 +16,19 @@ mod espaces;
 /// Même décodeur que `Mutation::AddSpaceJoin` : l'UI valide pendant la
 /// saisie sans recopier les règles ni contacter le lien.
 pub(crate) use espaces::{adresse_espace, AdresseEspace};
+
+/// Nom de cet appareil dans la liste des sessions du compte, au format du
+/// client 2.0 (`deviceDisplayName`) : « Sion Client 2.1.0 — Desktop (Linux) ».
+fn device_name() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        _ => "Unknown",
+    };
+    format!("Sion Client {} — Desktop ({os})", env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -766,7 +779,7 @@ impl Backend {
         let (events, receiver) = async_channel::bounded(256);
         let core = Arc::new(CoeurMatrix::nouveau(
             directory.join("matrix"),
-            "Sion GPUI",
+            device_name(),
             vault,
         ));
         let backend = Arc::new(Self {
@@ -845,6 +858,18 @@ impl Backend {
                         // Reconnexion : le serveur a pu être mis à jour, les
                         // aperçus serveur redeviennent interrogeables.
                         server_previews.reset();
+                        // Nom de l'appareil à la version courante, comme le
+                        // client 2.0 : une session reprise de lui (ou nommée
+                        // « Sion GPUI » par les premières versions) suit les
+                        // mises à jour ; un nom choisi par l'utilisateur reste.
+                        let label = core.clone();
+                        tokio::spawn(async move {
+                            match label.rafraichir_nom_appareil(&device_name()).await {
+                                Ok(true) => log::info!("[Sion][session] nom de l'appareil : {}", device_name()),
+                                Ok(false) => {}
+                                Err(error) => log::warn!("[Sion][session] nom de l'appareil inchangé : {error}"),
+                            }
+                        });
                         // Migration des droits : `com.sion.call.left` (témoin
                         // de départ) comme la version client, ouvert aux
                         // membres. Idempotent, et seulement là où l'on peut

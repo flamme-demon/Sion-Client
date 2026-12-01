@@ -640,7 +640,7 @@ pub(crate) fn segment_encode(s: &str) -> String {
 // Keep this whitelist aligned with the web client's deviceIdentity helper.
 fn nom_appareil_automatique(nom: Option<&str>) -> bool {
     let Some(nom) = nom.filter(|n| !n.is_empty()) else { return true };
-    if matches!(nom, "Sion Android" | "Sion (moteur Rust)") { return true; }
+    if matches!(nom, "Sion Android" | "Sion (moteur Rust)" | "Sion GPUI") { return true; }
     let nom = nom.strip_suffix(" — moteur Rust").unwrap_or(nom);
     let Some((version, os)) = nom.strip_prefix("Sion Client ").and_then(|n| n.split_once(" (")) else { return false };
     if !matches!(os, "Windows)" | "macOS)" | "Linux)" | "Android)" | "iOS)" | "Unknown)") { return false; }
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn seuls_les_noms_generes_sont_migres() {
-        for nom in [None, Some(""), Some("Sion Android"), Some("Sion (moteur Rust)"),
+        for nom in [None, Some(""), Some("Sion Android"), Some("Sion (moteur Rust)"), Some("Sion GPUI"),
             Some("Sion Client 2.0.0 (Linux)"), Some("Sion Client 2.0.0-beta.9 (Android) — moteur Rust"),
             Some("Sion Client 2.0.1 — Desktop (Windows)"), Some("Sion Client 2.0.1 — Mobile (Android)")] {
             assert!(nom_appareil_automatique(nom), "{nom:?}");

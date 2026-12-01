@@ -240,7 +240,7 @@ mod linux {
             let id = self
                 .proxy
                 .notify(
-                    "Sion GPUI",
+                    "Sion Client",
                     0,
                     &self.icon,
                     title,

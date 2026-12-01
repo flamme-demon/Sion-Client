@@ -3,8 +3,8 @@
 //! Même sélection que le client Tauri (`src/services/updateService.ts`) : la
 //! plus haute version strictement supérieure à la version courante, les
 //! préversions (alpha, bêta, rc) seulement si l'utilisateur les demande. Le
-//! paquet de la plateforme (`Sion-GPUI-<version>-x86_64.AppImage` ou
-//! `…-x64-setup.exe`) n'est installé qu'avec une signature minisign valide de
+//! paquet de la plateforme (`Sion_Client-<version>-x86_64.AppImage` ou
+//! `Sion.Client_<version>_x64-setup.exe`, les noms du client 2.0) n'est installé qu'avec une signature minisign valide de
 //! la clé des mises à jour, la même que Tauri : un paquet modifié ou sans
 //! `.sig` est refusé avant de remplacer quoi que ce soit.
 //!
@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 const REPO: &str = "flamme-demon/Sion-Client";
 /// `plugins.updater.pubkey` de src-tauri/tauri.conf.json (vérifié par test).
 const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4NDcxOUE2QzVBOUI0M0IKUldRN3RLbkZwaGxIeUh3emF2bVJIYmN0UTZHVUUrdGFPNi9VNzdVMVI4a3ZrQitTcEZvcWhlSWwK";
-const PACKAGE_PREFIX: &str = "Sion-GPUI-";
 const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 4096;
 /// Téléchargement en cours, à côté de l'AppImage : même système de fichiers,
@@ -71,13 +70,16 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-fn package_suffix() -> Option<&'static str> {
+/// Début et fin du nom du paquet de cette plateforme dans une release.
+fn package_pattern() -> Option<Pattern> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("-x86_64.AppImage"),
-        ("windows", "x86_64") => Some("-x64-setup.exe"),
+        ("linux", "x86_64") => Some(("Sion_Client-", "-x86_64.AppImage")),
+        ("windows", "x86_64") => Some(("Sion.Client_", "_x64-setup.exe")),
         _ => None,
     }
 }
+
+type Pattern = (&'static str, &'static str);
 
 fn channel(version: &semver::Version) -> &'static str {
     match version.pre.as_str().split('.').next().unwrap_or_default() {
@@ -108,12 +110,12 @@ pub fn testing() -> bool {
 }
 
 /// Release à proposer parmi la réponse de l'API GitHub, ou aucune.
-pub fn select(releases: &[Value], current: &str, beta: bool, suffix: &str) -> Option<UpdateInfo> {
+pub fn select(releases: &[Value], current: &str, beta: bool, pattern: Pattern) -> Option<UpdateInfo> {
     select_from(
         releases,
         current,
         beta,
-        suffix,
+        pattern,
         &format!("https://github.com/{REPO}/releases/download/"),
     )
 }
@@ -122,7 +124,7 @@ fn select_from(
     releases: &[Value],
     current: &str,
     beta: bool,
-    suffix: &str,
+    (prefix, suffix): Pattern,
     downloads: &str,
 ) -> Option<UpdateInfo> {
     let current = semver::Version::parse(current).ok()?;
@@ -145,7 +147,7 @@ fn select_from(
             let assets = release["assets"].as_array()?;
             let package = assets.iter().find(|asset| {
                 asset["name"].as_str().is_some_and(|name| {
-                    name.starts_with(PACKAGE_PREFIX) && name.ends_with(suffix) && plain_file_name(name)
+                    name.starts_with(prefix) && name.ends_with(suffix) && plain_file_name(name)
                 })
             })?;
             let package_name = package["name"].as_str()?;
@@ -184,13 +186,13 @@ fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
-        .user_agent("Sion-GPUI")
+        .user_agent("Sion-Client")
         .build()?)
 }
 
 /// Cherche une version plus récente pour cette plateforme.
 pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
-    let Some(suffix) = package_suffix() else {
+    let Some(pattern) = package_pattern() else {
         return Ok(None);
     };
     let client = client()?;
@@ -204,7 +206,7 @@ pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
             .json()
             .await?;
         let downloads = feed.rsplit_once('/').map(|(base, _)| format!("{base}/")).unwrap_or(feed);
-        let update = select_from(&releases, current_version(), beta, suffix, &downloads);
+        let update = select_from(&releases, current_version(), beta, pattern, &downloads);
         log::info!(
             "[Sion][mise-a-jour] flux de test, proposée={}",
             update.as_ref().map_or("aucune", |u| u.version.as_str())
@@ -231,7 +233,7 @@ pub async fn check(beta: bool) -> Result<Option<UpdateInfo>> {
             break;
         }
     }
-    let update = select(&releases, current_version(), beta, suffix);
+    let update = select(&releases, current_version(), beta, pattern);
     log::info!(
         "[Sion][mise-a-jour] {} release(s), version={}, bêtas={beta}, proposée={}",
         releases.len(),
@@ -525,11 +527,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const SUFFIX: &str = "-x86_64.AppImage";
+    const LINUX: Pattern = ("Sion_Client-", "-x86_64.AppImage");
+    const WINDOWS: Pattern = ("Sion.Client_", "_x64-setup.exe");
 
     fn release(tag: &str, prerelease: bool, signed: bool) -> Value {
         let version = tag.trim_start_matches('v');
-        let name = format!("Sion-GPUI-{version}{SUFFIX}");
+        let name = format!("{}{version}{}", LINUX.0, LINUX.1);
         let base = format!("https://github.com/{REPO}/releases/download/{tag}");
         let mut assets = vec![json!({"name": name, "size": 10, "browser_download_url": format!("{base}/{name}")})];
         if signed {
@@ -546,30 +549,30 @@ mod tests {
             release("v2.1.0-beta.10", true, true),
             release("v2.0.4", false, true),
         ];
-        let stable = select(&releases, "2.0.3", false, SUFFIX).unwrap();
+        let stable = select(&releases, "2.0.3", false, LINUX).unwrap();
         assert_eq!((stable.version.as_str(), stable.channel), ("2.0.4", "stable"));
-        let beta = select(&releases, "2.1.0-beta.1", true, SUFFIX).unwrap();
+        let beta = select(&releases, "2.1.0-beta.1", true, LINUX).unwrap();
         assert_eq!((beta.version.as_str(), beta.channel), ("2.1.0-beta.10", "beta"));
-        assert!(select(&releases, "2.1.0-beta.10", true, SUFFIX).is_none());
+        assert!(select(&releases, "2.1.0-beta.10", true, LINUX).is_none());
         // Une bêta installée ne se voit pas proposer une stable plus ancienne.
-        assert!(select(&releases, "2.1.0-beta.10", false, SUFFIX).is_none());
+        assert!(select(&releases, "2.1.0-beta.10", false, LINUX).is_none());
     }
 
     #[test]
     fn unsigned_foreign_or_other_platform_packages_are_ignored() {
-        assert!(select(&[release("v2.2.0", false, false)], "2.1.0", false, SUFFIX).is_none());
-        assert!(select(&[release("v2.2.0", false, true)], "2.1.0", false, "-x64-setup.exe").is_none());
+        assert!(select(&[release("v2.2.0", false, false)], "2.1.0", false, LINUX).is_none());
+        assert!(select(&[release("v2.2.0", false, true)], "2.1.0", false, WINDOWS).is_none());
         let mut foreign = release("v2.2.0", false, true);
         foreign["assets"][0]["browser_download_url"] = "https://example.com/Sion.AppImage".into();
-        assert!(select(&[foreign], "2.1.0", false, SUFFIX).is_none());
+        assert!(select(&[foreign], "2.1.0", false, LINUX).is_none());
         let mut draft = release("v2.2.0", false, true);
         draft["draft"] = true.into();
-        assert!(select(&[draft], "2.1.0", false, SUFFIX).is_none());
+        assert!(select(&[draft], "2.1.0", false, LINUX).is_none());
         // Le nom de l'asset devient un nom de fichier local.
         let mut escaping = release("v2.2.0", false, true);
-        escaping["assets"][0]["name"] = format!("Sion-GPUI-../../x{SUFFIX}").into();
-        escaping["assets"][1]["name"] = format!("Sion-GPUI-../../x{SUFFIX}.sig").into();
-        assert!(select(&[escaping], "2.1.0", false, SUFFIX).is_none());
+        escaping["assets"][0]["name"] = "Sion_Client-../../x-x86_64.AppImage".into();
+        escaping["assets"][1]["name"] = "Sion_Client-../../x-x86_64.AppImage.sig".into();
+        assert!(select(&[escaping], "2.1.0", false, LINUX).is_none());
     }
 
     #[test]
@@ -603,12 +606,12 @@ mod tests {
     #[test]
     fn the_appimage_is_replaced_by_one_rename_next_to_it() {
         let directory = tempfile::tempdir().unwrap();
-        let appimage = directory.path().join("Sion-GPUI-2.1.0-x86_64.AppImage");
+        let appimage = directory.path().join("Sion_Client-2.1.0-x86_64.AppImage");
         std::fs::write(&appimage, "old").unwrap();
         let info = UpdateInfo {
             version: "9.9.9".into(),
             channel: "stable",
-            package_name: "Sion-GPUI-9.9.9-x86_64.AppImage".into(),
+            package_name: "Sion_Client-9.9.9-x86_64.AppImage".into(),
             package_url: String::new(),
             package_size: 0,
             signature_url: String::new(),
@@ -617,7 +620,7 @@ mod tests {
         let installation = Installation::AppImage(appimage.clone());
         let part = package_path(&installation, &info).unwrap();
         assert_eq!(part.parent(), appimage.parent());
-        assert_eq!(part.file_name().unwrap(), ".Sion-GPUI-2.1.0-x86_64.AppImage.sion-update");
+        assert_eq!(part.file_name().unwrap(), ".Sion_Client-2.1.0-x86_64.AppImage.sion-update");
         // Ouvert comme le tient le runtime AppImage pendant l'exécution.
         let running = std::fs::File::open(&appimage).unwrap();
         std::fs::write(&part, "new").unwrap();

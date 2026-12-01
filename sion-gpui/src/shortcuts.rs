@@ -96,7 +96,13 @@ async fn portal(
         .data_dir()
         .join("applications");
     std::fs::create_dir_all(&applications)?;
-    let executable = std::env::current_exe()?
+    // Lancé depuis l'AppImage : l'exécutable est dans un montage temporaire,
+    // le lanceur doit viser le fichier AppImage lui-même.
+    let executable = match crate::updater::installation() {
+        Some(crate::updater::Installation::AppImage(appimage)) => appimage,
+        _ => std::env::current_exe()?,
+    };
+    let executable = executable
         .to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
@@ -104,7 +110,7 @@ async fn portal(
     std::fs::write(
         applications.join("com.sion.gpui.desktop"),
         format!(
-            "[Desktop Entry]\nType=Application\nName=Sion GPUI\nExec=\"{executable}\"\nTerminal=false\nCategories=Network;Chat;\n"
+            "[Desktop Entry]\nType=Application\nName=Sion Client\nExec=\"{executable}\"\nTerminal=false\nCategories=Network;Chat;\n"
         ),
     )?;
     let _ = ashpd::register_host_app("com.sion.gpui".parse()?).await;

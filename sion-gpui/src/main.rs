@@ -325,7 +325,7 @@ fn main() {
         .open(directory.join("profile.lock"))
         .expect("verrou du profil GPUI");
     if _profile_lock.try_lock().is_err() {
-        eprintln!("Sion GPUI utilise déjà ce profil. Reviens à la fenêtre ouverte.");
+        eprintln!("Sion Client utilise déjà ce profil. Reviens à la fenêtre ouverte.");
         return;
     }
     let mut preferences = config::Preferences::load(&directory);
@@ -386,9 +386,9 @@ fn main() {
                         titlebar: Some(TitlebarOptions {
                             title: Some(
                                 if preview.is_some() {
-                                    "Sion GPUI — aperçu de développement"
+                                    "Sion Client — aperçu de développement"
                                 } else {
-                                    "Sion GPUI"
+                                    "Sion Client"
                                 }
                                 .into(),
                             ),
