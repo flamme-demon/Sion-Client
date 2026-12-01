@@ -208,6 +208,17 @@ pub fn list() -> Result<Vec<CameraDevice>> {
             &mut list,
         )
     };
+    // dshow répond AVERROR(EIO) quand aucun périphérique vidéo n'existe
+    // (« Could not enumerate video devices (or none found) ») : une machine
+    // sans webcam a une liste vide, pas une erreur.
+    // AVERROR(EIO) : EIO vaut 5 dans le CRT Windows comme en POSIX.
+    if code == -5 {
+        if !list.is_null() {
+            // SAFETY: liste allouée par FFmpeg, libérée une seule fois.
+            unsafe { ffmpeg::ffi::avdevice_free_list_devices(&mut list) };
+        }
+        return Ok(Vec::new());
+    }
     anyhow::ensure!(
         code >= 0 && !list.is_null(),
         "Could not list camera sources ({code})"
