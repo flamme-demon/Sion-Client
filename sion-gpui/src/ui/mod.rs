@@ -1103,10 +1103,9 @@ pub struct SionApp {
     /// Frise d'images d'une vidéo de mème (source, images à intervalles
     /// réguliers), au-dessus de la vue d'ensemble du découpeur.
     import_trim_frames: Option<(String, Vec<Arc<RenderImage>>)>,
-    /// Zone vidéo du découpeur de mème : image fixe au curseur (au repos) et
-    /// dernière image de la lecture en cours.
-    import_video_still: Option<Arc<RenderImage>>,
-    import_video_frame: Option<Arc<RenderImage>>,
+    /// Écran du découpeur de mème : image au curseur au repos, image courante
+    /// pendant la lecture (même texture réutilisée), dernière image à l'arrêt.
+    import_video_image: Option<Arc<RenderImage>>,
     import_still_seq: u64,
     /// Préécoute locale en cours : plage, horloge et drapeau d'arrêt.
     import_audition: Option<board_import::ImportAudition>,
@@ -1695,8 +1694,7 @@ impl SionApp {
             import_trim_stop: None,
             import_trim_error: None,
             import_trim_frames: None,
-            import_video_still: None,
-            import_video_frame: None,
+            import_video_image: None,
             import_still_seq: 0,
             import_audition: None,
             import_audition_seq: 0,
@@ -3413,6 +3411,7 @@ impl SionApp {
             }
             Event::PlayerTick(id) => {
                 self.inline_tick(id,window);
+                self.import_video_tick(id, window);
                 for (key, player) in &self.background_players {
                     if player.id == id {
                         if let Some(mut image) = player.take_frame() {

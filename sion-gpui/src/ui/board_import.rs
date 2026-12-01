@@ -32,6 +32,28 @@ pub(super) struct ImportAudition {
     pub seq: u64,
     /// Mème : la vidéo source jouée de la même plage, son compris.
     pub video: Option<Arc<crate::media::Player>>,
+    /// Mème hors aperçu : la lecture attend sa vidéo, dont l'horloge (le son)
+    /// mène ensuite le curseur.
+    pub wants_video: bool,
+}
+
+
+/// Écran vidéo du découpeur de mème (16:9) et largeur de sa fenêtre, qui
+/// place nom et catégorie à côté de l'écran.
+const MEME_SCREEN_WIDTH: f32 = 384.;
+const MEME_DIALOG_WIDTH: f32 = 780.;
+
+impl ImportAudition {
+    /// Temps joué depuis le début de la plage. Une vidéo donne sa vraie
+    /// position (ouverture et recherche comprises) : le curseur ne court pas
+    /// devant l'image, et la plage ne s'arrête pas avant d'avoir été vue.
+    pub fn elapsed(&self) -> f64 {
+        match &self.video {
+            Some(player) => (player.position_ms() as f64 / 1000.0 - self.span.start).max(0.0),
+            None if self.wants_video => 0.0,
+            None => self.started.elapsed().as_secs_f64(),
+        }
+    }
 }
 
 /// Borne texte du payload : millisecondes, jamais une valeur binaire longue
@@ -1145,6 +1167,28 @@ impl SionApp {
         }
     }
 
+    /// Image suivante de la vidéo du mème, peinte à son rythme (événement
+    /// du lecteur) en réutilisant la même texture, comme le lecteur du chat.
+    pub(super) fn import_video_tick(&mut self, id: u64, window: &mut Window) {
+        let Some(player) = self
+            .import_audition
+            .as_ref()
+            .and_then(|audition| audition.video.as_ref())
+            .filter(|player| player.id == id)
+        else {
+            return;
+        };
+        let Some(mut next) = player.take_frame() else {
+            return;
+        };
+        if let Some(old) = &self.import_video_image {
+            if !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
+                let _ = window.drop_image(old.clone());
+            }
+        }
+        self.import_video_image = Some(next);
+    }
+
     /// Mème au repos : l'image au curseur, sinon au début de la sélection,
     /// extraite 150 ms après le dernier geste (un glisser n'en demande
     /// qu'une). Rien pendant une lecture, qui peint ses propres images.
@@ -1183,12 +1227,13 @@ impl SionApp {
             };
             let _ = view.update_in(cx, |this, window, cx| {
                 if this.import_still_seq != seq
+                    || this.import_audition.is_some()
                     || this.import_trim_source.as_deref() != Some(source.as_str())
                 {
                     let _ = window.drop_image(image);
                     return;
                 }
-                if let Some(old) = this.import_video_still.replace(image) {
+                if let Some(old) = this.import_video_image.replace(image) {
                     let _ = window.drop_image(old);
                 }
                 cx.notify();
@@ -1421,8 +1466,7 @@ impl SionApp {
         self.import_trim_source = None;
         self.import_trim_error = None;
         self.import_trim_frames = None;
-        self.import_video_still = None;
-        self.import_video_frame = None;
+        self.import_video_image = None;
     }
 
     /// Coupe la préécoute : le drapeau d'arrêt est armé et le curseur reste là
@@ -1436,9 +1480,7 @@ impl SionApp {
         if let Some(player) = &audition.video {
             player.stop();
         }
-        let at = audition
-            .span
-            .cursor_after(audition.started.elapsed().as_secs_f64());
+        let at = audition.span.cursor_after(audition.elapsed());
         if let Some(trim) = &mut self.import_trim {
             trim.set_cursor(at);
         }
@@ -1868,6 +1910,7 @@ impl SionApp {
             stop: stop.clone(),
             seq,
             video: None,
+            wants_video: self.import_meme() && !self.preview_mode,
         });
         // Mème : la vidéo elle-même (image et son) depuis le début de la
         // plage, ouverte hors du fil de l'interface. L'horloge du curseur en
@@ -1888,19 +1931,25 @@ impl SionApp {
                 let Ok(opened) = receiver.recv().await else {
                     return;
                 };
-                let _ = view.update_in(cx, |this, _, cx| match opened {
-                    Ok(player) => match this
+                let _ = view.update_in(cx, |this, _, cx| {
+                    let current = this
                         .import_audition
-                        .as_mut()
-                        .filter(|audition| audition.seq == seq)
-                    {
-                        Some(audition) => {
-                            audition.video = Some(player);
-                            cx.notify();
+                        .as_ref()
+                        .is_some_and(|audition| audition.seq == seq);
+                    match opened {
+                        Ok(player) if current => {
+                            if let Some(audition) = &mut this.import_audition {
+                                audition.video = Some(player);
+                            }
                         }
-                        None => player.stop(),
-                    },
-                    Err(error) => log::warn!("Lecture du mème : {error:#}"),
+                        Ok(player) => player.stop(),
+                        Err(error) if current => {
+                            this.stop_import_audition("error");
+                            this.set_error(format!("{error:#}"));
+                        }
+                        Err(_) => {}
+                    }
+                    cx.notify();
                 });
             })
             .detach();
@@ -1997,22 +2046,19 @@ impl SionApp {
                     .timer(Duration::from_millis(50))
                     .await;
                 let Some(keep) = view
-                    .update_in(cx, |this, window, cx| {
+                    .update_in(cx, |this, _, cx| {
                         let Some(audition) =
                             this.import_audition.as_ref().filter(|entry| entry.seq == seq)
                         else {
                             return false;
                         };
-                        if let Some(frame) =
-                            audition.video.as_ref().and_then(|player| player.take_frame())
-                        {
-                            if let Some(old) = this.import_video_frame.replace(frame) {
-                                let _ = window.drop_image(old);
-                            }
-                        }
-                        let elapsed = audition.started.elapsed().as_secs_f64();
+                        let elapsed = audition.elapsed();
                         let span = audition.span;
-                        if span.exhausted(elapsed) {
+                        // Une vidéo repeint déjà l'écran à chacune de ses
+                        // images : le curseur suit sans repeint de plus.
+                        let painted = audition.wants_video;
+                        let ended = audition.video.as_ref().is_some_and(|player| player.ended());
+                        if ended || span.exhausted(elapsed) {
                             if let Some(trim) = &mut this.import_trim {
                                 trim.set_cursor(span.end);
                             }
@@ -2024,7 +2070,9 @@ impl SionApp {
                         if let Some(trim) = &mut this.import_trim {
                             trim.set_cursor(cursor);
                         }
-                        cx.notify();
+                        if !painted {
+                            cx.notify();
+                        }
                         true
                     })
                     .ok()
@@ -2082,7 +2130,7 @@ impl SionApp {
             "wave": wave,
             "error": self.import_trim_error,
             "source": self.import_trim_source,
-            "video_still": self.import_video_still.is_some(),
+            "video_still": self.import_video_image.is_some(),
             "frames": self.import_trim_frames.as_ref().map_or(0, |(_, frames)| frames.len()),
         })
     }
@@ -2929,6 +2977,26 @@ impl SionApp {
     /// Découpeur du son : vue d'ensemble + zoom ±10 s, transport, bornes et
     /// gain avec « Tester » (préécoute avant encodage). Remplace les champs
     /// numériques et l'étape « Modifier l'extrait » de Tauri.
+    /// Écran du mème, à gauche du nom et de la catégorie : la vidéo lue par
+    /// « Lire » / « Sélection », figée au curseur le reste du temps.
+    fn render_meme_screen(&self) -> Div {
+        let mut screen = div()
+            .relative()
+            .flex_shrink_0()
+            .w(px(MEME_SCREEN_WIDTH))
+            .h(px(MEME_SCREEN_WIDTH * 9. / 16.))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(gpui::black())
+            .flex()
+            .items_center()
+            .justify_center();
+        if let Some(image) = self.import_video_image.clone() {
+            screen = screen.child(img(image).size_full().object_fit(ObjectFit::Contain));
+        }
+        screen.child(self.record_bounds("board-meme-video"))
+    }
+
     fn render_sound_trimmer(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(trim) = &self.import_trim else {
@@ -2956,32 +3024,6 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap(px(8.));
-        // Mème : la vidéo elle-même, lue pendant « Lire » / « Sélection » et
-        // figée au curseur (ou au début de la sélection) le reste du temps.
-        if self.import_meme() {
-            let playing = self
-                .import_audition
-                .as_ref()
-                .is_some_and(|audition| audition.video.is_some());
-            let image = playing
-                .then(|| self.import_video_frame.clone())
-                .flatten()
-                .or_else(|| self.import_video_still.clone());
-            let mut screen = div()
-                .relative()
-                .w_full()
-                .h(px(240.))
-                .rounded(px(8.))
-                .overflow_hidden()
-                .bg(gpui::black())
-                .flex()
-                .items_center()
-                .justify_center();
-            if let Some(image) = image {
-                screen = screen.child(img(image).size_full().object_fit(ObjectFit::Contain));
-            }
-            zone = zone.child(screen.child(self.record_bounds("board-meme-video")));
-        }
         if self.import_trim_source.is_some() && self.import_trim_peaks.is_none() {
             match &self.import_trim_error {
                 Some(error) => {
@@ -3075,11 +3117,7 @@ impl SionApp {
                     .child(format!("· ● {}", format_time(cursor))),
             );
         }
-        zone = zone.child(readout_row).child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(self.trim_button(
+        let play_row = div().flex().gap(px(8.)).child(self.trim_button(
                     "board-trim-play",
                     if playing {
                         t("gpui.trimPause")
@@ -3108,8 +3146,8 @@ impl SionApp {
                         gpui_component::tooltip::Tooltip::new(t("gpui.trimPlaySelectionHint"))
                             .build(window, cx)
                     }),
-                ),
-        );
+                );
+        zone = zone.child(readout_row);
         let can_fix = !busy && cursor.is_some();
         let fix_hint = if cursor.is_some() {
             t("gpui.trimFixStartHint").to_owned()
@@ -3121,8 +3159,7 @@ impl SionApp {
         } else {
             t("gpui.trimFixNeedsCursor").to_owned()
         };
-        zone = zone.child(
-            div()
+        let fix_row = div()
                 .flex()
                 .gap(px(8.))
                 .child(
@@ -3150,8 +3187,20 @@ impl SionApp {
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(end_hint.clone()).build(window, cx)
                     }),
-                ),
-        );
+                );
+        // Le mème, plus large, tient ses quatre boutons sur une ligne : la
+        // fenêtre reste entière sans défiler.
+        if self.import_meme() {
+            zone = zone.child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(play_row.flex_1())
+                    .child(fix_row.flex_1()),
+            );
+        } else {
+            zone = zone.child(play_row).child(fix_row);
+        }
         // Le volume et son essai sont propres aux sons : un mème garde
         // « Tester chez moi » au pied, qui joue l'extrait vidéo préparé.
         if !self.import_meme() {
@@ -3429,7 +3478,12 @@ impl SionApp {
             })))
             .child(modes);
         if has_source {
-            body = body
+            let identity = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
                 .child(
                     div()
                         .flex()
@@ -3528,6 +3582,18 @@ impl SionApp {
                         )
                         .child(category),
                 );
+            // Mème : l'écran vidéo à gauche, nom et catégorie à droite.
+            body = body.child(if meme && self.import_trim.is_some() {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(16.))
+                    .child(self.render_meme_screen())
+                    .child(identity)
+                    .into_any_element()
+            } else {
+                identity.into_any_element()
+            });
         }
         if has_source {
             if meme && self.import_trim.is_none() {
@@ -3556,7 +3622,9 @@ impl SionApp {
                 body = body.child(self.render_sound_trimmer(busy, cx));
             }
         }
-        if has_source && prepared && meme {
+        // L'écran du découpeur montre déjà la vidéo : la vignette du clip
+        // préparé ne reste que pour le mème sans découpeur (durée inconnue).
+        if has_source && prepared && meme && self.import_trim.is_none() {
             let mut preview = self.settings_card().gap(px(8.));
             if let Some(thumbnail) = info["thumbnail"].as_str() {
                 preview = preview.child(self.watch_image(thumbnail, 512));
@@ -3699,7 +3767,11 @@ impl SionApp {
                 div()
                     .id("board-import-dialog")
                     .relative()
-                    .w(px(560.))
+                    .w(px(if meme && self.import_trim.is_some() {
+                        MEME_DIALOG_WIDTH
+                    } else {
+                        560.
+                    }))
                     .max_w(window.viewport_size().width - px(32.))
                     .max_h(window.viewport_size().height - px(32.))
                     .p(px(20.))
@@ -3716,6 +3788,9 @@ impl SionApp {
                                 .id("board-import-content")
                                 .max_h(window.viewport_size().height - px(76.))
                                 .overflow_y_scroll()
+                                // Gouttière de la barre de défilement : elle
+                                // ne recouvre plus l'emoji ni la catégorie.
+                                .pr(px(12.))
                                 .child(body),
                         ),
                     )
@@ -3958,7 +4033,9 @@ impl SionApp {
         self.play_import_preview(window, cx);
     }
 
-    /// Écoute locale du clip préparé d'un mème (aucun envoi).
+    /// « Tester chez moi » : le clip préparé passe par l'overlay natif des
+    /// mèmes, exactement comme le salon le verra, sans rien envoyer. La
+    /// fenêtre d'ajout reste ouverte (plus de lecteur plein écran à la place).
     pub(super) fn play_import_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(overlay) = &self.overlay else { return };
         let draft = ImportDraft::from_value(&overlay.data["draft"]);
@@ -3983,9 +4060,46 @@ impl SionApp {
             self.preview_settings_action("import-listen", &file.to_string_lossy());
             return;
         }
-        self.previous_overlay = self.overlay.take();
-        self.stop_inline(window);
-        self.start_player_gain(file, 0, gain);
+        let _ = window;
+        self.stop_import_audition("test");
+        #[cfg(feature = "native-voice")]
+        {
+            let Some(request) = crate::meme_overlay::Requete::prendre() else {
+                // Un mème occupe déjà l'écran : même consigne qu'au salon.
+                self.set_error(t("gpui.ui.wait_a_few_seconds_before_playing_another_meme").into());
+                cx.notify();
+                return;
+            };
+            let volume = (gain * self.preferences.meme_volume.clamp(0., 1.)).clamp(0., 3.);
+            let events = self.backend.events.clone();
+            self.backend.runtime.spawn_blocking(move || {
+                // `memes::play` efface le fichier qu'il a joué : il reçoit une
+                // copie, le clip préparé reste là pour « Envoyer ».
+                let extension = file
+                    .extension()
+                    .map(|extension| extension.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "mp4".into());
+                let copy = file.with_file_name(format!(
+                    "test-{}.{extension}",
+                    uuid::Uuid::new_v4().simple()
+                ));
+                let played = std::fs::copy(&file, &copy)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|_| {
+                        crate::memes::play(request, copy.clone(), None, volume, || false, events.clone())
+                    });
+                if let Err(error) = played {
+                    let _ = std::fs::remove_file(&copy);
+                    let _ = events.try_send(crate::backend::Event::Failed {
+                        id: None,
+                        message: format!("{}: {error:#}", t("memeboard.test")),
+                    });
+                }
+            });
+        }
+        #[cfg(not(feature = "native-voice"))]
+        self.set_error(t("gpui.ui.this_build_does_not_include_the_voice_engine").into());
+        cx.notify();
     }
 
     pub(super) fn publish_board_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -445,6 +445,14 @@ def exercise(window, process, log, destination):
             f.wait(lambda: "board-meme-video" in layout(), "Zone vidéo du mème absente")
             f.wait(lambda: trim().get("video_still") is True, "Image fixe du mème absente")
             assert trim().get("frames") == 8, ("Frise incomplète", trim())
+            # Écran à gauche, nom et catégorie à droite ; fenêtre élargie qui
+            # tient entière, pied compris, sans défiler.
+            screen, name = stable("board-meme-video"), stable("board-import-name")
+            assert screen[0] + screen[2] <= name[0] and abs(screen[1] - name[1]) < 40, (screen, name)
+            dialog = stable("board-import-dialog")
+            assert abs(dialog[2] - 780) <= 2, dialog
+            footer = stable("publish-import")
+            assert footer[1] + footer[3] <= dialog[1] + dialog[3] + 1, ("Le pied du mème déborde", footer, dialog)
             drag("board-trim-right-overview", 900)
             assert trim()["end"] <= 10.001, ("Sélection au-delà de 10 s", trim())
             time.sleep(.3)
@@ -500,7 +508,13 @@ def exercise(window, process, log, destination):
         if hover:
             hover_check("publish-import", scenario+"-publish")
         if prepared is not None and meme:
-            f.wait(lambda: "board-import-thumbnail" in layout(), "La vignette locale ne s’affiche pas")
+            if "board-meme-video" in layout():
+                # L'écran du découpeur montre déjà la vidéo : pas de vignette
+                # en plus après « Tester chez moi ».
+                time.sleep(.3)
+                assert "board-import-thumbnail" not in layout(), "La vignette double l’écran du mème"
+            else:
+                f.wait(lambda: "board-import-thumbnail" in layout(), "La vignette locale ne s’affiche pas")
         stamp = prepared.stat().st_mtime_ns if prepared else None
 
         def listen():
