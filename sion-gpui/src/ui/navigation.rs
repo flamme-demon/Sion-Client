@@ -882,6 +882,45 @@ impl SionApp {
         roster.into_any_element()
     }
 
+    /// Lancement avec une session enregistrée : rien à saisir, la session
+    /// s'ouvre. Le formulaire n'apparaît que si la reprise échoue.
+    pub(super) fn render_session_opening(&self) -> AnyElement {
+        let p = self.palette;
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(
+                div()
+                    .size(px(72.))
+                    .rounded(px(24.))
+                    .bg(p.high)
+                    .text_color(p.text)
+                    .text_size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_weight(FontWeight::BOLD)
+                    .child("S")
+                    .with_animation(
+                        "session-opening-logo",
+                        Animation::new(Duration::from_millis(1400)).repeat(),
+                        |logo, delta| {
+                            let wave = if delta < 0.5 { delta * 2. } else { 2. - delta * 2. };
+                            logo.opacity(0.55 + 0.45 * ease_in_out(wave))
+                        },
+                    ),
+            )
+            .child(self.heading("Sion"))
+            .child(self.caption(t("gpui.ui.opening_your_session")))
+            .child(self.record_bounds("session-opening"))
+            .into_any_element()
+    }
+
     pub(super) fn render_login(
         &mut self,
         _window: &mut Window,

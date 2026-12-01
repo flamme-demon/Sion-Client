@@ -996,6 +996,9 @@ pub struct SionApp {
     registration_token: Entity<InputState>,
     register: bool,
     restoring: bool,
+    /// Une session était enregistrée au lancement : pendant sa reprise,
+    /// l'écran d'ouverture remplace le formulaire de connexion.
+    saved_session: bool,
     /// Une session Matrix existe (connectée, ou reprise hors ligne) : le
     /// bandeau remplace alors le toast pour les erreurs de synchro.
     session_ouverte: bool,
@@ -1592,6 +1595,9 @@ impl SionApp {
             registration_token,
             register: false,
             restoring: true,
+            saved_session: crate::tauri_import::session::session_present(
+                &backend.directory.join("matrix"),
+            ),
             session_ouverte: false,
             compte: None,
             login_busy: false,
@@ -2275,6 +2281,9 @@ impl SionApp {
                 // démarrage. Sans cet événement, `restoring` restait vrai et
                 // le bouton affichait « Connexion en cours… » indéfiniment.
                 self.restoring = reprise_terminee(self.restoring, resumed);
+                if !resumed {
+                    self.saved_session = false;
+                }
             }
             Event::Connection(state) => {
                 // Une reprise de session garde `restoring` vrai pendant
@@ -7139,7 +7148,19 @@ impl Render for SionApp {
             self.emoji_picker = None;
         }
         let content = if connected {
-            self.render_workspace(window, cx)
+            // Fondu à l'arrivée : la reprise de session ne « saute » pas de
+            // l'écran d'ouverture (ou du formulaire) à l'espace complet.
+            div()
+                .size_full()
+                .child(self.render_workspace(window, cx))
+                .with_animation(
+                    "workspace-arrival",
+                    Animation::new(Duration::from_millis(220)).with_easing(ease_in_out),
+                    |workspace, delta| workspace.opacity(delta),
+                )
+                .into_any_element()
+        } else if self.restoring && self.saved_session {
+            self.render_session_opening()
         } else {
             self.render_login(window, cx)
         };

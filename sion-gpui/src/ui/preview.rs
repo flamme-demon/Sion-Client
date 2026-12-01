@@ -409,6 +409,12 @@ impl SionApp {
             self.restoring = false;
             return;
         }
+        // Lancement avec une session enregistrée, figé pendant sa reprise.
+        if scenario == "session-opening" {
+            self.restoring = true;
+            self.saved_session = true;
+            return;
+        }
         self.connection = EtatConnexion::Connecte {
             utilisateur: "@apercu:sion.test".into(),
             appareil: "APERCU".into(),
