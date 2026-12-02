@@ -231,8 +231,25 @@ fn portal_trigger(key: &str) -> String {
         .collect::<Vec<_>>()
         .join("+")
 }
+/// Système de l'hôte pour lire un raccourci saisi (`Keystroke::parse`
+/// n'accepte plus que des chaînes statiques).
+pub fn host_os() -> gpui::OperatingSystem {
+    if cfg!(target_os = "windows") {
+        gpui::OperatingSystem::Windows
+    } else if cfg!(target_os = "macos") {
+        gpui::OperatingSystem::Mac
+    } else {
+        gpui::OperatingSystem::Linux
+    }
+}
+
+/// Raccourci configuré (texte de l'utilisateur), lu pour l'hôte.
+pub fn parse(configured: &str) -> Option<gpui::Keystroke> {
+    gpui::Keystroke::parse_with_os(configured, host_os()).ok()
+}
+
 pub fn matches(key: &gpui::Keystroke, configured: &str) -> bool {
-    gpui::Keystroke::parse(configured).is_ok_and(|other| {
+    parse(configured).is_some_and(|other| {
         other.modifiers == key.modifiers && other.key.eq_ignore_ascii_case(&key.key)
     })
 }
@@ -240,7 +257,7 @@ pub fn matches(key: &gpui::Keystroke, configured: &str) -> bool {
 /// A held combination ends when any required modifier is released, even
 /// before the base key produces its key-up event.
 pub fn required_modifiers_held(current: gpui::Modifiers, configured: &str) -> bool {
-    gpui::Keystroke::parse(configured).is_ok_and(|key| {
+    parse(configured).is_some_and(|key| {
         let needed = key.modifiers;
         (!needed.control || current.control)
             && (!needed.alt || current.alt)

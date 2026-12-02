@@ -1160,7 +1160,7 @@ impl SionApp {
             .gap(px(2.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("room-menu"));
         let identifiant = anchor.to_owned();
         for entry in entries {
@@ -1241,7 +1241,7 @@ impl SionApp {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.close_room_menu();
                 cx.notify();
             }))
@@ -1504,7 +1504,7 @@ impl SionApp {
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("roomdlg-dialog"))
             .child(
                 div()
@@ -1570,7 +1570,7 @@ impl SionApp {
         self.modal_backdrop(
             "room-dialog-scrim",
             gpui::rgba(0x000000aa),
-            Some(|this, window, _| this.close_room_dialog(window, cx)),
+            Some(|this, window, cx| this.close_room_dialog(window, cx)),
             cx,
         )
         .flex()

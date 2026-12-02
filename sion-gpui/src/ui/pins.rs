@@ -252,7 +252,7 @@ impl SionApp {
                     .id("pins-horizontal-scroll")
                     .flex_1()
                     .min_h_0()
-                    .on_scroll_wheel(move |event, window, _| {
+                    .on_scroll(move |event, window, _| {
                         let delta = event.delta.pixel_delta(px(20.));
                         if delta.x.abs() < px(0.1) {
                             let offset = scroll.offset();

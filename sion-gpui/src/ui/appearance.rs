@@ -159,7 +159,7 @@ impl SionApp {
                 .group("accent-custom-wheel")
                 .relative()
                 .size(px(28.))
-                .capture_any_mouse_down(move |event, window, _| {
+                .capture_any_mouse_down(move |event, window, cx| {
                     if event.button == MouseButton::Left {
                         picker_focus.focus(window, cx);
                     }

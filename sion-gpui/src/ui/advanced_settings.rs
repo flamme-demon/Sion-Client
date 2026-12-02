@@ -827,7 +827,7 @@ impl SionApp {
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == tool));
         let value = field
-            .map(|f| f.input.read(cx).value().to_string())
+            .map(|f| f.input.value(cx).to_string())
             .unwrap_or_else(|| path.clone());
         let path_width = self
             .module_bounds
@@ -855,7 +855,7 @@ impl SionApp {
                     .child(self.record_bounds(&format!("advanced-path-{tool}")))
                     .when_some(field, |d, f| {
                         d.child(
-                            Input::new(&f.input)
+                            Input::new(f.input.line_state())
                                 .appearance(false)
                                 .bordered(false)
                                 .disabled(busy)

@@ -354,7 +354,7 @@ fn main() {
     let (backend, receiver) =
         backend::Backend::new(directory, &preferences).expect("services de Sion");
     backend.diagnostic.install().expect("journaux locaux Sion");
-    Application::new()
+    gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
@@ -420,7 +420,7 @@ fn main() {
                 )
                 .expect("ouvrir la fenêtre Sion GPUI");
             let main_id = AnyWindowHandle::from(main_window).window_id();
-            cx.on_window_closed(move |cx| {
+            cx.on_window_closed(move |cx, _closed| {
                 // X11 still borrows its client while delivering window close.
                 // Leave that callback before asking the platform to quit.
                 cx.spawn(async move |cx| {

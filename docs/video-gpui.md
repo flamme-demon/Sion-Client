@@ -43,12 +43,13 @@ d'identité visuelle), qui n'est ni livré ni lancé par les contrôles.
   lecteur avec sa position initiale ; les boucles gardent une horloge continue.
 - Les fichiers sont locaux, les protocoles imbriqués sont limités à `file`.
 
-GPUI 0.2.2 ne fournit pas de mise à jour publique des textures vidéo sous Linux.
-La copie locale, sous Apache-2.0, ajoute `Window::reuse_image` et un remplacement
-des pixels d'une tuile Blade de mêmes dimensions. Cela conserve son allocation
-jusqu'à la fermeture du lecteur. Premier affichage, redimensionnement ou moteur
-non pris en charge : parcours habituel de remplacement. Les trois fichiers
-modifiés sont décrits dans `sion-gpui/vendor/gpui/SION-PATCHES.md`.
+gpui-pre ne fournit pas de mise à jour publique des textures vidéo. Les patchs
+Sion (Apache-2.0) ajoutent `Window::reuse_image` et le remplacement des pixels
+d'une tuile wgpu de mêmes dimensions. Cela conserve son allocation jusqu'à la
+fermeture du lecteur. Premier affichage, redimensionnement ou moteur non pris en
+charge : parcours habituel de remplacement. Détail dans
+`vendor-patches/sion-gpui/gpui-pre/README.md` et
+`vendor-patches/sion-gpui/gpui-pre-wgpu/README.md` (blade jusqu'à gpui 0.2.2).
 
 **Correction du 9 novembre après incident nocturne :** les pixels en attente
 sont désormais regroupés par tuile en CPU, et le staging GPU n'est réservé

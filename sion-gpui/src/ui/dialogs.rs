@@ -117,16 +117,19 @@ impl SionApp {
                        required: bool,
                        secret: bool,
                        multiline: bool| {
-            let input = cx.new(|cx| {
-                let input = InputState::new(window, cx)
-                    .default_value(value)
-                    .masked(secret);
-                if multiline {
-                    input.multi_line(true).auto_grow(3, 7)
-                } else {
-                    input
-                }
-            });
+            let input = if multiline {
+                components::FieldInput::Area(cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .default_value(value)
+                        .auto_grow(3, 7)
+                }))
+            } else {
+                components::FieldInput::Line(cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(value)
+                        .masked(secret)
+                }))
+            };
             fields.push(Field {
                 key,
                 label,
@@ -501,10 +504,10 @@ impl SionApp {
             ) {
                 let is_url = field.key == "url";
                 let is_range = matches!(field.key, "start" | "end");
-                self.form_subscriptions.push(cx.subscribe_in(
-                    &field.input,
+                self.form_subscriptions.push(field.input.subscribe_in(
                     window,
-                    move |this, _, event, window, cx| {
+                    cx,
+                    move |this, event, window, cx| {
                         if import_form {
                             // Limite de nom Tauri : la saisie s'arrête à 60
                             // (son) / 40 (mème), sans troncature silencieuse à
@@ -528,13 +531,11 @@ impl SionApp {
                                         .find(|field| field.key == "name")
                                 });
                                 if let Some(name) = name {
-                                    let value = name.input.read(cx).value().to_string();
+                                    let value = name.input.value(cx).to_string();
                                     if value.chars().count() > limit {
                                         let truncated: String =
                                             value.chars().take(limit).collect();
-                                        name.input.update(cx, |input, cx| {
-                                            input.set_value(truncated, window, cx)
-                                        });
+                                        name.input.set_value(truncated, window, cx);
                                     }
                                 }
                             }
@@ -558,7 +559,7 @@ impl SionApp {
                 ));
             } else {
                 self.form_subscriptions
-                    .push(cx.subscribe(&field.input, |_, _, _: &InputEvent, cx| cx.notify()));
+                    .push(field.input.subscribe(cx, |_, _, cx| cx.notify()));
             }
         }
         let mut flags = BTreeMap::new();
@@ -587,8 +588,7 @@ impl SionApp {
         for (key, text) in placeholders {
             if let Some(field) = fields.iter().find(|field| field.key == key) {
                 field
-                    .input
-                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+                    .input.set_placeholder(text, window, cx);
             }
         }
         let initial = if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
@@ -600,7 +600,7 @@ impl SionApp {
             fields.first()
         };
         if let Some(field) = initial {
-            field.input.update(cx, |input, cx| input.focus(window, cx));
+            field.input.focus(window, cx);
         } else if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
             self.focus.focus(window, cx);
         }
@@ -609,7 +609,7 @@ impl SionApp {
             let gain = fields
                 .iter()
                 .find(|f| f.key == "gain")
-                .and_then(|f| f.input.read(cx).value().parse::<f32>().ok())
+                .and_then(|f| f.input.value(cx).parse::<f32>().ok())
                 .unwrap_or(1.);
             self.edit_gain
                 .update(cx, |slider, cx| slider.set_value(gain, window, cx));
@@ -619,7 +619,7 @@ impl SionApp {
             .map(|f| {
                 (
                     f.key.to_owned(),
-                    json!(f.input.read(cx).value().to_string()),
+                    json!(f.input.value(cx).to_string()),
                 )
             })
             .collect();
@@ -706,7 +706,7 @@ impl SionApp {
             vec![Field {
                 key: "name",
                 label: t("settings.displayName"),
-                input,
+                input: components::FieldInput::Line(input),
                 required: true,
                 secret: false,
             }]
@@ -716,11 +716,11 @@ impl SionApp {
                 .map(|(key, value)| Field {
                     key,
                     label: "",
-                    input: cx.new(|cx| {
+                    input: components::FieldInput::Line(cx.new(|cx| {
                         InputState::new(window, cx)
                             .default_value(value)
                             .placeholder(t("gpui.advanced.automaticPath"))
-                    }),
+                    })),
                     required: false,
                     secret: false,
                 })
@@ -729,8 +729,9 @@ impl SionApp {
             vec![Field {
                 key: "term",
                 label: t("gpui.ui.name_or_matrix_id"),
-                input: cx
-                    .new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_people"))),
+                input: components::FieldInput::Line(
+                    cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_people"))),
+                ),
                 required: false,
                 secret: false,
             }]
@@ -742,7 +743,7 @@ impl SionApp {
             for field in &fields {
                 let tool = field.key;
                 self.form_subscriptions.push(cx.subscribe_in(
-                    &field.input,
+                    field.input.line_state(),
                     window,
                     move |this, input, event, window, cx| {
                         if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
@@ -927,7 +928,7 @@ impl SionApp {
             fields.insert("action".into(), json!(action));
         }
         for field in &overlay.fields {
-            let value = field.input.read(cx).value().to_string();
+            let value = field.input.value(cx).to_string();
             if field.required && value.trim().is_empty() {
                 overlay.error = Some(t_args(
                     "gpui.requiredField",
@@ -958,7 +959,7 @@ impl SionApp {
             let answers: Vec<String> = poll::POLL_ANSWER_KEYS
                 .iter()
                 .filter_map(|key| overlay.fields.iter().find(|field| field.key == *key))
-                .map(|field| field.input.read(cx).value().trim().to_owned())
+                .map(|field| field.input.value(cx).trim().to_owned())
                 .filter(|answer| !answer.is_empty())
                 .collect();
             if !(2..=12).contains(&answers.len()) {
@@ -975,7 +976,7 @@ impl SionApp {
                         .fields
                         .iter()
                         .find(|field| field.key == "ends")
-                        .map(|field| field.input.read(cx).value().trim().to_owned())
+                        .map(|field| field.input.value(cx).trim().to_owned())
                         .unwrap_or_default();
                     let parsed = chrono::NaiveDateTime::parse_from_str(&raw, "%d/%m/%Y %H:%M")
                         .ok()
@@ -1519,18 +1520,27 @@ impl SionApp {
                 .child(self.record_bounds("login-qr-hint"));
         }
         for field in &overlay.fields {
-            let input = Input::new(&field.input).disabled(preview || field.key == "source");
+            let disabled = preview || field.key == "source";
+            let input = match &field.input {
+                components::FieldInput::Line(state) => {
+                    let input = Input::new(state).disabled(disabled);
+                    if field.secret {
+                        input.mask_toggle().into_any_element()
+                    } else {
+                        input.into_any_element()
+                    }
+                }
+                components::FieldInput::Area(state) => {
+                    Textarea::new(state).disabled(disabled).into_any_element()
+                }
+            };
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(self.caption(field.label))
-                    .child(if field.secret {
-                        input.mask_toggle()
-                    } else {
-                        input
-                    }),
+                    .child(input),
             );
         }
         for (key, value) in &overlay.flags {
@@ -1837,7 +1847,7 @@ impl SionApp {
                 .overlay
                 .as_ref()
                 .and_then(|overlay| overlay.fields.first())
-                .map(|field| field.input.clone())
+                .map(|field| field.input.line_state().clone())
             {
                 let term = input.read(cx).value().to_string();
                 body = body.child(

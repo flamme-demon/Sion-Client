@@ -914,7 +914,7 @@ impl SionApp {
             // Le clic et le scroll dans la fenêtre ne doivent pas atteindre la
             // vue derrière.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(self.record_bounds("space-dialog"))
             .child(
                 div()

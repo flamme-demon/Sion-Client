@@ -122,6 +122,14 @@ livekit = { path = "vendor/livekit" }
 # (sion-audio, ADM, NVDEC, SPS VAAPI, SDP, statistiques, GLib du portail).
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
+# gpui-pre 0.3.15 + gpui-pre-wgpu 0.3.15 depuis crates.io, patchés par
+# vendor-patches/ : réutilisation des tuiles d'atlas pour la vidéo et envois GPU
+# bornés quand la fenêtre ne dessine plus.
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# gpui-pre-linux : coller des fichiers copiés depuis un gestionnaire de fichiers
+# (Wayland et X11 lisent la liste d'URI avant la vignette ou le texte).
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 
 [profile.dev]
 debug = 0

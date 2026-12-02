@@ -170,7 +170,7 @@ impl SionApp {
             .overlay
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
-            .map(|f| f.input.clone());
+            .map(|f| f.input.line_state().clone());
         let name = self
             .profile_name
             .clone()

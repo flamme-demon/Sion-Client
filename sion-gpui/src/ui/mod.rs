@@ -85,7 +85,7 @@ use gpui_component::{
     Disableable, Icon, Selectable, Sizable, Theme, ThemeMode,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
-    scroll::{Scrollbar, ScrollbarAxis, ScrollbarShow},
+    scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode},
     slider::{Slider, SliderEvent, SliderState},
     text::TextView,
 };
@@ -213,7 +213,7 @@ enum FormKind {
 struct Field {
     key: &'static str,
     label: &'static str,
-    input: Entity<InputState>,
+    input: components::FieldInput,
     required: bool,
     secret: bool,
 }
@@ -1364,9 +1364,7 @@ impl SionApp {
                     .as_ref()
                     .and_then(|o| o.fields.iter().find(|f| f.key == "gain"))
                 {
-                    field.input.update(cx, |input, cx| {
-                        input.set_value(value.end().to_string(), window, cx)
-                    });
+                    field.input.set_value(value.end().to_string(), window, cx);
                 }
                 cx.notify();
             }),
@@ -2997,8 +2995,7 @@ impl SionApp {
                     .and_then(|o| o.fields.iter().find(|f| f.key == tool))
                 {
                     field
-                        .input
-                        .update(cx, |input, cx| input.set_value(path.clone(), window, cx));
+                        .input.set_value(path.clone(), window, cx);
                 }
                 if tool == "yt-dlp" {
                     self.preferences.ytdlp_path = path;
@@ -4064,7 +4061,7 @@ impl SionApp {
                     .overlay
                     .as_ref()
                     .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
-                    .map(|f| f.input.read(cx).value().to_string())
+                    .map(|f| f.input.value(cx).to_string())
                     .unwrap_or_default();
                 if !name.trim().is_empty() && self.profile_name.as_deref() != Some(name.as_str()) {
                     if self.preview_mode {
@@ -5317,7 +5314,7 @@ impl SionApp {
                         .unwrap()
                         .fields
                         .iter()
-                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
+                        .map(|f| (f.key.into(), json!(f.input.value(cx).to_string())))
                         .collect();
                     let _ = std::fs::write(
                         self.backend.directory.join("preview-submission.json"),
@@ -5622,8 +5619,7 @@ impl SionApp {
                     .and_then(|o| o.fields.iter().find(|f| f.key == "category"))
                 {
                     field
-                        .input
-                        .update(cx, |input, cx| input.set_value(value, window, cx));
+                        .input.set_value(value, window, cx);
                 }
             }
             UiAction::BoardTest => self.test_board_sound(cx),
@@ -5673,7 +5669,7 @@ impl SionApp {
                         Field {
                             key,
                             label: t("poll.option"),
-                            input,
+                            input: components::FieldInput::Line(input),
                             required: false,
                             secret: false,
                         },
@@ -5691,9 +5687,7 @@ impl SionApp {
                     .as_ref()
                     .and_then(|overlay| overlay.fields.iter().find(|field| field.key == key))
                 {
-                    field.input.update(cx, |input, cx| {
-                        input.set_placeholder(format!("{} {rank}", t("poll.option")), window, cx)
-                    });
+                    field.input.set_placeholder(format!("{} {rank}", t("poll.option")), window, cx);
                 }
                 cx.notify();
             }
@@ -5722,8 +5716,7 @@ impl SionApp {
                     .and_then(|o| o.fields.iter().find(|f| f.key == "emoji"))
                 {
                     field
-                        .input
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                        .input.set_value("", window, cx);
                 }
             }
             UiAction::EmojiGroup(group) => {
@@ -6034,8 +6027,8 @@ impl SionApp {
                 }
                 self.backend.dispatch(Action::CopyImage { request, url });
             }
-            UiAction::OpenChatImage(event, image) => self.open_chat_image(&event, &image, window),
-            UiAction::ImageNavigate(direction) => self.navigate_image(direction, window),
+            UiAction::OpenChatImage(event, image) => self.open_chat_image(&event, &image, window, cx),
+            UiAction::ImageNavigate(direction) => self.navigate_image(direction, window, cx),
             UiAction::ImageZoom => {
                 self.image_viewer_scroll.set_offset(point(px(0.), px(0.)));
                 if let Some(overlay) = &mut self.overlay {
@@ -6696,7 +6689,7 @@ impl SionApp {
                     // Le moteur a invalidé la tentative avec la génération de
                     // session : aucun arrêt à renvoyer, on libère seulement la
                     // surface et son image.
-                    self.abandon_camera_modal(window);
+                    self.abandon_camera_modal(window, cx);
                 }
                 let _ = self.sync_camera_state(&state, window, cx);
                 if state.room.is_none() {
@@ -7571,8 +7564,8 @@ impl Render for SionApp {
             .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
                 if !this.shortcuts_active
                     && this.push_shortcut_held
-                    && Keystroke::parse(&this.preferences.push_shortcut)
-                        .is_ok_and(|key| key.key.eq_ignore_ascii_case(&event.keystroke.key))
+                    && crate::shortcuts::parse(&this.preferences.push_shortcut)
+                        .is_some_and(|key| key.key.eq_ignore_ascii_case(&event.keystroke.key))
                 {
                     this.act(UiAction::Push(false), window, cx);
                 }
@@ -7728,7 +7721,7 @@ impl Render for SionApp {
                 .map(|o| {
                     o.fields
                         .iter()
-                        .map(|f| (f.key.into(), json!(f.input.read(cx).value().to_string())))
+                        .map(|f| (f.key.into(), json!(f.input.value(cx).to_string())))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -7790,7 +7783,7 @@ impl Render for SionApp {
             interactions["focused_field"] = json!(self.overlay.as_ref().and_then(|o| {
                 o.fields
                     .iter()
-                    .find(|f| f.input.read(cx).focus_handle(cx).is_focused(window))
+                    .find(|f| f.input.focus_handle(cx).is_focused(window))
                     .map(|f| f.key)
             }));
             // État de « Copier l'image » : le harnais vérifie la confirmation
@@ -7937,7 +7930,7 @@ impl Render for SionApp {
                         })
                         // Bloquer la propagation du scroll pour qu'il n'affecte pas
                         // le contenu derrière (le chat).
-                        .on_scroll_wheel(|_, _, cx| {
+                        .on_scroll(|_, _, cx| {
                             cx.stop_propagation();
                         })
                         .child(

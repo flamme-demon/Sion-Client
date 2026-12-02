@@ -253,7 +253,7 @@ impl SionApp {
             .inset_0()
             .bg(tint)
             .occlude()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            .on_scroll(|_, _, cx| cx.stop_propagation());
         if let Some(close) = on_close {
             backdrop = backdrop.on_mouse_down(
                 MouseButton::Left,
@@ -757,7 +757,7 @@ impl SionApp {
                 Scrollbar::new(&handle)
                     .id(ElementId::Name(format!("scrollbar-{key}").into()))
                     .axis(axis)
-                    .scrollbar_show(ScrollbarShow::Hover),
+                    .mode(ScrollbarMode::Hover),
             );
         area.track_scroll(&handle).child(
             // Boîte nulle : elle ne rallonge pas le contenu (voir ci-dessus),
@@ -783,7 +783,7 @@ impl SionApp {
         Scrollbar::new(handle)
             .id(ElementId::Name(format!("scrollbar-{key}").into()))
             .axis(axis)
-            .scrollbar_show(ScrollbarShow::Hover)
+            .mode(ScrollbarMode::Hover)
             .into_any_element()
     }
 
@@ -950,6 +950,121 @@ impl TextEntry<'_> {
                 .py(px(5.))
                 .disabled(disabled)
                 .into_any_element(),
+        }
+    }
+}
+
+/// Saisie d'un champ de formulaire générique : une ligne, ou plusieurs
+/// (sujet d'un salon, texte et référence d'une voix générée).
+#[derive(Clone)]
+pub(super) enum FieldInput {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl FieldInput {
+    pub(super) fn value(&self, cx: &App) -> SharedString {
+        match self {
+            Self::Line(state) => state.read(cx).value(),
+            Self::Area(state) => state.read(cx).value(),
+        }
+    }
+
+    pub(super) fn set_value(
+        &self,
+        value: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let value = value.into();
+        match self {
+            Self::Line(state) => state.update(cx, |state, cx| state.set_value(value, window, cx)),
+            Self::Area(state) => state.update(cx, |state, cx| state.set_value(value, window, cx)),
+        }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+            Self::Area(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+        }
+    }
+
+    /// Champ d'une ligne : les formulaires d'import n'ont que celui-là.
+    pub(super) fn line(&self) -> Option<&Entity<InputState>> {
+        match self {
+            Self::Line(state) => Some(state),
+            Self::Area(_) => None,
+        }
+    }
+
+    /// Champ d'une ligne attendu (imports, compte, administration…) : un
+    /// champ multiligne ici serait une erreur de construction du formulaire.
+    pub(super) fn line_state(&self) -> &Entity<InputState> {
+        self.line()
+            .expect("champ multiligne utilisé là où une seule ligne est prévue")
+    }
+
+    pub(super) fn insert(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let text = text.into();
+        match self {
+            Self::Line(state) => state.update(cx, |state, cx| state.insert(text, window, cx)),
+            Self::Area(state) => state.update(cx, |state, cx| state.insert(text, window, cx)),
+        }
+    }
+
+    pub(super) fn set_placeholder(
+        &self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let text = text.into();
+        match self {
+            Self::Line(state) => {
+                state.update(cx, |state, cx| state.set_placeholder(text, window, cx))
+            }
+            Self::Area(state) => {
+                state.update(cx, |state, cx| state.set_placeholder(text, window, cx))
+            }
+        }
+    }
+
+    pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Line(state) => state.read(cx).focus_handle(cx),
+            Self::Area(state) => state.read(cx).focus_handle(cx),
+        }
+    }
+
+    pub(super) fn subscribe<T: 'static>(
+        &self,
+        cx: &mut Context<T>,
+        mut on_event: impl FnMut(&mut T, &InputEvent, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        match self {
+            Self::Line(state) => {
+                cx.subscribe(state, move |this, _, event: &InputEvent, cx| on_event(this, event, cx))
+            }
+            Self::Area(state) => {
+                cx.subscribe(state, move |this, _, event: &InputEvent, cx| on_event(this, event, cx))
+            }
+        }
+    }
+
+    pub(super) fn subscribe_in<T: 'static>(
+        &self,
+        window: &Window,
+        cx: &mut Context<T>,
+        mut on_event: impl FnMut(&mut T, &InputEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        match self {
+            Self::Line(state) => cx.subscribe_in(state, window, move |this, _, event, window, cx| {
+                on_event(this, event, window, cx)
+            }),
+            Self::Area(state) => cx.subscribe_in(state, window, move |this, _, event, window, cx| {
+                on_event(this, event, window, cx)
+            }),
         }
     }
 }

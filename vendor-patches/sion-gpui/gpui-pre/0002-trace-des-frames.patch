@@ -1,0 +1,103 @@
+diff --git a/src/window.rs b/src/window.rs
+index e28b53a..0002515 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3853,6 +3853,8 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        #[cfg(debug_assertions)]
++        let sion_started = std::time::Instant::now();
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -4011,6 +4013,9 @@ impl Window {
+             self.debug_frame_overlay.record_frame(draw_duration);
+         }
+ 
++        #[cfg(debug_assertions)]
++        sion_trace::log("D", &sion_started.elapsed().as_micros().to_string());
++
+         // Exit the scope to obtain the arena-clear token this draw owes; the
+         // scope's teardown itself happens in `ElementArenaScope::drop`.
+         arena_scope.exit(&cx.element_arena)
+@@ -4038,6 +4043,8 @@ impl Window {
+ 
+     #[profiling::function]
+     fn present(&mut self) {
++        #[cfg(debug_assertions)]
++        let sion_started = std::time::Instant::now();
+         #[cfg(feature = "profiler")]
+         let _foreground_turn = profiler::journal::foreground_turn();
+         #[cfg(feature = "profiler")]
+@@ -4054,6 +4061,8 @@ impl Window {
+         );
+         self.needs_present.set(false);
+         profiling::finish_frame!();
++        #[cfg(debug_assertions)]
++        sion_trace::log("P", &sion_started.elapsed().as_micros().to_string());
+     }
+ 
+     /// Presents the most recently drawn frame if it hasn't been presented yet.
+@@ -6274,6 +6283,16 @@ impl Window {
+             // Track the mouse position with our own state, since accessing the platform
+             // API for the mouse position can only occur on the main thread.
+             PlatformInput::MouseMove(mouse_move) => {
++                #[cfg(debug_assertions)]
++                sion_trace::log(
++                    "E",
++                    &format!(
++                        "{:.1} {:.1} {}",
++                        f32::from(mouse_move.position.x),
++                        f32::from(mouse_move.position.y),
++                        mouse_move.pressed_button.is_some() as u8
++                    ),
++                );
+                 self.mouse_position = mouse_move.position;
+                 self.modifiers = mouse_move.modifiers;
+                 PlatformInput::MouseMove(mouse_move)
+@@ -11385,3 +11404,44 @@ mod inspector_tests {
+         .expect("closed inspector has no bookkeeping and no style overrides");
+     }
+ }
++
++/// Sion: frame profiling trace (debug builds only).
++///
++/// Enabled by `SION_GPUI_FRAME_TRACE=<path>`. Writes one line per frame
++/// (`D` draw, `P` present) and per mouse move (`E`), stamped in UNIX
++/// microseconds. Without the variable, each call returns after reading the
++/// environment; nothing is written.
++#[cfg(debug_assertions)]
++mod sion_trace {
++    use std::cell::RefCell;
++    use std::fs::File;
++    use std::io::Write;
++    use std::time::{SystemTime, UNIX_EPOCH};
++
++    thread_local! {
++        static TRACE: RefCell<Option<File>> = const { RefCell::new(None) };
++    }
++
++    pub(super) fn log(kind: &str, detail: &str) {
++        let Some(path) = std::env::var_os("SION_GPUI_FRAME_TRACE") else {
++            return;
++        };
++        let micros = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map(|d| d.as_micros())
++            .unwrap_or(0);
++        TRACE.with(|trace| {
++            let mut trace = trace.borrow_mut();
++            if trace.is_none() {
++                *trace = std::fs::OpenOptions::new()
++                    .create(true)
++                    .append(true)
++                    .open(path)
++                    .ok();
++            }
++            if let Some(file) = trace.as_mut() {
++                let _ = writeln!(file, "{micros} {kind} {detail}");
++            }
++        });
++    }
++}

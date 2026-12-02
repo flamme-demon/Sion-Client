@@ -2349,7 +2349,7 @@ impl SionApp {
                 .gap(px(8.))
                 .px(px(10.))
                 .pb(px(8.))
-                .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                .on_scroll(cx.listener(|this, _, _, cx| {
                     if this.transcript_end_confirm {
                         this.cancel_transcript_end();
                         cx.notify();
@@ -2365,7 +2365,7 @@ impl SionApp {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                .on_scroll(cx.listener(|this, _, _, cx| {
                     if this.transcript_end_confirm {
                         this.cancel_transcript_end();
                         cx.notify();

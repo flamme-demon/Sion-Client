@@ -95,7 +95,7 @@ cp -a "$gpui_libs" "$gpui_bundle/sion-gpui-libs"
 cp "$repo_dir/docs/migration-gpui.md" "$gpui_bundle/LISEZ-MOI.md"
 cp "$repo_dir/docs/video-gpui.md" "$gpui_bundle/LECTEUR-VIDEO.md"
 cp "$repo_dir/docs/incident-gpu-gpui-2026-11-09.md" "$gpui_bundle/incident-gpu-gpui-2026-11-09.md"
-cp "$repo_dir/sion-gpui/vendor/gpui/LICENSE-APACHE" "$gpui_bundle/GPUI-LICENSE-APACHE"
+cp "$repo_dir/sion-gpui/vendor/gpui-pre/LICENSE-APACHE" "$gpui_bundle/GPUI-LICENSE-APACHE"
 cp "$repo_dir/sion-gpui/assets/fonts/Outfit-OFL.txt" "$repo_dir/sion-gpui/assets/fonts/Roboto-OFL.txt" \
   "$repo_dir/sion-gpui/assets/fonts/NOTO-OFL.txt" "$repo_dir/sion-gpui/assets/fonts/NOTO-EMOJI-LICENSE.txt" "$gpui_bundle/"
 cp "$repo_dir/sion-gpui/assets/EMOJIBASE-LICENSE" "$gpui_bundle/EMOJIBASE-LICENSE"

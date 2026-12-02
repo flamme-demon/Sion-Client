@@ -1007,7 +1007,6 @@ impl SionApp {
                 &format!("message-content-{}", message.id),
                 &message.text,
                 message.formatted_body.as_deref(),
-                window,
                 cx,
             ));
             if let Some(preview) = self.render_link_preview(&message.text, cx) {
@@ -1177,7 +1176,6 @@ impl SionApp {
                 &format!("message-content-{}", message.id),
                 &message.text,
                 message.formatted_body.as_deref(),
-                window,
                 cx,
             ));
             if let Some(preview) = self.render_link_preview(&message.text, cx) {

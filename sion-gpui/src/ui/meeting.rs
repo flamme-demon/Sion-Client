@@ -1173,7 +1173,7 @@ impl SionApp {
             // défiler le chat (`CameraFloating.tsx` est un élément DOM qui
             // capte tout).
             .occlude()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
             .left(px(rect[0]))
             .top(px(rect[1]))
@@ -1244,7 +1244,7 @@ impl SionApp {
             // Même garde que la carte : la barre flotte au-dessus du fil et
             // ne doit ni cliquer ni faire défiler derrière elle.
             .occlude()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .relative()
             .w_full()
             .max_w(px(560.))

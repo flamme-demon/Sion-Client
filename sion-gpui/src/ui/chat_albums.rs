@@ -220,7 +220,6 @@ impl SionApp {
                     &format!("album-caption-{}", first.id),
                     &first.text,
                     first.formatted_body.as_deref(),
-                    window,
                     cx,
                 ))
                 .child(timestamp.text_color(p.outline).opacity(0.65));

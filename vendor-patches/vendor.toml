@@ -3,22 +3,6 @@
 # Voir build-scripts/vendor-patches.py.
 
 [[crate]]
-path = "sion-gpui/vendor/gpui"
-name = "gpui"
-version = "0.2.2"
-sha256 = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
-patches = "vendor-patches/sion-gpui/gpui"
-remove = ["Cargo.lock", ".cargo_vcs_info.json"]
-
-[[crate]]
-path = "sion-gpui/vendor/gpui-component"
-name = "gpui-component"
-version = "0.5.1"
-sha256 = "d021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a"
-patches = "vendor-patches/sion-gpui/gpui-component"
-remove = [".cargo_vcs_info.json"]
-
-[[crate]]
 path = "sion-gpui/vendor/livekit"
 name = "livekit"
 version = "0.12.1"
@@ -38,14 +22,6 @@ name = "webrtc-sys"
 version = "0.3.55"
 sha256 = "d849555a78b6cd7035ae7adb78fa2e427796cd4d84161cb1240a7d1f1ffc2f2c"
 patches = "vendor-patches/sion-gpui/webrtc-sys"
-
-[[crate]]
-path = "sion-gpui/vendor/xattr"
-name = "xattr"
-version = "0.2.3"
-sha256 = "6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc"
-patches = "vendor-patches/sion-gpui/xattr"
-remove = [".cargo_vcs_info.json"]
 
 [[crate]]
 path = "src-tauri/vendor/notify-rust"
@@ -78,3 +54,27 @@ version = "0.4.8"
 sha256 = "aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3"
 patches = "vendor-patches/src-tauri/softbuffer"
 remove = ["Cargo.toml.orig"]
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre"
+name = "gpui-pre"
+version = "0.3.15"
+sha256 = "933811cd383807da1024c6804f7edc070075d2459c36b2f6981e159f11407086"
+patches = "vendor-patches/sion-gpui/gpui-pre"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre-wgpu"
+name = "gpui-pre-wgpu"
+version = "0.3.15"
+sha256 = "84c135df80a9c3d2b359653561b47c2ff07658bfab0f87ca68ef2ee3ce44b696"
+patches = "vendor-patches/sion-gpui/gpui-pre-wgpu"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/gpui-pre-linux"
+name = "gpui-pre-linux"
+version = "0.3.15"
+sha256 = "e91cb845a791ee8ce6b8b150eb2214eda5ccbf23b84367cc366422e2269754cb"
+patches = "vendor-patches/sion-gpui/gpui-pre-linux"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]

@@ -337,9 +337,7 @@ impl SionApp {
                     .as_ref()
                     .and_then(|o| o.fields.iter().find(|f| f.key == "emoji"))
                 {
-                    field.input.update(cx, |input, cx| {
-                        input.set_value(value, window, cx);
-                    });
+                    field.input.set_value(value, window, cx);
                 }
                 self.focus.focus(window, cx);
             }
@@ -360,10 +358,8 @@ impl SionApp {
                     .as_ref()
                     .and_then(|o| o.fields.iter().find(|f| f.key == key))
                 {
-                    field.input.update(cx, |input, cx| {
-                        input.insert(value, window, cx);
-                        input.focus(window, cx);
-                    });
+                    field.input.insert(value, window, cx);
+                    field.input.focus(window, cx);
                 }
             }
         }

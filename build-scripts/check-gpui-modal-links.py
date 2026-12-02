@@ -4,12 +4,13 @@
 Le défaut (gpui-component 0.5.1, `src/text/inline.rs`) ouvrait un lien sur tout
 MouseUp dans les bornes du texte, sans consulter la hitbox : cliquer sur
 « Annuler » / « Démarrer » d'une modale ouverte au-dessus du fil ouvrait l'URL
-du message situé dessous. La copie locale `sion-gpui/vendor/gpui-component`
-n'ouvre plus que sur un vrai clic sur le lien, et `text_view.rs` ne démarre
-plus de sélection sous un voile `.occlude()`.
+du message situé dessous. Sion le corrigeait par un patch ; GPUI Kit 0.12
+(`gpui-base`, `text/inline.rs` et `text/text_view.rs`) consulte maintenant la
+hitbox à l'ouverture d'un lien comme au début d'une sélection, et ce contrôle
+vérifie que la correction amont tient.
 
 Preuves, par de vrais clics xdotool, sans navigateur (hook
-`SION_GPUI_TEST_OPEN_URL_LOG` de `vendor/gpui`) :
+`SION_GPUI_TEST_OPEN_URL_LOG`, patch `vendor-patches/sion-gpui/gpui-pre-linux`) :
 
 a. témoin positif, modale fermée : un clic sur le lien du message enregistre
    exactement une ouverture, la bonne URL ;

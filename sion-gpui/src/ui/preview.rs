@@ -3620,8 +3620,7 @@ impl SionApp {
                 .and_then(|overlay| overlay.fields.iter().find(|field| field.key == key))
             {
                 field
-                    .input
-                    .update(cx, |input, cx| input.set_value(value, window, cx));
+                    .input.set_value(value, window, cx);
             }
         }
         if let Some(overlay) = &mut self.overlay {

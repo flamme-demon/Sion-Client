@@ -1018,7 +1018,7 @@ impl SionApp {
             // molette ferait défiler le chat (la fenêtre Tauri est un vrai
             // élément au-dessus du DOM).
             .occlude()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
             .left(px(rect[0] + 12.))
             .top(px(rect[1] + 12.))

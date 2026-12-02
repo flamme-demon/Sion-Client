@@ -19,7 +19,7 @@ impl SionApp {
         let fields: HashMap<_, _> = overlay
             .fields
             .iter()
-            .map(|f| (f.key, f.input.clone()))
+            .map(|f| (f.key, f.input.line_state().clone()))
             .collect();
         let value = |key: &str| {
             fields
@@ -32,7 +32,7 @@ impl SionApp {
         let gain = value("gain").parse::<f32>().unwrap_or(1.);
         let changed = overlay.fields.iter().any(|f| {
             overlay.data["original_fields"][f.key].as_str()
-                != Some(f.input.read(cx).value().as_ref())
+                != Some(f.input.value(cx).as_ref())
         });
         // Tauri : éditer un son peut être enregistré sans changement
         // (`SoundboardUploadModal.tsx:161`), éditer un mème exige une
@@ -398,7 +398,7 @@ impl SionApp {
             .fields
             .iter()
             .find(|f| f.key == "gain")
-            .and_then(|f| f.input.read(cx).value().parse::<f32>().ok())
+            .and_then(|f| f.input.value(cx).parse::<f32>().ok())
             .unwrap_or(1.)
             .clamp(0., 3.);
         if self.preview_mode {

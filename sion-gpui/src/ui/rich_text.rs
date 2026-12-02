@@ -25,13 +25,12 @@ impl SionApp {
         id: &str,
         text: &str,
         formatted: Option<&str>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(markdown) = formatted.and_then(matrix_html::formatted_markdown) {
-            return self.markdown_document(id, &markdown, Flavor::Html, window, cx);
+            return self.markdown_document(id, &markdown, Flavor::Html, cx);
         }
-        self.markdown_document(id, text, Flavor::Markdown, window, cx)
+        self.markdown_document(id, text, Flavor::Markdown, cx)
     }
 
     fn markdown_document(
@@ -39,7 +38,6 @@ impl SionApp {
         id: &str,
         source: &str,
         flavor: Flavor,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cached = self
@@ -61,7 +59,7 @@ impl SionApp {
                 .insert(id.to_owned(), (source.to_owned(), node.clone()));
             node
         };
-        self.markdown_block(&node, source, id, 2., flavor, window, cx)
+        self.markdown_block(&node, source, id, 2., flavor, cx)
     }
 
     fn markdown_block(
@@ -71,7 +69,6 @@ impl SionApp {
         id: &str,
         pad: f32,
         flavor: Flavor,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
@@ -90,7 +87,7 @@ impl SionApp {
         // blocs en ligne sont concernés ; listes, citations et racine
         // continuent de récurser normalement.
         if matches!(node, Node::Paragraph(_) | Node::Heading(_)) && has_mention_child(node) {
-            return self.markdown_with_mentions(node, source, id, pad, flavor, window, cx);
+            return self.markdown_with_mentions(node, source, id, pad, flavor, cx);
         }
         let raw = node
             .position()
@@ -121,7 +118,6 @@ impl SionApp {
                             &format!("{id}-{i}"),
                             if prose { 0. } else { 2. },
                             flavor,
-                            window,
                             cx,
                         )
                     }))
@@ -174,7 +170,6 @@ impl SionApp {
                                                     &format!("{id}-{i}-{j}"),
                                                     0.,
                                                     flavor,
-                                                    window,
                                                     cx,
                                                 )
                                             },
@@ -198,7 +193,7 @@ impl SionApp {
                 .flex_col()
                 .gap(px(2.))
                 .children(quote.children.iter().enumerate().map(|(i, child)| {
-                    self.markdown_block(child, source, &format!("{id}-{i}"), 0., flavor, window, cx)
+                    self.markdown_block(child, source, &format!("{id}-{i}"), 0., flavor, cx)
                 }))
                 .into_any_element(),
             Node::ThematicBreak(_) => div().my(px(10.)).h(px(1.)).bg(p.outline).into_any_element(),
@@ -210,7 +205,7 @@ impl SionApp {
             // nous-mêmes, colonnes réparties sur la largeur disponible et
             // cellules qui reviennent à la ligne, comme `.matrix-html table`
             // chez Tauri.
-            Node::Table(table) => self.markdown_table(table, source, id, flavor, window, cx),
+            Node::Table(table) => self.markdown_table(table, source, id, flavor, cx),
             _ => {
                 let code = matches!(node, Node::Code(_));
                 // Tauri : `.matrix-html` h1/h2/h3 valent 18/16/14 px et le
@@ -311,7 +306,6 @@ impl SionApp {
         source: &str,
         id: &str,
         flavor: Flavor,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
@@ -479,7 +473,6 @@ impl SionApp {
         id: &str,
         pad: f32,
         flavor: Flavor,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
@@ -498,7 +491,7 @@ impl SionApp {
         for child in node.children().into_iter().flatten() {
             if let Some((user, name)) = mention(child) {
                 if !run.trim().is_empty() {
-                    items.push(self.inline_run(id, run.trim_end(), &mut index, flavor, window, cx));
+                    items.push(self.inline_run(id, run.trim_end(), &mut index, flavor, cx));
                 }
                 run.clear();
                 let mut pill = div()
@@ -527,7 +520,7 @@ impl SionApp {
             }
         }
         if !run.trim().is_empty() {
-            items.push(self.inline_run(id, run.trim_end(), &mut index, flavor, window, cx));
+            items.push(self.inline_run(id, run.trim_end(), &mut index, flavor, cx));
         }
         row.children(items).into_any_element()
     }
@@ -538,7 +531,6 @@ impl SionApp {
         raw: &str,
         index: &mut usize,
         flavor: Flavor,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let html = flavor == Flavor::Html;

@@ -457,6 +457,20 @@ impl SionApp {
             self.add_attachment_paths(room, paths);
             return true;
         }
+        // Windows : gpui fournit directement les chemins de CF_HDROP.
+        if let Some(paths) = item
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+                _ => None,
+            })
+            .filter(|paths| !paths.is_empty() && paths.iter().all(|p| p.is_absolute()))
+        {
+            self.add_attachment_paths(room, paths);
+            return true;
+        }
+        // Linux : liste `file://` lue avant l'image ou le texte (patch gpui-pre-linux).
         if let Some(paths) = item.text().as_deref().and_then(crate::composer::file_uris) {
             self.add_attachment_paths(room, paths);
             return true;

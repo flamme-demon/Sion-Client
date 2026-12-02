@@ -164,7 +164,7 @@ impl SionApp {
         let inputs: HashMap<&'static str, Entity<InputState>> = overlay
             .fields
             .iter()
-            .map(|field| (field.key, field.input.clone()))
+            .map(|field| (field.key, field.input.line_state().clone()))
             .collect();
         let value = |key: &str| {
             inputs

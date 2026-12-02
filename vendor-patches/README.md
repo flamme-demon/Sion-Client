@@ -19,7 +19,7 @@ python3 build-scripts/vendor-patches.py check      # dossiers = crates.io + patc
 python3 build-scripts/vendor-patches.py outdated   # versions plus récentes publiées
 python3 build-scripts/vendor-patches.py update     # dernière version + patchs réappliqués
 python3 build-scripts/vendor-patches.py apply      # régénère après un changement de patch
-python3 build-scripts/vendor-patches.py diff sion-gpui/vendor/gpui > nouveau.patch
+python3 build-scripts/vendor-patches.py diff sion-gpui/vendor/gpui-pre > nouveau.patch
 ```
 
 `update` ne change rien tant qu'un patch bloque : les sources de la nouvelle

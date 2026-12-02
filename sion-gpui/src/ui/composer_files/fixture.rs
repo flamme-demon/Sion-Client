@@ -244,15 +244,17 @@ impl SionApp {
                     point(bounds.left() + px(80.), bounds.top() + px(110.))
                 };
                 window.defer(cx, move |window, cx| {
-                    window.dispatch_file_drop(
+                    // Même chemin qu'un vrai dépôt du compositeur.
+                    for event in [
                         FileDropEvent::Entered {
                             position,
-                            paths: ExternalPaths::new(paths),
+                            paths: ExternalPaths(paths.into_iter().collect()),
                         },
-                        cx,
-                    );
-                    window.dispatch_file_drop(FileDropEvent::Submit { position }, cx);
-                    window.dispatch_file_drop(FileDropEvent::Exited, cx);
+                        FileDropEvent::Submit { position },
+                        FileDropEvent::Exited,
+                    ] {
+                        window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                    }
                 });
             }
             "restore" => {

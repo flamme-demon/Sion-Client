@@ -717,7 +717,7 @@ impl SionApp {
                         .when(self.preview_mode, |d| {
                             d.child(self.record_bounds(&format!("member-band-list-{group}")))
                         })
-                        .on_scroll_wheel(move |event, window, cx| {
+                        .on_scroll(move |event, window, cx| {
                             let delta = event.delta.pixel_delta(px(20.));
                             if delta.x.abs() >= px(0.1) || delta.y.abs() < px(0.1) {
                                 return;

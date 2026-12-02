@@ -170,7 +170,7 @@ impl SionApp {
 
     /// Ferme la modale sans envoyer d'arrêt : le moteur a déjà invalidé la
     /// tentative (changement de salon, fin d'appel, état non actif).
-    pub(super) fn abandon_camera_modal(&mut self, window: &mut Window) {
+    pub(super) fn abandon_camera_modal(&mut self, window: &mut Window, cx: &mut App) {
         self.release_camera_modal(window, cx);
     }
 

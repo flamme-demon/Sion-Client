@@ -303,7 +303,7 @@ pub(crate) fn keystroke_to_hotkey(spec: &str, layout: HKL) -> Option<(HOT_KEY_MO
     if spec.is_empty() {
         return None;
     }
-    let keystroke = gpui::Keystroke::parse(spec).ok()?;
+    let keystroke = crate::shortcuts::parse(spec)?;
     if keystroke.key.is_empty() {
         return None;
     }

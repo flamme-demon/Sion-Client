@@ -3851,7 +3851,7 @@ impl SionApp {
                             div()
                                 .relative()
                                 .child(
-                                    Input::new(&f.input)
+                                    Input::new(f.input.line_state())
                                         .w_full()
                                         .large()
                                         .h(px(44.))

@@ -236,7 +236,7 @@ impl SionApp {
         self.overlay
             .as_ref()
             .and_then(|overlay| overlay.fields.iter().find(|field| field.key == key))
-            .map(|field| field.input.read(cx).value().to_string())
+            .map(|field| field.input.value(cx).to_string())
             .unwrap_or_default()
     }
 
@@ -253,8 +253,7 @@ impl SionApp {
             .and_then(|overlay| overlay.fields.iter().find(|field| field.key == key))
         {
             field
-                .input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
+                .input.set_value(value, window, cx);
         }
     }
 
@@ -986,8 +985,7 @@ impl SionApp {
                 .and_then(|o| o.fields.iter().find(|f| f.key == key))
             {
                 field
-                    .input
-                    .update(cx, |input, cx| input.set_value(value, window, cx));
+                    .input.set_value(value, window, cx);
             }
         }
     }
@@ -1027,10 +1025,10 @@ impl SionApp {
         {
             // Le mode lien s'ouvre prêt à coller l'adresse ; revenir au
             // fichier vide le champ.
-            field.input.update(cx, |input, cx| match mode {
-                SourceMode::Url => input.focus(window, cx),
-                SourceMode::File => input.set_value("", window, cx),
-            });
+            match mode {
+                SourceMode::Url => field.input.focus(window, cx),
+                SourceMode::File => field.input.set_value("", window, cx),
+            }
         }
         cx.notify();
     }
@@ -1110,7 +1108,7 @@ impl SionApp {
             .overlay
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
-            .map(|field| field.input.clone());
+            .map(|field| field.input.line_state().clone());
         // Le nom n'est jamais déduit du fichier ni du titre du lien : il est
         // obligatoire et laissé vide pour que l'utilisateur le choisisse.
         if let Some(field) = field {
@@ -1509,8 +1507,7 @@ impl SionApp {
         for (key, value) in values {
             if let Some(field) = overlay.fields.iter().find(|field| field.key == key) {
                 field
-                    .input
-                    .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                    .input.set_value(value.clone(), window, cx);
             }
         }
     }
@@ -1798,7 +1795,7 @@ impl SionApp {
         self.overlay
             .as_ref()
             .and_then(|overlay| overlay.fields.iter().find(|field| field.key == "gain"))
-            .and_then(|field| field.input.read(cx).value().parse::<f32>().ok())
+            .and_then(|field| field.input.value(cx).parse::<f32>().ok())
             .map(quantize_gain)
             .unwrap_or(audio_trim::GAIN_DEFAULT)
     }
@@ -2315,7 +2312,7 @@ impl SionApp {
         let fields: HashMap<_, _> = overlay
             .fields
             .iter()
-            .map(|f| (f.key, f.input.clone()))
+            .map(|f| (f.key, f.input.line_state().clone()))
             .collect();
         let value = |key: &str| {
             fields
@@ -3241,7 +3238,7 @@ impl SionApp {
         let fields: HashMap<_, _> = overlay
             .fields
             .iter()
-            .map(|f| (f.key, f.input.clone()))
+            .map(|f| (f.key, f.input.line_state().clone()))
             .collect();
         let value = |key: &str| {
             fields
@@ -3898,7 +3895,7 @@ impl SionApp {
         for field in &overlay.fields {
             fields.insert(
                 field.key.into(),
-                json!(field.input.read(cx).value().to_string()),
+                json!(field.input.value(cx).to_string()),
             );
         }
         // Une seule source part avec la requête : le mode décide, et
@@ -4057,7 +4054,7 @@ impl SionApp {
             .fields
             .iter()
             .find(|f| f.key == "gain")
-            .and_then(|f| f.input.read(cx).value().parse::<f32>().ok())
+            .and_then(|f| f.input.value(cx).parse::<f32>().ok())
             .unwrap_or(1.);
         if !gain.is_finite() || !(0. ..=3.).contains(&gain) {
             return;
@@ -4132,7 +4129,7 @@ impl SionApp {
         for field in &overlay.fields {
             fields.insert(
                 field.key.into(),
-                json!(field.input.read(cx).value().to_string()),
+                json!(field.input.value(cx).to_string()),
             );
         }
         if !meme {

@@ -123,7 +123,13 @@ impl SionApp {
         true
     }
 
-    pub(super) fn open_chat_image(&mut self, event: &str, image: &str, window: &mut Window) {
+    pub(super) fn open_chat_image(
+        &mut self,
+        event: &str,
+        image: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let index = self
             .active_messages()
             .iter()
@@ -172,10 +178,10 @@ impl SionApp {
         if detached {
             self.previous_overlay = self.overlay.take();
         }
-        self.show_gallery_image(window);
+        self.show_gallery_image(window, cx);
     }
 
-    pub(super) fn navigate_image(&mut self, direction: i32, window: &mut Window) {
+    pub(super) fn navigate_image(&mut self, direction: i32, window: &mut Window, cx: &mut App) {
         // Vérifier l'origine en lecture seule, puis seulement ensuite prendre
         // l'emprunt mutable de la galerie (sinon `self.user_id()` et
         // `self.preferences` entrent en conflit avec `as_mut`).
@@ -197,7 +203,7 @@ impl SionApp {
             return;
         };
         gallery.index = index;
-        self.show_gallery_image(window);
+        self.show_gallery_image(window, cx);
     }
 
     /// Répond à l'image affichée. Le bouton n'existe que pour une image
@@ -231,7 +237,7 @@ impl SionApp {
         self.act(UiAction::Reply(event), window, cx);
     }
 
-    fn show_gallery_image(&mut self, window: &mut Window) {
+    fn show_gallery_image(&mut self, window: &mut Window, cx: &mut App) {
         let Some(gallery) = self.image_gallery.as_ref() else {
             return;
         };

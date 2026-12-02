@@ -141,7 +141,7 @@ impl SionApp {
             // `mouse_down` en phase bubble : l'arrêter ici empêche le clic
             // dans la carte d'atteindre ce listener ou un ancêtre équivalent.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, _| this.error_hovered = *hovered))
             .flex()
             .items_start()
