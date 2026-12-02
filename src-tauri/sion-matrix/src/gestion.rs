@@ -742,7 +742,7 @@ impl CoeurMatrix {
         let salon = self.salon(salon).await?;
         let type_: mime::Mime = mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let reponse = Box::pin(salon.client().media().upload(&type_, octets, None).into_future()).await?;
-        Box::pin(salon.send_state_event_raw("m.room.avatar", "", json!({ "url": reponse.content_uri }))).await?;
+        Box::pin(salon.send_state_event_raw("m.room.avatar", "", json!({ "url": reponse.content_uri })).into_future()).await?;
         Ok(())
     }
 
@@ -757,7 +757,7 @@ impl CoeurMatrix {
         let salon = self.salon(salon).await?;
         let devient_publique = publique && salon.join_rule() != Some(JoinRule::Public);
         let regle = if publique { "public" } else { "invite" };
-        Box::pin(salon.send_state_event_raw("m.room.join_rules", "", json!({ "join_rule": regle }))).await?;
+        Box::pin(salon.send_state_event_raw("m.room.join_rules", "", json!({ "join_rule": regle })).into_future()).await?;
         if devient_publique {
             Box::pin(self.ouvrir_a_tous(&id)).await;
         }
@@ -787,7 +787,7 @@ impl CoeurMatrix {
                     "m.room.canonical_alias",
                     "",
                     json!({ "alias": alias }),
-                ))
+                ).into_future())
                 .await?;
             }
             None => {
@@ -807,7 +807,7 @@ impl CoeurMatrix {
                     }
                 }
                 let salon = self.salon(salon).await?;
-                Box::pin(salon.send_state_event_raw("m.room.canonical_alias", "", json!({})))
+                Box::pin(salon.send_state_event_raw("m.room.canonical_alias", "", json!({})).into_future())
                     .await?;
             }
         }
@@ -1233,7 +1233,7 @@ impl CoeurMatrix {
         let id = self.salon_admin().await?.ok_or_else(|| Erreur::Autre("Admin room not found".into()))?;
         let salon = self.salon(&id).await?;
         let robot = administration::robot(&serveur);
-        let (cache, _poignees) = salon.event_cache().await.map_err(|e| Erreur::Autre(e.to_string()))?;
+        let (cache, _poignees) = crate::fil::cache_du_salon(&salon).await?;
         let (_, mut abonnement) = cache.subscribe().await.map_err(|e| Erreur::Autre(e.to_string()))?;
         // Ancre : dernier événement du fil avant l'envoi. Seul ce qui arrive
         // ensuite peut être la réponse à cette commande.

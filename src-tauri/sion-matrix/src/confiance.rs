@@ -338,7 +338,7 @@ async fn telecharger_la_sauvegarde(client: &Client) -> Resultat<usize> {
 /// re-déchiffreur ne s'en aperçoit pas de lui-même — constaté sur le banc
 /// local, le fil restait « 🔒 » indéfiniment.
 async fn relancer_dechiffrement(client: &Client, salon: &matrix_sdk::Room) {
-    let Ok((cache, _)) = salon.event_cache().await else { return };
+    let Ok((cache, _)) = crate::fil::cache_du_salon(salon).await else { return };
     let sessions: BTreeSet<String> = cache
         .events()
         .await
@@ -351,11 +351,13 @@ async fn relancer_dechiffrement(client: &Client, salon: &matrix_sdk::Room) {
     if sessions.is_empty() {
         return;
     }
-    client.event_cache().request_decryption(DecryptionRetryRequest {
-        room_id: salon.room_id().to_owned(),
-        utd_session_ids: sessions,
-        refresh_info_session_ids: BTreeSet::new(),
-    });
+    if let Some(cache_client) = client.event_cache() {
+        cache_client.request_decryption(DecryptionRetryRequest {
+            room_id: salon.room_id().to_owned(),
+            utd_session_ids: sessions,
+            refresh_info_session_ids: BTreeSet::new(),
+        });
+    }
 }
 
 fn recuperation(e: matrix_sdk::encryption::recovery::RecoveryError) -> Erreur {

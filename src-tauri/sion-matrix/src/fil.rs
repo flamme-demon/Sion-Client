@@ -312,7 +312,7 @@ impl Fils {
     /// Suit un salon jusqu'à ce que la tâche soit arrêtée : son fil, ses
     /// accusés de lecture, qui y écrit, et la liste des ignorés.
     pub async fn suivre(self, salon: Room) {
-        let (cache, _poignees) = match salon.event_cache().await {
+        let (cache, _poignees) = match cache_du_salon(&salon).await {
             Ok(c) => c,
             Err(e) => {
                 log::error!("[Sion][matrix] fil de {} indisponible : {e}", salon.room_id());
@@ -524,14 +524,14 @@ impl Fils {
     pub async fn charger_historique(&self, salon: &Room) -> Resultat<bool> {
         let id = salon.room_id().to_string();
         if self.nombre_de_messages(&id) >= MAX_HISTORIQUE {
-            if let Ok((cache, _)) = salon.event_cache().await {
+            if let Ok((cache, _)) = cache_du_salon(salon).await {
                 if let Ok(evenements) = cache.events().await {
                     self.publier(salon, &evenements, Some(false)).await;
                 }
             }
             return Ok(false);
         }
-        let (cache, _poignees) = salon.event_cache().await.map_err(|e| Erreur::Autre(e.to_string()))?;
+        let (cache, _poignees) = cache_du_salon(salon).await?;
         let cible = self.nombre_de_messages(&id) + MESSAGES_PAR_CRAN;
         let mut reste = true;
         for _ in 0..PAGES_MAX {
@@ -552,9 +552,22 @@ impl Fils {
     }
 }
 
+/// Vue du cache d'événements sur un salon. matrix-sdk 0.20 a retiré
+/// `Room::event_cache` : le cache du client est toujours actif, et le
+/// re-déchiffreur démarre de lui-même après l'authentification.
+pub(crate) async fn cache_du_salon(
+    salon: &Room,
+) -> Resultat<(RoomEventCache, std::sync::Arc<matrix_sdk::event_cache::EventCacheDropHandles>)> {
+    let client = salon.client();
+    let cache = client
+        .event_cache()
+        .ok_or_else(|| Erreur::Autre("cache d'événements indisponible".into()))?;
+    cache.room(salon.room_id()).await.map_err(|e| Erreur::Autre(e.to_string()))
+}
+
 /// Utilisateurs ignorés du compte (`m.ignored_user_list`).
 fn ignores(salon: &Room) -> HashSet<String> {
-    salon.client().subscribe_to_ignore_user_list_changes().get().into_iter().collect()
+    salon.client().subscribe_to_ignore_user_list_changes().get().iter().map(ToString::to_string).collect()
 }
 
 fn personne(profils: &HashMap<String, (Option<String>, Option<String>)>, id: &str) -> Personne {
@@ -606,7 +619,7 @@ impl Fils {
         if ids.is_empty() {
             return Vec::new();
         }
-        let charges: Vec<EvenementBrut> = match salon.event_cache().await {
+        let charges: Vec<EvenementBrut> = match cache_du_salon(salon).await {
             Ok((cache, _)) => cache.events().await.unwrap_or_default().iter().filter_map(brut).collect(),
             Err(_) => Vec::new(),
         };
@@ -636,7 +649,7 @@ impl Fils {
 
 /// Accusé de lecture sur le dernier événement du fil (`markRoomAsRead`).
 pub(crate) async fn marquer_lu(salon: &Room) {
-    let Ok((cache, _)) = salon.event_cache().await else { return };
+    let Ok((cache, _)) = cache_du_salon(salon).await else { return };
     let Ok(evenements) = cache.events().await else { return };
     let Some(dernier) = evenements.iter().rev().find_map(|e| e.event_id().map(|id| id.to_owned())) else { return };
     if let Err(e) = salon.send_single_receipt(ReceiptType::Read, ReceiptThread::Unthreaded, dernier).await {

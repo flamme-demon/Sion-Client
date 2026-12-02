@@ -35,17 +35,17 @@ log = "0.4"
 libloading = "=0.8.9"
 # Reprise du profil Tauri : lecture du localStorage WebKitGTK (SQLite) sur une
 # copie. Même version que celle déjà tirée par matrix-sdk-sqlite (Cargo.lock).
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
 # Reprise du profil Tauri : lecture pure Rust du LevelDB WebView2 sur une
 # copie (aucun lien C++, aucun LOCK sur le dossier d'origine).
 rusty-leveldb = "=4.0.2"
 # Vérification hors ligne de la session déplacée : ouverture du magasin de
 # chiffrement avec sa phrase de passe, sans aucun appel réseau. Même version
 # que sion-matrix.
-matrix-sdk-sqlite = { version = "=0.19.1", default-features = false, features = ["crypto-store"] }
+matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["crypto-store"] }
 # Fermeture explicite des connexions du magasin avant renommage/suppression
 # du dossier (trait `CryptoStore::close`, API de matrix-sdk-sqlite).
-matrix-sdk-crypto = { version = "=0.19.1", default-features = false }
+matrix-sdk-crypto = { version = "=0.20.0", default-features = false }
 material-colors = "=0.5.0"
 mime_guess = "2"
 open = "5"

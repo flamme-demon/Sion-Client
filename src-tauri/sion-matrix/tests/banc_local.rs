@@ -136,7 +136,7 @@ async fn banc_local_t4_t5() {
             !matches!(ev.kind, matrix_sdk::deserialized_responses::TimelineEventKind::UnableToDecrypt { .. })
         );
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let (cache, _) = room.event_cache().await.unwrap();
+        let (cache, _) = client2.event_cache().unwrap().room(room.room_id()).await.unwrap();
         let evs = cache.events().await.unwrap();
         let utd: Vec<_> = evs
             .iter()

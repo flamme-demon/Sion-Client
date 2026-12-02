@@ -156,7 +156,7 @@ impl CoeurMatrix {
         let salon = self.salon(salon).await?;
         let actuels: Vec<String> = salon.pinned_event_ids().unwrap_or_default().iter().map(|e| e.to_string()).collect();
         let contenu = envoi::epinglage(&actuels, cible.as_str());
-        Box::pin(salon.send_state_event_raw("m.room.pinned_events", "", contenu)).await?;
+        Box::pin(salon.send_state_event_raw("m.room.pinned_events", "", contenu).into_future()).await?;
         Ok(())
     }
 

@@ -74,18 +74,6 @@ fn reglages_chiffrement() -> EncryptionSettings {
     }
 }
 
-/// Active le cache d'événements APRÈS l'authentification et AVANT la
-/// première synchro :
-/// - avant la synchro, sinon le fil de la première lui échappe (il n'écoute
-///   que les synchros qui suivent) ;
-/// - après l'authentification, sinon son re-déchiffreur (« R2D2 ») ne trouve
-///   pas de machine de chiffrement et s'arrête pour de bon : une clé arrivée
-///   en retard ou restaurée de la sauvegarde ne re-déchiffrait plus rien
-///   (constaté sur le banc local, 27/09).
-fn activer_cache(client: &Client) -> Resultat<()> {
-    client.event_cache().subscribe().map_err(|e| Erreur::Autre(e.to_string()))
-}
-
 /// Essais de lecture du trousseau à la reprise, deux secondes d'écart.
 const ESSAIS_COFFRE: u32 = 5;
 
@@ -384,7 +372,6 @@ impl CoeurMatrix {
             };
             connexion.initial_device_display_name(&self.nom_appareil).await?;
             client_connecte = Some(client.clone());
-            activer_cache(&client)?;
             let s = client.matrix_auth().session().ok_or(Erreur::PasDeSession)?;
             Session {
                 serveur: client.homeserver().to_string(),
@@ -471,7 +458,6 @@ impl CoeurMatrix {
                 },
             })
             .await?;
-        activer_cache(&client)?;
 
         match client.sync_once(synchro_immediate()).await {
             Ok(_) => {

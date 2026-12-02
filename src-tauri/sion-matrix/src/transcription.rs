@@ -4,6 +4,7 @@
 //!
 //! Aucune règle d'acceptation ici : le cœur expose les faits, `sion-gpui`
 //! décide (le critère 5 dépend de l'état vocal, qui vit dans l'interface).
+use std::future::IntoFuture;
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::api::client::uiaa::UiaaResponse;
 use matrix_sdk::ruma::api::error::{ErrorKind, FromHttpResponseError, RetryAfter};
@@ -347,7 +348,7 @@ impl CoeurMatrix {
     /// Pose le tombstone `com.sion.transcript.deleted` (état, clé vide).
     pub async fn marquer_session_supprimee(&self, salon: &str, contenu: Value) -> Resultat<()> {
         let room = self.salon(salon).await?;
-        Box::pin(room.send_state_event_raw(TYPE_SUPPRIME, "", contenu)).await?;
+        Box::pin(room.send_state_event_raw(TYPE_SUPPRIME, "", contenu).into_future()).await?;
         Ok(())
     }
 

@@ -457,7 +457,7 @@ impl CoeurMatrix {
 
     async fn envoyer_etat_(&self, salon: &str, type_: &str, cle: &str, contenu: Value) -> Resultat<()> {
         let salon = self.salon(salon).await?;
-        Box::pin(salon.send_state_event_raw(type_, cle, contenu)).await?;
+        Box::pin(salon.send_state_event_raw(type_, cle, contenu).into_future()).await?;
         Ok(())
     }
 
