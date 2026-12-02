@@ -261,7 +261,7 @@ def port_directory(entry, version):
     return port, failed
 
 
-def update(entries, version=None):
+def update(entries, version=None, dry_run=False):
     """Passe chaque dépendance à sa dernière version (ou `version`) et réapplique
     les patchs. Rien n'est modifié tant qu'un patch ne s'applique pas."""
     status = 0
@@ -277,9 +277,12 @@ def update(entries, version=None):
         with tempfile.TemporaryDirectory(prefix="sion-vendor-") as temporary:
             try:
                 build(candidate, Path(temporary))
-            except SystemExit:
+            except SystemExit as failure:
                 port, failed = port_directory(candidate, target)
                 print(f"✗ {entry['path']} : {entry['name']} {entry['version']} → {target} bloqué :")
+                if not failed:
+                    for line in str(failure).splitlines()[:8]:
+                        print(f"    {line}")
                 for patch, error in failed:
                     print(f"    {patch.relative_to(ROOT)} ne s'applique plus")
                     for line in error.splitlines()[:6]:
@@ -288,6 +291,10 @@ def update(entries, version=None):
                 print("    Porter le patch (ou le retirer si l'amont a corrigé), puis relancer update.")
                 status = 1
                 continue
+        if dry_run:
+            print(f"↑ {entry['path']} : {entry['name']} {entry['version']} → {target}, "
+                  f"les {len(patches(entry))} patchs s'appliquent (essai, rien écrit)")
+            continue
         set_manifest_version(entry, target, sha)
         apply([candidate])
         print(f"↑ {entry['path']} : {entry['name']} {entry['version']} → {target}, "
@@ -301,6 +308,7 @@ def main():
     parser.add_argument("command", choices=["check", "apply", "diff", "outdated", "update"])
     parser.add_argument("path", nargs="?", help="dossier vendor (tous si absent ; requis pour diff)")
     parser.add_argument("--version", help="update : version précise au lieu de la dernière")
+    parser.add_argument("--dry-run", action="store_true", help="update : essayer sans rien écrire")
     args = parser.parse_args()
     entries = selected(load(), args.path)
     if args.command == "diff" and args.path is None:
@@ -308,7 +316,7 @@ def main():
     if args.command == "update":
         if args.version and args.path is None:
             raise SystemExit("update --version : indiquer le dossier vendor")
-        return update(entries, args.version)
+        return update(entries, args.version, args.dry_run)
     return {"check": check, "apply": apply, "diff": diff, "outdated": outdated}[args.command](entries)
 
 
