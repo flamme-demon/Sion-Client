@@ -491,7 +491,7 @@ jobs:
       # Même chaîne que sion-gpui/ et crates/sion-video/ (rust-toolchain.toml).
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.98.1'
+          toolchain: '1.100.1'
           components: rustfmt, clippy
           targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu, x86_64-pc-windows-msvc
 
@@ -615,7 +615,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.98.1'
+          toolchain: '1.100.1'
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
 

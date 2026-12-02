@@ -904,15 +904,16 @@ fn module_path(root: &std::path::Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 fn module_path(root: &std::path::Path) -> std::path::PathBuf {
-    // `cargo test --bin` runs from `target/debug/deps`; `run-gpui.sh` builds
-    // the module next to the application binary, one directory up. Tests must
+    // `run-gpui.sh` builds the module next to the application binary
+    // (`target/debug/sion-gpui-libs`). The test binary lives below it:
+    // `target/debug/deps` with the classic cargo layout, or
+    // `target/debug/build/sion-gpui/<hash>/out` since cargo 1.100. Tests must
     // load the same native module as the app, never an external program.
     let local = root.join("sion-gpui-libs").join(MODULE_FILE);
-    if local.is_file() {
-        return local;
-    }
-    root.parent()
-        .map(|parent| parent.join("sion-gpui-libs").join(MODULE_FILE))
+    root.ancestors()
+        .take(5)
+        .map(|dir| dir.join("sion-gpui-libs").join(MODULE_FILE))
+        .find(|path| path.is_file())
         .unwrap_or(local)
 }
 
