@@ -105,7 +105,10 @@ tikv-jemallocator = "0.7"
 # dédié (voir src/portal_glib.rs). Même version que celle de libwebrtc.
 glib = "0.21"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+# async-io, comme ashpd (imposé par GPUI Kit) : avec `tokio`, l'unification
+# des features faisait exiger un runtime Tokio à tout zbus, et la lecture des
+# réglages du portail par gpui-pre-linux paniquait au démarrage.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # Copie d'image sur Wayland (wlr-data-control) : même crate que Tauri.
