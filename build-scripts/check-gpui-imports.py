@@ -750,6 +750,13 @@ def exercise(window, process, log, destination):
         assert "publish-import" in layout(), "Envoyer disparaît alors qu'une sélection valide existe"
         assert "prepare-import" not in layout() or draft().get("prepared_key") is None
 
+        # Sans nom, Envoyer ne publie rien ; le champ n'est jamais prérempli.
+        assert fields()["name"] == "", ("Nom prérempli depuis le fichier", fields())
+        click("publish-import", "board-import-dialog")
+        time.sleep(.8)
+        assert not (f.profile/"preview-import-publish.json").exists(), "Publié sans nom"
+        enter("board-import-name", "name", "Decoupe")
+
         # Un seul clic sur Envoyer : prépare puis publie. Payload = sélection.
         region = trim()
         click("publish-import", "board-import-dialog")
@@ -862,6 +869,9 @@ def exercise(window, process, log, destination):
         assert draft().get("source_name") == ("controle.mp4" if meme else "controle.wav")
         assert float(fields()["end"]) == (10 if meme else 20)
         assert fields()["category"] == "Jeux", "Ajouter perd la catégorie sélectionnée"
+        # Le nom n'est jamais déduit du fichier : l'utilisateur le choisit.
+        assert fields()["name"] == "", ("Nom prérempli depuis le fichier", fields())
+        f.wait(lambda: "board-import-name-required" in layout(), "Le nom obligatoire n’est pas signalé")
         f.wait(lambda: "board-import-origin" in layout(), "Le nom de la source locale n’est pas peint")
         assert "pick-import-file" not in layout(), "Le second bouton fichier est encore là"
         # La sonde de disposition est écrite au prepaint : laisser la frame se

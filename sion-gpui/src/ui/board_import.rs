@@ -2,7 +2,7 @@ use super::chat_video::{format_duration, format_size};
 use super::*;
 use crate::imports::{
     BoardUrlOutcome, BoardUrlStep, ImportDraft, ImportIntent, ImportOrigin, ImportPending,
-    ImportPhase, SourceMode, TimeRange, UrlDownloadIntent, auto_name, clip_range,
+    ImportPhase, SourceMode, TimeRange, UrlDownloadIntent, clip_range,
     import_fields_fingerprint, import_fingerprint, name_limit, published_name, url_download_range,
     url_format_size, url_needs_range, url_sound_size_allowed, MEME_MAX_SECONDS, MEME_MIN_SECONDS,
     SOUND_MAX_SECONDS, SOUND_MIN_SECONDS,
@@ -881,7 +881,6 @@ impl SionApp {
                     "source_size": source.size,
                     "source_mime": source.mime,
                     "duration": source.duration,
-                    "name": source.title,
                     // Origine d'affichage, pas une seconde source : le mode
                     // technique reste `File` (source stagée, URL vide).
                     "origin": "link",
@@ -1111,16 +1110,11 @@ impl SionApp {
             .as_ref()
             .and_then(|o| o.fields.iter().find(|f| f.key == "name"))
             .map(|field| field.input.clone());
+        // Le nom n'est jamais déduit du fichier ni du titre du lien : il est
+        // obligatoire et laissé vide pour que l'utilisateur le choisisse.
         if let Some(field) = field {
-            if metadata["origin"] == "link" {
-                if field.read(cx).value().trim().is_empty() {
-                    field.update(cx, |input, cx| input.focus(window, cx));
-                }
-            } else if let Some(name) = metadata["name"].as_str() {
-                if field.read(cx).value().trim().is_empty() {
-                    let name = auto_name(name, meme);
-                    field.update(cx, |input, cx| input.set_value(name, window, cx));
-                }
+            if field.read(cx).value().trim().is_empty() {
+                field.update(cx, |input, cx| input.focus(window, cx));
             }
         }
         // Son comme mème : le découpeur visuel. Sans durée connue, il n'y en
@@ -3497,7 +3491,21 @@ impl SionApp {
                                             limit
                                         ))),
                                 )
-                                .child(field("name", false)),
+                                .child(field("name", false))
+                                // Le nom n'est jamais prérempli : il est
+                                // obligatoire, et l'indication dit pourquoi
+                                // Envoyer reste grisé.
+                                .when(name.trim().is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .relative()
+                                            .pt(px(4.))
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .child(t("gpui.importNameRequired"))
+                                            .child(self.record_bounds("board-import-name-required")),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -3838,10 +3846,15 @@ impl SionApp {
     }
 
     /// Nom, gain et plage valides : les mêmes règles que Tauri avant d'envoyer.
-    fn import_form_valid(&self, cx: &App) -> bool {
+    /// Formulaire prêt pour une préparation. Le nom n'est exigé que pour
+    /// publier (`require_name`) : « Tester chez moi » écoute un mème encore
+    /// sans nom.
+    fn import_form_valid(&self, require_name: bool, cx: &App) -> bool {
         let meme = self.import_meme();
         let name = self.import_field("name", cx);
-        if published_name(meme, &name).is_err() || name.chars().count() > name_limit(meme) {
+        if require_name
+            && (published_name(meme, &name).is_err() || name.chars().count() > name_limit(meme))
+        {
             return false;
         }
         let gain = self.import_field("gain", cx);
@@ -3986,7 +3999,7 @@ impl SionApp {
         if !meme {
             self.sync_import_trim_fields(window, cx);
         }
-        if !self.import_form_valid(cx) {
+        if !self.import_form_valid(intent == ImportIntent::Send, cx) {
             return;
         }
         if self.prepared_clip_matches(cx) {
@@ -4365,14 +4378,12 @@ impl SionApp {
                 "duration":duration,
                 "width":320,
                 "height":240,
-                "name":"Extrait de contrôle",
             }})
         } else if stage == "inspect-url" {
             json!({"import":{
                 "url":fields["url"],
                 "title":"Extrait de contrôle",
                 "duration":25.,
-                "name":"Extrait de contrôle",
                 "origin":"link",
                 "origin_url":fields["url"],
                 "origin_title":"Extrait de contrôle",

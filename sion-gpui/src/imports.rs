@@ -618,25 +618,11 @@ pub fn keep_original(
         && source_bytes <= max_bytes
 }
 
-/// Nom par défaut depuis le fichier, tronqué à la limite de la board.
-pub fn auto_name(file_name: &str, meme: bool) -> String {
-    Path::new(file_name)
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .chars()
-        .take(name_limit(meme))
-        .collect()
-}
-
-/// Nom publié : un son exige un nom, un mème vide devient « meme » (Tauri) ;
-/// la limite est refusée plutôt que tronquée en silence à l'envoi.
+/// Nom publié : obligatoire pour un son comme pour un mème, jamais déduit
+/// du fichier ; la limite est refusée plutôt que tronquée en silence.
 pub fn published_name(meme: bool, raw: &str) -> Result<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        anyhow::ensure!(meme, t("gpui.importNameRequired"));
-        return Ok("meme".into());
-    }
+    anyhow::ensure!(!trimmed.is_empty(), t("gpui.importNameRequired"));
     let limit = name_limit(meme);
     anyhow::ensure!(
         trimmed.chars().count() <= limit,
@@ -1356,7 +1342,6 @@ impl Backend {
             metadata["source_name"] = json!(name);
             metadata["source_size"] = json!(size);
             metadata["source_mime"] = json!(mime);
-            metadata["name"] = json!(auto_name(&name, meme));
             self.events
                 .send(Event::Completed {
                     id,
@@ -1378,7 +1363,6 @@ impl Backend {
                     "url": url.as_str(),
                     "title": data["title"],
                     "duration": data["duration"],
-                    "name": data["title"].as_str().map(|title| auto_name(title, meme)),
                 }))
             }).await??;
             self.events
@@ -2231,18 +2215,15 @@ mod tests {
     }
 
     #[test]
-    fn names_are_bounded_per_board_and_memes_default() {
-        assert_eq!(published_name(true, "").unwrap(), "meme");
+    fn names_are_required_and_bounded_per_board() {
+        assert!(published_name(true, "").is_err());
+        assert!(published_name(true, "  ").is_err());
         assert!(published_name(false, "   ").is_err());
         assert_eq!(published_name(false, "  Air horn  ").unwrap(), "Air horn");
         assert!(published_name(false, &"a".repeat(60)).is_ok());
         assert!(published_name(false, &"a".repeat(61)).is_err());
         assert!(published_name(true, &"a".repeat(40)).is_ok());
         assert!(published_name(true, &"a".repeat(41)).is_err());
-        let long = format!("{}.mp3", "x".repeat(70));
-        assert_eq!(auto_name(&long, false).chars().count(), 60);
-        assert_eq!(auto_name(&long, true).chars().count(), 40);
-        assert_eq!(published_name(false, &auto_name(&long, false)).unwrap().len(), 60);
     }
 
     #[test]

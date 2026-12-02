@@ -2911,11 +2911,13 @@ impl Backend {
                 result = json!({ "reply": self.core.commande_admin(text("command")).await? });
             }
             Mutation::EditSound => {
+                // Même règle qu'à l'ajout : nom obligatoire, borné.
+                let name = crate::imports::published_name(false, text("name"))?;
                 self.core
                     .modifier_son_dans(
                         board,
                         target,
-                        text("name"),
+                        &name,
                         text("category"),
                         Some(text("emoji")),
                         text("gain")
@@ -2931,11 +2933,12 @@ impl Backend {
                 self.load_boards(board.map(str::to_owned)).await?;
             }
             Mutation::EditMeme => {
+                let name = crate::imports::published_name(true, text("name"))?;
                 self.core
                     .modifier_meme_dans(
                         board,
                         target,
-                        text("name"),
+                        &name,
                         Some(text("emoji")),
                         Some(text("category")),
                     )
