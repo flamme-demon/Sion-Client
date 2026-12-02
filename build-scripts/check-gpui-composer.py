@@ -104,7 +104,9 @@ def exercise(window, process, log, destination):
         for file in files():
             box=data.get("pending-file-"+file["id"])
             if box:
-                assert box[2] <= 209 and 63 <= box[3] <= 100,(file,box)
+                # Une carte en erreur s'élargit pour lire son message en entier.
+                wide=file["stage"]=="error"
+                assert box[2] <= (281 if wide else 209) and 63 <= box[3] <= (120 if wide else 100),(file,box)
                 thumb=data.get("draft-thumbnail-"+file["id"]);meta=data.get("draft-meta-"+file["id"])
                 if thumb and meta:assert thumb[2:]==[48.,48.] and meta[0] >= thumb[0]+thumb[2]+9,(thumb,meta)
         f.capture(name)
@@ -179,7 +181,21 @@ def exercise(window, process, log, destination):
 
     select(["missing","directory","oversized"])
     f.wait(lambda:len(files())==3 and all(x["stage"]=="error" for x in files()),"Validation de fichier absente")
-    assert all(x["error"] for x in files());verify("validation-errors");clear()
+    assert all(x["error"] for x in files());verify("validation-errors")
+    # Trop lourd mais compressible : « Compresser pour l’envoyer » remplace
+    # la pièce jointe par une archive .zip, sous le même identifiant, sans
+    # toucher au fichier d’origine.
+    big=next(x for x in files() if x["name"]=="trop-grand.bin")
+    assert big["compression"]=="archive",big
+    assert all(x["compression"] is None for x in files() if x["id"]!=big["id"]),files()
+    original_size=Path(manifest["oversized"]).stat().st_size
+    f.click("compress-attachment-"+big["id"])
+    f.wait(lambda:next(x for x in files() if x["id"]==big["id"])["stage"]=="ready","La compression n’aboutit pas")
+    done=next(x for x in files() if x["id"]==big["id"])
+    assert done["name"]=="trop-grand.bin.zip" and done["mime"]=="application/zip" and done["owned"],done
+    assert done["size"]<4*1024*1024 and done["compression"] is None,done
+    assert Path(manifest["oversized"]).stat().st_size==original_size,"L’original a été modifié"
+    verify("compressed-archive");clear()
     command(op="clipboard-image");f.key("ctrl+v");ready(1)
     pasted=files()[0];assert pasted["owned"] and Path(pasted["path"]).is_file()
     verify("pasted-image");remove(pasted)

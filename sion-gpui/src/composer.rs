@@ -81,9 +81,68 @@ pub fn modified(metadata: &std::fs::Metadata) -> Option<u128> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileStage {
     Preparing,
+    /// Compression locale en cours, avec son avancement (0 à 100).
+    Compressing(u8),
     Ready,
     Sending,
     Error(String),
+}
+
+/// Façon de faire passer une pièce jointe trop lourde sous la limite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    /// Conversion AV1 visée sous la limite (perte de qualité).
+    Video,
+    /// Définition réduite puis JPEG (perte de définition).
+    Image,
+    /// Archive `.zip`, sans perte.
+    Archive,
+}
+
+/// Pièce jointe refusée car trop lourde : sa taille, la limite du serveur et
+/// la compression qu'on peut proposer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Oversize {
+    pub size: u64,
+    pub limit: u64,
+    pub compression: Option<Compression>,
+}
+
+/// Formats déjà compressés : une archive ne les réduirait presque pas, et
+/// les réencoder n'est pas le rôle d'une pièce jointe.
+const ALREADY_COMPRESSED: &[&str] = &[
+    "zip", "gz", "tgz", "bz2", "tbz", "xz", "txz", "zst", "7z", "rar", "lz", "lzma", "lz4", "cab",
+    "jar", "apk", "aab", "ipa", "deb", "rpm", "dmg", "msi", "docx", "xlsx", "pptx", "odt", "ods",
+    "odp", "epub", "pdf", "mp3", "aac", "m4a", "ogg", "oga", "opus", "flac", "wma", "gif", "heic",
+    "heif", "avif", "jxl",
+];
+const VIDEOS: &[&str] = &[
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp",
+];
+const IMAGES: &[&str] = &["png", "bmp", "tif", "tiff", "jpg", "jpeg", "webp"];
+
+/// Compression proposée pour un fichier, d'après son extension puis son
+/// type MIME. `None` : déjà compressé, rien à gagner.
+pub fn compression_for(name: &str, mime: &str) -> Option<Compression> {
+    let extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ALREADY_COMPRESSED.contains(&extension.as_str()) {
+        return None;
+    }
+    if VIDEOS.contains(&extension.as_str()) || (extension.is_empty() && mime.starts_with("video/")) {
+        return Some(Compression::Video);
+    }
+    if IMAGES.contains(&extension.as_str()) {
+        return Some(Compression::Image);
+    }
+    if mime.starts_with("audio/") || mime.starts_with("image/") || mime.starts_with("video/") {
+        // Média dans un format non géré ici (HEIC, AVIF…) : pas de promesse.
+        return None;
+    }
+    Some(Compression::Archive)
 }
 
 /// Only local, explicit file URIs count as attachments. Plain paths and web
@@ -119,6 +178,24 @@ pub fn file_uris(text: &str) -> Option<Vec<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compression_follows_the_kind_of_file() {
+        use super::{Compression, compression_for};
+        assert_eq!(compression_for("Rain on Window.mp4", "video/mp4"), Some(Compression::Video));
+        assert_eq!(compression_for("clip.MKV", ""), Some(Compression::Video));
+        assert_eq!(compression_for("capture.png", "image/png"), Some(Compression::Image));
+        assert_eq!(compression_for("scan.TIFF", "image/tiff"), Some(Compression::Image));
+        assert_eq!(compression_for("sion.log", "text/plain"), Some(Compression::Archive));
+        assert_eq!(compression_for("export.csv", "text/csv"), Some(Compression::Archive));
+        assert_eq!(compression_for("dump", "application/octet-stream"), Some(Compression::Archive));
+        // Déjà compressé : aucune proposition.
+        for name in ["logs.zip", "backup.tar.gz", "photo.heic", "song.mp3", "rapport.pdf", "doc.docx"] {
+            assert_eq!(compression_for(name, ""), None, "{name}");
+        }
+        // Média d'un format non géré : pas de promesse non plus.
+        assert_eq!(compression_for("photo", "image/heic"), None);
+    }
+
     use super::*;
     #[test]
     fn file_clipboards_preserve_local_paths_but_do_not_consume_code_or_remote_uris() {

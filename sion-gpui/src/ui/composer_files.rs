@@ -1,5 +1,5 @@
 use super::*;
-use crate::composer::{DraftFile, FileStage, MAX_FILES};
+use crate::composer::{Compression, DraftFile, FileStage, MAX_FILES, Oversize};
 use crate::composer_backend::{DraftBatch, PreparedFile};
 #[cfg(debug_assertions)]
 mod fixture;
@@ -12,6 +12,8 @@ pub(super) struct ComposerFiles {
     pub batches: HashMap<String, DraftBatch>,
     pickers: HashMap<u64, (String, String)>,
     errors: HashMap<String, String>,
+    /// Pièces jointes refusées pour leur taille, avec la compression possible.
+    oversize: HashMap<String, Oversize>,
 }
 
 impl SionApp {
@@ -19,7 +21,8 @@ impl SionApp {
     pub(super) fn composer_files_status(&self) -> Value {
         json!({"files":self.active_draft_files().iter().map(|f|json!({"id":f.id,"name":f.name,"path":f.path,"owner":f.owner,"size":f.size,
             "mime":f.mime,"width":f.width,"height":f.height,"owned":f.owned,"thumbnail":self.files.previews.contains_key(&f.id),
-            "stage":match self.files.stages.get(&f.id) {Some(FileStage::Preparing)=>"preparing",Some(FileStage::Sending)=>"sending",Some(FileStage::Error(_))=>"error",_=>"ready"},
+            "stage":match self.files.stages.get(&f.id) {Some(FileStage::Preparing)=>"preparing",Some(FileStage::Compressing(_))=>"compressing",Some(FileStage::Sending)=>"sending",Some(FileStage::Error(_))=>"error",_=>"ready"},
+            "compression":self.files.oversize.get(&f.id).and_then(|o|o.compression).map(|c|format!("{c:?}").to_lowercase()),
             "error":match self.files.stages.get(&f.id){Some(FileStage::Error(e))=>Some(e),_=>None},
         })).collect::<Vec<_>>(),"busy":self.attachment_busy(),"batches":self.files.batches.iter().map(|(r,b)|(r.clone(),b.request)).collect::<BTreeMap<_,_>>()})
     }
@@ -71,7 +74,12 @@ impl SionApp {
             || self
                 .active_draft_files()
                 .iter()
-                .any(|f| self.files.stages.get(&f.id) == Some(&FileStage::Preparing))
+                .any(|f| {
+                    matches!(
+                        self.files.stages.get(&f.id),
+                        Some(FileStage::Preparing | FileStage::Compressing(_))
+                    )
+                })
     }
 
     pub(super) fn pick_attachments(&mut self) {
@@ -156,8 +164,17 @@ impl SionApp {
         room: String,
         id: String,
         result: Result<PreparedFile, String>,
+        oversize: Option<Oversize>,
         window: &mut Window,
     ) {
+        match oversize {
+            Some(oversize) => {
+                self.files.oversize.insert(id.clone(), oversize);
+            }
+            None => {
+                self.files.oversize.remove(&id);
+            }
+        }
         let slot = self
             .preferences
             .draft_files
@@ -216,6 +233,11 @@ impl SionApp {
         self.remove_room_attachment(&room, id, window);
     }
     fn remove_room_attachment(&mut self, room: &str, id: &str, window: &mut Window) {
+        if matches!(self.files.stages.get(id), Some(FileStage::Compressing(_))) {
+            self.backend
+                .dispatch(Action::CancelAttachmentCompression(id.to_owned()));
+        }
+        self.files.oversize.remove(id);
         if let Some(files) = self.preferences.draft_files.get_mut(room) {
             if let Some(index) = files.iter().position(|f| f.id == id) {
                 let file = files.remove(index);
@@ -229,10 +251,40 @@ impl SionApp {
         self.files.errors.remove(room);
         self.persist();
     }
+    /// Avancement d'une compression : ignoré si elle a été annulée.
+    pub(super) fn attachment_progress(&mut self, id: String, percent: u8) {
+        if let Some(stage @ FileStage::Compressing(_)) = self.files.stages.get_mut(&id) {
+            *stage = FileStage::Compressing(percent.min(100));
+        }
+    }
+
+    /// Compresse sur cet appareil une pièce jointe refusée pour sa taille ;
+    /// la copie compressée la remplace, l'original n'est pas modifié.
+    pub(super) fn compress_attachment(&mut self, id: &str) {
+        if !matches!(self.files.stages.get(id), Some(FileStage::Error(_))) {
+            return;
+        }
+        let Some(compression) = self.files.oversize.get(id).and_then(|o| o.compression) else {
+            return;
+        };
+        let Some(room) = self.preferences.active_room.clone() else {
+            return;
+        };
+        let Some(file) = self.active_draft_files().into_iter().find(|f| f.id == id) else {
+            return;
+        };
+        self.files.stages.insert(id.into(), FileStage::Compressing(0));
+        self.backend.dispatch(Action::CompressAttachment {
+            room,
+            file,
+            compression,
+        });
+    }
+
     pub(super) fn retry_attachment(&mut self, id: &str) {
         if matches!(
             self.files.stages.get(id),
-            Some(FileStage::Preparing | FileStage::Sending)
+            Some(FileStage::Preparing | FileStage::Compressing(_) | FileStage::Sending)
         ) {
             return;
         }
@@ -460,7 +512,10 @@ impl SionApp {
         let mut cards = div().p(px(12.)).pb(px(4.)).flex().flex_wrap().gap(px(8.));
         for file in files {
             let stage = self.files.stages.get(&file.id).unwrap_or(&FileStage::Ready);
-            let busy = matches!(stage, FileStage::Sending | FileStage::Preparing);
+            let busy = matches!(
+                stage,
+                FileStage::Sending | FileStage::Preparing | FileStage::Compressing(_)
+            );
             let mut image = div()
                 .size(px(48.))
                 .flex_shrink_0()
@@ -487,8 +542,12 @@ impl SionApp {
                     .size(px(24.)),
                 );
             }
+            let failed = matches!(stage, FileStage::Error(_));
             let status = match stage {
                 FileStage::Preparing => t("gpui.attachmentPreparing").into(),
+                FileStage::Compressing(percent) => {
+                    t_args("gpui.attachmentCompressing", &[("percent", percent.to_string())]).into()
+                }
                 FileStage::Sending => t("gpui.attachmentSending").into(),
                 FileStage::Error(error) => error.clone(),
                 FileStage::Ready => super::chat::format_bytes(file.size),
@@ -509,28 +568,64 @@ impl SionApp {
                 .child(
                     div()
                         .text_size(px(10.))
-                        .text_color(if matches!(stage, FileStage::Error(_)) {
+                        .text_color(if failed {
                             self.palette.error
                         } else {
                             self.palette.outline
                         })
-                        .truncate()
+                        // Une erreur se lit en entier : elle passe à la ligne
+                        // (trois au plus) au lieu d'être coupée.
+                        .when(failed, |d| d.line_clamp(3))
+                        .when(!failed, |d| d.truncate())
                         .child(status),
                 );
             if matches!(stage, FileStage::Error(_)) {
-                meta = meta.child(
-                    self.control(
-                        SharedString::from(format!("retry-attachment-{}", file.id)),
-                        UiAction::RetryAttachment(file.id.clone()),
-                        cx,
-                    )
-                    .text_size(px(10.))
-                    .text_color(self.palette.accent)
-                    .justify_start()
-                    .relative()
-                    .child(t("gpui.attachmentCheckAgain"))
-                    .child(self.record_bounds(&format!("retry-attachment-{}", file.id))),
-                );
+                // Trop lourd mais compressible : l'action principale est de
+                // compresser ; ce qu'on y perd est dit sous le bouton.
+                let compression = self.files.oversize.get(&file.id).and_then(|o| o.compression);
+                if let Some(compression) = compression {
+                    meta = meta
+                        .child(
+                            self.control(
+                                SharedString::from(format!("compress-attachment-{}", file.id)),
+                                UiAction::CompressAttachment(file.id.clone()),
+                                cx,
+                            )
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(self.palette.accent)
+                            .justify_start()
+                            .relative()
+                            .child(t("gpui.attachmentCompress"))
+                            .child(
+                                self.record_bounds(&format!("compress-attachment-{}", file.id)),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(self.palette.outline)
+                                .child(t(match compression {
+                                    Compression::Video => "gpui.attachmentCompressVideo",
+                                    Compression::Image => "gpui.attachmentCompressImage",
+                                    Compression::Archive => "gpui.attachmentCompressArchive",
+                                })),
+                        );
+                } else {
+                    meta = meta.child(
+                        self.control(
+                            SharedString::from(format!("retry-attachment-{}", file.id)),
+                            UiAction::RetryAttachment(file.id.clone()),
+                            cx,
+                        )
+                        .text_size(px(10.))
+                        .text_color(self.palette.accent)
+                        .justify_start()
+                        .relative()
+                        .child(t("gpui.attachmentCheckAgain"))
+                        .child(self.record_bounds(&format!("retry-attachment-{}", file.id))),
+                    );
+                }
             }
             image = image
                 .relative()
@@ -542,7 +637,7 @@ impl SionApp {
             let card = div()
                 .id(SharedString::from(format!("pending-file-{}", file.id)))
                 .relative()
-                .w(px(208.))
+                .w(px(if failed { 280. } else { 208. }))
                 .min_h(px(64.))
                 .p(px(8.))
                 .rounded(px(16.))

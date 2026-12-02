@@ -203,6 +203,14 @@ pub enum Action {
         clipboard: Option<gpui::Image>,
     },
     DiscardAttachment(crate::composer::DraftFile),
+    /// Compression locale d'une pièce jointe trop lourde, sous la limite.
+    CompressAttachment {
+        room: String,
+        file: crate::composer::DraftFile,
+        compression: crate::composer::Compression,
+    },
+    /// Arrête la compression en cours d'une pièce jointe (identifiant).
+    CancelAttachmentCompression(String),
     SendDraft(crate::composer_backend::DraftBatch),
     CancelMessage(u64),
     ReadMessage {
@@ -435,6 +443,13 @@ pub enum Event {
         room: String,
         id: String,
         result: Result<crate::composer_backend::PreparedFile, String>,
+        /// Refus pour taille : de quoi proposer une compression.
+        oversize: Option<crate::composer::Oversize>,
+    },
+    /// Avancement d'une compression de pièce jointe (0 à 100).
+    AttachmentProgress {
+        id: String,
+        percent: u8,
     },
     AttachmentSent {
         request: u64,
@@ -1090,6 +1105,44 @@ impl Backend {
             });
             return;
         }
+        if let Action::CancelAttachmentCompression(id) = &action {
+            sion_inference::cancel_media(crate::composer_backend::compression_job(id));
+            return;
+        }
+        if let Action::CompressAttachment {
+            room,
+            file,
+            compression,
+        } = action
+        {
+            let backend = self.clone();
+            self.runtime.spawn(async move {
+                let id = file.id.clone();
+                let progress = {
+                    let (events, id) = (backend.events.clone(), id.clone());
+                    move |percent: u8| {
+                        let _ = events.try_send(Event::AttachmentProgress {
+                            id: id.clone(),
+                            percent,
+                        });
+                    }
+                };
+                let result = backend
+                    .compress_draft_file(file, compression, progress)
+                    .await
+                    .map_err(|e| e.to_string());
+                let _ = backend
+                    .events
+                    .send(Event::AttachmentPrepared {
+                        room,
+                        id,
+                        result,
+                        oversize: None,
+                    })
+                    .await;
+            });
+            return;
+        }
         if let Action::CancelChatVideo(id) = &action {
             self.chat_video_cancellations.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             sion_inference::cancel_media(format!("gpui-chat-video-{id}"));
@@ -1329,13 +1382,25 @@ impl Backend {
                 clipboard,
             } => {
                 let id = file.id.clone();
-                let result = self
-                    .prepare_draft_file(file, clipboard)
-                    .await
-                    .map_err(|e| e.to_string());
+                let described = file.clone();
+                let (result, oversize) = match self.prepare_draft_file(file, clipboard).await {
+                    Ok(prepared) => (Ok(prepared), None),
+                    Err(error) => (
+                        Err(error.to_string()),
+                        crate::composer_backend::oversize(&error, &described),
+                    ),
+                };
                 self.events
-                    .send(Event::AttachmentPrepared { room, id, result })
+                    .send(Event::AttachmentPrepared {
+                        room,
+                        id,
+                        result,
+                        oversize,
+                    })
                     .await?;
+            }
+            Action::CompressAttachment { .. } | Action::CancelAttachmentCompression(_) => {
+                unreachable!()
             }
             Action::DiscardAttachment(file) => self.discard_draft_file(&file).await,
             Action::ChatVideo { .. } | Action::CancelChatVideo(_) => unreachable!(),

@@ -346,6 +346,7 @@ enum UiAction {
     Upload,
     RemoveAttachment(String),
     RetryAttachment(String),
+    CompressAttachment(String),
     Emoji(String),
     Query(Query, String),
     Mutate(Mutation, String, Value),
@@ -2001,6 +2002,7 @@ impl SionApp {
                     | Event::BoardUrl { .. }
                     | Event::BoardUrlProgress { .. }
                     | Event::AttachmentPrepared { .. }
+                    | Event::AttachmentProgress { .. }
                     | Event::AttachmentSent { .. }
                     | Event::DraftFinished { .. }
                     | Event::TranscriptHistory { .. }
@@ -2038,7 +2040,8 @@ impl SionApp {
             Event::BoardUrl { id, result } => self.board_url_result(id, result, window, cx),
             Event::BoardUrlProgress { id, phase, percent } => self.board_url_progress(id, phase, percent),
             Event::AttachmentsSelected {request,room,paths} => self.attachment_selection(request,room,paths),
-            Event::AttachmentPrepared {room,id,result} => self.attachment_prepared(room,id,result,window),
+            Event::AttachmentPrepared {room,id,result,oversize} => self.attachment_prepared(room,id,result,oversize,window),
+            Event::AttachmentProgress {id,percent} => self.attachment_progress(id,percent),
             Event::AttachmentSent {request,room,id,caption} => self.attachment_sent(request,room,id,caption,window,cx),
             Event::DraftFinished {request,room,result} => self.draft_finished(request,room,result,window,cx),
             Event::PlayerFailed {id,message} => {
@@ -5573,6 +5576,7 @@ impl SionApp {
             UiAction::Upload => self.pick_attachments(),
             UiAction::RemoveAttachment(id) => self.remove_attachment(&id,window),
             UiAction::RetryAttachment(id) => self.retry_attachment(&id),
+            UiAction::CompressAttachment(id) => self.compress_attachment(&id),
             UiAction::Emoji(emoji) => {
                 self.composer.update(cx, |input, cx| {
                     input.insert(emoji, window, cx);

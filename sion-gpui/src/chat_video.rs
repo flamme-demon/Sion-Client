@@ -288,7 +288,7 @@ const CONVERSION_ENCODERS: &[&str] = &["libsvtav1", "libaom-av1", "libopenh264",
 /// stays here (audio share, bitrate from the size budget and the side, two
 /// bitrate attempts); the mechanics live in the native module, so no external
 /// program is launched and no encoder trial command is needed.
-fn convert(
+pub(crate) fn convert(
     job: &MediaJob,
     source: &Path,
     work: &Path,
