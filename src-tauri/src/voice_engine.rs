@@ -3549,14 +3549,14 @@ impl VoiceEngine for LiveKitEngine {
     }
 }
 
-// The libwebrtc fork is outside the workspace. Include its pure SDP tests
-// here so workspace cargo test also catches these regressions.
+// The patched libwebrtc is outside the workspace (shared with GPUI). Include
+// its pure SDP tests here so workspace cargo test also catches these regressions.
 #[cfg(test)]
-#[path = "../vendor/libwebrtc/src/native/opus_sdp.rs"]
+#[path = "../../sion-gpui/vendor/libwebrtc/src/native/opus_sdp.rs"]
 mod opus_sdp_tests;
 
 #[cfg(test)]
-#[path = "../vendor/libwebrtc/src/native/video_sdp.rs"]
+#[path = "../../sion-gpui/vendor/libwebrtc/src/native/video_sdp.rs"]
 mod video_sdp_tests;
 
 #[cfg(test)]

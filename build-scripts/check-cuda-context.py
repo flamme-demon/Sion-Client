@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-NATIVE = ROOT / "src-tauri/vendor/webrtc-sys"
+NATIVE = ROOT / "sion-gpui/vendor/webrtc-sys"
 CUDA_HEADER = r"""
 #pragma once
 typedef int CUdevice;

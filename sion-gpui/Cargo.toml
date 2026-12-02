@@ -82,7 +82,7 @@ local-inference = ["dep:sion-asr"]
 video-integration-probe = ["dep:ffmpeg-next"]
 
 [dependencies.livekit]
-version = "0.12.0"
+version = "0.12.1"
 default-features = false
 features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"]
 optional = true

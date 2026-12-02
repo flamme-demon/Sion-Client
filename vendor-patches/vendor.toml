@@ -21,8 +21,8 @@ remove = [".cargo_vcs_info.json"]
 [[crate]]
 path = "sion-gpui/vendor/livekit"
 name = "livekit"
-version = "0.12.0"
-sha256 = "9282be49908ca8027d7339538887d5f32b2a012b6b767754496bb778c61eee00"
+version = "0.12.1"
+sha256 = "ebbe492c6e3f1483305b42e0b0d38daa4a09d01b627cd7072ad1cdad3af723bc"
 patches = "vendor-patches/sion-gpui/livekit"
 
 [[crate]]
@@ -46,22 +46,6 @@ version = "0.2.3"
 sha256 = "6d1526bbe5aaeb5eb06885f4d987bcdfa5e23187055de9b83fe00156a821fabc"
 patches = "vendor-patches/sion-gpui/xattr"
 remove = [".cargo_vcs_info.json"]
-
-[[crate]]
-path = "src-tauri/vendor/libwebrtc"
-name = "libwebrtc"
-version = "0.3.52"
-sha256 = "8718693f33f921a97c784f34fcbf085ebe68989e53bf4802f93aa8e083cf0a65"
-patches = "vendor-patches/src-tauri/libwebrtc"
-remove = ["Cargo.lock"]
-
-[[crate]]
-path = "src-tauri/vendor/webrtc-sys"
-name = "webrtc-sys"
-version = "0.3.49"
-sha256 = "b803a52c561fbb9faaf09c1b6fc0260f337cbc1ae6f2a525f673c77eb4411022"
-patches = "vendor-patches/src-tauri/webrtc-sys"
-remove = ["Cargo.lock"]
 
 [[crate]]
 path = "src-tauri/vendor/notify-rust"
