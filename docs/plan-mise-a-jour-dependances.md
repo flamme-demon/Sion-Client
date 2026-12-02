@@ -632,6 +632,24 @@ cargo update -p zip --precise 9.8.2
 
 **Recommandation** : 6a maintenant, 6b seulement si un besoin produit (nouveaux widgets, correctif amont indispensable) le justifie. Ne pas suivre `gpui-pre` « pour être à jour » : c'est un instantané de dépôt, pas une version stable.
 
+**Fait (2 décembre 2026, branche `feat/gpui-kit-0.12`) : 6b**, à la demande de
+garder les dépendances à jour avec de simples patchs. État :
+
+- `gpui-pre =0.3.15`, `gpui-pre-platform` (wayland, x11, font-kit),
+  `gpui-component =0.12.0` (GPUI Kit, `features = ["gpui-pre"]`),
+  `gpui-kit-assets`. Le rendu Linux passe de blade à wgpu.
+- Patchs (`vendor-patches/sion-gpui/`) : `gpui-pre` (réutilisation des textures
+  vidéo, trace des frames), `gpui-pre-wgpu` (tuiles réutilisées, envois bornés
+  et annulés au retrait), `gpui-pre-linux` (coller des fichiers, journal des
+  liens en test). Plus aucun patch sur gpui-component ni xattr : leurs
+  correctifs sont en amont.
+- Rust épinglé à **1.100.1** (gpui-pre utilise `str::trim_prefix`).
+- `check-gpui-atlas-stall.py` : 2 000 mises à jour, 1 envoi / 3,52 Mio en
+  attente, comme avec blade.
+- Mise à jour hebdomadaire : `python3 build-scripts/vendor-patches.py update
+  sion-gpui/vendor/gpui-pre --version <x>` (idem `-wgpu`, `-linux`), puis
+  relever les `=0.3.x` de `sion-gpui/Cargo.toml` ensemble.
+
 ---
 
 ## 8. Impact Tauri, lot par lot
