@@ -1282,8 +1282,20 @@ pub(super) fn bounds_probe(
         .inset_0()
         .child(
             canvas(
-                move |area, _, _| {
+                move |area, window, cx| {
                     let _previous = bounds.borrow_mut().insert(key, area);
+                    // Le panneau Compte, les bannières, les cartes de survol et
+                    // les listes déroulantes se placent au rendu d'après ces
+                    // bornes, donc celles de la frame précédente. Une borne
+                    // déjà connue qui bouge (redimensionnement de la fenêtre)
+                    // demande une frame de plus pour qu'ils se recalent : sans
+                    // elle, GPUI ne redessine pas et le panneau Compte restait
+                    // calé sur l'ancienne taille, par-dessus la ligne de profil.
+                    // Les clés purgées à chaque frame repartent de `None` et ne
+                    // relancent rien.
+                    if _previous.is_some_and(|previous| previous != area) {
+                        window.defer(cx, |window, _| window.refresh());
+                    }
                     #[cfg(debug_assertions)]
                     if _previous != Some(area) {
                         if let Some(path) = &trace {
