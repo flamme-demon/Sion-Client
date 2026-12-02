@@ -1,0 +1,20 @@
+Correctifs Sion pour xattr 0.2.3, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git a/src/sys/mod.rs b/src/sys/mod.rs
+index 4724826..96483cd 100644
+--- a/src/sys/mod.rs
++++ b/src/sys/mod.rs
+@@ -9,6 +9,9 @@ macro_rules! platforms {
+             pub use self::$module::*;
+ 
+             #[cfg(any($(target_os = $platform),*))]
++            #[cfg(any(target_os = "linux", target_os = "android"))]
++            pub const ENOATTR: ::libc::c_int = ::libc::ENODATA;
++            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+             pub const ENOATTR: ::libc::c_int = ::libc::ENOATTR;
+         )*
+ 

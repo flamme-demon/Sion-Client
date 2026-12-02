@@ -62,7 +62,7 @@ src-tauri/
 ├── sion-matrix/         # Rust Matrix core (matrix-sdk): rooms, timelines,
 │                        #   verification, MatrixRTC voice membership and keys
 ├── native-audio/        # RNNoise and audio processing for WebRTC capture
-├── vendor/webrtc-sys/   # patched LiveKit webrtc-sys (see its SION_PATCH.md)
+├── vendor/             # generated: crates.io release + vendor-patches/ (vendor-patches.py)
 └── gen/android/         # Android project (Kotlin services, Gradle)
 build-scripts/           # run, build and release scripts (see below)
 docs/                    # plans and release notes

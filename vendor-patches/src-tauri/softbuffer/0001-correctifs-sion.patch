@@ -1,0 +1,60 @@
+Correctifs Sion pour softbuffer 0.4.8, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git b/.cargo-ok b/.cargo-ok
+new file mode 100644
+index 0000000..5f8b795
+--- /dev/null
++++ b/.cargo-ok
+@@ -0,0 +1 @@
++{"v":1}
+\ No newline at end of file
+diff --git a/Cargo.toml b/Cargo.toml
+index 9f02005..5649dc6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,6 +13,11 @@
+ edition = "2021"
+ rust-version = "1.71.0"
+ name = "softbuffer"
++# Must EQUAL the version the resolver selects for `softbuffer = "0.4"` (registry
++# max = 0.4.8) so this [patch] replaces it. The Argb8888 Wayland transparency
++# fix lives in src/backends/wayland/buffer.rs — if this patch is dropped
++# ([[patch.unused]]) the overlay regresses to opaque black. Re-apply by
++# removing the stale softbuffer entry from Cargo.lock and re-resolving.
+ version = "0.4.8"
+ build = false
+ exclude = ["examples"]
+diff --git a/src/backends/wayland/buffer.rs b/src/backends/wayland/buffer.rs
+index 49e641f..b327b96 100644
+--- a/src/backends/wayland/buffer.rs
++++ b/src/backends/wayland/buffer.rs
+@@ -99,7 +99,11 @@ impl WaylandBuffer {
+             width,
+             height,
+             width * 4,
+-            wl_shm::Format::Xrgb8888,
++            // Sion patch: Argb8888 instead of Xrgb8888 so the alpha channel
++            // reaches the Wayland compositor (otherwise transparent windows
++            // appear opaque-black on KDE/GNOME). Hardcoded since softbuffer
++            // 0.4 doesn't expose a per-surface format toggle.
++            wl_shm::Format::Argb8888,
+             qh,
+             released.clone(),
+         );
+@@ -139,7 +143,11 @@ impl WaylandBuffer {
+                 width,
+                 height,
+                 width * 4,
+-                wl_shm::Format::Xrgb8888,
++                // Sion patch: Argb8888 instead of Xrgb8888 so the alpha channel
++            // reaches the Wayland compositor (otherwise transparent windows
++            // appear opaque-black on KDE/GNOME). Hardcoded since softbuffer
++            // 0.4 doesn't expose a per-surface format toggle.
++            wl_shm::Format::Argb8888,
+                 &self.qh,
+                 self.released.clone(),
+             );

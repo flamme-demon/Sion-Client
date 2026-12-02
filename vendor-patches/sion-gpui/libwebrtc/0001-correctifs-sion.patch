@@ -1,0 +1,1017 @@
+Correctifs Sion pour libwebrtc 0.4.2, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git a/src/audio_track.rs b/src/audio_track.rs
+index 911085a..f4e7a7f 100644
+--- a/src/audio_track.rs
++++ b/src/audio_track.rs
+@@ -26,6 +26,11 @@ pub struct RtcAudioTrack {
+ 
+ impl RtcAudioTrack {
+     media_stream_track!();
++
++    /// Sion : gain de lecture local d'une piste distante (`0..=10`).
++    pub fn set_volume(&self, volume: f64) -> bool {
++        self.handle.set_volume(volume)
++    }
+ }
+ 
+ impl Debug for RtcAudioTrack {
+diff --git a/src/lib.rs b/src/lib.rs
+index 9f779e2..ccb873c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -74,6 +74,9 @@ pub mod native {
+     pub use crate::imp::{
+         apm, audio_mixer, audio_resampler, frame_cryptor, packet_trailer, yuv_helper,
+     };
++
++    // Patch Sion : exposé pour être testé depuis Sion.
++    pub use crate::imp::{parse_stats, virgules_decimales_en_points};
+ }
+ 
+ #[cfg(target_os = "android")]
+diff --git a/src/native/audio_track.rs b/src/native/audio_track.rs
+index 41d9ed4..89d299d 100644
+--- a/src/native/audio_track.rs
++++ b/src/native/audio_track.rs
+@@ -27,6 +27,11 @@ pub struct RtcAudioTrack {
+ impl RtcAudioTrack {
+     impl_media_stream_track!(audio_to_media);
+ 
++    /// Sion : transmet le gain de lecture local au pont `webrtc-sys`.
++    pub fn set_volume(&self, volume: f64) -> bool {
++        self.sys_handle.set_volume(volume)
++    }
++
+     pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {
+         audio_to_media(self.sys_handle.clone())
+     }
+diff --git a/src/native/desktop_capturer.rs b/src/native/desktop_capturer.rs
+index 800c534..19a8bc7 100644
+--- a/src/native/desktop_capturer.rs
++++ b/src/native/desktop_capturer.rs
+@@ -115,14 +115,51 @@ impl DesktopCapturer {
+     where
+         T: FnMut(Result<DesktopFrame, CaptureError>) + Send + 'static,
+     {
++        // Sous Wayland, le portail PipeWire délivre ses réponses D-Bus sur le
++        // contexte GLib thread-default. La version d'origine utilisait le
++        // contexte global et lançait sa boucle sur un thread séparé ; avec une
++        // UI GTK/Tauri (WRY) ce contexte global appartient à GTK et les
++        // callbacks du portail ne sont jamais dispatchés : le sélecteur
++        // d'écran s'affiche, la sélection aboutit, mais aucune frame n'arrive
++        // (erreurs temporaires en boucle). On crée donc un contexte privé,
++        // poussé en thread-default le temps de créer le proxy D-Bus (Start),
++        // puis itéré sur son propre thread.
+         #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "glib-main-loop"))]
+         if std::env::var("WAYLAND_DISPLAY").is_ok() {
+-            let main_loop = glib::MainLoop::new(None, false);
++            // Sonde de diagnostic : reproduit le comportement d'avant le patch
++            // (aucune boucle GLib) pour comparer où s'arrête la séquence portail.
++            if std::env::var_os("SION_CAPTURE_NO_GLIB_LOOP").is_some() {
++                log::warn!(
++                    "[Sion][capture] boucle GLib désactivée par SION_CAPTURE_NO_GLIB_LOOP"
++                );
++                let pin_handle = self.sys_handle.pin_mut();
++                let callback = DesktopCallback::new(callback);
++                let callback_wrapper =
++                    sys_dc::DesktopCapturerCallbackWrapper::new(Box::new(callback));
++                pin_handle.start(Box::new(callback_wrapper));
++                return;
++            }
++            let context = glib::MainContext::new();
++            let main_loop = glib::MainLoop::new(Some(&context), false);
+             self.glib_loop = Some(main_loop.clone());
++            let pin_handle = self.sys_handle.pin_mut();
++            let callback = DesktopCallback::new(callback);
++            let callback_wrapper = sys_dc::DesktopCapturerCallbackWrapper::new(Box::new(callback));
++            // Aucun thread ne possède encore le contexte : l'acquisition
++            // réussit forcément, et le proxy D-Bus créé ici reste attaché à
++            // ce contexte privé.
++            if let Err(e) = context.with_thread_default(|| {
++                pin_handle.start(Box::new(callback_wrapper));
++            }) {
++                log::error!("[Sion][capture] contexte GLib thread-default indisponible: {e}");
++            }
++            log::info!("[Sion][capture] boucle GLib privée démarrée pour le portail Wayland");
+             let _handle = std::thread::spawn(move || {
+                 main_loop.run();
+             });
++            return;
+         }
++
+         let pin_handle = self.sys_handle.pin_mut();
+         let callback = DesktopCallback::new(callback);
+         let callback_wrapper = sys_dc::DesktopCapturerCallbackWrapper::new(Box::new(callback));
+diff --git a/src/native/mod.rs b/src/native/mod.rs
+index de56e33..0c0fb61 100644
+--- a/src/native/mod.rs
++++ b/src/native/mod.rs
+@@ -27,6 +27,8 @@ pub mod frame_cryptor;
+ pub mod ice_candidate;
+ pub mod media_stream;
+ pub mod media_stream_track;
++mod opus_sdp;
++mod video_sdp;
+ pub mod packet_trailer;
+ pub mod peer_connection;
+ pub mod peer_connection_factory;
+@@ -45,6 +47,126 @@ use webrtc_sys::{rtc_error as sys_err, webrtc as sys_rtc};
+ 
+ use crate::{MediaType, RtcError, RtcErrorType};
+ 
++/// Statistiques JSON de libwebrtc → statistiques typées (patch Sion).
++///
++/// Le code d'origine faisait `unwrap()` sur ce décodage, dans un rappel C++ :
++/// un JSON que serde refuse (« key must be a string », constaté le 23/09 sur
++/// un `get_stats()` de piste vidéo reçue) abattait tout le processus. Une
++/// statistique illisible devient une erreur, journalisée avec l'endroit du
++/// JSON en cause — de quoi trouver la vraie cause la prochaine fois.
++///
++/// La cause, trouvée le 02/10 : libwebrtc écrit ses nombres décimaux avec
++/// printf, donc dans la locale du processus — sous fr_FR,
++/// `"priority":9,114756780671369e+18`. Remettre `LC_NUMERIC` en « C » au
++/// démarrage ne tient pas : rdev (raccourcis globaux) refait
++/// `setlocale(LC_ALL, "")` en démarrant. Le JSON est donc réparé ici quand
++/// il ne se lit pas.
++///
++/// Public pour que Sion puisse le tester : ce crate, hors de l'espace de
++/// travail, ne lance pas ses propres tests.
++pub fn parse_stats(stats: &str) -> Result<Vec<crate::stats::RtcStats>, RtcError> {
++    if stats.is_empty() {
++        return Ok(vec![]);
++    }
++    let premiere = match serde_json::from_str(stats) {
++        Ok(lues) => return Ok(lues),
++        Err(e) => e,
++    };
++    if let Some(repare) = virgules_decimales_en_points(stats) {
++        if let Ok(lues) = serde_json::from_str(&repare) {
++            return Ok(lues);
++        }
++    }
++    Err(premiere).map_err(|e: serde_json::Error| {
++        let extrait = extrait_autour(stats, e.line(), e.column());
++        log::warn!("[libwebrtc] statistiques illisibles : {e} — « {extrait} »");
++        RtcError {
++            error_type: RtcErrorType::Internal,
++            message: format!("statistiques illisibles : {e} — « {extrait} »"),
++        }
++    })
++}
++
++/// Remplace les virgules décimales des valeurs numériques par des points ;
++/// `None` s'il n'y en a aucune. Sans ambiguïté dans un objet : après la
++/// valeur d'un membre, la virgule qui sépare du membre suivant est suivie
++/// d'un guillemet (sa clé), jamais d'un chiffre. Les tableaux ne sont pas
++/// touchés (`[1,2]` y resterait ambigu).
++pub fn virgules_decimales_en_points(json: &str) -> Option<String> {
++    let b = json.as_bytes();
++    let mut sortie = Vec::with_capacity(b.len());
++    let mut change = false;
++    let mut dans_chaine = false;
++    let mut apres_deux_points = false;
++    let mut i = 0;
++    while i < b.len() {
++        let c = b[i];
++        if dans_chaine {
++            sortie.push(c);
++            if c == b'\\' && i + 1 < b.len() {
++                sortie.push(b[i + 1]);
++                i += 2;
++                continue;
++            }
++            if c == b'"' {
++                dans_chaine = false;
++            }
++            i += 1;
++            continue;
++        }
++        match c {
++            b'"' => {
++                dans_chaine = true;
++                apres_deux_points = false;
++            }
++            b':' => apres_deux_points = true,
++            b'-' | b'0'..=b'9' if apres_deux_points => {
++                apres_deux_points = false;
++                // Partie entière, puis une virgule suivie d'un chiffre :
++                // c'est la virgule décimale.
++                sortie.push(c);
++                i += 1;
++                while i < b.len() && b[i].is_ascii_digit() {
++                    sortie.push(b[i]);
++                    i += 1;
++                }
++                if i + 1 < b.len() && b[i] == b',' && b[i + 1].is_ascii_digit() {
++                    sortie.push(b'.');
++                    change = true;
++                    i += 1;
++                }
++                continue;
++            }
++            b' ' | b'\n' | b'\r' | b'\t' => {}
++            _ => apres_deux_points = false,
++        }
++        sortie.push(c);
++        i += 1;
++    }
++    // Seuls des octets ASCII ont été remplacés : l'UTF-8 reste valide.
++    change.then(|| String::from_utf8(sortie).ok()).flatten()
++}
++
++/// Une soixantaine d'octets de part et d'autre de la position d'une erreur,
++/// coupés sur des frontières de caractères.
++fn extrait_autour(texte: &str, ligne: usize, colonne: usize) -> &str {
++    let debut_ligne = texte
++        .split_inclusive('\n')
++        .take(ligne.saturating_sub(1))
++        .map(str::len)
++        .sum::<usize>();
++    let position = (debut_ligne + colonne.saturating_sub(1)).min(texte.len());
++    let mut debut = position.saturating_sub(60);
++    while !texte.is_char_boundary(debut) {
++        debut -= 1;
++    }
++    let mut fin = (position + 60).min(texte.len());
++    while !texte.is_char_boundary(fin) {
++        fin += 1;
++    }
++    &texte[debut..fin]
++}
++
+ impl From<sys_err::ffi::RtcErrorType> for RtcErrorType {
+     fn from(value: sys_err::ffi::RtcErrorType) -> Self {
+         match value {
+diff --git b/src/native/opus_sdp.rs b/src/native/opus_sdp.rs
+new file mode 100644
+index 0000000..e04f0e3
+--- /dev/null
++++ b/src/native/opus_sdp.rs
+@@ -0,0 +1,350 @@
++// Copyright 2026 Sion contributors.
++// SPDX-License-Identifier: Apache-2.0
++
++//! Workaround for LiveKit offers with heterogeneous Opus stereo parameters.
++//! RFC 8843 §9.1.1 requires identical codec parameters when bundled media
++//! reuse a payload type. RFC 7587 permits both mono and stereo decoding.
++
++use std::collections::BTreeMap;
++
++const STEREO_PARAMETERS: [&str; 2] = ["stereo", "sprop-stereo"];
++
++struct Opus<'a> {
++    pt: &'a str,
++    rtpmap: usize,
++    fmtp: Option<usize>,
++}
++
++struct Media<'a> {
++    mid: &'a str,
++    opus: Vec<Opus<'a>>,
++}
++
++fn fmtp(line: &str) -> Option<(&str, &str)> {
++    let rest = line.strip_prefix("a=fmtp:")?;
++    Some(rest.split_once(char::is_whitespace).unwrap_or((rest, "")))
++}
++
++fn parameter<'a>(params: &'a str, key: &str) -> Option<&'a str> {
++    params.split(';').find_map(|part| {
++        let (name, value) = part.trim().split_once('=')?;
++        (name.trim() == key).then_some(value.trim())
++    })
++}
++
++/// Returns a replacement only when stereo parameters differ between audio
++/// sections in the same BUNDLE group using the same Opus/48000/2 payload.
++/// Other codecs, payloads, groups and SDP attributes remain untouched.
++pub(crate) fn normalize_opus_stereo(text: &str) -> Option<String> {
++    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
++    let lines: Vec<_> = text.split(eol).collect();
++    let starts: Vec<_> = lines
++        .iter()
++        .enumerate()
++        .filter_map(|(i, line)| line.starts_with("m=").then_some(i))
++        .collect();
++    let first_media = *starts.first()?;
++    let groups: Vec<Vec<_>> = lines[..first_media]
++        .iter()
++        .filter_map(|line| {
++            let mut parts = line.strip_prefix("a=group:")?.split_whitespace();
++            (parts.next()? == "BUNDLE").then(|| parts.collect())
++        })
++        .collect();
++    if groups.is_empty() {
++        return None;
++    }
++    let mut media = Vec::new();
++    for (i, &start) in starts.iter().enumerate() {
++        let end = starts.get(i + 1).copied().unwrap_or(lines.len());
++        let section = &lines[start..end];
++        let fields: Vec<_> = lines[start].split_whitespace().collect();
++        if fields.first() != Some(&"m=audio") || fields.len() < 4 {
++            continue;
++        }
++        // Rejected sections are not part of the active transport. A zero
++        // port with bundle-only, however, still advertises bundled media.
++        if fields[1] == "0" && !section.contains(&"a=bundle-only") {
++            continue;
++        }
++        let Some(mid) = section.iter().find_map(|line| line.strip_prefix("a=mid:")) else {
++            continue;
++        };
++        let mut opus = Vec::new();
++        for (offset, line) in section.iter().enumerate() {
++            let Some(rest) = line.strip_prefix("a=rtpmap:") else {
++                continue;
++            };
++            let mut parts = rest.split_whitespace();
++            let (Some(pt), Some(codec)) = (parts.next(), parts.next()) else {
++                continue;
++            };
++            if !codec.eq_ignore_ascii_case("opus/48000/2") || !fields[3..].contains(&pt) {
++                continue;
++            }
++            let fmtp = section
++                .iter()
++                .position(|line| fmtp(line).is_some_and(|(p, _)| p == pt));
++            opus.push(Opus {
++                pt,
++                rtpmap: start + offset,
++                fmtp: fmtp.map(|p| start + p),
++            });
++        }
++        media.push(Media { mid, opus });
++    }
++    let mut replacements = BTreeMap::new();
++    let mut additions = BTreeMap::new();
++    for group in groups {
++        let mut payloads: BTreeMap<&str, Vec<&Opus<'_>>> = BTreeMap::new();
++        for section in &media {
++            if group.contains(&section.mid) {
++                for opus in &section.opus {
++                    payloads.entry(opus.pt).or_default().push(opus);
++                }
++            }
++        }
++        for codecs in payloads.values().filter(|codecs| codecs.len() > 1) {
++            let mut targets = [None; 2];
++            for (i, key) in STEREO_PARAMETERS.iter().enumerate() {
++                let values: Vec<_> = codecs
++                    .iter()
++                    .map(|opus| {
++                        opus.fmtp
++                            .and_then(|line| fmtp(lines[line]))
++                            .and_then(|(_, params)| parameter(params, key))
++                    })
++                    .collect();
++                if values.iter().any(|v| !matches!(v, None | Some("0" | "1"))) {
++                    continue; // Do not repair invalid or unknown parameter values.
++                }
++                if values.iter().all(|v| *v == values[0]) {
++                    continue;
++                }
++                // Preserve stereo whenever any of the bundled tracks needs it.
++                targets[i] = Some(if values.contains(&Some("1")) {
++                    "1"
++                } else {
++                    "0"
++                });
++            }
++            if targets.iter().all(Option::is_none) {
++                continue;
++            }
++            for opus in codecs {
++                let params = opus
++                    .fmtp
++                    .and_then(|line| fmtp(lines[line]))
++                    .map(|(_, p)| p)
++                    .unwrap_or("");
++                if STEREO_PARAMETERS
++                    .iter()
++                    .zip(targets.iter())
++                    .all(|(key, target)| target.is_none() || parameter(params, key) == *target)
++                {
++                    continue;
++                }
++                let mut parts: Vec<_> = params
++                    .split(';')
++                    .map(str::trim)
++                    .filter(|part| {
++                        !part.is_empty()
++                            && !STEREO_PARAMETERS
++                                .iter()
++                                .zip(targets.iter())
++                                .any(|(key, target)| {
++                                    target.is_some()
++                                        && part
++                                            .split_once('=')
++                                            .is_some_and(|(name, _)| name.trim() == *key)
++                                })
++                    })
++                    .map(str::to_owned)
++                    .collect();
++                for (key, target) in STEREO_PARAMETERS.iter().zip(targets.iter()) {
++                    if let Some(value) = target {
++                        parts.push(format!("{key}={value}"));
++                    }
++                }
++                let line = format!("a=fmtp:{} {}", opus.pt, parts.join(";"));
++                if let Some(index) = opus.fmtp {
++                    replacements.insert(index, line);
++                } else {
++                    additions.insert(opus.rtpmap, line);
++                }
++            }
++        }
++    }
++    if replacements.is_empty() && additions.is_empty() {
++        return None;
++    }
++    let mut out = String::with_capacity(text.len() + 64);
++    for (i, line) in lines.iter().enumerate() {
++        if i > 0 {
++            out.push_str(eol);
++        }
++        out.push_str(replacements.get(&i).map(String::as_str).unwrap_or(line));
++        if let Some(added) = additions.get(&i) {
++            out.push_str(eol);
++            out.push_str(added);
++        }
++    }
++    Some(out)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn audio(mid: &str, pt: &str, params: Option<&str>) -> String {
++        let mut out = format!(
++            "m=audio 9 UDP/TLS/RTP/SAVPF {pt}\r\na=mid:{mid}\r\na=rtpmap:{pt} opus/48000/2\r\n"
++        );
++        if let Some(params) = params {
++            out.push_str(&format!("a=fmtp:{pt} {params}\r\n"));
++        }
++        out
++    }
++
++    fn sdp(groups: &str, sections: &[String]) -> String {
++        format!(
++            "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{groups}{}",
++            sections.concat()
++        )
++    }
++
++    #[test]
++    fn mixed_stereo_reproduces_the_logged_collision() {
++        let input = sdp(
++            "a=group:BUNDLE mic share\r\n",
++            &[
++                audio("mic", "111", Some("minptime=10;useinbandfec=1")),
++                audio("share", "111", Some("minptime=10;stereo=1;useinbandfec=1")),
++            ],
++        );
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert_eq!(output.matches("stereo=1").count(), 2);
++        assert_eq!(output.matches("minptime=10").count(), 2);
++        assert_eq!(output.matches("useinbandfec=1").count(), 2);
++        assert!(normalize_opus_stereo(&output).is_none());
++    }
++
++    #[test]
++    fn sprop_stereo_also_aligns_explicit_mono() {
++        let input = sdp(
++            "a=group:BUNDLE mic share\r\n",
++            &[
++                audio("mic", "111", Some("sprop-stereo=0;stereo=0;usedtx=1")),
++                audio("share", "111", Some("sprop-stereo=1;stereo=1;usedtx=1")),
++            ],
++        );
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert_eq!(output.matches("sprop-stereo=1").count(), 2);
++        assert_eq!(output.matches(";stereo=1").count(), 2);
++        assert!(!output.contains("stereo=0"));
++        assert_eq!(output.matches("usedtx=1").count(), 2);
++    }
++
++    #[test]
++    fn absent_fmtp_is_created_with_the_actual_payload() {
++        let input = sdp(
++            "a=group:BUNDLE a b\r\n",
++            &[audio("a", "109", None), audio("b", "109", Some("stereo=1"))],
++        );
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert_eq!(output.matches("a=fmtp:109 stereo=1\r\n").count(), 2);
++        assert!(!output.contains("111"));
++    }
++
++    #[test]
++    fn independent_groups_payloads_and_video_are_preserved() {
++        let independent = [
++            audio("c", "111", Some("stereo=0")), audio("d", "111", Some("stereo=0")),
++            audio("other", "112", Some("stereo=0")), audio("unbundled", "111", Some("stereo=0")),
++            "m=video 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:video\r\na=rtpmap:111 VP8/90000\r\na=fmtp:111 stereo=0\r\n".into(),
++        ];
++        let mut sections = vec![audio("a", "111", Some("stereo=1")), audio("b", "111", None)];
++        sections.extend(independent.clone());
++        let input = sdp(
++            "a=group:BUNDLE a b other video\r\na=group:BUNDLE c d\r\n",
++            &sections,
++        );
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert_eq!(output.matches("a=fmtp:111 stereo=1").count(), 2);
++        for section in independent {
++            assert!(output.contains(&section));
++        }
++    }
++
++    #[test]
++    fn coherent_mono_stereo_and_non_bundled_sdp_are_unchanged() {
++        for params in [
++            None,
++            Some("minptime=10"),
++            Some("stereo=0"),
++            Some("stereo=1;sprop-stereo=1"),
++        ] {
++            let input = sdp(
++                "a=group:BUNDLE a b\r\n",
++                &[audio("a", "111", params), audio("b", "111", params)],
++            );
++            assert!(normalize_opus_stereo(&input).is_none());
++        }
++        let unbundled = sdp(
++            "",
++            &[audio("a", "111", Some("stereo=1")), audio("b", "111", None)],
++        );
++        assert!(normalize_opus_stereo(&unbundled).is_none());
++    }
++
++    #[test]
++    fn exact_parameter_names_case_of_codec_and_line_endings() {
++        let input = sdp(
++            "a=group:BUNDLE a b\r\n",
++            &[
++                audio(
++                    "a",
++                    "111",
++                    Some("sprop-stereo=1; stereo = 1;useinbandfec=1"),
++                ),
++                audio("b", "111", Some("useinbandfec=1")),
++            ],
++        )
++        .replace("opus/", "OPUS/")
++        .replace("\r\n", "\n");
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert!(!output.contains('\r'));
++        assert!(output.ends_with('\n'));
++        assert!(output.contains("a=fmtp:111 useinbandfec=1;stereo=1;sprop-stereo=1\n"));
++        assert!(normalize_opus_stereo(&output).is_none());
++    }
++
++    #[test]
++    fn explicit_zero_and_absence_have_identical_parameters() {
++        let input = sdp(
++            "a=group:BUNDLE a b\r\n",
++            &[audio("a", "111", Some("stereo=0")), audio("b", "111", None)],
++        );
++        let output = normalize_opus_stereo(&input).unwrap();
++        assert_eq!(output.matches("a=fmtp:111 stereo=0\r\n").count(), 2);
++        assert!(normalize_opus_stereo(&output).is_none());
++    }
++
++    #[test]
++    fn rejected_sections_invalid_flags_and_other_opus_mappings_are_not_changed() {
++        let valid = audio("a", "111", None);
++        for other in [
++            audio("b", "111", Some("stereo=1")).replace("m=audio 9", "m=audio 0"),
++            audio("b", "111", Some("stereo=1")).replace("opus/48000/2", "opus/48000/1"),
++            audio("b", "111", Some("stereo=2")),
++        ] {
++            let input = sdp("a=group:BUNDLE a b\r\n", &[valid.clone(), other]);
++            assert!(normalize_opus_stereo(&input).is_none());
++        }
++        let bundle_only = audio("b", "111", Some("stereo=1"))
++            .replace("m=audio 9", "m=audio 0")
++            .replace("a=mid:b", "a=bundle-only\r\na=mid:b");
++        let input = sdp("a=group:BUNDLE a b\r\n", &[valid, bundle_only]);
++        assert!(normalize_opus_stereo(&input).is_some());
++    }
++}
+diff --git a/src/native/peer_connection.rs b/src/native/peer_connection.rs
+index fd8a834..37cd373 100644
+--- a/src/native/peer_connection.rs
++++ b/src/native/peer_connection.rs
+@@ -292,7 +292,27 @@ impl PeerConnection {
+         rx.await.unwrap()
+     }
+ 
++    /// LiveKit peut réutiliser un payload Opus dans le BUNDLE avec des
++    /// paramètres stéréo différents. Aligner ces seuls paramètres avant
++    /// la validation native, sans modifier les transports indépendants.
++    fn normalize_opus_stereo(desc: SessionDescription) -> SessionDescription {
++        let Some(out) = super::opus_sdp::normalize_opus_stereo(&desc.to_string()) else {
++            return desc;
++        };
++        match SessionDescription::parse(&out, desc.sdp_type()) {
++            Ok(parsed) => {
++                log::info!("[Sion][webrtc] paramètres stéréo Opus harmonisés dans le BUNDLE distant");
++                parsed
++            }
++            Err(e) => {
++                log::warn!("[Sion] normalize_opus_stereo: parse échoué: {e}");
++                desc
++            }
++        }
++    }
++
+     pub async fn set_remote_description(&self, desc: SessionDescription) -> Result<(), RtcError> {
++        let desc = Self::normalize_opus_stereo(desc);
+         let (tx, rx) = oneshot::channel::<Result<(), RtcError>>();
+         let ctx = Box::new(sys_pc::PeerContext(Box::new(tx)));
+ 
+@@ -444,14 +464,8 @@ impl PeerConnection {
+         self.sys_handle.get_stats(ctx, |ctx, stats| {
+             let tx = ctx.0.downcast::<oneshot::Sender<Result<Vec<RtcStats>, RtcError>>>().unwrap();
+ 
+-            if stats.is_empty() {
+-                let _ = tx.send(Ok(vec![]));
+-                return;
+-            }
+-
+-            // Unwrap because it should not happens
+-            let vec = serde_json::from_str(&stats).unwrap();
+-            let _ = tx.send(Ok(vec));
++            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            let _ = tx.send(super::parse_stats(&stats));
+         });
+ 
+         rx.await.map_err(|_| RtcError {
+diff --git a/src/native/rtp_receiver.rs b/src/native/rtp_receiver.rs
+index 9fb80d1..a644b24 100644
+--- a/src/native/rtp_receiver.rs
++++ b/src/native/rtp_receiver.rs
+@@ -59,14 +59,8 @@ impl RtpReceiver {
+         self.sys_handle.get_stats(ctx, |ctx, stats| {
+             let tx = ctx.0.downcast::<oneshot::Sender<Result<Vec<RtcStats>, RtcError>>>().unwrap();
+ 
+-            if stats.is_empty() {
+-                let _ = tx.send(Ok(vec![]));
+-                return;
+-            }
+-
+-            // Unwrap because it should not happens
+-            let vec = serde_json::from_str(&stats).unwrap();
+-            let _ = tx.send(Ok(vec));
++            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            let _ = tx.send(super::parse_stats(&stats));
+         });
+ 
+         rx.await.map_err(|_| RtcError {
+diff --git a/src/native/rtp_sender.rs b/src/native/rtp_sender.rs
+index e90b43a..cef5594 100644
+--- a/src/native/rtp_sender.rs
++++ b/src/native/rtp_sender.rs
+@@ -44,14 +44,8 @@ impl RtpSender {
+         self.sys_handle.get_stats(ctx, |ctx, stats| {
+             let tx = ctx.0.downcast::<oneshot::Sender<Result<Vec<RtcStats>, RtcError>>>().unwrap();
+ 
+-            if stats.is_empty() {
+-                let _ = tx.send(Ok(vec![]));
+-                return;
+-            }
+-
+-            // Unwrap because it should not happens
+-            let vec = serde_json::from_str(&stats).unwrap();
+-            let _ = tx.send(Ok(vec));
++            // Patch Sion : plus d'`unwrap()` ici — voir `parse_stats`.
++            let _ = tx.send(super::parse_stats(&stats));
+         });
+ 
+         rx.await.map_err(|_| RtcError {
+diff --git a/src/native/session_description.rs b/src/native/session_description.rs
+index 743230e..0f610fc 100644
+--- a/src/native/session_description.rs
++++ b/src/native/session_description.rs
+@@ -55,7 +55,12 @@ impl SessionDescription {
+         sdp: &str,
+         sdp_type: SdpType,
+     ) -> Result<session_description::SessionDescription, SdpParseError> {
+-        let res = sys_jsep::ffi::create_session_description(sdp_type.into(), sdp.to_owned());
++        // Sion : normaliser avant de créer la description, pour que le SDP
++        // accepté localement et l'offre envoyée à LiveKit portent les mêmes
++        // paramètres `x-google-start-bitrate`.
++        let sdp = super::video_sdp::normalize_video_start_bitrate(sdp)
++            .unwrap_or_else(|| sdp.to_owned());
++        let res = sys_jsep::ffi::create_session_description(sdp_type.into(), sdp);
+         match res {
+             Ok(sys_handle) => Ok(session_description::SessionDescription {
+                 handle: SessionDescription { sys_handle },
+diff --git b/src/native/video_sdp.rs b/src/native/video_sdp.rs
+new file mode 100644
+index 0000000..b6b8c6a
+--- /dev/null
++++ b/src/native/video_sdp.rs
+@@ -0,0 +1,297 @@
++// Copyright 2026 Sion contributors.
++// SPDX-License-Identifier: Apache-2.0
++
++//! LiveKit's initial bitrate hint can be missing from an existing fmtp
++//! in another bundled video section. WebRTC then rejects the shared payload.
++
++use std::collections::BTreeMap;
++
++const HINT: &str = "x-google-start-bitrate";
++
++struct Codec<'a> {
++    pt: &'a str,
++    name: String,
++    rtpmap: usize,
++    fmtp: Option<usize>,
++    params: &'a str,
++}
++
++fn parameter<'a>(params: &'a str, key: &str) -> Option<&'a str> {
++    params.split(';').find_map(|part| {
++        let (name, value) = part.trim().split_once('=')?;
++        (name.trim() == key).then_some(value.trim())
++    })
++}
++
++fn other_parameters(params: &str) -> Vec<&str> {
++    let mut parts: Vec<_> = params
++        .split(';')
++        .map(str::trim)
++        .filter(|part| {
++            !part.is_empty()
++                && part
++                    .split_once('=')
++                    .is_none_or(|(key, _)| key.trim() != HINT)
++        })
++        .collect();
++    parts.sort_unstable();
++    parts
++}
++
++/// Fill in a missing initial bitrate hint only for identical video codecs
++/// sharing a payload within one BUNDLE group. Preserve all other parameters,
++/// rejected sections, independent transports and conflicting/invalid hints.
++pub(crate) fn normalize_video_start_bitrate(text: &str) -> Option<String> {
++    if !text.contains(HINT) {
++        return None;
++    }
++    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
++    let lines: Vec<_> = text.split(eol).collect();
++    let starts: Vec<_> = lines
++        .iter()
++        .enumerate()
++        .filter_map(|(i, line)| line.starts_with("m=").then_some(i))
++        .collect();
++    let first_media = *starts.first()?;
++    let groups: Vec<Vec<_>> = lines[..first_media]
++        .iter()
++        .filter_map(|line| {
++            let mut parts = line.strip_prefix("a=group:")?.split_whitespace();
++            (parts.next()? == "BUNDLE").then(|| parts.collect())
++        })
++        .collect();
++    if groups.is_empty() {
++        return None;
++    }
++    let mut media = Vec::new();
++    for (i, &start) in starts.iter().enumerate() {
++        let end = starts.get(i + 1).copied().unwrap_or(lines.len());
++        let section = &lines[start..end];
++        let fields: Vec<_> = lines[start].split_whitespace().collect();
++        if fields.first() != Some(&"m=video")
++            || fields.len() < 4
++            || (fields[1] == "0" && !section.contains(&"a=bundle-only"))
++        {
++            continue;
++        }
++        let Some(mid) = section.iter().find_map(|line| line.strip_prefix("a=mid:")) else {
++            continue;
++        };
++        let mut codecs = Vec::new();
++        for (offset, line) in section.iter().enumerate() {
++            let Some(rest) = line.strip_prefix("a=rtpmap:") else {
++                continue;
++            };
++            let mut parts = rest.split_whitespace();
++            let (Some(pt), Some(codec)) = (parts.next(), parts.next()) else {
++                continue;
++            };
++            let name = codec.to_ascii_lowercase();
++            if !matches!(
++                name.as_str(),
++                "vp8/90000" | "vp9/90000" | "av1/90000" | "h264/90000" | "h265/90000"
++            ) || !fields[3..].contains(&pt)
++            {
++                continue;
++            }
++            let fmtp = section.iter().position(|line| {
++                line.strip_prefix("a=fmtp:")
++                    .is_some_and(|rest| rest.split_whitespace().next() == Some(pt))
++            });
++            let params = fmtp
++                .and_then(|index| section[index].split_once(char::is_whitespace))
++                .map(|(_, params)| params)
++                .unwrap_or("");
++            codecs.push(Codec {
++                pt,
++                name,
++                rtpmap: start + offset,
++                fmtp: fmtp.map(|index| start + index),
++                params,
++            });
++        }
++        media.push((mid, codecs));
++    }
++    let mut replacements = BTreeMap::new();
++    let mut additions = BTreeMap::new();
++    for group in groups {
++        let mut payloads: BTreeMap<(&str, &str), Vec<&Codec<'_>>> = BTreeMap::new();
++        for (mid, codecs) in &media {
++            if !group.contains(mid) {
++                continue;
++            }
++            for codec in codecs {
++                payloads
++                    .entry((codec.pt, &codec.name))
++                    .or_default()
++                    .push(codec);
++            }
++        }
++        for codecs in payloads.values().filter(|codecs| codecs.len() > 1) {
++            let Some(hint) = codecs
++                .iter()
++                .find_map(|codec| parameter(codec.params, HINT))
++            else {
++                continue;
++            };
++            if !hint.parse::<u32>().is_ok_and(|value| value > 0)
++                || codecs.iter().any(|codec| {
++                    parameter(codec.params, HINT).is_some_and(|value| value != hint)
++                        || other_parameters(codec.params) != other_parameters(codecs[0].params)
++                })
++            {
++                continue;
++            }
++            for codec in codecs {
++                if parameter(codec.params, HINT).is_some() {
++                    continue;
++                }
++                let params = codec.params.trim().trim_end_matches(';');
++                let separator = if params.is_empty() { "" } else { ";" };
++                let line = format!("a=fmtp:{} {params}{separator}{HINT}={hint}", codec.pt);
++                if let Some(index) = codec.fmtp {
++                    replacements.insert(index, line);
++                } else {
++                    additions.insert(codec.rtpmap, line);
++                }
++            }
++        }
++    }
++    if replacements.is_empty() && additions.is_empty() {
++        return None;
++    }
++    let mut out = Vec::with_capacity(lines.len() + additions.len());
++    for (i, line) in lines.iter().enumerate() {
++        out.push(replacements.get(&i).map(String::as_str).unwrap_or(line));
++        if let Some(addition) = additions.get(&i) {
++            out.push(addition);
++        }
++    }
++    Some(out.join(eol))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn video(mid: &str, pt: &str, codec: &str, params: Option<&str>) -> String {
++        let fmtp = params
++            .map(|params| format!("a=fmtp:{pt} {params}\r\n"))
++            .unwrap_or_default();
++        format!("m=video 9 UDP/TLS/RTP/SAVPF {pt}\r\na=mid:{mid}\r\na=rtpmap:{pt} {codec}/90000\r\n{fmtp}")
++    }
++
++    fn sdp(groups: &str, sections: &[String]) -> String {
++        format!("v=0\r\n{groups}{}", sections.concat())
++    }
++
++    #[test]
++    fn vp8_camera_and_share_keep_the_same_initial_bitrate() {
++        let input = sdp(
++            "a=group:BUNDLE camera share\r\n",
++            &[
++                video("camera", "109", "VP8", Some("x-google-start-bitrate=1000")),
++                video("share", "109", "VP8", None),
++            ],
++        );
++        let out = normalize_video_start_bitrate(&input).unwrap();
++        assert_eq!(
++            out.matches("a=fmtp:109 x-google-start-bitrate=1000")
++                .count(),
++            2
++        );
++        assert_eq!(normalize_video_start_bitrate(&out), None);
++        assert!(out.ends_with("\r\n"));
++    }
++
++    #[test]
++    fn existing_fmtp_and_all_video_codecs_are_preserved() {
++        for codec in ["VP8", "vp9", "AV1", "H264", "H265"] {
++            let input = sdp(
++                "a=group:BUNDLE a b\r\n",
++                &[
++                    video(
++                        "a",
++                        "96",
++                        codec,
++                        Some("profile-id=0;x-google-start-bitrate=900"),
++                    ),
++                    video("b", "96", codec, Some("profile-id=0")),
++                ],
++            );
++            let out = normalize_video_start_bitrate(&input).unwrap();
++            assert_eq!(
++                out.matches("profile-id=0;x-google-start-bitrate=900")
++                    .count(),
++                2
++            );
++            assert_eq!(
++                out.matches(&format!("a=rtpmap:96 {codec}/90000")).count(),
++                2
++            );
++        }
++    }
++
++    #[test]
++    fn separate_groups_payloads_and_codecs_are_unchanged() {
++        let first = video("a", "109", "VP8", Some("x-google-start-bitrate=1000"));
++        for (group, other) in [
++            ("", video("b", "109", "VP8", None)),
++            (
++                "a=group:BUNDLE a\r\na=group:BUNDLE b\r\n",
++                video("b", "109", "VP8", None),
++            ),
++            ("a=group:BUNDLE a b\r\n", video("b", "110", "VP8", None)),
++            ("a=group:BUNDLE a b\r\n", video("b", "109", "VP9", None)),
++        ] {
++            assert_eq!(
++                normalize_video_start_bitrate(&sdp(group, &[first.clone(), other])),
++                None
++            );
++        }
++    }
++
++    #[test]
++    fn conflicting_profiles_hints_and_invalid_values_are_unchanged() {
++        for (one, two) in [
++            ("x-google-start-bitrate=1000", "x-google-start-bitrate=2000"),
++            ("x-google-start-bitrate=bad", ""),
++            ("x-google-start-bitrate=0", ""),
++            ("profile-id=0;x-google-start-bitrate=1000", "profile-id=1"),
++        ] {
++            let input = sdp(
++                "a=group:BUNDLE a b\r\n",
++                &[
++                    video("a", "109", "VP8", Some(one)),
++                    video("b", "109", "VP8", Some(two)),
++                ],
++            );
++            assert_eq!(normalize_video_start_bitrate(&input), None);
++        }
++    }
++
++    #[test]
++    fn rejected_sections_are_ignored_but_bundle_only_is_active() {
++        let one = video("a", "109", "VP8", Some("x-google-start-bitrate=1000"));
++        let rejected = video("b", "109", "VP8", None).replace("m=video 9", "m=video 0");
++        let group = "a=group:BUNDLE a b\r\n";
++        assert_eq!(
++            normalize_video_start_bitrate(&sdp(group, &[one.clone(), rejected.clone()])),
++            None
++        );
++        let active = rejected + "a=bundle-only\r\n";
++        assert!(normalize_video_start_bitrate(&sdp(group, &[one, active])).is_some());
++    }
++
++    #[test]
++    fn line_endings_and_unrelated_media_stay_intact() {
++        let input = sdp("a=group:BUNDLE a b audio\r\n", &[
++            video("a", "109", "VP8", Some("x-google-start-bitrate=1000")),
++            video("b", "109", "VP8", None),
++            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:audio\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 stereo=1\r\n".into(),
++        ]).replace("\r\n", "\n");
++        let out = normalize_video_start_bitrate(&input).unwrap();
++        assert!(!out.contains('\r'));
++        assert!(out.ends_with("a=fmtp:111 stereo=1\n"));
++    }
++}

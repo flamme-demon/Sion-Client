@@ -1,0 +1,202 @@
+Correctifs Sion pour gpui-component 0.5.1, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git b/.cargo-ok b/.cargo-ok
+new file mode 100644
+index 0000000..5f8b795
+--- /dev/null
++++ b/.cargo-ok
+@@ -0,0 +1 @@
++{"v":1}
+\ No newline at end of file
+diff --git a/Cargo.toml b/Cargo.toml
+index 1126bb5..03e4c69 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -328,3 +328,7 @@ type_complexity = "allow"
+ [lints.clippy.style]
+ level = "allow"
+ priority = -1
++
++# Code upstream vendorisé : mêmes lints qu'une dépendance crates.io (cap-lints allow).
++[lints.rust]
++warnings = "allow"
+diff --git a/src/text/inline.rs b/src/text/inline.rs
+index bbf5f87..d299e7e 100644
+--- a/src/text/inline.rs
++++ b/src/text/inline.rs
+@@ -7,8 +7,8 @@ use std::{
+ use gpui::{
+     point, px, quad, App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId,
+     GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+-    LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout,
+-    Window,
++    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
++    StyledText, TextLayout, Window,
+ };
+ 
+ use crate::{global_state::GlobalState, input::Selection, text::node::LinkMark, ActiveTheme};
+@@ -30,6 +30,10 @@ pub(super) struct Inline {
+ #[derive(Debug, Default, PartialEq)]
+ pub(crate) struct InlineState {
+     hovered_index: Option<usize>,
++    /// Sion : lien pressé au MouseDown, ouvert seulement si le MouseUp tombe
++    /// sur le même lien. Sert à ignorer les clics qui n'atteignent pas cette
++    /// inline (modale au-dessus du fil).
++    pressed_link: Option<usize>,
+     /// The text that actually rendering, matched with selection.
+     pub(super) text: SharedString,
+     pub(super) selection: Option<Selection>,
+@@ -76,6 +80,18 @@ impl Inline {
+         None
+     }
+ 
++    /// Index du lien sous `position`, s'il y en a un.
++    /// Sion : l'ouverture d'un lien a besoin de l'index, pas seulement du
++    /// `LinkMark`, pour vérifier que le MouseUp retombe sur le lien pressé.
++    fn link_index_for_position(
++        layout: &TextLayout,
++        links: &[(Range<usize>, LinkMark)],
++        position: Point<Pixels>,
++    ) -> Option<usize> {
++        let offset = layout.index_for_position(position).ok()?;
++        links.iter().position(|(range, _)| range.contains(&offset))
++    }
++
+     /// Paint selected bounds for debug.
+     #[allow(unused)]
+     fn paint_selected_bounds(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+@@ -342,22 +358,52 @@ impl Element for Inline {
+         });
+ 
+         if !is_selection {
+-            // click to open link
++            // Sion : un lien ne s'ouvre que sur un vrai clic sur son texte.
++            // En amont, tout MouseUp dans `bounds` ouvrait l'URL sans
++            // consulter la hitbox : un clic sur « Annuler » d'une modale
++            // ouverte au-dessus du fil ouvrait le lien peint derrière.
+             window.on_mouse_event({
+-                let links = self.links.clone();
++                let hitbox = hitbox.clone();
+                 let text_layout = text_layout.clone();
+-
+-                move |event: &MouseUpEvent, phase, _, cx| {
+-                    if !bounds.contains(&event.position) || !phase.bubble() {
++                let links = self.links.clone();
++                let state = self.state.clone();
++                move |event: &MouseDownEvent, phase, window, _| {
++                    if !phase.bubble() || !hitbox.is_hovered(window) {
+                         return;
+                     }
++                    let pressed =
++                        Self::link_index_for_position(&text_layout, &links, event.position);
++                    state.lock().unwrap().pressed_link = pressed;
++                }
++            });
+ 
+-                    if let Some(link) =
+-                        Self::link_for_position(&text_layout, &links, event.position)
++            window.on_mouse_event({
++                let hitbox = hitbox.clone();
++                let text_layout = text_layout.clone();
++                let links = self.links.clone();
++                let state = self.state.clone();
++                move |event: &MouseUpEvent, phase, window, cx| {
++                    if !phase.bubble() {
++                        return;
++                    }
++                    // Tout relâchement efface le lien pressé, même hors du
++                    // texte : sinon un clic sur la modale laisserait l'état
++                    // armé pour le relâchement suivant.
++                    let pressed = state.lock().unwrap().pressed_link.take();
++                    if !hitbox.is_hovered(window) {
++                        return;
++                    }
++                    let Some(pressed) = pressed else {
++                        return;
++                    };
++                    if Self::link_index_for_position(&text_layout, &links, event.position)
++                        != Some(pressed)
+                     {
+-                        cx.stop_propagation();
+-                        cx.open_url(&link.url);
++                        return;
+                     }
++                    let link = &links[pressed].1;
++                    cx.stop_propagation();
++                    cx.open_url(&link.url);
+                 }
+             });
+         }
+diff --git a/src/text/text_view.rs b/src/text/text_view.rs
+index 1906a6a..4a6923e 100644
+--- a/src/text/text_view.rs
++++ b/src/text/text_view.rs
+@@ -7,7 +7,8 @@ use std::time::Duration;
+ use gpui::prelude::FluentBuilder;
+ use gpui::{
+     AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
+-    EntityId, FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement,
++    EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
++    InteractiveElement, IntoElement,
+     KeyBinding, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+     Pixels, Point, RenderOnce, SharedString, Size, StyleRefinement, Styled, Timer, Window, div, px,
+ };
+@@ -550,7 +551,9 @@ impl IntoElement for TextView {
+ 
+ impl Element for TextView {
+     type RequestLayoutState = AnyElement;
+-    type PrepaintState = ();
++    // Sion : Hitbox du texte entier, pour que le début de sélection passe par
++    // le système de hitboxes (une modale qui occlut bloque donc le geste).
++    type PrepaintState = Hitbox;
+ 
+     fn id(&self) -> Option<ElementId> {
+         Some(self.id.clone())
+@@ -672,12 +675,15 @@ impl Element for TextView {
+         &mut self,
+         _: Option<&GlobalElementId>,
+         _: Option<&InspectorElementId>,
+-        _: Bounds<Pixels>,
++        bounds: Bounds<Pixels>,
+         request_layout: &mut Self::RequestLayoutState,
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Self::PrepaintState {
+         request_layout.prepaint(window, cx);
++        // Sion : hitbox propre au texte, insérée après ses enfants pour ne pas
++        // voler les leurs (les deux restent survolés).
++        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+     }
+ 
+     fn paint(
+@@ -686,7 +692,7 @@ impl Element for TextView {
+         _: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         request_layout: &mut Self::RequestLayoutState,
+-        _: &mut Self::PrepaintState,
++        hitbox: &mut Self::PrepaintState,
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+@@ -711,8 +717,15 @@ impl Element for TextView {
+ 
+             window.on_mouse_event({
+                 let state = self.state.clone();
+-                move |event: &MouseDownEvent, phase, _, cx| {
+-                    if !bounds.contains(&event.position) || !phase.bubble() {
++                let hitbox = hitbox.clone();
++                move |event: &MouseDownEvent, phase, window, cx| {
++                    // Sion : le texte derrière une modale ne démarre plus de
++                    // sélection ; le voile (`.occlude()`) laisse la hitbox
++                    // non survolée, comme pour les autres handlers.
++                    if !bounds.contains(&event.position)
++                        || !phase.bubble()
++                        || !hitbox.is_hovered(window)
++                    {
+                         return;
+                     }
+ 

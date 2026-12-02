@@ -1,0 +1,51 @@
+Correctifs Sion pour notify-rust 4.18.2, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git b/.cargo-ok b/.cargo-ok
+new file mode 100644
+index 0000000..5f8b795
+--- /dev/null
++++ b/.cargo-ok
+@@ -0,0 +1 @@
++{"v":1}
+\ No newline at end of file
+diff --git a/src/xdg/mod.rs b/src/xdg/mod.rs
+index f9522ac..93bc3f1 100644
+--- a/src/xdg/mod.rs
++++ b/src/xdg/mod.rs
+@@ -410,9 +410,22 @@ pub enum DbusStack {
+ #[cfg(all(feature = "dbus", feature = "zbus"))]
+ const DBUS_SWITCH_VAR: &str = "DBUSRS";
+ 
++/// `zbus::block_on` (feature `tokio`) construit un runtime Tokio et panique
++/// quand il est appelé depuis un thread qui exécute déjà un runtime — ce qui
++/// est le cas de `tauri::async_runtime` via tauri-plugin-notification. On
++/// isole donc l'appel bloquant sur un thread std dédié, sans runtime actif.
++#[cfg(feature = "zbus")]
++fn block_on_detached<F>(future: F) -> F::Output
++where
++    F: std::future::Future + Send,
++    F::Output: Send,
++{
++    std::thread::scope(|scope| scope.spawn(move || block_on(future)).join().unwrap())
++}
++
+ #[cfg(all(feature = "zbus", not(feature = "dbus")))]
+ pub(crate) fn show_notification(notification: &Notification) -> Result<NotificationHandle> {
+-    block_on(zbus_rs::connect_and_send_notification(notification)).map(Into::into)
++    block_on_detached(zbus_rs::connect_and_send_notification(notification)).map(Into::into)
+ }
+ 
+ #[cfg(feature = "zbus")]
+@@ -444,7 +457,7 @@ pub(crate) fn show_notification(notification: &Notification) -> Result<Notificat
+     if std::env::var(DBUS_SWITCH_VAR).is_ok() {
+         dbus_rs::connect_and_send_notification(notification).map(Into::into)
+     } else {
+-        block_on(zbus_rs::connect_and_send_notification(notification)).map(Into::into)
++        block_on_detached(zbus_rs::connect_and_send_notification(notification)).map(Into::into)
+     }
+ }
+ 

@@ -1,0 +1,94 @@
+Correctifs Sion pour wry 0.57.0, en un seul patch pour l'instant.
+
+Le détail et les raisons sont dans README.md (même dossier). À découper
+par sujet au fil des mises à jour : un sujet corrigé en amont = un patch
+à retirer.
+
+diff --git b/.cargo-ok b/.cargo-ok
+new file mode 100644
+index 0000000..5f8b795
+--- /dev/null
++++ b/.cargo-ok
+@@ -0,0 +1 @@
++{"v":1}
+\ No newline at end of file
+diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
+index 3399e2c..cbfe6b8 100644
+--- a/src/webkitgtk/web_context.rs
++++ b/src/webkitgtk/web_context.rs
+@@ -16,9 +16,10 @@ use std::{
+   rc::Rc,
+ };
+ use webkit2gtk::{
+-  ApplicationInfo, AutomationSessionExt, CookiePersistentStorage, DownloadExt, SecurityManagerExt,
+-  URIRequest, URIRequestExt, URISchemeRequest, URISchemeRequestExt, URISchemeResponse,
+-  URISchemeResponseExt, WebContext, WebContextExt as Webkit2gtkContextExt, WebView, WebViewExt,
++  ApplicationInfo, AutomationSessionExt, CookiePersistentStorage, DownloadExt,
++  MemoryPressureSettings, SecurityManagerExt, URIRequest, URIRequestExt, URISchemeRequest,
++  URISchemeRequestExt, URISchemeResponse, URISchemeResponseExt, WebContext,
++  WebContextExt as Webkit2gtkContextExt, WebView, WebViewExt,
+ };
+ 
+ #[derive(Debug)]
+@@ -31,7 +32,8 @@ pub struct WebContextImpl {
+ impl WebContextImpl {
+   pub fn new(data_directory: Option<&Path>) -> Self {
+     use webkit2gtk::{CookieManagerExt, WebsiteDataManager, WebsiteDataManagerExt};
+-    let mut context_builder = WebContext::builder();
++    let mut context_builder =
++      WebContext::builder().memory_pressure_settings(&memory_pressure_settings());
+     if let Some(data_directory) = data_directory {
+       let data_manager = WebsiteDataManager::builder()
+         // TODO: Consider taking a cache_directory so this can be in XDG_CACHE_HOME.
+@@ -95,6 +97,51 @@ impl WebContextImpl {
+   }
+ }
+ 
++/// Memory limits of the web processes (Sion patch, see SION_PATCH.md).
++///
++/// WebKit measures its footprint as the raw RSS, shared font mappings
++/// included, against a limit of min(3 GB, RAM). Above a third of it, it
++/// purges its caches every 30 s; each purge maps the fallback fonts again
++/// without unmapping the previous copies, so the RSS only grows until the
++/// process is killed at 4 GB. The limit follows the RAM instead (16 GB at
++/// most) and the kill threshold is set explicitly: left at 0, WebKit falls
++/// back to its own 4 GB for a process without a focused page.
++fn memory_pressure_settings() -> MemoryPressureSettings {
++  let mut settings = MemoryPressureSettings::new();
++  settings.set_memory_limit(memory_limit_mb());
++  settings.set_kill_threshold(1.0);
++  settings
++}
++
++fn memory_limit_mb() -> u32 {
++  const LIMIT_MIN_MB: u32 = 3 * 1024;
++  const LIMIT_MAX_MB: u32 = 16 * 1024;
++  // Diagnostics only: a low limit brings the purges back right away.
++  if let Some(forced) = std::env::var("SION_WEBKIT_MEMORY_LIMIT_MB")
++    .ok()
++    .and_then(|v| v.parse::<u32>().ok())
++    .filter(|v| *v > 0)
++  {
++    return forced;
++  }
++  total_ram_mb()
++    .map(|ram| ram.clamp(LIMIT_MIN_MB, LIMIT_MAX_MB))
++    .unwrap_or(LIMIT_MIN_MB)
++}
++
++fn total_ram_mb() -> Option<u32> {
++  let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
++  let kib: u64 = meminfo
++    .lines()
++    .find_map(|line| line.strip_prefix("MemTotal:"))?
++    .trim()
++    .trim_end_matches("kB")
++    .trim()
++    .parse()
++    .ok()?;
++  u32::try_from(kib / 1024).ok()
++}
++
+ /// [`WebContext`](super::WebContext) items that only matter on unix.
+ pub trait WebContextExt {
+   /// The GTK [`WebContext`] of all webviews in the context.

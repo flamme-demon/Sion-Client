@@ -1,0 +1,123 @@
+Trace de profilage des frames (debug uniquement).
+
+`SION_GPUI_FRAME_TRACE=<fichier>` écrit une ligne par dessin, présentation
+et événement souris, horodatée en microsecondes. Absent des builds release.
+
+diff --git a/src/window.rs b/src/window.rs
+index 401b1f5..6ac437e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -18,6 +18,7 @@ use crate::{
+     WindowBounds, WindowControls, WindowDecorations, WindowOptions, WindowParams, WindowTextSystem,
+     point, prelude::*, px, rems, size, transparent_black,
+ };
++
+ use anyhow::{Context as _, Result, anyhow};
+ use collections::{FxHashMap, FxHashSet};
+ #[cfg(target_os = "macos")]
+@@ -55,6 +56,50 @@ use uuid::Uuid;
+ 
+ mod prompts;
+ 
++/// Sion : trace de profilage du glisser (debug uniquement).
++///
++/// Activée par `SION_GPUI_FRAME_TRACE=<chemin>`. Écrit une ligne par frame
++/// (`D` dessin, `P` présentation) et par événement souris (`E`), horodatée en
++/// microsecondes UNIX. Sans la variable, chaque appel sort après une lecture
++/// d'environnement ; aucune écriture.
++#[cfg(debug_assertions)]
++mod sion_trace {
++    use std::cell::RefCell;
++    use std::fs::File;
++    use std::io::Write;
++    use std::time::{SystemTime, UNIX_EPOCH};
++
++    thread_local! {
++        static TRACE: RefCell<Option<File>> = const { RefCell::new(None) };
++    }
++
++    pub(super) fn log(kind: &str, detail: &str) {
++        if std::env::var_os("SION_GPUI_FRAME_TRACE").is_none() {
++            return;
++        }
++        let micros = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map(|d| d.as_micros())
++            .unwrap_or(0);
++        TRACE.with(|trace| {
++            let mut trace = trace.borrow_mut();
++            if trace.is_none() {
++                *trace = std::env::var_os("SION_GPUI_FRAME_TRACE")
++                    .and_then(|path| {
++                        std::fs::OpenOptions::new()
++                            .create(true)
++                            .append(true)
++                            .open(path)
++                            .ok()
++                    });
++            }
++            if let Some(file) = trace.as_mut() {
++                let _ = writeln!(file, "{micros} {kind} {detail}");
++            }
++        });
++    }
++}
++
+ use crate::util::atomic_incr_if_not_zero;
+ pub use prompts::*;
+ 
+@@ -1912,6 +1957,8 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        #[cfg(debug_assertions)]
++        let sion_started = Instant::now();
+         self.invalidate_entities();
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+@@ -1977,6 +2024,11 @@ impl Window {
+         self.invalidator.set_phase(DrawPhase::None);
+         self.needs_present.set(true);
+ 
++        #[cfg(debug_assertions)]
++        sion_trace::log(
++            "D",
++            &format!("{}", sion_started.elapsed().as_micros()),
++        );
+         ArenaClearNeeded
+     }
+ 
+@@ -2005,9 +2057,16 @@ impl Window {
+ 
+     #[profiling::function]
+     fn present(&self) {
++        #[cfg(debug_assertions)]
++        let sion_started = Instant::now();
+         self.platform_window.draw(&self.rendered_frame.scene);
+         self.needs_present.set(false);
+         profiling::finish_frame!();
++        #[cfg(debug_assertions)]
++        sion_trace::log(
++            "P",
++            &format!("{}", sion_started.elapsed().as_micros()),
++        );
+     }
+ 
+     fn draw_roots(&mut self, cx: &mut App) {
+@@ -3629,6 +3688,16 @@ impl Window {
+             // Track the mouse position with our own state, since accessing the platform
+             // API for the mouse position can only occur on the main thread.
+             PlatformInput::MouseMove(mouse_move) => {
++                #[cfg(debug_assertions)]
++                sion_trace::log(
++                    "E",
++                    &format!(
++                        "{:.1} {:.1} {}",
++                        f32::from(mouse_move.position.x),
++                        f32::from(mouse_move.position.y),
++                        mouse_move.pressed_button.is_some() as u8
++                    ),
++                );
+                 self.mouse_position = mouse_move.position;
+                 self.modifiers = mouse_move.modifiers;
+                 PlatformInput::MouseMove(mouse_move)

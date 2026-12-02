@@ -1,0 +1,73 @@
+Wayland : copier avec la série d'entrée la plus récente.
+
+`wl_data_device.set_selection` exige la série de l'événement déclencheur. Un
+clic dans un menu n'en produit aucune côté clavier ; la série 0 ou une série
+clavier ancienne est refusée par le compositeur et le presse-papiers reste
+vide. `SerialTracker::latest` prend la plus récente, tous types confondus.
+
+Statut amont : correctif de bug, à proposer à gpui / vérifier à chaque mise à
+jour (patch à retirer s'il ne s'applique plus parce que corrigé).
+
+diff --git a/src/platform/linux/wayland/client.rs b/src/platform/linux/wayland/client.rs
+index 1ebdda3..4e07f57 100644
+--- a/src/platform/linux/wayland/client.rs
++++ b/src/platform/linux/wayland/client.rs
+@@ -809,7 +809,7 @@ impl LinuxClient for WaylandClient {
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+             state.clipboard.set_primary(item);
+-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
++            let serial = state.serial_tracker.latest();
+             let data_source = primary_selection_manager.create_source(&state.globals.qh, ());
+             for mime_type in TEXT_MIME_TYPES {
+                 data_source.offer(mime_type.to_string());
+@@ -829,7 +829,7 @@ impl LinuxClient for WaylandClient {
+         };
+         if state.mouse_focused_window.is_some() || state.keyboard_focused_window.is_some() {
+             state.clipboard.set(item);
+-            let serial = state.serial_tracker.get(SerialKind::KeyPress);
++            let serial = state.serial_tracker.latest();
+             let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
+             for mime_type in TEXT_MIME_TYPES {
+                 data_source.offer(mime_type.to_string());
+diff --git a/src/platform/linux/wayland/serial.rs b/src/platform/linux/wayland/serial.rs
+index eadc7a9..1a465dd 100644
+--- a/src/platform/linux/wayland/serial.rs
++++ b/src/platform/linux/wayland/serial.rs
+@@ -46,4 +46,36 @@ impl SerialTracker {
+             .map(|serial_data| serial_data.serial)
+             .unwrap_or(0)
+     }
++
++    /// Série la plus récente, tous types d'entrée confondus.
++    ///
++    /// `wl_data_device.set_selection` exige la série de l'événement qui a
++    /// déclenché la copie : un clic dans un menu n'en produit aucune côté
++    /// clavier, et la série 0 (ou une série clavier vieille de plusieurs
++    /// minutes) est refusée par le compositeur — le presse-papiers reste
++    /// alors vide. Les séries d'un siège sont croissantes, le maximum est
++    /// donc la plus récente.
++    pub fn latest(&self) -> u32 {
++        self.serials
++            .values()
++            .map(|serial_data| serial_data.serial)
++            .max()
++            .unwrap_or(0)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{SerialKind, SerialTracker};
++
++    #[test]
++    fn la_serie_la_plus_recente_couvre_la_souris() {
++        let mut tracker = SerialTracker::new();
++        assert_eq!(tracker.latest(), 0);
++        tracker.update(SerialKind::KeyPress, 12);
++        tracker.update(SerialKind::MousePress, 15);
++        assert_eq!(tracker.latest(), 15);
++        tracker.update(SerialKind::KeyPress, 16);
++        assert_eq!(tracker.latest(), 16);
++    }
+ }

@@ -1,0 +1,103 @@
+Réutiliser la texture d'une image vidéo de même taille.
+
+`PlatformAtlas::update` (optionnel, non pris en charge par défaut) et
+`Window::reuse_image(previous, next) -> bool` remplacent les pixels d'une
+tuile d'atlas BGRA existante au lieu d'allouer une texture par frame. En cas
+de succès, la clé d'atlas passe à la nouvelle image ; l'appelant ne doit pas
+libérer l'ancienne et libère la dernière à la fermeture du flux.
+
+Pourquoi : lecture vidéo (mèmes, partage d'écran, caméras) sans allocation
+GPU par frame. Statut amont : aucun équivalent public dans gpui 0.2.2.
+
+diff --git a/src/platform/blade/blade_atlas.rs b/src/platform/blade/blade_atlas.rs
+index 9b9299d..001d8fa 100644
+--- a/src/platform/blade/blade_atlas.rs
++++ b/src/platform/blade/blade_atlas.rs
+@@ -81,6 +81,25 @@ impl BladeAtlas {
+ }
+ 
+ impl PlatformAtlas for BladeAtlas {
++    fn update(&self, key: &AtlasKey, size: Size<DevicePixels>, bytes: &[u8]) -> bool {
++        if !matches!(key, AtlasKey::Image(_)) {
++            return false;
++        }
++        let mut lock = self.0.lock();
++        let Some(tile) = lock.tiles_by_key.get(key).cloned() else {
++            return false;
++        };
++        if tile.bounds.size != size
++            || bytes.len() != usize::from(size.width) * usize::from(size.height) * 4
++        {
++            return false;
++        }
++        // before_frame flushes the upload before the scene samples this tile.
++        // Allocation and live-key count remain unchanged throughout playback.
++        lock.upload_texture(tile.texture_id, tile.bounds, bytes);
++        true
++    }
++
+     fn get_or_insert_with<'a>(
+         &self,
+         key: &AtlasKey,
+diff --git a/src/platform.rs b/src/platform.rs
+index 047a005..89aa048 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -766,6 +766,11 @@ pub(crate) trait PlatformAtlas: Send + Sync {
+         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+     ) -> Result<Option<AtlasTile>>;
+     fn remove(&self, key: &AtlasKey);
++    /// Replace pixels without changing a tile's allocation. Unsupported
++    /// platforms retain their existing remove/insert behavior.
++    fn update(&self, _key: &AtlasKey, _size: Size<DevicePixels>, _bytes: &[u8]) -> bool {
++        false
++    }
+ }
+ 
+ struct AtlasTextureList<T> {
+diff --git a/src/window.rs b/src/window.rs
+index 6d74a0e..a10d7c0 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3195,6 +3195,8 @@ impl Window {
+     }
+ 
+     /// Removes an image from the sprite atlas.
++    ///
++    /// For streaming images prefer `reuse_image` before dropping the old frame.
+     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+         for frame_index in 0..data.frame_count() {
+             let params = RenderImageParams {
+@@ -3208,6 +3210,32 @@ impl Window {
+         Ok(())
+     }
+ 
++    /// Update a single-frame image's existing GPU allocation. On success `next`
++    /// takes the previous image's identity; do not drop the previous atlas key.
++    /// Returns false on resize, before the first paint, or on an unsupported
++    /// renderer. In that case use the normal drop/paint path for the next image.
++    pub fn reuse_image(&mut self, previous: &RenderImage, next: &mut RenderImage) -> bool {
++        if previous.frame_count() != 1
++            || next.frame_count() != 1
++            || previous.size(0) != next.size(0)
++        {
++            return false;
++        }
++        let key = RenderImageParams {
++            image_id: previous.id,
++            frame_index: 0,
++        };
++        if !self.sprite_atlas.update(
++            &key.into(),
++            next.size(0),
++            next.as_bytes(0).expect("single image frame"),
++        ) {
++            return false;
++        }
++        next.id = previous.id;
++        true
++    }
++
+     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which
+     /// layout is being requested, along with the layout ids of any children. This method is called during
+     /// calls to the [`Element::request_layout`] trait method and enables any element to participate in layout.

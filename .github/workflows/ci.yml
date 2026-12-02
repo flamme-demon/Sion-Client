@@ -57,6 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Patched dependencies match crates.io + patches
+        # vendor/ is generated: a hand edit there, or a patch not regenerated,
+        # fails here instead of drifting into a fork.
+        run: |
+          python3 build-scripts/vendor-patches.py check
+          python3 build-scripts/vendor-patches.py outdated || echo "::warning::Newer upstream releases: run vendor-patches.py update"
+
       - name: Install system dependencies
         # WRY (WebKitGTK), native audio and X11/Wayland overlay windows.
         # Media regression tests generate and decode fixtures with ffmpeg.

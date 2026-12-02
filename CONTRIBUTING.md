@@ -26,8 +26,15 @@ imports and CSS usage before removing a reported item. Rust's `dead_code` lint
 checks each compiled target; verify other platforms and features before deleting
 native code. Keep platform-specific exceptions narrow and explain their purpose.
 
-Retain the behavior of local dependency forks and consult their `SION_PATCH.md`
-and any applicable `AGENTS.md` before modifying vendored code. Vendor source,
-generated files and downloaded models are separate from Sion-owned code metrics.
+Patched dependencies are not forks. Each `vendor/` directory listed in
+`vendor-patches/vendor.toml` is generated from the crates.io release (version and
+SHA-256) plus the patches in `vendor-patches/<consumer>/<crate>/`, applied in order.
+Never edit a `vendor/` directory by hand: edit it, turn the change into a patch
+with `build-scripts/vendor-patches.py diff`, then `apply` and `check`. Keep one
+topic per patch, with a header saying why and whether upstream has it.
+`vendor-patches.py outdated` lists newer releases and `update` moves to the
+latest one and re-applies the patches; a patch that no longer applies is ported,
+or deleted when upstream fixed the issue. Vendor source, generated files and
+downloaded models are separate from Sion-owned code metrics.
 
 Contributions are dual-licensed under MIT and Apache-2.0, as described in README.md.

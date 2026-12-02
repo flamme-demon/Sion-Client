@@ -309,16 +309,16 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 # notify-rust 4.18 : `show()` bloque via zbus/tokio et panique dans le runtime
 # tokio de Tauri (notifications muettes). Le fork isole l'appel sur un thread
-# std. Voir vendor/notify-rust/SION_PATCH.md.
+# std. Voir vendor-patches/src-tauri/notify-rust/.
 notify-rust = { path = "vendor/notify-rust" }
 # La branche WRY n'a plus besoin du fork Tauri historique introduit pour CEF.
 # On suit les crates Tauri 2 stables et on ne conserve qu'un correctif Linux
-# ciblé. Voir vendor/tauri-runtime-wry/SION_PATCH.md.
+# ciblé. Voir vendor-patches/src-tauri/tauri-runtime-wry/.
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }
 # Linux : seuils de pression mémoire de WebKit à la mesure de la RAM. Avec
 # ceux par défaut, le processus web purgeait ses polices toutes les 30 s
 # au-delà d'1 Go, remappait les polices de repli à chaque fois, et finissait
-# tué à 4 Go. Voir vendor/wry/SION_PATCH.md.
+# tué à 4 Go. Voir vendor-patches/src-tauri/wry/.
 wry = { path = "vendor/wry" }
 
 # Vendored softbuffer with the Wayland buffer format patched from `Xrgb8888`
