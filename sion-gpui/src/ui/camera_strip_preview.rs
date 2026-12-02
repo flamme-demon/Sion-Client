@@ -285,6 +285,10 @@ impl SionApp {
             .directory
             .join("preview-meeting-command.json");
         cx.spawn_in(window, async move |view, cx| {
+            // Le rapport est réécrit à chaque tour : il garde l'id de la
+            // dernière commande traitée, sinon le tour suivant le remettait à
+            // `null` avant que le contrôle ne l'ait lu.
+            let mut last_id = Value::Null;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(30))
@@ -292,9 +296,11 @@ impl SionApp {
                 let parsed = std::fs::read(&command)
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-                if parsed.is_some() {
+                if let Some(value) = &parsed {
                     let _ = std::fs::remove_file(&command);
+                    last_id = value["id"].clone();
                 }
+                let id = last_id.clone();
                 let updated = view.update_in(cx, |this, window, cx| {
                     // Le rapport est réécrit à chaque tour, pas seulement sur
                     // commande : un clic réel sur la carte reste observable.
@@ -382,7 +388,7 @@ impl SionApp {
                         .collect::<serde_json::Map<_, _>>()
                         .into();
                     let report = json!({
-                        "id": value["id"],
+                        "id": id,
                         "mode": mode,
                         "selection": this.meeting.selection,
                         "focus": this.meeting.focus,
