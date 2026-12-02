@@ -380,6 +380,8 @@ def exercise(window, process, log, destination):
         if "board-url-input" in layout():
             field = stable("board-url-input")
             assert field[2] >= body[2] - 8, ("le champ URL ne prend pas la largeur", field, body)
+            # « Depuis un lien » amène directement la saisie dans le champ.
+            f.wait(lambda: f.status().get("focused_field") == "url", "Le champ du lien n’a pas le focus")
         else:
             # Sans yt-dlp, la carte ne peint que l'installation : aucun champ.
             assert draft().get("installed") is False, ("champ URL absent", draft())
@@ -872,6 +874,7 @@ def exercise(window, process, log, destination):
         # Le nom n'est jamais déduit du fichier : l'utilisateur le choisit.
         assert fields()["name"] == "", ("Nom prérempli depuis le fichier", fields())
         f.wait(lambda: "board-import-name-required" in layout(), "Le nom obligatoire n’est pas signalé")
+        f.wait(lambda: f.status().get("focused_field") == "name", "Le champ du nom n’a pas le focus")
         f.wait(lambda: "board-import-origin" in layout(), "Le nom de la source locale n’est pas peint")
         assert "pick-import-file" not in layout(), "Le second bouton fichier est encore là"
         # La sonde de disposition est écrite au prepaint : laisser la frame se

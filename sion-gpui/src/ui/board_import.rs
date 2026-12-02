@@ -1020,16 +1020,17 @@ impl SionApp {
         for path in old_staged.into_iter().chain(old_prepared) {
             self.backend.dispatch(Action::DiscardImport(path.into()));
         }
-        if mode == SourceMode::File {
-            if let Some(field) = self
-                .overlay
-                .as_ref()
-                .and_then(|o| o.fields.iter().find(|f| f.key == "url"))
-            {
-                field
-                    .input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-            }
+        if let Some(field) = self
+            .overlay
+            .as_ref()
+            .and_then(|o| o.fields.iter().find(|f| f.key == "url"))
+        {
+            // Le mode lien s'ouvre prêt à coller l'adresse ; revenir au
+            // fichier vide le champ.
+            field.input.update(cx, |input, cx| match mode {
+                SourceMode::Url => input.focus(window, cx),
+                SourceMode::File => input.set_value("", window, cx),
+            });
         }
         cx.notify();
     }

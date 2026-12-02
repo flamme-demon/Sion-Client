@@ -7764,6 +7764,14 @@ impl Render for SionApp {
             // Champ ajouté hors du macro : un champ de plus dans le `json!`
             // géant dépassait la limite de récursion du crate.
             interactions["blocking_overlay"] = json!(blocking_overlay);
+            // Champ de formulaire qui a le focus : le harnais vérifie qu'un
+            // geste amène bien la saisie au bon endroit.
+            interactions["focused_field"] = json!(self.overlay.as_ref().and_then(|o| {
+                o.fields
+                    .iter()
+                    .find(|f| f.input.read(cx).focus_handle(cx).is_focused(window))
+                    .map(|f| f.key)
+            }));
             // État de « Copier l'image » : le harnais vérifie la confirmation
             // corrélée à sa requête, puis son retour après 1,5 s.
             interactions["image_copy"] = json!(self
