@@ -388,10 +388,8 @@ def exercise(window, process, log, destination):
         bottom = card[1] + card[3] - (footer[1] + footer[3])
         assert 19 <= bottom <= 22, ("pied non tenu dans la carte", bottom, card, footer)
         f.wait(lambda: draft().get("installed") is not None, "Détection yt-dlp absente")
-        if meme and draft().get("installed") is True:
-            assert "board-url-choose-quality" in layout(), "« Choisir la qualité… » absent de la zone options"
-        else:
-            assert "board-url-choose-quality" not in layout(), "Choix de qualité peint à tort"
+        # Le lien part tout seul : aucun bouton de choix avant la sonde.
+        assert "board-url-choose-quality" not in layout(), "« Choisir la qualité… » encore peint"
         return "board-import-url-dialog"
 
     def back_to_file():
@@ -414,16 +412,24 @@ def exercise(window, process, log, destination):
                "Le geste Télécharger n’a pas sondé le lien")
         f.wait(lambda: draft().get("title"), "Titre analysé absent")
 
-    def choose_quality(url, parent="board-import-url-dialog"):
-        """Voie vidéo : « Choisir la qualité… » sonde seule et peint les formats."""
-        assert "board-url-choose-quality" in layout(), "« Choisir la qualité… » absent"
+    def instagram_qualities(url, parent="board-import-url-dialog"):
+        """Instagram refuse l'accès anonyme : le choix du navigateur s'ouvre,
+        puis, l'analyse réussie avec lui, laisse la place aux qualités (même
+        déroulé que l'import vidéo du chat)."""
         enter("board-url-input", "url", url, parent)
-        click("board-url-choose-quality", parent)
+        click("board-url-download", parent)
+        f.wait(lambda: draft().get("login_required") is True, "Le refus d’Instagram n’ouvre pas le choix du navigateur")
+        f.wait(lambda: "board-browser-panel" in layout(), "Choix du navigateur absent")
+        assert not any(k.startswith("board-url-quality-") for k in layout()), "Des qualités avant toute analyse"
+        click("board-browser-firefox", parent)
         f.wait(lambda: draft().get("info") is not None and draft().get("phase") in ("idle", "ready"),
-               "« Choisir la qualité… » ne sonde pas")
-        f.wait(lambda: draft().get("title"), "Titre analysé absent")
+               "L’analyse avec le navigateur n’aboutit pas")
+        f.wait(lambda: "board-browser-panel" not in layout(), "Le choix du navigateur reste sous les qualités")
+        f.wait(lambda: "board-url-browser-using" in layout(), "Le navigateur utilisé n’est pas rappelé")
+        # Cette analyse ne télécharge rien et n'écrit aucune intention.
         time.sleep(.4)
-        assert "board-url-choose-quality" not in layout(), "Le choix de qualité reste sans formats"
+        assert not download_calls("SyntheticReel1/"), "L’analyse avec le navigateur a téléchargé"
+        assert draft().get("download_intent") is None, ("Analyse et intention", draft())
 
     def prepare_and_publish(clip_duration="10.5" if meme else "20.5", kept_original=False, hover=False):
         # Le bouton accentué du pied est Envoyer (`publish-import`) ; la voie
@@ -1019,12 +1025,10 @@ def exercise(window, process, log, destination):
         f.capture("import-url-staged")
         assert_link_origin("http://a/long")
     else:
-        # Formats du mème : « Choisir la qualité… » sonde seule, puis 360p.
-        choose_quality("http://a/video")
-        # Cette sonde ne télécharge jamais et n'écrit aucune intention.
-        time.sleep(.4)
-        assert not download_calls("/video"), "« Choisir la qualité… » a téléchargé"
-        assert draft().get("download_intent") is None, ("Choix de qualité et intention", draft())
+        # Formats du mème : ils apparaissent quand l'analyse s'arrête avant le
+        # téléchargement, ici après la connexion Instagram par navigateur.
+        reel = "https://www.instagram.com/reel/SyntheticReel1/"
+        instagram_qualities(reel)
         assert draft().get("source_staged") is None, draft()
         info = draft()["info"]
         assert info["duration"] == 102 and len(info["options"]) == 4, info
@@ -1040,7 +1044,7 @@ def exercise(window, process, log, destination):
         f.wait(lambda: draft().get("info") is None, "Changer l’URL garde les formats")
         time.sleep(.4)
         assert "board-url-quality-360" not in layout(), "Les formats de l’ancienne URL restent"
-        choose_quality("http://a/video")
+        instagram_qualities(reel)
         click("board-url-quality-360", card)
         f.wait(lambda: draft().get("height") == 360, "Le second choix 360p n’est pas mémorisé")
         click("board-url-download", card)
@@ -1050,8 +1054,10 @@ def exercise(window, process, log, destination):
         staged = Path(draft()["source_staged"])
         assert staged.exists() and staged.suffix == ".mp4", ("source vidéo", staged)
         assert draft().get("source_mime") == "video/mp4", draft()
+        assert any("--cookies-from-browser" in c.get("args", []) for c in download_calls("SyntheticReel1/")), \
+            "Le téléchargement n’utilise pas le navigateur choisi"
         f.capture("import-url-video-staged")
-        assert_link_origin("http://a/video")
+        assert_link_origin(reel)
 
     # Préparation et publication de la source téléchargée (même chemin que le
     # lot 1), puis fermeture/nettoyage.
@@ -1179,6 +1185,8 @@ if __name__ == "__main__":
     # Vraie vidéo pour le découpeur des mèmes (frise d'images, 40 s > 10 s).
     os.environ["SION_GPUI_TEST_IMPORT_VIDEO"] = str(ROOT/"build-scripts/fixtures/media/inline-320x180-40s.mkv")
     os.environ["SION_GPUI_TEST_YTDLP_CONFIG"] = str(fake.with_suffix(".json"))
+    # Navigateurs « présents » pour le choix de connexion Instagram.
+    os.environ.setdefault("SION_GPUI_TEST_BROWSERS", "firefox,chromium")
     scenarios = [
         "parity-import-sound",
         "parity-import-sound-en",

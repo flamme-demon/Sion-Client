@@ -276,7 +276,6 @@ enum UiAction {
     VideoBrowser(crate::ytdlp::Browser),
     VideoBrowserAdvanced,
     VideoAttachLocal,
-    ImportUrlAnalyze,
     ImportUrlInstall,
     ImportUrlDownload,
     ImportUrlBrowser(crate::ytdlp::Browser),
@@ -4167,7 +4166,6 @@ impl SionApp {
             UiAction::ImportTrimFixStart => self.import_trim_fix_start(window, cx),
             UiAction::ImportTrimFixEnd => self.import_trim_fix_end(window, cx),
             UiAction::ImportTrimTest => self.import_trim_test(window, cx),
-            UiAction::ImportUrlAnalyze => self.import_url_analyze(cx),
             UiAction::ImportUrlInstall => {
                 #[cfg(debug_assertions)]
                 if self.preview_mode {

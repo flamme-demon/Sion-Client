@@ -22,6 +22,13 @@ fn is_http_url(url: &str) -> bool {
     })
 }
 
+/// Le choix du navigateur reste affiché tant que la connexion n'a rien
+/// analysé ou qu'une erreur est à lire. Une fois l'analyse réussie, la liste
+/// des qualités le remplace, comme dans l'import vidéo du chat.
+fn browser_panel_visible(login_required: bool, analysed: bool, error: bool) -> bool {
+    login_required && (!analysed || error)
+}
+
 /// Préécoute locale d'une plage du découpeur (jamais un envoi vocal ou Matrix).
 pub(super) struct ImportAudition {
     pub span: PlaySpan,
@@ -473,21 +480,6 @@ impl SionApp {
             .ok()
     }
 
-    /// Analyse manuelle : consulte formats et poids sans jamais télécharger.
-    pub(super) fn import_url_analyze(&mut self, cx: &mut Context<Self>) {
-        if !self.import_scope_valid() {
-            return;
-        }
-        let url = self.import_field("url", cx).trim().to_owned();
-        if url.is_empty() || self.overlay.as_ref().is_none_or(|o| o.request.is_some()) {
-            return;
-        }
-        self.prepare_url_probe(&url);
-        // Aucune intention de téléchargement : seule une analyse demandée.
-        self.dispatch_board_url(BoardUrlStep::Probe { url }, ImportPhase::Analyzing);
-        cx.notify();
-    }
-
     pub(super) fn import_url_install(&mut self, cx: &mut Context<Self>) {
         self.dispatch_board_url(BoardUrlStep::Install, ImportPhase::Installing);
         cx.notify();
@@ -926,6 +918,7 @@ impl SionApp {
         self.module_bounds.borrow_mut().retain(|key, _| {
             !key.starts_with("board-import-")
                 && !key.starts_with("board-url-")
+                && !key.starts_with("board-browser-")
                 && !key.starts_with("board-trim-")
                 && key != "board-sound-trimmer"
                 && !key.starts_with("import-mode-")
@@ -2435,39 +2428,16 @@ impl SionApp {
                 cx,
             ));
         } else {
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(field("url", "board-url-input", false)),
-                )
-                // Options vidéo : une zone séparée du champ, jamais un second
-                // bouton collé à celui-ci. Sans sonde, « Choisir la qualité… »
-                // ne fait que sonder (formats) ; le téléchargement reste dans
-                // le pied, avec le format par défaut si rien n'est choisi.
-                .when(meme && info.is_none() && installed == Some(true), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .p(px(10.))
-                            .rounded(px(10.))
-                            .border_1()
-                            .border_color(p.border)
-                            .child(self.import_button(
-                                "board-url-choose-quality",
-                                t("gpui.importChooseQuality"),
-                                if busy || url.trim().is_empty() {
-                                    UiAction::Noop
-                                } else {
-                                    UiAction::ImportUrlAnalyze
-                                },
-                                cx,
-                            )),
-                    )
-                });
+            // Le lien collé est sondé puis téléchargé de lui-même dans la
+            // qualité par défaut : aucun geste de choix avant la sonde. Les
+            // qualités ne s'affichent que si l'analyse s'arrête avant le
+            // téléchargement (plage obligatoire, connexion par navigateur).
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(field("url", "board-url-input", false)),
+            );
             if installed.is_none() {
                 body = body.child(self.caption("…"));
             }
@@ -2477,6 +2447,28 @@ impl SionApp {
                     info.title,
                     format_duration(info.duration)
                 )));
+                if let Some(browser) = draft
+                    .browser
+                    .as_deref()
+                    .filter(|_| draft.browser_verified)
+                    .and_then(|id| {
+                        crate::ytdlp::Browser::ALL
+                            .into_iter()
+                            .find(|browser| browser.id() == id)
+                    })
+                {
+                    body = body.child(
+                        div()
+                            .relative()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(t_args(
+                                "extVideo.browserUsing",
+                                &[("browser", browser.label().to_owned())],
+                            ))
+                            .child(self.record_bounds("board-url-browser-using")),
+                    );
+                }
                 if required {
                     body = body
                         .child(
@@ -2643,7 +2635,7 @@ impl SionApp {
                         .child(self.record_bounds("board-url-progress")),
                 );
         }
-        if draft.login_required {
+        if browser_panel_visible(draft.login_required, info.is_some(), error.is_some()) {
             body = body.child(self.render_board_browser_panel(
                 &draft,
                 error.clone(),
@@ -4477,5 +4469,23 @@ impl SionApp {
             },"import_fields":fields,"board":board})
         };
         self.receive(Event::Completed { id, data }, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::browser_panel_visible;
+
+    #[test]
+    fn the_browser_choice_gives_way_to_the_qualities_once_analysed() {
+        // Sans refus d'Instagram, jamais de panneau.
+        assert!(!browser_panel_visible(false, false, false));
+        assert!(!browser_panel_visible(false, true, true));
+        // Refus anonyme : on choisit le navigateur.
+        assert!(browser_panel_visible(true, false, false));
+        // Analyse réussie avec le navigateur : seules les qualités restent.
+        assert!(!browser_panel_visible(true, true, false));
+        // Un échec ensuite (import refusé) redonne le choix du navigateur.
+        assert!(browser_panel_visible(true, true, true));
     }
 }

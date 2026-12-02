@@ -641,7 +641,6 @@
     "importCutting": "Cutting…",
     "importSourceRangeRequired": "Set a range (start/end) for this source.",
     "importSourceRangeHint": "Long track ({{dur}}) — set the range to cut after the whole media is downloaded.",
-    "importChooseQuality": "Choose quality…",
     "ytdlpOutdated": "yt-dlp {{installed}} is older than the latest release ({{latest}}): updating often fixes this kind of failure.",
     "ytdlpUpdateRetry": "Update yt-dlp and retry",
     "urlSoundTooLarge": "Audio track too large (40 MB maximum): the whole media is downloaded, a range does not reduce that download. Use a shorter link.",
