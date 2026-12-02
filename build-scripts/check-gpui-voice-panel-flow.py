@@ -424,10 +424,22 @@ def attendre_presente(fixture, nombre: int = 2, seconds: float = 10.0) -> None:
     except (FileNotFoundError, ValueError):
         time.sleep(.8)
         return
+    # gpui-pre (GPUI Kit 0.12) ne redessine plus une fenêtre au repos : si
+    # aucune frame ne suit pendant 1,5 s, plus rien ne change et la dernière
+    # image peinte est celle présentée.
     deadline = time.monotonic() + seconds
+    repos = time.monotonic() + 1.5
+    derniere = avant
     while time.monotonic() < deadline:
         try:
-            if int((fixture.profile / "preview-frame-count").read_text()) >= avant + nombre:
+            compte = int((fixture.profile / "preview-frame-count").read_text())
+            if compte >= avant + nombre:
+                time.sleep(.4)
+                return
+            if compte != derniere:
+                derniere = compte
+                repos = time.monotonic() + 1.5
+            elif time.monotonic() >= repos:
                 time.sleep(.4)
                 return
         except (FileNotFoundError, ValueError):
