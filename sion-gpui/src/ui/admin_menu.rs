@@ -3850,15 +3850,24 @@ impl SionApp {
                         .child(
                             div()
                                 .relative()
-                                .child(
-                                    Input::new(f.input.line_state())
+                                // « Créer un salon » porte un sujet multiligne.
+                                .child(match &f.input {
+                                    components::FieldInput::Line(state) => Input::new(state)
                                         .w_full()
                                         .large()
                                         .h(px(44.))
                                         .rounded(px(16.))
                                         .bg(p.high)
-                                        .disabled(busy),
-                                )
+                                        .disabled(busy)
+                                        .into_any_element(),
+                                    components::FieldInput::Area(state) => Textarea::new(state)
+                                        .w_full()
+                                        .large()
+                                        .rounded(px(16.))
+                                        .bg(p.high)
+                                        .disabled(busy)
+                                        .into_any_element(),
+                                })
                                 .child(self.record_bounds(&format!("admin-field-{}", f.key))),
                         ),
                 );
