@@ -1690,11 +1690,15 @@ impl SionApp {
                         .relative()
                         .child(self.record_bounds("composer-input"))
                         .child(
+                            // GPUI Kit 0.12 ajoute les marges de la taille dans
+                            // la zone multiligne : `xsmall` n'en garde que 4 px
+                            // à l'horizontale, comme l'ancien `px(4.)`.
                             Textarea::new(&self.composer)
+                                .xsmall()
                                 .appearance(false)
                                 .bordered(false)
                                 .disabled(!can_write)
-                                .px(px(4.))
+                                .px(px(0.))
                                 .py(px(8.))
                                 .text_size(px(14.))
                                 .line_height(relative(1.5)),

@@ -943,10 +943,14 @@ impl TextEntry<'_> {
                 .py(px(5.))
                 .disabled(disabled)
                 .into_any_element(),
+            // Marges internes `xsmall` (4 px, 0) + 8 px ici : les 12 / 5 px
+            // d'avant GPUI Kit 0.12, qui n'additionnait pas les deux.
             Self::Area(state) => Textarea::new(state)
+                .xsmall()
                 .w_full()
                 .rounded(px(10.))
                 .bg(background)
+                .px(px(8.))
                 .py(px(5.))
                 .disabled(disabled)
                 .into_any_element(),

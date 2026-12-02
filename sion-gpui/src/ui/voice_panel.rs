@@ -2657,13 +2657,16 @@ impl SionApp {
                 .child(
                     div()
                         .min_h(px(72.))
-                        .p(px(8.))
+                        // + 4 px internes de la zone `xsmall` = 8 px de texte.
+                        .px(px(4.))
+                        .py(px(8.))
                         .rounded(px(10.))
                         .bg(p.high)
                         .border_1()
                         .border_color(p.border)
                         .child(
                             Textarea::new(&self.voice_panel.texte)
+                                .xsmall()
                                 .appearance(false)
                                 .bordered(false)
                                 .p_0()
