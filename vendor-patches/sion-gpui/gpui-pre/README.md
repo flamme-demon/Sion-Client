@@ -9,6 +9,7 @@ archive crates.io vérifiée (sha256 de `vendor.toml`) + ces patchs.
 |---|---|---|
 | `0001-reutiliser-les-textures-video.patch` | `PlatformAtlas::update` (défaut : non pris en charge), `Window::reuse_image`, compteurs `AtlasUploadDiagnostics` / `Window::image_upload_diagnostics` (debug) | Absent en amont |
 | `0002-trace-des-frames.patch` | `SION_GPUI_FRAME_TRACE=<fichier>` : une ligne par dessin (`D`), présentation (`P`) et mouvement de souris (`E`), builds debug seulement | Outil Sion (`probe-gpui-meeting-drag.py`) |
+| `0003-depot-de-fichiers-apres-le-clavier.patch` | Un dépôt de fichier venu d'une autre application (`FileDropEvent`) compte comme saisie pointeur. Sans lui, après une frappe au clavier, aucune hitbox n'était « survolée » pendant le glisser (la source garde le pointeur, aucun `MouseMove` n'arrive) et le dépôt sur le chat était ignoré sans message | Bug amont, à proposer à zed ; vérifié par `check-gpui-composer.py` (dépôt panneau Paramètres ouvert après Ctrl+,) |
 
 `reuse_image(previous, next)` remplace les pixels d'une image d'une seule frame
 de mêmes dimensions sans réallouer sa tuile ; en cas de succès `next` prend
