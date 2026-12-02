@@ -154,6 +154,11 @@ def exercise(window, process, log, destination):
         for attempt in range(3):
             click_visible(name)
             time.sleep(.35)
+            # Le menu de GPUI Kit peut s'ouvrir sous le pointeur (recalé dans
+            # la fenêtre) : son survol déplacerait la sélection clavier.
+            panel = bounds("settings-panel")
+            xdo("mousemove", "--window", window, round(panel[0] + panel[2] / 2), round(panel[1] + 60))
+            time.sleep(.1)
             for _ in range(steps):
                 key("Down")
                 time.sleep(.08)
