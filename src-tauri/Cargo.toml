@@ -80,7 +80,7 @@ sion-matrix = { path = "sion-matrix", optional = true }
 # Moteur Matrix Rust : matrix-sdk active rustls avec aws-lc-rs, l'appli et
 # LiveKit avec ring — deux fournisseurs, rustls ne choisit plus seul et la
 # connexion de LiveKit paniquait. `run()` installe ring par défaut.
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"], optional = true }
 
 # Desktop-only dependencies (all platforms except Android)
 [target.'cfg(not(target_os = "android"))'.dependencies]
