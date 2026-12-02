@@ -137,7 +137,7 @@ impl SionApp {
         }
         self.image_gallery = None;
         let detached = self.preview_message(&event).is_some();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.stop_inline(window);
         self.stop_player(window);
         if let Some(request) = self.opening_media.take() {
@@ -520,7 +520,7 @@ impl SionApp {
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
                 this.act(action.clone(), window, cx)
             }))
             .child(Icon::new(icon).size(px(side * 2. / 3.)));
@@ -578,7 +578,7 @@ impl SionApp {
             .bg(rgb(0x000000))
             .text_color(rgb(0xffffff))
             .on_click(cx.listener(|this, _, window, cx| {
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
                 this.act(UiAction::InlinePause, window, cx)
             }));
         if mode == "row" {
@@ -707,7 +707,7 @@ impl SionApp {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.focus.focus(window);
+                    this.focus.focus(window, cx);
                     let bounds = this.module_bounds.borrow().get(&seek_key).copied();
                     if let Some(bounds) = bounds.filter(|_| duration > 0) {
                         this.inline_drag = Some(SeekDrag::Seek {
@@ -814,7 +814,7 @@ impl SionApp {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.focus.focus(window);
+                    this.focus.focus(window, cx);
                     let bounds = this.module_bounds.borrow().get(&volume_bounds).copied();
                     if let Some(bounds) = bounds {
                         this.inline_drag = Some(SeekDrag::Volume { bounds });

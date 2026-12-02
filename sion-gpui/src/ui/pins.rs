@@ -289,7 +289,7 @@ impl SionApp {
                     })
                 },
             )
-            .track_scroll(self.pin_ui.vertical.clone())
+            .track_scroll(&self.pin_ui.vertical)
             .flex_1()
             .min_h_0()
             .w_full();
@@ -549,7 +549,7 @@ impl SionApp {
         });
     }
 
-    pub(super) fn open_message_preview(&mut self, event: String, window: &mut Window) {
+    pub(super) fn open_message_preview(&mut self, event: String, window: &mut Window, cx: &mut App) {
         let Some(room) = self.preferences.active_room.clone() else {
             return;
         };
@@ -575,7 +575,7 @@ impl SionApp {
             error: None,
             success: None,
         });
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         #[cfg(debug_assertions)]
         if self.preview_mode {
             let _ = std::fs::write(

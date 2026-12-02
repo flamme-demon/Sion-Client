@@ -231,11 +231,11 @@ impl SionApp {
     pub(super) fn close_emoji_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(picker) = self.emoji_picker.take() {
             match &picker.target {
-                EmojiTarget::BoardField => self.focus.focus(window),
+                EmojiTarget::BoardField => self.focus.focus(window, cx),
                 EmojiTarget::Composer => self
                     .composer
                     .update(cx, |input, cx| input.focus(window, cx)),
-                _ => self.focus.focus(window),
+                _ => self.focus.focus(window, cx),
             }
         }
     }
@@ -341,13 +341,13 @@ impl SionApp {
                         input.set_value(value, window, cx);
                     });
                 }
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
             }
             EmojiTarget::Reaction { room, event } => {
                 if self.preferences.active_room.as_ref() == Some(room) {
                     self.act(UiAction::React(event.clone(), value), window, cx);
                 }
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
             }
             EmojiTarget::PollField(index) => {
                 let key = if *index == 0 {
@@ -648,7 +648,7 @@ impl SionApp {
                         .collect::<Vec<_>>()
                 })
             })
-            .track_scroll(scroll.clone())
+            .track_scroll(&scroll)
             .flex_1()
             .min_h_0()
             .px(px(8.))

@@ -234,6 +234,7 @@ impl SionApp {
                 offset: point(px(0.), px(2.)),
                 blur_radius: px(8.),
                 spread_radius: px(0.),
+            inset: false,
             }])
             .hover(move |style| style.bg(p.highest))
             .child(Icon::new(IconName::ChevronDown).size(px(IconName::ChevronDown.pixels())))
@@ -1691,7 +1692,7 @@ impl SionApp {
                         .relative()
                         .child(self.record_bounds("composer-input"))
                         .child(
-                            Input::new(&self.composer)
+                            Textarea::new(&self.composer)
                                 .appearance(false)
                                 .bordered(false)
                                 .disabled(!can_write)

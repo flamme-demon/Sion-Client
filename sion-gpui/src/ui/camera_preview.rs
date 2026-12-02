@@ -114,7 +114,7 @@ impl SionApp {
         self.drop_camera_image(window);
         // Pas d'activation par défaut : le focus reste sur la racine, où le
         // piège à Tab et Échap de la fenêtre fonctionne.
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         #[cfg(debug_assertions)]
         if self.preview_mode {
             self.preview_camera_open(window, cx);
@@ -157,7 +157,7 @@ impl SionApp {
     /// confirmée, fin d'appel ou changement de salon. Aucun `CameraStop`,
     /// aucun rollback d'effets (un réglage demandé juste avant l'ACK reste en
     /// place) et aucune entrée de `videos` retirée.
-    pub(super) fn release_camera_modal(&mut self, window: &mut Window) {
+    pub(super) fn release_camera_modal(&mut self, window: &mut Window, cx: &mut App) {
         if self.camera_modal.take().is_none() {
             return;
         }
@@ -165,13 +165,13 @@ impl SionApp {
         self.camera_pump_running = false;
         self.camera_effects_polling = false;
         self.drop_camera_image(window);
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
     }
 
     /// Ferme la modale sans envoyer d'arrêt : le moteur a déjà invalidé la
     /// tentative (changement de salon, fin d'appel, état non actif).
     pub(super) fn abandon_camera_modal(&mut self, window: &mut Window) {
-        self.release_camera_modal(window);
+        self.release_camera_modal(window, cx);
     }
 
     /// Ferme la modale. Une caméra publiée (éditeur en direct) reste publiée ;
@@ -206,7 +206,7 @@ impl SionApp {
                     .dispatch(crate::voice::VoiceCommand::CameraStop { attempt });
             }
         }
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -303,7 +303,7 @@ impl SionApp {
         if state.room.is_none() {
             // Changement de salon / fin d'appel : le moteur a déjà invalidé la
             // tentative, on ne renvoie pas d'arrêt et on libère l'image.
-            self.release_camera_modal(window);
+            self.release_camera_modal(window, cx);
             return true;
         }
         let status = &state.camera_state;
@@ -367,7 +367,7 @@ impl SionApp {
             // Publication confirmée : l'aperçu privé a rempli son rôle. On
             // libère la surface sans `CameraStop` et sans rollback : la piste
             // publiée, la tuile et le réglage demandé restent en place.
-            self.release_camera_modal(window);
+            self.release_camera_modal(window, cx);
             cx.notify();
             return true;
         }

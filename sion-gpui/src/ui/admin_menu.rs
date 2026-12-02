@@ -3504,7 +3504,7 @@ impl SionApp {
                         .collect::<Vec<_>>()
                 })
             })
-            .track_scroll(self.admin.account_scroll.clone())
+            .track_scroll(&self.admin.account_scroll)
             .flex_1()
             .min_h_0();
             body = body.child(

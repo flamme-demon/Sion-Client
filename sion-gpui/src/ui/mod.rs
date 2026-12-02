@@ -84,7 +84,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     Disableable, Icon, Selectable, Sizable, Theme, ThemeMode,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     scroll::{Scrollbar, ScrollbarAxis, ScrollbarShow},
     slider::{Slider, SliderEvent, SliderState},
     text::TextView,
@@ -961,7 +961,7 @@ pub struct SionApp {
     /// Un glisser-déposer de fichiers survole la zone de conversation.
     drop_paths: bool,
     trust: Option<EtatVerification>,
-    composer: Entity<InputState>,
+    composer: Entity<TextareaState>,
     /// Liste flottante de mentions et de smileys du composeur.
     autocomplete: autocomplete::Autocomplete,
     /// Abonnement à l'interception des touches de cette liste.
@@ -1227,7 +1227,8 @@ impl SionApp {
                 .default_value(rgb(preferences.accent_custom.unwrap_or(preferences.accent)))
         });
         let composer = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
+                .submit_on_enter(true)
                 .placeholder(t("gpui.ui.write_a_message"))
                 .default_value(
                     preferences
@@ -1237,7 +1238,6 @@ impl SionApp {
                         .cloned()
                         .unwrap_or_default(),
                 )
-                .multi_line(true)
                 .auto_grow(1, 5)
         });
         let board_sliders = [preferences.sound_volume, preferences.meme_volume].map(|volume| {
@@ -1313,7 +1313,9 @@ impl SionApp {
         });
         let mut subscriptions = vec![
             cx.subscribe(&member_volume, |this, _, event: &SliderEvent, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 if let Some(menu) = &this.member_menu {
                     this.preferences
                         .participant_volumes
@@ -1325,14 +1327,18 @@ impl SionApp {
                 }
             }),
             cx.subscribe(&crop_zoom, |this, _, event: &SliderEvent, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 if let Some(session) = this.crop.as_mut() {
                     session.set_zoom(value.end());
                     cx.notify();
                 }
             }),
             cx.subscribe_in(&audio_sliders[0], window, |this, _, event, window, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 this.act(
                     UiAction::SettingNumber("mic-threshold", value.end()),
                     window,
@@ -1340,7 +1346,9 @@ impl SionApp {
                 );
             }),
             cx.subscribe_in(&audio_sliders[1], window, |this, _, event, window, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 this.act(
                     UiAction::SettingNumber("noise-mix", value.end()),
                     window,
@@ -1348,7 +1356,9 @@ impl SionApp {
                 );
             }),
             cx.subscribe_in(&edit_gain, window, |this, _, event, window, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 if let Some(field) = this
                     .overlay
                     .as_ref()
@@ -1361,11 +1371,15 @@ impl SionApp {
                 cx.notify();
             }),
             cx.subscribe_in(&board_sliders[0], window, |this, _, event, window, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 this.act(UiAction::BoardVolume(false, value.end()), window, cx);
             }),
             cx.subscribe_in(&board_sliders[1], window, |this, _, event, window, cx| {
-                let SliderEvent::Change(value) = event;
+                let SliderEvent::Change(value) = event else {
+                    return;
+                };
                 this.act(UiAction::BoardVolume(true, value.end()), window, cx);
             }),
             cx.subscribe_in(&accent_picker, window, |this, _, event, window, cx| {
@@ -1381,9 +1395,10 @@ impl SionApp {
                 &composer,
                 window,
                 |this, _, event, window, cx| match event {
-                    InputEvent::PressEnter { secondary: false } => {
-                        this.act(UiAction::Send, window, cx)
-                    }
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => this.act(UiAction::Send, window, cx),
                     InputEvent::Change => {
                         if let Some(room) = this.preferences.active_room.clone() {
                             let value = this.composer.read(cx).value().to_string();
@@ -1415,7 +1430,7 @@ impl SionApp {
                 cx.notify();
             }),
             cx.subscribe_in(&password, window, |this, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                     this.act(UiAction::Login, window, cx);
                 }
             }),
@@ -1459,7 +1474,9 @@ impl SionApp {
                 &background_sliders[i],
                 window,
                 move |this, _, event, window, cx| {
-                    let SliderEvent::Change(value) = event;
+                    let SliderEvent::Change(value) = event else {
+                    return;
+                };
                     this.act(
                         UiAction::BackgroundOption(key.into(), "opacity", value.end().to_string()),
                         window,
@@ -1748,7 +1765,7 @@ impl SionApp {
             #[cfg(feature = "native-voice")]
             audio_devices: Value::Null,
         };
-        app.focus.focus(window);
+        app.focus.focus(window, cx);
         if let Some(message) = crate::tauri_import::take_pending_banner(&backend.directory) {
             app.notice = Some((message, Instant::now()));
         }
@@ -3949,7 +3966,7 @@ impl SionApp {
                     return;
                 }
                 let offset = handle.offset();
-                let bottom = -handle.max_offset().height;
+                let bottom = -handle.max_offset().y;
                 let y = (offset.y + viewport.origin.y - card.origin.y - px(8.))
                     .clamp(bottom, px(0.));
                 if y != offset.y {
@@ -4136,7 +4153,7 @@ impl SionApp {
             UiAction::MemberMenu(action) => self.member_menu_action(action, window, cx),
             UiAction::RecordShortcut(kind) => {
                 self.recording_shortcut = Some(kind);
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
             }
             UiAction::ThemeFile(export) => {
                 self.backend.dispatch(Action::ThemeFile(if export {Some(json!({"format":1,"name":"Sion","id":self.preferences.theme_id,"mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)}))}else{None}));
@@ -4979,8 +4996,8 @@ impl SionApp {
                     // (`PanneauLateral.tsx:46-50`).
                     if self.panel_close_focused(panel, window) {
                         match self.disposition.return_focus.take() {
-                            Some(handle) => handle.focus(window),
-                            None => self.focus.focus(window),
+                            Some(handle) => handle.focus(window, cx),
+                            None => self.focus.focus(window, cx),
                         }
                     }
                     self.disposition.pending_focus = None;
@@ -4992,7 +5009,7 @@ impl SionApp {
                     // focalisée quand deux modules s'enchaînaient.
                     self.disposition.pending_focus = None;
                     let close = self.disposition_focus(&format!("close-{panel}"), cx);
-                    close.focus(window);
+                    close.focus(window, cx);
                 }
                 if panel == "transcription"
                     && !self
@@ -5114,7 +5131,7 @@ impl SionApp {
                 self.open_share_options(editing);
                 // Le popover du menu ⋯ garde le focus après son choix : la
                 // fenêtre le reprend pour qu'Échap et les raccourcis vivent.
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
                 cx.notify();
             }
             UiAction::ShareOptionsAdvanced => {
@@ -5135,7 +5152,7 @@ impl SionApp {
             }
             UiAction::ShareOptionsClose => {
                 self.close_share_options();
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
                 cx.notify();
             }
             UiAction::ShareOptionsConfirm => self.confirm_share_options(window, cx),
@@ -5166,7 +5183,7 @@ impl SionApp {
                 }
                 if self.add_space.is_some() {
                     if !self.add_space_busy() {
-                        self.close_add_space(window);
+                        self.close_add_space(window, cx);
                     }
                     cx.notify();
                     return;
@@ -5186,7 +5203,7 @@ impl SionApp {
                     // Le champ de recherche du dialogue peut détenir le focus :
                     // détruit avec lui, il laisse la fenêtre sans focus et
                     // Échap ne ferme plus la surface suivante.
-                    self.focus.focus(window);
+                    self.focus.focus(window, cx);
                     cx.notify();
                     return;
                 }
@@ -5212,7 +5229,7 @@ impl SionApp {
                 }
                 if self.message_menu.take().is_some() {
                     self.after_message_menu_closed();
-                    self.focus.focus(window);
+                    self.focus.focus(window, cx);
                     cx.notify();
                     return;
                 }
@@ -5459,7 +5476,7 @@ impl SionApp {
                         self.highlight_message(event, cx);
                     }
                 } else {
-                    self.open_message_preview(event, window);
+                    self.open_message_preview(event, window, cx);
                 }
             }
             UiAction::PreviewMessageClose => {
@@ -7432,7 +7449,7 @@ impl Render for SionApp {
                     if !valid {
                         return;
                     }
-                    let value = key.unparse();
+                    let value = key.unparse(cx.platform_info().os);
                     let conflict = [
                         ("mute", &this.preferences.mute_shortcut),
                         ("deafen", &this.preferences.deafen_shortcut),
@@ -7837,7 +7854,7 @@ impl Render for SionApp {
                 self.scrolls.borrow().get(cle).map(|handle| {
                     json!({
                         "offset": f32::from(handle.offset().y),
-                        "max": f32::from(handle.max_offset().height),
+                        "max": f32::from(handle.max_offset().y),
                     })
                 })
             };

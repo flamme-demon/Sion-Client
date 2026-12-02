@@ -83,7 +83,7 @@ impl SionApp {
             data,
             common_open: false,
         });
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

@@ -108,7 +108,7 @@ pub(super) struct SpaceDialog {
     pub directory_term: String,
     pub pending: HashMap<u64, SpaceRequest>,
     pub name: Entity<InputState>,
-    pub description: Entity<InputState>,
+    pub description: Entity<TextareaState>,
     pub room_name: Entity<InputState>,
     pub invite_term: Entity<InputState>,
     /// (identifiant, nom affiché) du profil choisi pour une invitation.
@@ -146,10 +146,9 @@ impl SpaceDialog {
                 .placeholder(t("spaces.name"))
         });
         let description = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .default_value(topic)
                 .placeholder(t("spaces.description"))
-                .multi_line(true)
                 .auto_grow(3, 7)
         });
         let room_name = cx.new(|cx| InputState::new(window, cx).placeholder(t("spaces.roomName")));
@@ -1141,11 +1140,11 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn space_field(
+    fn space_field<'a>(
         &self,
         id: &str,
         label: &str,
-        input: &Entity<InputState>,
+        input: impl Into<super::components::TextEntry<'a>>,
         _multiline: bool,
     ) -> AnyElement {
         let p = self.palette;
@@ -1160,13 +1159,7 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(label.to_owned()),
             )
-            .child(
-                Input::new(input)
-                    .w_full()
-                    .rounded(px(10.))
-                    .bg(p.high)
-                    .py(px(5.)),
-            )
+            .child(input.into().field(p.high, false))
             .child(self.record_bounds(&format!("space-field-{id}")))
             .into_any_element()
     }

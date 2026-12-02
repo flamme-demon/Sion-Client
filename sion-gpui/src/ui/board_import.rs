@@ -642,7 +642,7 @@ impl SionApp {
             self.set_import_field(key, "", window, cx);
         }
         self.clear_import_bounds();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -903,7 +903,7 @@ impl SionApp {
                     self.set_import_field(key, "", window, cx);
                 }
                 self.clear_import_bounds();
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
                 cx.notify();
             }
         }
@@ -1399,7 +1399,7 @@ impl SionApp {
             .into(),
             Instant::now(),
         ));
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

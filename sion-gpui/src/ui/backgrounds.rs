@@ -46,8 +46,10 @@ impl SionApp {
                             bounds.top() + (bounds.size.height - size.height) * y,
                         );
                         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            let image_bounds = Bounds { origin, size };
                             let _ = window.paint_image(
-                                Bounds { origin, size },
+                                image_bounds,
+                                image_bounds,
                                 Corners::default(),
                                 image.clone(),
                                 0,

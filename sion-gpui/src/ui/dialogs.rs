@@ -539,7 +539,7 @@ impl SionApp {
                                 }
                             }
                         }
-                        if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                        if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                             if import_form {
                                 // Entrée dans le champ URL déclenche le même
                                 // geste que le bouton Télécharger (sonde et
@@ -602,7 +602,7 @@ impl SionApp {
         if let Some(field) = initial {
             field.input.update(cx, |input, cx| input.focus(window, cx));
         } else if matches!(kind, FormKind::ImportSound | FormKind::ImportMeme) {
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
         }
         let board_edit = matches!(kind, FormKind::EditSound | FormKind::EditMeme);
         if matches!(kind, FormKind::EditSound | FormKind::ImportSound) {
@@ -745,7 +745,7 @@ impl SionApp {
                     &field.input,
                     window,
                     move |this, input, event, window, cx| {
-                        if matches!(event, InputEvent::PressEnter { secondary: false }) {
+                        if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                             let path = input.read(cx).value().to_string();
                             this.act(
                                 UiAction::Native(

@@ -486,7 +486,7 @@ impl SionApp {
         if was_system {
             self.meeting_close_pips(window, cx);
         }
-        self.meeting_focus.focus(window);
+        self.meeting_focus.focus(window, cx);
         self.sync_video_view();
         cx.notify();
     }
@@ -1028,7 +1028,7 @@ impl SionApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.meeting_focus.focus(window);
+                    this.meeting_focus.focus(window, cx);
                     this.meeting_gesture = Some(MeetingGesture {
                         origin: event.position,
                         rect,
@@ -1152,7 +1152,7 @@ impl SionApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.meeting_focus.focus(window);
+                    this.meeting_focus.focus(window, cx);
                     this.meeting_gesture = Some(MeetingGesture {
                         origin: event.position,
                         rect,

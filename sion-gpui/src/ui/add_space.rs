@@ -127,7 +127,7 @@ pub(super) struct AddSpaceDialog {
     pub tab: AddSpaceTab,
     pub address: Entity<InputState>,
     pub name: Entity<InputState>,
-    pub description: Entity<InputState>,
+    pub description: Entity<TextareaState>,
     pub public: bool,
     pub logo: Option<AddSpaceLogo>,
     /// Migrations proposées uniquement à la première création d'Espace.
@@ -155,9 +155,8 @@ impl AddSpaceDialog {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("https://matrix.to/#/…"));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("spaces.name")));
         let description = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .placeholder(t("spaces.description"))
-                .multi_line(true)
                 .auto_grow(3, 7)
         });
         Self {
@@ -261,7 +260,7 @@ impl SionApp {
     /// l'adresse. Une réouverture ne reprend jamais l'état de la fois d'avant
     /// (contrairement à « Gérer l'Espace »).
     pub(super) fn open_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_add_space(window);
+        self.close_add_space(window, cx);
         let premier = !self.rooms.iter().any(|room| room.is_space);
         let mut dialog = AddSpaceDialog::new(window, cx);
         dialog.migrate_rooms = premier;
@@ -297,7 +296,7 @@ impl SionApp {
                             this.forget_preview_bounds("add-space-error");
                         }
                     }
-                    InputEvent::PressEnter { secondary: false }
+                    InputEvent::PressEnter { secondary: false, .. }
                         if this
                             .add_space
                             .as_ref()
@@ -314,7 +313,7 @@ impl SionApp {
             &name,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { secondary: false })
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. })
                     && this
                         .add_space
                         .as_ref()
@@ -337,7 +336,7 @@ impl SionApp {
     }
 
     /// Ferme la modale et libère la texture d'aperçu du logo.
-    pub(super) fn close_add_space(&mut self, window: &mut Window) {
+    pub(super) fn close_add_space(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(dialog) = self.add_space.take() {
             if let Some(logo) = dialog.logo {
                 let _ = window.drop_image(logo.preview);
@@ -355,7 +354,7 @@ impl SionApp {
         }
         // Sans cela, le champ d'adresse détruit garde le focus et Échap
         // n'atteint plus la surface ouverte ensuite (parcours de l'Espace).
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
     }
 
     /// Demande la bibliothèque migrable. La réponse ne bloque jamais la
@@ -775,7 +774,7 @@ impl SionApp {
             .as_ref()
             .is_some_and(|dialog| dialog.tab == AddSpaceTab::Create);
         self.choose_space(&space, window, cx);
-        self.close_add_space(window);
+        self.close_add_space(window, cx);
         if create {
             // Tauri enchaîne sur « Gérer l'Espace » après la création.
             self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
@@ -1172,7 +1171,7 @@ impl SionApp {
             rgba(0x000000aa),
             Some(|this, window, cx| {
                 if !this.add_space_busy() {
-                    this.close_add_space(window);
+                    this.close_add_space(window, cx);
                 }
                 let _ = cx;
             }),
@@ -1185,11 +1184,11 @@ impl SionApp {
         .into_any_element()
     }
 
-    fn add_space_field(
+    fn add_space_field<'a>(
         &self,
         id: &'static str,
         label: &str,
-        input: &Entity<InputState>,
+        input: impl Into<super::components::TextEntry<'a>>,
         _multiline: bool,
         busy: bool,
     ) -> AnyElement {
@@ -1205,14 +1204,7 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(label.to_owned()),
             )
-            .child(
-                Input::new(input)
-                    .w_full()
-                    .rounded(px(10.))
-                    .bg(p.high)
-                    .py(px(5.))
-                    .disabled(busy),
-            )
+            .child(input.into().field(p.high, busy))
             .child(self.record_bounds(&format!("add-space-field-{id}")))
             .into_any_element()
     }

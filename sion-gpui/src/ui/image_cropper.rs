@@ -225,7 +225,7 @@ impl SionApp {
         self.crop_zoom.update(cx, |slider, cx| {
             slider.set_value(1., window, cx);
         });
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -259,7 +259,7 @@ impl SionApp {
     pub(super) fn crop_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.release_crop(window).is_some() {
             // Le focus revient à l'application, sinon Échap ne la ferme plus.
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             cx.notify();
         }
     }
@@ -304,7 +304,7 @@ impl SionApp {
             Err(error) => {
                 self.set_error(error.to_string());
                 self.release_crop(window);
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
                 cx.notify();
                 return;
             }
@@ -333,7 +333,7 @@ impl SionApp {
             );
         }
         self.release_crop(window);
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         match target {
             Target::Account => {
                 self.avatar_uploading = true;

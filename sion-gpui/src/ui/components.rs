@@ -683,9 +683,9 @@ impl SionApp {
         let vertical = axis.is_vertical();
         let offset = handle.offset();
         let course = if vertical {
-            f32::from(handle.max_offset().height)
+            f32::from(handle.max_offset().y)
         } else {
-            f32::from(handle.max_offset().width)
+            f32::from(handle.max_offset().x)
         };
         // L'offset est ramené à la course connue : au-delà, le prepaint le
         // borne sans redessiner, et la barre resterait décalée d'un cran.
@@ -732,7 +732,7 @@ impl SionApp {
                             let value = json!({
                                 "key": key,
                                 "view": [f32::from(bounds.size.width), f32::from(bounds.size.height)],
-                                "max": [f32::from(maximum.width), f32::from(maximum.height)],
+                                "max": [f32::from(maximum.x), f32::from(maximum.y)],
                                 "offset": [f32::from(offset.x), f32::from(offset.y)],
                             });
                             let _ = crate::config::private_write(
@@ -808,9 +808,9 @@ impl SionApp {
         });
         let total = visible
             + f32::from(if vertical {
-                handle.max_offset().height
+                handle.max_offset().y
             } else {
-                handle.max_offset().width
+                handle.max_offset().x
             });
         // `offset` est négatif quand on descend : la course du pouce, elle,
         // se compte en positif depuis le haut.
@@ -910,4 +910,46 @@ pub(super) enum DialogButton {
     Secondary,
     Primary,
     Danger,
+}
+
+/// Champ de saisie d'une ligne ou multiligne : GPUI Kit les sépare en deux
+/// types, nos formulaires les présentent de la même façon.
+pub(super) enum TextEntry<'a> {
+    Line(&'a Entity<InputState>),
+    Area(&'a Entity<TextareaState>),
+}
+
+impl<'a> From<&'a Entity<InputState>> for TextEntry<'a> {
+    fn from(state: &'a Entity<InputState>) -> Self {
+        Self::Line(state)
+    }
+}
+
+impl<'a> From<&'a Entity<TextareaState>> for TextEntry<'a> {
+    fn from(state: &'a Entity<TextareaState>) -> Self {
+        Self::Area(state)
+    }
+}
+
+impl TextEntry<'_> {
+    /// Style commun des champs de formulaire : pleine largeur, coins de
+    /// 10 px, fond donné.
+    pub(super) fn field(self, background: Hsla, disabled: bool) -> AnyElement {
+        match self {
+            Self::Line(state) => Input::new(state)
+                .w_full()
+                .rounded(px(10.))
+                .bg(background)
+                .py(px(5.))
+                .disabled(disabled)
+                .into_any_element(),
+            Self::Area(state) => Textarea::new(state)
+                .w_full()
+                .rounded(px(10.))
+                .bg(background)
+                .py(px(5.))
+                .disabled(disabled)
+                .into_any_element(),
+        }
+    }
 }

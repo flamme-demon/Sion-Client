@@ -177,7 +177,7 @@ impl SionApp {
                                 .detach();
                             }
                         }
-                        InputEvent::PressEnter { secondary: false } => {
+                        InputEvent::PressEnter { secondary: false, .. } => {
                             #[cfg(debug_assertions)]
                             {
                                 video.presses += 1;
@@ -1173,7 +1173,7 @@ impl SionApp {
         }
         let handle = self.scroll_handle("video-import-body");
         let view = f32::from(handle.bounds().size.height).max(0.);
-        let maximum = f32::from(handle.max_offset().height).max(0.);
+        let maximum = f32::from(handle.max_offset().y).max(0.);
         let offset = (-f32::from(handle.offset().y)).clamp(0., maximum);
         let total = view + maximum;
         // La sonde et la barre sont des frères absolus de la zone défilante :
@@ -1190,7 +1190,7 @@ impl SionApp {
                     .id("video-import-body")
                     .min_h_0()
                     .max_h(body_max)
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .overflow_y_scroll()
                     .track_scroll(&handle)
                     .child(content),

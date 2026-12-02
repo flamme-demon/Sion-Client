@@ -410,6 +410,7 @@ impl SionApp {
                             offset: point(px(0.), px(1.)),
                             blur_radius: px(4.),
                             spread_radius: px(0.),
+                        inset: false,
                         }])
                         .flex()
                         .items_center()

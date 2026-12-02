@@ -194,7 +194,7 @@ impl SionApp {
                 this.message_menu_dismissed(menu.entity_id(), window, cx);
             },
         );
-        menu.focus_handle(cx).focus(window);
+        menu.focus_handle(cx).focus(window, cx);
         self.message_menu = Some(MessageMenu {
             account: self.message_menu_account(),
             room: self.preferences.active_room.clone().unwrap_or_default(),
@@ -353,7 +353,7 @@ impl SionApp {
                 this.message_menu_dismissed(menu.entity_id(), window, cx);
             },
         );
-        menu.focus_handle(cx).focus(window);
+        menu.focus_handle(cx).focus(window, cx);
         let position = current.position;
         if let Some(state) = &mut self.message_menu {
             state.menu = menu;
@@ -380,7 +380,7 @@ impl SionApp {
             return;
         };
         self.after_message_menu_closed();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         let account = self.message_menu_account();
         let powers = self
             .details
@@ -440,7 +440,7 @@ impl SionApp {
             }));
         }
         self.after_message_menu_closed();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -466,7 +466,7 @@ impl SionApp {
             }));
         }
         self.after_message_menu_closed();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -577,7 +577,7 @@ impl SionApp {
         let menu = state.menu.clone();
         let position = state.position;
         if !menu.focus_handle(cx).contains_focused(window, cx) {
-            menu.focus_handle(cx).focus(window);
+            menu.focus_handle(cx).focus(window, cx);
         }
         let viewport = window.viewport_size();
         deferred(
@@ -589,7 +589,7 @@ impl SionApp {
                     .child(
                         anchored()
                             .position(position)
-                            .anchor(Corner::TopLeft)
+                            .anchor(Anchor::TopLeft)
                             .snap_to_window_with_margin(px(8.))
                             .child(
                                 div()

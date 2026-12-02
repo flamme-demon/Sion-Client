@@ -103,7 +103,7 @@ impl SionApp {
         }
         #[cfg(not(feature = "native-voice"))]
         let _ = options;
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 

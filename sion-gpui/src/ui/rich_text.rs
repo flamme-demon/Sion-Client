@@ -238,8 +238,6 @@ impl SionApp {
                 let view = TextView::markdown(
                     SharedString::from(id.to_owned()),
                     raw.to_owned(),
-                    window,
-                    cx,
                 )
                 .style(
                     TextViewStyle {
@@ -413,7 +411,7 @@ impl SionApp {
                 let mut cell = div()
                     .w(relative(fractions[column]))
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .px(px(8.))
                     .py(px(if header { 5. } else { 4. }))
                     .when(header, |d| d.bg(p.high))
@@ -424,8 +422,6 @@ impl SionApp {
                     let view = TextView::markdown(
                         SharedString::from(format!("{id}-cell-{row_index}-{column}")),
                         raw.to_owned(),
-                        window,
-                        cx,
                     )
                     .style(
                         TextViewStyle {
@@ -448,7 +444,7 @@ impl SionApp {
                     )
                     .h_auto()
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink_1()
                     .text_size(px(if header { 12.5 } else { 13. }))
                     .line_height(px(if header { 19.4 } else { 20.2 }))
                     .when(header, |view| view.font_weight(FontWeight::SEMIBOLD))
@@ -549,8 +545,6 @@ impl SionApp {
         let view = TextView::markdown(
             SharedString::from(format!("{id}-run-{index}")),
             raw.to_owned(),
-            window,
-            cx,
         )
         .style(
             TextViewStyle {
@@ -570,7 +564,7 @@ impl SionApp {
         )
         .h_auto()
         .min_w_0()
-        .flex_shrink()
+        .flex_shrink_1()
         .text_size(px(14.))
         .line_height(px(21.7))
         .selectable(true);

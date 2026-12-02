@@ -3711,7 +3711,7 @@ impl SionApp {
                 self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
             }
             "open" => self.open_add_space(window, cx),
-            "close" => self.close_add_space(window),
+            "close" => self.close_add_space(window, cx),
             "tab" => {
                 let create = value["tab"].as_str() == Some("create");
                 self.add_space_tab(create, window, cx);
@@ -4229,7 +4229,7 @@ impl SionApp {
                     dialog.confirm_leave = true;
                 }
             }
-            "close" => self.close_room_dialog(window),
+            "close" => self.close_room_dialog(window, cx),
             // Opération en cours simulée : le vérificateur éprouve l'état
             // désactivé de la fenêtre sans réseau.
             "busy" => {

@@ -677,7 +677,7 @@ impl SionApp {
                         self.members_band[group].clone().into();
                     let band_scroll = self.members_band[group].clone();
                     let total = f32::from(band_scroll.bounds().size.width)
-                        + f32::from(band_scroll.max_offset().width);
+                        + f32::from(band_scroll.max_offset().x);
                     let offset = f32::from(band_scroll.offset().x).abs();
                     let band = h_virtual_list(
                         cx.entity(),
@@ -723,7 +723,7 @@ impl SionApp {
                                 return;
                             }
                             let current = band_scroll.offset();
-                            let maximum = band_scroll.max_offset().width;
+                            let maximum = band_scroll.max_offset().x;
                             let Some(x) = band_wheel_offset(
                                 f32::from(current.x),
                                 f32::from(maximum),
@@ -787,7 +787,7 @@ impl SionApp {
                                 .collect::<Vec<_>>()
                         })
                     })
-                    .track_scroll(column_handle.clone())
+                    .track_scroll(&column_handle)
                     .flex_1()
                     .min_h_0()
                     .w_full();
@@ -917,7 +917,7 @@ impl SionApp {
             let vertical_handle = self.members_list.clone();
             let total = f32::from(
                 vertical_handle.viewport_bounds().size.height
-                    + vertical_handle.max_offset_for_scrollbar().height,
+                    + vertical_handle.max_offset_for_scrollbar().y,
             );
             let offset = f32::from(vertical_handle.offset().y).abs();
             div()

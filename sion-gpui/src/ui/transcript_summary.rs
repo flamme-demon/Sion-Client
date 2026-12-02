@@ -1377,7 +1377,7 @@ impl SionApp {
                         .px(px(24.))
                         .py(px(18.))
                         .child(
-                            TextView::markdown("transcript-summary-markdown", text, window, cx)
+                            TextView::markdown("transcript-summary-markdown", text)
                                 .selectable(true),
                         )
                         .child(self.record_bounds("transcript-summary-markdown")),

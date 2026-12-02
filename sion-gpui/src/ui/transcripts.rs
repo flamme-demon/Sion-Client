@@ -1264,7 +1264,7 @@ impl SionApp {
             .iter()
             .any(|panel| panel == "transcription")
         {
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
         } else {
             self.act(UiAction::Panel("transcription"), window, cx);
         }

@@ -242,10 +242,10 @@ impl SionApp {
             let _=std::fs::write(self.backend.directory.join("preview-gallery.json"),
                 json!({"event":image.event,"image":image.id,"index":gallery.index,"count":gallery.images.len(),"room":gallery.room}).to_string());
         }
-        self.open_image_url(url, name, window);
+        self.open_image_url(url, name, window, cx);
     }
 
-    pub(super) fn open_image_url(&mut self, url: String, name: String, window: &mut Window) {
+    pub(super) fn open_image_url(&mut self, url: String, name: String, window: &mut Window, cx: &mut App) {
         self.stop_inline(window);
         // Un glissement commencé sur l'image précédente ne doit pas survivre
         // au changement de fichier ni au décodage.
@@ -257,7 +257,7 @@ impl SionApp {
         self.overlay = None;
         self.error = None;
         self.image_viewer_scroll.set_offset(point(px(0.), px(0.)));
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         if let Some(image) = self.images.get(&url).filter(|_| self.preview_mode).cloned() {
             self.overlay = Some(Overlay {
                 kind: OverlayKind::Image {
@@ -362,6 +362,7 @@ impl SionApp {
                             offset: point(px(0.), px(8.)),
                             blur_radius: px(40.),
                             spread_radius: px(0.),
+                        inset: false,
                         }])
                 })
                 .when(zoomed, |d| {
@@ -760,8 +761,8 @@ impl SionApp {
             let new_x = f32::from(drag.start_scroll.x) + dx;
             let new_y = f32::from(drag.start_scroll.y) + dy;
             let max = self.image_viewer_scroll.max_offset();
-            let clamped_x = new_x.clamp(-f32::from(max.width), 0.);
-            let clamped_y = new_y.clamp(-f32::from(max.height), 0.);
+            let clamped_x = new_x.clamp(-f32::from(max.x), 0.);
+            let clamped_y = new_y.clamp(-f32::from(max.y), 0.);
             self.image_viewer_scroll
                 .set_offset(point(px(clamped_x), px(clamped_y)));
             cx.notify();

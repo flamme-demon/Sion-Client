@@ -524,6 +524,8 @@ pub(crate) fn clipboard_extension(format: gpui::ImageFormat) -> &'static str {
         gpui::ImageFormat::Svg => "svg",
         gpui::ImageFormat::Bmp => "bmp",
         gpui::ImageFormat::Tiff => "tiff",
+        gpui::ImageFormat::Ico => "ico",
+        gpui::ImageFormat::Pnm => "pnm",
     }
 }
 

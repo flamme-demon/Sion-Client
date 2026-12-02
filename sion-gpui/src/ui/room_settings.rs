@@ -211,7 +211,7 @@ pub(super) struct RoomDialog {
     pub directory_term: String,
     pub pending: HashMap<u64, RoomRequest>,
     pub name: Entity<InputState>,
-    pub description: Entity<InputState>,
+    pub description: Entity<TextareaState>,
     pub invite_term: Entity<InputState>,
     pub invite_choice: Option<(String, String)>,
     pub confirm_leave: bool,
@@ -243,10 +243,9 @@ impl RoomDialog {
                 .placeholder(t("channels.editName"))
         });
         let description = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .default_value(topic.clone())
                 .placeholder(t("channels.editTopic"))
-                .multi_line(true)
                 .auto_grow(3, 7)
         });
         let invite_term =
@@ -691,13 +690,13 @@ impl SionApp {
         cx.notify();
     }
 
-    pub(super) fn close_room_dialog(&mut self, window: &mut Window) {
+    pub(super) fn close_room_dialog(&mut self, window: &mut Window, cx: &mut App) {
         self.clear_room_bounds();
         self.room_dialog = None;
         self.room_subscriptions.clear();
         // Les champs détruisaient avec eux le focus : Échap et les raccourcis
         // de la fenêtre restaient muets après la fermeture.
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
     }
 
     /// Purge la trace des rectangles de la fenêtre : sans cela, un contrôle
@@ -925,7 +924,7 @@ impl SionApp {
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
                 if matches!(kind, Mutation::Leave) && left {
-                    self.close_room_dialog(window);
+                    self.close_room_dialog(window, cx);
                     return true;
                 }
                 self.room_mutation_success(&kind, &target, &fields);
@@ -1082,7 +1081,7 @@ impl SionApp {
                         self.preferences.active_room = None;
                     }
                 }
-                self.close_room_dialog(window);
+                self.close_room_dialog(window, cx);
                 cx.notify();
                 return;
             }
@@ -1560,7 +1559,7 @@ impl SionApp {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                                    this.close_room_dialog(window);
+                                    this.close_room_dialog(window, cx);
                                     cx.notify();
                                 }),
                             ),
@@ -1571,7 +1570,7 @@ impl SionApp {
         self.modal_backdrop(
             "room-dialog-scrim",
             gpui::rgba(0x000000aa),
-            Some(|this, window, _| this.close_room_dialog(window)),
+            Some(|this, window, _| this.close_room_dialog(window, cx)),
             cx,
         )
         .flex()
@@ -1802,7 +1801,12 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn room_field(&self, id: &str, label: &str, input: &Entity<InputState>) -> AnyElement {
+    fn room_field<'a>(
+        &self,
+        id: &str,
+        label: &str,
+        input: impl Into<super::components::TextEntry<'a>>,
+    ) -> AnyElement {
         let p = self.palette;
         div()
             .relative()
@@ -1815,14 +1819,10 @@ impl SionApp {
                     .text_color(p.muted)
                     .child(label.to_owned()),
             )
-            .child(
-                Input::new(input)
-                    .w_full()
-                    .rounded(px(10.))
-                    .bg(p.high)
-                    .py(px(5.))
-                    .disabled(self.room_dialog.as_ref().is_some_and(|dialog| dialog.busy)),
-            )
+            .child(input.into().field(
+                p.high,
+                self.room_dialog.as_ref().is_some_and(|dialog| dialog.busy),
+            ))
             .child(self.record_bounds(&format!("roomdlg-field-{id}")))
             .into_any_element()
     }
@@ -3252,7 +3252,7 @@ impl SionApp {
             if self.preferences.active_room.as_deref() == Some(room.as_str()) {
                 self.preferences.active_room = None;
             }
-            self.close_room_dialog(window);
+            self.close_room_dialog(window, cx);
             cx.notify();
             return;
         }

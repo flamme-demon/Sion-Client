@@ -26,9 +26,10 @@ futures-util = "0.3"
 minisign-verify = "0.3"
 semver = "1"
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
-gpui = "=0.2.2"
-gpui-component = { version = "=0.5.1", default-features = false }
-gpui-component-assets = "=0.5.1"
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["wayland", "x11", "font-kit"] }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-component-assets = { package = "gpui-kit-assets", version = "=0.12.0" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
@@ -101,7 +102,7 @@ tikv-jemallocator = "0.7"
 # signal). GPUI n'ayant pas de boucle GTK, on itère ce contexte sur un fil
 # dédié (voir src/portal_glib.rs). Même version que celle de libwebrtc.
 glib = "0.21"
-ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
@@ -117,17 +118,10 @@ windows-core = "0.62"
 [patch.crates-io]
 # Copie locale de livekit 0.12.0 : unpublish_track doit arrêter le transceiver (fuite d'encodeurs/VRAM au partage d'écran).
 livekit = { path = "vendor/livekit" }
-gpui = { path = "vendor/gpui" }
-# Copie locale de gpui-component 0.5.1 : ses liens et sa sélection ignoraient
-# la hitbox, donc un clic sur une modale ouvrait le lien peint derrière.
-gpui-component = { path = "vendor/gpui-component" }
 # Copies locales 0.3.55 / 0.4.2 : correctifs Sion encore absents de l'amont
 # (sion-audio, ADM, NVDEC, SPS VAAPI, SDP, statistiques, GLib du portail).
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
-# gpui's tar reader uses xattr 0.2. Modern libc removed the Linux ENOATTR
-# alias; use its actual Linux value, ENODATA, without pinning system crates.
-xattr = { path = "vendor/xattr" }
 
 [profile.dev]
 debug = 0

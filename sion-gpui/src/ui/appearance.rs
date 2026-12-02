@@ -161,7 +161,7 @@ impl SionApp {
                 .size(px(28.))
                 .capture_any_mouse_down(move |event, window, _| {
                     if event.button == MouseButton::Left {
-                        picker_focus.focus(window);
+                        picker_focus.focus(window, cx);
                     }
                 })
                 .child(self.record_bounds("accent-custom"))

@@ -64,7 +64,7 @@ impl SionApp {
                     cx,
                 )
                 .relative()
-                .flex_grow()
+                .flex_grow_1()
                 .flex_shrink_0()
                 .px(px(4.))
                 .h(px(48.))

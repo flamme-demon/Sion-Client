@@ -900,7 +900,7 @@ pub(super) struct VoicePanel {
     /// ou de progression est consommée par ce volet, jamais par la logique
     /// globale (toast, drapeaux de connexion). Ensemble borné.
     retires: std::collections::VecDeque<u64>,
-    texte: Entity<InputState>,
+    texte: Entity<TextareaState>,
     transcription: Entity<InputState>,
     /// Choix explicite de corriger la transcription pour cette génération.
     transcription_ouverte: bool,
@@ -914,8 +914,7 @@ pub(super) struct VoicePanel {
 impl VoicePanel {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SionApp>) -> Self {
         let texte = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line(true)
+            TextareaState::new(window, cx)
                 .auto_grow(3, 6)
                 .placeholder(t("tts.text"))
         });
@@ -2512,7 +2511,7 @@ impl SionApp {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.focus.focus(window);
+                    this.focus.focus(window, cx);
                     let bounds = this
                         .module_bounds
                         .borrow()
@@ -2664,7 +2663,7 @@ impl SionApp {
                         .border_1()
                         .border_color(p.border)
                         .child(
-                            Input::new(&self.voice_panel.texte)
+                            Textarea::new(&self.voice_panel.texte)
                                 .appearance(false)
                                 .bordered(false)
                                 .p_0()
