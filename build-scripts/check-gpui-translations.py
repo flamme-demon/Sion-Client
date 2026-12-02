@@ -27,8 +27,14 @@ for locale in ("fr", "en"):
 
 keys = set()
 roots = "|".join(sorted({key.split(".")[0] for key in catalogs["fr"]}))
+imported_settings = set()
 for path in (ROOT/"sion-gpui/src").rglob("*.rs"):
-    keys.update(re.findall(r'"((?:'+roots+r')\.[A-Za-z0-9_.]+)"', path.read_text()))
+    source = path.read_text()
+    keys.update(re.findall(r'"((?:'+roots+r')\.[A-Za-z0-9_.]+)"', source))
+    # Tauri import report: `imported(report, "<Tauri key>", "<GPUI setting>")`
+    # names a setting path, not a translation.
+    imported_settings.update(re.findall(r'imported\(\s*report,\s*"[^"]*",\s*"([^"]+)"', source))
+keys.difference_update(imported_settings)
 # Filenames that share a root with translation keys.
 keys.difference_update({"profile.lock", "diagnostic.json"})
 for key in sorted(keys):
