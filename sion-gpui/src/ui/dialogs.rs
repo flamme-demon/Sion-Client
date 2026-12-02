@@ -1,4 +1,30 @@
 use super::*;
+use super::components::DialogButton;
+
+/// Libellé et rôle du bouton principal d'un formulaire : il dit ce qu'il
+/// fait, et une action destructive (suppression, expulsion, bannissement,
+/// retrait d'un appareil, désactivation d'un compte) est en rouge.
+fn submit_presentation(form: &FormKind) -> (&'static str, DialogButton) {
+    match form {
+        FormKind::DeleteBoardEntry => (t("boardDelete.confirm"), DialogButton::Danger),
+        FormKind::Kick | FormKind::VoiceKick => (t("gpui.roomThresholdKick"), DialogButton::Danger),
+        FormKind::Ban => (t("gpui.roomThresholdBan"), DialogButton::Danger),
+        FormKind::RemoveDevice | FormKind::DeleteAccount => {
+            (t("admin.actions.confirmYes"), DialogButton::Danger)
+        }
+        FormKind::AdminAccount(action)
+            if matches!(*action, "deactivate" | "suspend" | "demote") =>
+        {
+            (t("admin.actions.confirmYes"), DialogButton::Danger)
+        }
+        FormKind::LogoutConfirm => (t("auth.logout"), DialogButton::Primary),
+        FormKind::Conservation => (t("gpui.ui.see_preview"), DialogButton::Primary),
+        FormKind::ImportSound | FormKind::ImportMeme => {
+            (t("gpui.ui.prepare_the_clip"), DialogButton::Primary)
+        }
+        _ => (t("admin.actions.confirmYes"), DialogButton::Primary),
+    }
+}
 
 impl SionApp {
     pub(super) fn open_form(
@@ -1244,6 +1270,13 @@ impl SionApp {
             return div().into_any_element();
         };
         let title = overlay.title.clone();
+        // Confirmation sans champ : la fenêtre prend la hauteur de son texte
+        // et de ses boutons, sans zone défilante ni hauteur minimale.
+        let confirm_only = matches!(
+            overlay.kind,
+            OverlayKind::Form(FormKind::DeleteBoardEntry | FormKind::LogoutConfirm)
+        ) && overlay.fields.is_empty()
+            && overlay.flags.is_empty();
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
@@ -1355,27 +1388,36 @@ impl SionApp {
                     .into_any_element()
             }
         };
-        let mut body = div().flex_1().min_h_0().flex().gap_6();
-        body = body.child(
-            self.with_scrollbar(
-                "overlay-content",
-                ScrollbarAxis::Vertical,
-                div()
-                    .id("overlay-content")
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pr_2()
-                    .child(content),
-            ),
-        );
+        let body = if confirm_only {
+            div().flex().flex_col().child(content)
+        } else {
+            div().flex_1().min_h_0().flex().gap_6().child(
+                self.with_scrollbar(
+                    "overlay-content",
+                    ScrollbarAxis::Vertical,
+                    div()
+                        .id("overlay-content")
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .pr_2()
+                        .child(content),
+                ),
+            )
+        };
         let mut dialog = div()
             .id("dialog")
             .relative()
-            .w(px(if compact { 500. } else { 920. }))
+            .w(px(if confirm_only {
+                460.
+            } else if compact {
+                500.
+            } else {
+                920.
+            }))
             .max_w(relative(0.94))
-            .h(px(if compact { compact_height } else { 650. }))
+            .when(!confirm_only, |d| d.h(px(if compact { compact_height } else { 650. })))
             .max_h(relative(0.90))
             .when(compact, |d| d.p(px(20.)))
             .when(!compact, |d| d.p_6())
@@ -1400,7 +1442,13 @@ impl SionApp {
                     .h(px(32.))
                     .flex_shrink_0()
                     .min_w_0()
-                    .child(self.heading(title).min_w_0().flex_1().text_ellipsis())
+                    .child(
+                        self.heading(title)
+                            .when(compact, |d| d.text_size(px(16.)))
+                            .min_w_0()
+                            .flex_1()
+                            .text_ellipsis(),
+                    )
                     .child(self.icon_button("close-dialog", IconName::X, UiAction::Close, cx)),
             )
             .child(body);
@@ -1545,7 +1593,13 @@ impl SionApp {
                 _ => None,
             };
             if let Some(description) = description {
-                body = body.child(self.caption(description));
+                body = body.child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(relative(1.5))
+                        .text_color(self.palette.muted)
+                        .child(description),
+                );
             }
         }
         if overlay.data["qr"] == true {
@@ -1709,43 +1763,35 @@ impl SionApp {
                 ));
             }
         } else {
+            let OverlayKind::Form(form) = &overlay.kind else {
+                unreachable!("render_form ne peint que des formulaires")
+            };
+            let (submit_label, submit_style) = submit_presentation(form);
             body = body.child(
                 div()
                     .flex()
                     .justify_end()
-                    .gap_3()
-                    .child(self.button("cancel-form", t("camera.cancel"), UiAction::Close, cx))
+                    .gap_2()
+                    .child(self.dialog_button(
+                        "cancel-form",
+                        t("camera.cancel"),
+                        UiAction::Close,
+                        DialogButton::Secondary,
+                        true,
+                        cx,
+                    ))
                     .child(
-                        self.button(
+                        self.dialog_button(
                             "submit-form",
-                            if matches!(overlay.kind, OverlayKind::Form(FormKind::Conservation)) {
-                                t("gpui.ui.see_preview")
-                            } else if matches!(
-                                overlay.kind,
-                                OverlayKind::Form(FormKind::LogoutConfirm)
-                            ) {
-                                t("auth.logout")
-                            } else {
-                                if matches!(
-                                    overlay.kind,
-                                    OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
-                                ) {
-                                    t("gpui.ui.prepare_the_clip")
-                                } else {
-                                    t("admin.actions.confirmYes")
-                                }
-                            },
+                            submit_label,
                             UiAction::Submit,
-                            cx,
-                        )
-                        .primary()
-                        .disabled(
-                            overlay.request.is_some()
+                            submit_style,
+                            !(overlay.request.is_some()
                                 || overlay.data.get("conservation").is_some_and(|retention| {
                                     retention["scope"]["editable"] != true
-                                }),
-                        )
-                        .child(self.record_bounds("submit-form")),
+                                })),
+                            cx,
+                        ),
                     ),
             );
         }

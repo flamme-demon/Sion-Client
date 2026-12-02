@@ -59,6 +59,29 @@ def exercise(window, process, log, destination):
     )
     f.capture(f"{panel}-actions-redacteur")
 
+    # Corbeille : confirmation compacte, ajustée à son contenu (pas de vide
+    # sous les boutons), avec « Annuler » et un bouton de suppression.
+    f.click(delete)
+    f.wait(lambda: "dialog" in f.load("preview-layout.json") and "submit-form" in f.load("preview-layout.json"),
+           "La corbeille n'ouvre pas la confirmation")
+    time.sleep(.6)
+    f.capture(f"{panel}-suppression")
+    layout = f.load("preview-layout.json")
+    dialog, submit, cancel = layout["dialog"], layout["submit-form"], layout["cancel-form"]
+    gap = dialog[1] + dialog[3] - (submit[1] + submit[3])
+    assert gap <= 28, ("Vide sous les boutons de la confirmation", gap, dialog, submit)
+    assert abs(submit[3] - cancel[3]) <= 1 and submit[3] >= 32, ("Boutons inégaux", submit, cancel)
+    assert submit[0] > cancel[0], ("Supprimer doit suivre Annuler", cancel, submit)
+    f.click("cancel-form")
+    f.wait(lambda: not f.status().get("blocking_overlay"), "Annuler ne ferme pas la confirmation")
+    time.sleep(.4)
+    for _ in range(30):
+        bounds = f.bounds(card)
+        f.point(bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2)
+        time.sleep(.2)
+        if edit in f.load("preview-layout.json"):
+            break
+
     f.click(edit)
     f.wait(lambda: "board-edit-dialog" in f.load("preview-layout.json"),
            "Le crayon n'ouvre pas l'éditeur")

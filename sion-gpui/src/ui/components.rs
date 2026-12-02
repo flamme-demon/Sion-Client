@@ -110,6 +110,41 @@ impl SionApp {
             .text_size(px(13.))
             .child(label.into())
     }
+    /// Bouton du pied d'une fenêtre de dialogue, aux mesures des fenêtres
+    /// d'import : 36 px, coins de 10 px, libellé semi-gras de 13 px.
+    /// Secondaire (Annuler), principal (accent) ou destructif (erreur) ; un
+    /// bouton inactif garde sa place, atténué, sans action.
+    pub(super) fn dialog_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        style: DialogButton,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let action = if enabled { action } else { UiAction::Noop };
+        let base = match style {
+            DialogButton::Secondary => self
+                .bare_control(id, action, cx)
+                .bg(p.highest)
+                .text_color(p.text)
+                .hover(move |style| style.bg(p.high)),
+            DialogButton::Primary => self.filled_control(id, action, cx),
+            DialogButton::Danger => self.danger_control(id, action, cx),
+        };
+        base.relative()
+            .min_h(px(36.))
+            .px(px(16.))
+            .py(px(8.))
+            .rounded(px(10.))
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(!enabled, |d| d.opacity(0.5).cursor(CursorStyle::Arrow))
+            .child(label.into())
+            .child(self.record_bounds(id))
+    }
     /// Base d'un bouton destructif : fond erreur, libellé `on_accent`,
     /// survol = même teinte un peu plus foncée. Le libellé reste lisible.
     pub(super) fn danger_control(
@@ -867,4 +902,12 @@ mod image_request_tests {
         assert!(!SionApp::should_request_image(false, false, false));
         assert!(SionApp::should_request_image(false, false, true));
     }
+}
+
+/// Rôle d'un bouton de pied de dialogue (`SionApp::dialog_button`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DialogButton {
+    Secondary,
+    Primary,
+    Danger,
 }
