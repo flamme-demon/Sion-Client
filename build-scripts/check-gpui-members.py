@@ -124,11 +124,13 @@ def exercise(window, process, log, destination):
         center, _, _ = thumb_center(key, horizontal)
         assert center is not None
         area = strip(key)
+        # GPUI Kit 0.12 : pouce de 6 px (8 px actif) à 4 px du bord. À 2 px du
+        # bord, l'appui tombait sur la piste et ne saisissait pas le pouce.
         if horizontal:
             x = round(center)
-            y = round(area[1] + area[3] - 2)
+            y = round(area[1] + area[3] - 7)
         else:
-            x = round(area[0] + area[2] - 2)
+            x = round(area[0] + area[2] - 7)
             y = round(center)
         xdo("mousemove", "--window", window, x, y)
         xdo("mousedown", 1)

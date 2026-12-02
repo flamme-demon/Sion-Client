@@ -29,7 +29,11 @@ def exercise(window, process, log, destination):
         else: raise AssertionError("Le choix de langue reste hors de la zone défilable")
         xdo("mousemove", "--window", window, round(bounds[0]+bounds[2]/2), round(bounds[1]+bounds[3]/2))
         assert subprocess.check_output(["xdotool","getwindowfocus"],text=True).strip()==window, "La fenêtre de contrôle a perdu le focus"
-        time.sleep(0.12); xdo("click",1); time.sleep(0.15)
+        time.sleep(0.12); xdo("click",1); time.sleep(0.4)
+        # GPUI Kit recale le menu dans la fenêtre : en bas du panneau, il
+        # s'ouvre sous le pointeur, dont le survol déplacerait la sélection.
+        # Le pointeur part sur l'en-tête du panneau avant les touches.
+        xdo("mousemove","--window",window,round(panel[0]+panel[2]/2),round(panel[1]+60)); time.sleep(0.2)
         for key in keys:
             xdo("key", "--window", window, "--clearmodifiers",key)
         deadline = time.monotonic()+5
