@@ -1,0 +1,37 @@
+Texte coupé par « … » : ne plus perdre ses styles entre deux mesures.
+
+`TextLayout::layout` déplace `runs` dans la fermeture de mesure, que taffy
+rappelle avec plusieurs largeurs. `truncate_line` raccourcit les runs en
+place : après un passage étroit (largeur min-content d'un élément
+`flex_1().min_w_0().text_ellipsis()`), ils restent tronqués et le texte
+complet, dessiné ensuite, n'a plus de style au-delà des premiers octets. Un
+titre de fenêtre en gras s'affichait ainsi « **Sup**primer ce média ». Chaque
+mesure travaille désormais sur une copie des runs.
+
+Statut amont : bug de gpui 0.2.2. À vérifier à chaque mise à jour ; patch à
+retirer s'il ne s'applique plus parce que corrigé.
+
+diff --git a/src/elements/text.rs b/src/elements/text.rs
+index 5d34ccf..f9dfcba 100644
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -334,7 +334,7 @@ impl TextLayout {
+             .line_height
+             .to_pixels(font_size.into(), window.rem_size());
+ 
+-        let mut runs = if let Some(runs) = runs {
++        let runs = if let Some(runs) = runs {
+             runs
+         } else {
+             vec![text_style.to_run(text.len())]
+@@ -378,6 +378,10 @@ impl TextLayout {
+                 }
+ 
+                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
++                // La mesure est rappelée avec d'autres largeurs : tronquer une
++                // copie, sinon un passage étroit raccourcit les styles pour
++                // toujours et la suite du texte perd sa graisse et sa police.
++                let mut runs = runs.clone();
+                 let text = if let Some(truncate_width) = truncate_width {
+                     line_wrapper.truncate_line(
+                         text.clone(),
