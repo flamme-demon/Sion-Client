@@ -166,8 +166,15 @@ impl SionApp {
                 })
                 .child(self.record_bounds("accent-custom"))
                 .child(
+                    // GPUI Kit 0.12 n'ouvre la palette que sur le bouton
+                    // interne, taillé sur son icône : l'icône (transparente)
+                    // prend les 28 px de la roue pour que tout clic l'ouvre.
                     ColorPicker::new(&self.accent_picker)
-                        .icon(Icon::new(IconName::Plus).text_color(gpui::transparent_black()))
+                        .icon(
+                            Icon::new(IconName::Plus)
+                                .size(px(28.))
+                                .text_color(gpui::transparent_black()),
+                        )
                         .xsmall()
                         .w(px(28.))
                         .h(px(28.)),
