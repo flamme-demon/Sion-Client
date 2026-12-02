@@ -1270,6 +1270,26 @@ pub(super) struct DropTarget {
 /// Sonde de géométrie réutilisable hors d'une méthode de `SionApp` : les
 /// menus construits dans une entité `PopupMenu` ne peuvent pas capturer
 /// `&self`, mais peuvent capturer la carte et le chemin de trace.
+/// Bornes relues au rendu pour placer une autre surface (`module_bounds`).
+/// Chacune n'est peinte qu'une fois par frame.
+const LAYOUT_ANCHORS: &[&str] = &[
+    "board-trim-overview",
+    "channels",
+    "chat",
+    "chat-message-list",
+    "global-error",
+    "header",
+    "main",
+    "members",
+    "profile",
+    "settings-default-channel",
+    "settings-transcription-card",
+    "url",
+    "voice-hover-card",
+    "voice-reference-progress",
+    "workspace",
+];
+
 pub(super) fn bounds_probe(
     bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     trace: Option<std::path::PathBuf>,
@@ -1283,17 +1303,19 @@ pub(super) fn bounds_probe(
         .child(
             canvas(
                 move |area, window, cx| {
+                    let anchor = LAYOUT_ANCHORS.contains(&key.as_str());
                     let _previous = bounds.borrow_mut().insert(key, area);
                     // Le panneau Compte, les bannières, les cartes de survol et
                     // les listes déroulantes se placent au rendu d'après ces
-                    // bornes, donc celles de la frame précédente. Une borne
+                    // bornes, donc celles de la frame précédente. Une ancre
                     // déjà connue qui bouge (redimensionnement de la fenêtre)
                     // demande une frame de plus pour qu'ils se recalent : sans
                     // elle, GPUI ne redessine pas et le panneau Compte restait
                     // calé sur l'ancienne taille, par-dessus la ligne de profil.
-                    // Les clés purgées à chaque frame repartent de `None` et ne
-                    // relancent rien.
-                    if _previous.is_some_and(|previous| previous != area) {
+                    // Seules les ancres comptent : une clé de sonde peinte à
+                    // deux endroits d'une même frame (avatar vocal du rail et
+                    // de la liste) alternerait sans fin.
+                    if anchor && _previous.is_some_and(|previous| previous != area) {
                         window.defer(cx, |window, _| window.refresh());
                     }
                     #[cfg(debug_assertions)]
