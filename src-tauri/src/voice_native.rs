@@ -2948,8 +2948,10 @@ pub fn test_reset() {
 }
 
 /// Serialize tests that use the global manager to prevent parallel-test interference.
+/// Resetting the manager also resets the capture flags of `sion_native_audio`,
+/// so the DSP tests (`native_audio_tests`) take this lock too.
 #[cfg(test)]
-static TEST_MANAGER_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static TEST_MANAGER_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {

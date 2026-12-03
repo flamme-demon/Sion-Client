@@ -3595,6 +3595,12 @@ mod tests {
             session_description::SessionDescription,
             MediaType,
         };
+        // A factory brings up the audio device module, which shares the
+        // capture state of the DSP bridge (`native_audio_tests`): never in
+        // parallel with those tests.
+        let _serial = crate::voice_native::TEST_MANAGER_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
