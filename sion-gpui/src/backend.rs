@@ -1281,14 +1281,12 @@ impl Backend {
         } else {
             None
         };
+        // L'historique prend sa place dans `execute` : il la rend avant
+        // d'annoncer `HistoryLoaded`, à quoi l'interface peut répondre par la
+        // page suivante sans la trouver encore occupée.
         let request = match &action {
-            Action::Select(room) | Action::More(room) => {
-                let kind = if matches!(&action, Action::More(_)) {
-                    "history"
-                } else {
-                    "details"
-                };
-                let Some(permit) = self.room_requests.start(kind, room) else {
+            Action::Select(room) => {
+                let Some(permit) = self.room_requests.start("details", room) else {
                     return;
                 };
                 Some(permit)
@@ -1751,12 +1749,16 @@ impl Backend {
                 self.core.marquer_lu(&room).await?;
             }
             Action::More(room) => {
+                let Some(permit) = self.room_requests.start("history", &room) else {
+                    return Ok(());
+                };
                 let error = self
                     .core
                     .charger_historique(&room)
                     .await
                     .err()
                     .map(|e| e.to_string());
+                drop(permit);
                 self.events
                     .send(Event::HistoryLoaded { room, error })
                     .await?;

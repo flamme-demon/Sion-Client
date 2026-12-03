@@ -735,6 +735,19 @@ fn retry_action(pending: &PendingMessage) -> Option<Action> {
     })
 }
 
+/// Taille d'un cran de `charger_historique`. Un fil plus court ne remplit
+/// pas la vue : il n'y a rien à faire défiler, donc le défilement vers le
+/// haut ne demandera jamais la suite. Un MP qui ne connaissait que son
+/// dernier poke restait ainsi figé dessus, les précédents jamais chargés.
+const HISTORY_FILL: usize = 30;
+
+/// Le salon ouvert doit-il remonter son historique sans attendre de
+/// défilement ? Oui s'il n'a pas encore de fil, ou s'il a moins d'un cran de
+/// messages alors que le serveur en a d'autres.
+fn wants_history(timeline: Option<&FilSalon>) -> bool {
+    timeline.is_none_or(|t| t.a_plus && t.messages.len() < HISTORY_FILL)
+}
+
 /// Marque le message en échec sans jamais dupliquer sa ligne : `true` quand un
 /// envoi en cours correspondait (sinon l'erreur reste globale).
 fn note_send_failed(
@@ -1144,6 +1157,9 @@ pub struct SionApp {
     last_space: Option<String>,
     expanded_voice_rooms: HashSet<String>,
     history_loading: Option<String>,
+    /// Salon dont le dernier chargement d'historique a échoué : plus de
+    /// remontée automatique avant d'y revenir, sinon une boucle d'erreurs.
+    history_failed: Option<String>,
     qr_request: Option<u64>,
     verification_qr: Option<Arc<RenderImage>>,
     login_qr: Option<Arc<RenderImage>>,
@@ -1737,6 +1753,7 @@ impl SionApp {
             last_space: None,
             expanded_voice_rooms: HashSet::new(),
             history_loading: None,
+            history_failed: None,
             qr_request: None,
             verification_qr: None,
             login_qr: None,
@@ -2149,7 +2166,10 @@ impl SionApp {
                 if self.history_loading.as_ref() == Some(&room) {
                     self.history_loading = None;
                     if let Some(error) = error {
+                        self.history_failed = Some(room);
                         self.set_error(error);
+                    } else {
+                        self.fill_history(&room);
                     }
                 }
             }
@@ -2435,6 +2455,7 @@ impl SionApp {
                     self.profile_name = None;
                     self.profile_avatar = None;
                     self.history_loading = None;
+                    self.history_failed = None;
                     self.rooms.clear();
                     self.server_navigation = None;
                     self.timelines.clear();
@@ -2659,6 +2680,7 @@ impl SionApp {
                 let salon = timeline.salon.clone();
                 self.timelines.insert(salon.clone(), timeline);
                 if active {
+                    self.fill_history(&salon);
                     // Le repère suit la vue : ce qui arrive dans le salon
                     // ouvert n'est jamais compté comme non lu.
                     self.mark_room_read(&salon);
@@ -3741,6 +3763,22 @@ impl SionApp {
         self.list.reset(self.chat_rows.len() + self.active_pending_rows().count());
     }
 
+    /// Remonte l'historique du salon ouvert tant que son fil est trop court
+    /// pour défiler (voir `wants_history`) : à chaque fil reçu et après
+    /// chaque page chargée, jusqu'à remplir la vue ou atteindre le début.
+    fn fill_history(&mut self, room: &str) {
+        if self.preview_mode
+            || self.history_loading.is_some()
+            || self.history_failed.as_deref() == Some(room)
+            || self.preferences.active_room.as_deref() != Some(room)
+            || !wants_history(self.timelines.get(room))
+        {
+            return;
+        }
+        self.history_loading = Some(room.to_owned());
+        self.backend.dispatch(Action::More(room.to_owned()));
+    }
+
     /// Messages en attente qui ont leur propre ligne en bas du fil : les
     /// nouveaux messages du salon ouvert. Une modification en attente
     /// s'affiche sur le message qu'elle modifie.
@@ -3785,10 +3823,17 @@ impl SionApp {
         if self.inline.as_ref().is_some_and(|p| p.room != room) {
             self.stop_inline(window);
         }
-        let needs_history = self
-            .timelines
-            .get(&room)
-            .is_none_or(|timeline| timeline.messages.is_empty() && timeline.a_plus);
+        if self.preferences.active_room.as_ref() != Some(&room) {
+            // Revenir dans un salon redonne sa chance à l'historique.
+            self.history_failed = None;
+        }
+        let needs_history = if self.preview_mode {
+            self.timelines
+                .get(&room)
+                .is_none_or(|timeline| timeline.messages.is_empty() && timeline.a_plus)
+        } else {
+            self.history_failed.as_ref() != Some(&room) && wants_history(self.timelines.get(&room))
+        };
         if self.preferences.active_room.as_ref() == Some(&room)
             && (self.details.contains_key(&room) || self.selecting_rooms.contains(&room))
             && (!needs_history || self.history_loading.as_ref() == Some(&room))
@@ -8127,6 +8172,57 @@ impl Drop for SionApp {
         for path in self.import_temp_paths() {
             crate::imports::discard_import_file_sync(&imports, &path);
         }
+    }
+}
+
+#[cfg(test)]
+mod history_fill_tests {
+    use super::{wants_history, FilSalon, HISTORY_FILL};
+
+    fn fil(messages: usize, a_plus: bool) -> FilSalon {
+        let modele = sion_matrix::Message {
+            id: String::new(),
+            event_id: String::new(),
+            transaction_id: None,
+            sender_id: "@narkow:sion.test".into(),
+            user: "narkow".into(),
+            role: "user",
+            avatar_url: None,
+            ts: 0,
+            text: "👉 Poke!".into(),
+            formatted_body: None,
+            msgtype: Some("m.poke".into()),
+            attachments: None,
+            edited: None,
+            reply_to: None,
+            reactions: None,
+            poll: None,
+        };
+        FilSalon {
+            salon: "!mp:sion.test".into(),
+            messages: vec![modele; messages],
+            a_plus,
+            epingles: vec![],
+        }
+    }
+
+    #[test]
+    fn un_salon_sans_fil_charge_son_historique() {
+        assert!(wants_history(None));
+        assert!(wants_history(Some(&fil(0, true))));
+    }
+
+    #[test]
+    fn un_seul_poke_connu_ne_bloque_pas_les_precedents() {
+        assert!(wants_history(Some(&fil(1, true))));
+        assert!(wants_history(Some(&fil(HISTORY_FILL - 1, true))));
+    }
+
+    #[test]
+    fn un_fil_complet_ou_sans_suite_attend_le_defilement() {
+        assert!(!wants_history(Some(&fil(HISTORY_FILL, true))));
+        assert!(!wants_history(Some(&fil(1, false))));
+        assert!(!wants_history(Some(&fil(0, false))));
     }
 }
 
