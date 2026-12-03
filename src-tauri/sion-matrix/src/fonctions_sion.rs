@@ -9,7 +9,7 @@ use matrix_sdk::event_handler::Ctx;
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::filter::RoomEventFilter;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreerSalon, RoomPreset};
-use matrix_sdk::ruma::events::AnySyncTimelineEvent;
+use matrix_sdk::ruma::events::{AnySyncTimelineEvent, StateEventType};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{uint, OwnedRoomAliasId, RoomAliasId};
 use matrix_sdk::{Client, Room, RoomMemberships};
@@ -514,7 +514,8 @@ impl CoeurMatrix {
 
     async fn publier_version_(&self, version: &str, os: &str, ts: i64) -> Resultat<usize> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
+        let compte = client.user_id().ok_or(Erreur::PasDeSession)?.to_owned();
+        let moi = compte.to_string();
         let mut n = 0;
         for salon in client.joined_rooms() {
             let id = salon.room_id().to_string();
@@ -522,7 +523,15 @@ impl CoeurMatrix {
             if actuel.iter().any(|e| e.state_key == moi && e.content.get("version").and_then(Value::as_str) == Some(version)) {
                 continue;
             }
-            // Droit insuffisant, salon en lecture seule : sans conséquence.
+            // Salon en lecture seule pour ce compte (annonce non ouverte aux
+            // membres) : ne pas demander au serveur un refus 403 à chaque
+            // démarrage. Sans niveaux lisibles, on tente comme avant.
+            if salon.power_levels().await.is_ok_and(|niveaux| {
+                !niveaux.user_can_send_state(&compte, StateEventType::from(sion::EVENEMENT_VERSION))
+            }) {
+                continue;
+            }
+            // Autre refus (droit retiré entre-temps) : sans conséquence.
             if self.envoyer_etat(&id, sion::EVENEMENT_VERSION, &moi, json!({ "version": version, "os": os, "ts": ts })).await.is_ok() {
                 n += 1;
             }
