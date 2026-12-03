@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Source this file from the native launcher/build scripts.
+# vendor/ is not tracked: generate it from crates.io + vendor-patches/ before
+# cargo reads the [patch] paths (a no-op that reads stamps when up to date).
+python3 "$repo_dir/build-scripts/vendor-patches.py" ensure
 # Reuse the exact LiveKit artifact required by webrtc-sys 0.3.55 when another
 # Cargo profile already downloaded it. LK_CUSTOM_WEBRTC remains available for
 # an explicitly selected WebRTC build. The hash is webrtc-sys-build 0.3.21's

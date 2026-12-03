@@ -16,6 +16,8 @@ trap 'echo "[Sion] échec ligne $LINENO : $BASH_COMMAND" >&2' ERR
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
+# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+python3 build-scripts/vendor-patches.py ensure
 
 # rustc de rustup (cibles Android installées), pas celui du système.
 export PATH="$HOME/.cargo/bin:$PATH"

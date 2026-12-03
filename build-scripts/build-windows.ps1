@@ -221,6 +221,7 @@ if ($cudaPath -and (Test-Path "$cudaPath\include\cuda.h")) {
     Write-Host "    (installer le CUDA Toolkit puis relancer pour activer NVENC)" -ForegroundColor DarkGray
 }
 
+& "$ScriptDir\vendor-patches-ensure.ps1" -Probe "src-tauri\vendor\wry\Cargo.toml"
 Set-Location $tauriDir
 cargo build --release
 if ($LASTEXITCODE -ne 0) {

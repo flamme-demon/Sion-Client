@@ -9,6 +9,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+python3 "$PROJECT_DIR/build-scripts/vendor-patches.py" ensure
 RELEASE_DIR="$PROJECT_DIR/src-tauri/target/release"
 APPDIR="$RELEASE_DIR/SionClient.AppDir"
 OUTPUT_DIR="$PROJECT_DIR/dist-appimage"

@@ -57,11 +57,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Patched dependencies match crates.io + patches
-        # vendor/ is generated: a hand edit there, or a patch not regenerated,
-        # fails here instead of drifting into a fork.
+      - name: Generate patched dependencies (crates.io + vendor-patches)
+        # vendor/ is not tracked: each directory is rebuilt from the crates.io
+        # release (SHA-256 checked) and vendor-patches/. A patch that no longer
+        # applies fails here. The GPUI jobs get it from run-gpui.sh.
         run: |
-          python3 build-scripts/vendor-patches.py check
+          python3 build-scripts/vendor-patches.py ensure
           python3 build-scripts/vendor-patches.py outdated || echo "::warning::Newer upstream releases: run vendor-patches.py update"
 
       - name: Install system dependencies

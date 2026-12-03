@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# vendor/ n'est pas suivi. Après pull, merge : régénère les
+# dépendances corrigées si vendor-patches/ a bougé. Rapide sinon (tampons
+# seuls), et jamais bloquant : un échec est signalé, le build le refera.
+# Activé avec les autres hooks : git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 0
+grep -q '"ensure"' build-scripts/vendor-patches.py 2>/dev/null || exit 0
+python3 build-scripts/vendor-patches.py ensure ||
+  echo "vendor-patches : échec, relancer python3 build-scripts/vendor-patches.py ensure" >&2
+exit 0

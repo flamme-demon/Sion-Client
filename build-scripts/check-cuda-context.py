@@ -37,6 +37,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=NATIVE / "src/nvidia/cuda_context.cpp")
     args = parser.parse_args()
+    # vendor/ n'est pas suivi : webrtc-sys est généré depuis crates.io + vendor-patches/.
+    subprocess.run(["python3", str(ROOT / "build-scripts/vendor-patches.py"), "ensure"], check=True)
     compiler = shutil.which(os.environ.get("CXX", "c++"))
     if not compiler:
         parser.error("A C++ compiler is required")

@@ -41,6 +41,7 @@ function Fail($message) {
 }
 
 if (-not $SkipBuild) {
+    & (Join-Path $ScriptDir "vendor-patches-ensure.ps1") -Probe "sion-gpui\vendor\gpui-pre\Cargo.toml"
     Push-Location (Join-Path $RepoDir "sion-gpui")
     try {
         cargo build --release --locked --jobs 4 --target-dir $TargetDir

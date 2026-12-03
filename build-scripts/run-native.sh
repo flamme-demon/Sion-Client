@@ -13,6 +13,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_DIR"
+# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+python3 build-scripts/vendor-patches.py ensure
 
 # Serveur Vite en arrière-plan
 bun run dev &

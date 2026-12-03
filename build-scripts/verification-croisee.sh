@@ -12,6 +12,8 @@
 #   SION_TEST_CLE_RECUPERATION=… ./build-scripts/verification-croisee.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+python3 build-scripts/vendor-patches.py ensure
 : "${SION_TEST_SERVEUR:?}" "${SION_TEST_IDENTIFIANT:?}" "${SION_TEST_MOT_DE_PASSE:?}" "${SION_TEST_CLE_RECUPERATION:?}"
 echange=$(mktemp -d)
 trap 'rm -rf "$echange"' EXIT

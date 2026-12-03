@@ -47,6 +47,10 @@ jobs:
           # inputs.tag) ou la ref qui a déclenché (push de tag → github.ref).
           ref: ${{ inputs.tag || github.ref }}
 
+      - name: Dépendances corrigées (crates.io + vendor-patches)
+        # vendor/ n'est pas suivi : généré avant que cargo lise les [patch].
+        run: python3 build-scripts/vendor-patches.py ensure
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -221,6 +225,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag || github.ref }}
+
+      - name: Dépendances corrigées (crates.io + vendor-patches)
+        # vendor/ n'est pas suivi : généré avant que cargo lise les [patch].
+        run: python build-scripts/vendor-patches.py ensure
 
       - uses: actions/setup-node@v6
         with:

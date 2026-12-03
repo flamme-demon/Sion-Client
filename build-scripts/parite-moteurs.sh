@@ -16,6 +16,8 @@
 # que le JS affichait en double, marque « modifié » d'un média édité.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# vendor/ n'est pas suivi : généré depuis crates.io + vendor-patches/ (rapide si à jour).
+python3 build-scripts/vendor-patches.py ensure
 : "${SION_TEST_SERVEUR:?}" "${SION_TEST_IDENTIFIANT:?}" "${SION_TEST_MOT_DE_PASSE:?}"
 # SION_PARITE_SORTIES=<dossier> garde les sorties des deux moteurs pour
 # examiner un écart.

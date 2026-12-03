@@ -1,3 +1,7 @@
 # ONNX contient parfois uniquement du texte dans ses premiers kilo-octets.
 # Empêcher Git de convertir les retours à la ligne des poids sous Windows.
 *.onnx binary
+
+# Les patchs s'appliquent sur les sources LF de crates.io : aucune conversion
+# CRLF sous Windows (core.autocrlf des machines et des runners).
+vendor-patches/**/*.patch -text

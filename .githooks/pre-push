@@ -67,6 +67,7 @@ bun run test
 
 if [ "$rust_changed" = 1 ]; then
   echo "▶ pre-push : sources Rust modifiées → cargo test (première fois = compilation)…"
+  python3 build-scripts/vendor-patches.py ensure
   ( cd src-tauri && cargo test -j4 )
 else
   echo "▷ pre-push : aucun changement Rust — cargo test ignoré (la CI le couvre)."

@@ -4,10 +4,12 @@
 Chaque dossier `vendor/` listé dans `vendor-patches/vendor.toml` est le résultat
 reproductible de la version publiée sur crates.io (empreinte SHA-256 vérifiée)
 et des patchs `vendor-patches/<consommateur>/<crate>/*.patch`, appliqués dans l'ordre. Les
-dossiers `vendor/` restent dans le dépôt pour que les builds (Linux, Windows,
-Android, CI) ne changent pas, mais on ne les modifie plus à la main : on modifie
-un patch puis on régénère.
+dossiers `vendor/` ne sont pas suivis par git : les scripts de build (Linux,
+Windows, Android, CI) les génèrent avec `ensure` avant d'appeler cargo. Pour
+corriger une dépendance, on modifie le dossier, on teste, puis `diff` en fait un
+patch.
 
+    python3 build-scripts/vendor-patches.py ensure         # pour les builds : génère ce qui manque
     python3 build-scripts/vendor-patches.py check          # dossiers == origine + patchs
     python3 build-scripts/vendor-patches.py apply [CHEMIN] # régénère (fichiers modifiés seuls)
     python3 build-scripts/vendor-patches.py diff CHEMIN    # écart actuel → nouveau patch
@@ -21,18 +23,26 @@ target/vendor-port/ pour porter le patch, ou le retirer si l'amont a corrigé.
 
 `apply` n'écrit que les fichiers dont le contenu change : les dates des autres
 sont conservées, cargo ne recompile donc pas ce qui n'a pas bougé.
+
+`ensure` lit seulement le tampon `.sion-vendor.json` de chaque dossier : si
+l'entrée du manifeste et les patchs n'ont pas changé depuis la génération, il ne
+touche à rien, même aux fichiers modifiés à la main pendant la mise au point
+d'un patch. Sinon il régénère comme `apply`, après avoir copié dans
+target/vendor-backup/ les fichiers modifiés à la main depuis la génération.
 """
 
 import argparse
 import filecmp
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 import urllib.request
 from pathlib import Path
@@ -40,6 +50,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "vendor-patches" / "vendor.toml"
 CACHE = Path(os.environ.get("SION_VENDOR_CACHE", Path.home() / ".cache" / "sion-vendor"))
+# Tampon de génération, dans chaque dossier : empreinte des entrées et SHA-256
+# des fichiers générés. Ignoré par check, apply et diff.
+STAMP = ".sion-vendor.json"
 
 
 def load():
@@ -117,9 +130,40 @@ def build(entry, destination):
 def files(directory):
     out = {}
     for path in directory.rglob("*"):
-        if path.is_file() and "target" not in path.relative_to(directory).parts[:1]:
-            out[path.relative_to(directory).as_posix()] = path
+        relative = path.relative_to(directory)
+        if path.is_file() and "target" not in relative.parts[:1] and relative.as_posix() != STAMP:
+            out[relative.as_posix()] = path
     return out
+
+
+def fingerprint(entry):
+    """Empreinte de ce qui détermine le contenu généré : l'entrée du manifeste
+    et les patchs (fins de ligne normalisées, identique sous Windows)."""
+    digest = hashlib.sha256(json.dumps(entry, sort_keys=True).encode())
+    for patch in patches(entry):
+        digest.update(b"\0" + patch.name.encode() + b"\0")
+        digest.update(patch.read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()
+
+
+def file_digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_stamp(target):
+    try:
+        stamp = json.loads((target / STAMP).read_text())
+    except (OSError, ValueError):
+        return None
+    return stamp if isinstance(stamp, dict) else None
+
+
+def write_stamp(entry, target, expected):
+    stamp = {
+        "fingerprint": fingerprint(entry),
+        "files": {relative: file_digest(path) for relative, path in sorted(files(expected).items())},
+    }
+    (target / STAMP).write_text(json.dumps(stamp, indent=1, sort_keys=True) + "\n")
 
 
 def differences(expected_dir, actual_dir):
@@ -160,20 +204,57 @@ def check(entries):
     return 1 if drift else 0
 
 
+def synchronize(entry, keep_hand_edits=False):
+    """Amène le dossier à origine + patchs (fichiers modifiés seuls) et pose le
+    tampon. Avec `keep_hand_edits`, les fichiers qui diffèrent de la dernière
+    génération (ou tous ceux qui diffèrent, sans tampon) sont d'abord copiés
+    dans target/vendor-backup/."""
+    target = ROOT / entry["path"]
+    stamp = read_stamp(target)
+    saved = None
+    with tempfile.TemporaryDirectory(prefix="sion-vendor-") as temporary:
+        expected = Path(temporary)
+        build(entry, expected)
+        changed, missing, extra = differences(expected, target) if target.exists() else ([], sorted(files(expected)), [])
+        if keep_hand_edits:
+            generated = (stamp or {}).get("files", {})
+            edited = [relative for relative in changed + extra
+                      if stamp is None or generated.get(relative) != file_digest(target / relative)]
+            if edited:
+                saved = ROOT / "target" / "vendor-backup" / time.strftime("%Y%m%d-%H%M%S") / entry["path"]
+                for relative in edited:
+                    (saved / relative).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(target / relative, saved / relative)
+        for relative in changed + missing:
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(expected / relative, destination)
+        for relative in extra:
+            (target / relative).unlink()
+        write_stamp(entry, target, expected)
+    return changed, missing, extra, saved
+
+
 def apply(entries):
     for entry in entries:
-        target = ROOT / entry["path"]
-        with tempfile.TemporaryDirectory(prefix="sion-vendor-") as temporary:
-            expected = Path(temporary)
-            build(entry, expected)
-            changed, missing, extra = differences(expected, target) if target.exists() else ([], sorted(files(expected)), [])
-            for relative in changed + missing:
-                destination = target / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(expected / relative, destination)
-            for relative in extra:
-                (target / relative).unlink()
+        changed, missing, extra, _ = synchronize(entry)
         print(f"{entry['path']} : {len(changed)} modifiés, {len(missing)} ajoutés, {len(extra)} retirés")
+    return 0
+
+
+def ensure(entries):
+    """Pour les scripts de build : ne lit que les tampons quand rien n'a changé."""
+    for entry in entries:
+        target = ROOT / entry["path"]
+        stamp = read_stamp(target) if target.is_dir() else None
+        if stamp is not None and stamp.get("fingerprint") == fingerprint(entry):
+            continue
+        changed, missing, extra, saved = synchronize(entry, keep_hand_edits=True)
+        print(f"vendor-patches : {entry['path']} = {entry['name']} {entry['version']} + "
+              f"{len(patches(entry))} patchs ({len(changed)} modifiés, {len(missing)} ajoutés, "
+              f"{len(extra)} retirés)")
+        if saved is not None:
+            print(f"vendor-patches : modifications à la main sauvegardées dans {saved.relative_to(ROOT)}")
     return 0
 
 
@@ -184,7 +265,7 @@ def diff(entries):
             base.mkdir()
             build(entry, base)
             shutil.copytree(ROOT / entry["path"], Path(temporary) / "b",
-                            ignore=shutil.ignore_patterns("target"))
+                            ignore=shutil.ignore_patterns("target", STAMP))
             # Préfixes vides : les dossiers `a` et `b` servent de préfixes,
             # les chemins sont donc ceux attendus par `git apply -p1`.
             result = subprocess.run(
@@ -203,7 +284,6 @@ def index_versions(name):
                                      headers={"User-Agent": "sion-vendor-patches"})
     with urllib.request.urlopen(request, timeout=60) as response:
         lines = response.read().decode().splitlines()
-    import json
     return {d["vers"]: d["cksum"] for d in map(json.loads, filter(None, lines)) if not d.get("yanked")}
 
 
@@ -305,7 +385,7 @@ def update(entries, version=None, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "apply", "diff", "outdated", "update"])
+    parser.add_argument("command", choices=["ensure", "check", "apply", "diff", "outdated", "update"])
     parser.add_argument("path", nargs="?", help="dossier vendor (tous si absent ; requis pour diff)")
     parser.add_argument("--version", help="update : version précise au lieu de la dernière")
     parser.add_argument("--dry-run", action="store_true", help="update : essayer sans rien écrire")
@@ -317,7 +397,8 @@ def main():
         if args.version and args.path is None:
             raise SystemExit("update --version : indiquer le dossier vendor")
         return update(entries, args.version, args.dry_run)
-    return {"check": check, "apply": apply, "diff": diff, "outdated": outdated}[args.command](entries)
+    return {"ensure": ensure, "check": check, "apply": apply, "diff": diff,
+            "outdated": outdated}[args.command](entries)
 
 
 if __name__ == "__main__":
