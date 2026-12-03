@@ -7,6 +7,10 @@ use std::{collections::HashSet, fs, path::Path};
 pub struct Sample {
     process_rss_bytes: Option<u64>,
     process_peak_rss_bytes: Option<u64>,
+    /// Anonymous part of the RSS (heaps, stacks, driver buffers).
+    process_anon_bytes: Option<u64>,
+    /// Anonymous memory backed by transparent huge pages (see huge_pages.rs).
+    process_huge_pages_bytes: Option<u64>,
     /// Heap of the C/C++ libraries (glibc malloc), outside jemalloc.
     #[cfg(target_env = "gnu")]
     glibc_heap: crate::glibc_heap::Heap,
@@ -108,6 +112,10 @@ pub fn sample() -> Sample {
     Sample {
         process_rss_bytes: field(&status, "VmRSS").and_then(kib),
         process_peak_rss_bytes: field(&status, "VmHWM").and_then(kib),
+        process_anon_bytes: field(&status, "RssAnon").and_then(kib),
+        process_huge_pages_bytes: fs::read_to_string("/proc/self/smaps_rollup")
+            .ok()
+            .and_then(|rollup| field(&rollup, "AnonHugePages").and_then(kib)),
         #[cfg(target_env = "gnu")]
         glibc_heap: crate::glibc_heap::sample(),
         jemalloc_heap: crate::jemalloc_heap::sample(),

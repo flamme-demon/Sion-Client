@@ -64,6 +64,8 @@ mod glibc_heap;
 #[cfg(target_os = "linux")]
 mod gpu_memory;
 #[cfg(target_os = "linux")]
+mod huge_pages;
+#[cfg(target_os = "linux")]
 mod jemalloc_heap;
 mod i18n;
 mod image_cache;
@@ -166,6 +168,8 @@ fn probe_video(_ffmpeg: &str, path: &std::path::Path) -> Option<(u32, u32, f64)>
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    huge_pages::opt_out();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     glibc_heap::limit_arenas();
     // Relancé par une mise à jour : attendre la fin de l'ancienne version et
