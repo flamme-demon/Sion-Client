@@ -19,10 +19,19 @@ foreach ($candidate in @("py -3", "python", "python3")) {
     $parts = $candidate -split " "
     if (-not (Get-Command $parts[0] -ErrorAction SilentlyContinue)) { continue }
     $arguments = @($parts | Select-Object -Skip 1) + @($Tool, "ensure")
-    & $parts[0] @arguments
-    if ($LASTEXITCODE -eq 0) { return }
+    # Sortie lue puis affichee : l'alias du Microsoft Store ecrit un message
+    # d'installation a taire. "Continue" le temps de l'appel, sinon Windows
+    # PowerShell 5.1 change la premiere ligne de stderr en erreur fatale.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $output = & $parts[0] @arguments 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $previous
     # 9009 : alias "python" du Microsoft Store, pas un vrai Python.
-    if ($LASTEXITCODE -ne 9009) { throw "vendor-patches.py ensure a echoue (code $LASTEXITCODE)" }
+    if ($code -eq 9009) { continue }
+    $output | ForEach-Object { Write-Host "$_" }
+    if ($code -eq 0) { return }
+    throw "vendor-patches.py ensure a echoue (code $code)"
 }
 
 if (-not (Test-Path (Join-Path $RepoDir $Probe))) {
