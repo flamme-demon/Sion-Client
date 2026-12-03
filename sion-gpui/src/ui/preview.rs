@@ -880,7 +880,8 @@ impl SionApp {
         }
         // Messages en attente, peints dans le fil comme les autres bulles :
         // une modification sur son message, un envoi en cours (en réponse,
-        // donc avec sa citation) et un envoi en échec avec ses deux boutons.
+        // donc avec sa citation) et un envoi en échec avec ses deux boutons,
+        // après un « Ok » confirmé qui porte sa coche.
         if scenario == "chat-pending" {
             self.notice = None;
             self.preferences.panels.clear();
@@ -906,6 +907,8 @@ impl SionApp {
             self.timelines.get_mut(&room).unwrap().messages = vec![
                 suite(0, &me, "Aperçu", "Mon message, bientôt modifié."),
                 suite(1, "@camille:sion.test", "Camille", "Tu viens ce soir ?"),
+                // Message court déjà confirmé : l'heure et sa coche tiennent.
+                suite(2, &me, "Aperçu", "Ok"),
             ];
             let created = template.ts + 5 * 60_000;
             let pending = |transaction: &str, text: &str, reply: Option<&str>, edit: Option<&str>, error: Option<&str>| {

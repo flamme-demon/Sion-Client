@@ -197,12 +197,23 @@ impl SionApp {
                     .to_string()
             })
             .unwrap_or_default();
+        // Même coche que sous mes bulles : un album affiché vient du serveur.
         let timestamp = div()
             .absolute()
             .bottom(px(4.))
             .right(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(3.))
             .text_size(px(10.))
-            .child(time);
+            .child(time)
+            .when(mine, |d| {
+                d.child(
+                    gpui_component::Icon::empty()
+                        .path("icons/check.svg")
+                        .with_size(gpui_component::Size::XSmall),
+                )
+            });
         if caption {
             let menu_target = Rc::new(RefCell::new(None));
             let legend = div()

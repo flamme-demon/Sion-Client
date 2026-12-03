@@ -1216,37 +1216,61 @@ impl SionApp {
             ));
         }
         let stamp_color = if mine { p.on_accent_container } else { p.outline };
+        let label = format!(
+            "{}{}",
+            if message.edited == Some(true) {
+                t("gpui.editedPrefix")
+            } else {
+                ""
+            },
+            time
+        );
+        // Mes messages portent leur état à droite de l'heure, comme Telegram
+        // ou WhatsApp : une roue pendant l'envoi, une coche une fois le
+        // message reçu par le serveur, une alerte en rouge s'il a échoué.
+        let status = mine.then(|| match pending.as_ref().map(|state| state.error.is_some()) {
+            Some(false) => div()
+                .opacity(0.65)
+                .child(
+                    gpui_component::spinner::Spinner::new()
+                        .icon(gpui_component::Icon::empty().path("icons/loader-circle.svg"))
+                        .with_size(gpui_component::Size::XSmall)
+                        .color(stamp_color),
+                )
+                .into_any_element(),
+            Some(true) => gpui_component::Icon::empty()
+                .path("icons/circle-alert.svg")
+                .with_size(gpui_component::Size::XSmall)
+                .text_color(p.error)
+                .into_any_element(),
+            None => div()
+                .opacity(0.65)
+                .child(
+                    gpui_component::Icon::empty()
+                        .path("icons/check.svg")
+                        .with_size(gpui_component::Size::XSmall)
+                        .text_color(stamp_color),
+                )
+                .into_any_element(),
+        });
+        // L'horodatage est posé en absolu : la bulle doit rester assez large
+        // pour lui, sinon « Ok » couperait l'heure ou son état.
+        let stamp_width = 20. + label.chars().count() as f32 * 6. + if mine { 15. } else { 0. };
         let stamp = div()
             .absolute()
             .bottom(px(4.))
             .right(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(3.))
             .text_size(px(10.))
             .text_color(stamp_color)
-            .opacity(0.65);
-        let stamp = match pending.as_ref().map(|state| state.error.is_some()) {
-            Some(false) => stamp.child(
-                gpui_component::spinner::Spinner::new()
-                    .icon(gpui_component::Icon::empty().path("icons/loader-circle.svg"))
-                    .with_size(gpui_component::Size::XSmall)
-                    .color(stamp_color),
-            ),
-            Some(true) => stamp.opacity(1.).child(
-                gpui_component::Icon::empty()
-                    .path("icons/circle-alert.svg")
-                    .with_size(gpui_component::Size::XSmall)
-                    .text_color(p.error),
-            ),
-            None => stamp.child(format!(
-                "{}{}",
-                if message.edited == Some(true) {
-                    t("gpui.editedPrefix")
-                } else {
-                    ""
-                },
-                time
-            )),
-        };
-        bubble = bubble.when(sending, |d| d.opacity(0.7)).child(stamp);
+            .child(div().opacity(0.65).child(label))
+            .children(status);
+        bubble = bubble
+            .min_w(px(stamp_width))
+            .when(sending, |d| d.opacity(0.6))
+            .child(stamp);
         if self.preview_mode {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
