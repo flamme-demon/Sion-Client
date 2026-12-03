@@ -22,6 +22,7 @@ pub(super) enum AddSpaceTab {
 }
 
 impl AddSpaceTab {
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Join => "join",
@@ -50,6 +51,7 @@ impl AdresseSaisie {
         matches!(self, Self::Invalide).then_some("spaces.invalidAddress")
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn id(&self) -> &'static str {
         match self {
             Self::Vide => "empty",
@@ -182,6 +184,7 @@ impl AddSpaceDialog {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn status(&self, cx: &App) -> Value {
         let mut selection: Vec<_> = self.selection.iter().cloned().collect();
         selection.sort();
@@ -462,6 +465,8 @@ impl SionApp {
     /// Ouvre le sélecteur d'image puis l'éditeur partagé. L'annulation de
     /// l'un comme de l'autre laisse le logo déjà choisi intact.
     pub(super) fn add_space_pick_logo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(debug_assertions))]
+        let _ = (window, cx);
         if self.add_space_busy() {
             return;
         }
@@ -521,6 +526,8 @@ impl SionApp {
     /// Soumission unique : garde `request`, champs non vides et aucune double
     /// création. L'aperçu journalise le payload exact avant de répondre.
     pub(super) fn submit_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(debug_assertions))]
+        let _ = window;
         let Some(dialog) = &self.add_space else {
             return;
         };

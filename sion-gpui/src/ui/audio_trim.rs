@@ -542,6 +542,7 @@ impl Trimmer {
         self.duration
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub fn min_seconds(&self) -> f64 {
         self.min_seconds
     }
@@ -760,6 +761,7 @@ impl Trimmer {
         PlaySpan { start, end }
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub fn readout(&self) -> String {
         readout(self.region, self.cursor, self.max_seconds)
     }

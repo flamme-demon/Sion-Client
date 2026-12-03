@@ -249,6 +249,7 @@ impl VideoAdmission {
     }
 
     /// Plafond effectif, exposé au harnais qui pilote un seuil réduit.
+    #[cfg(any(debug_assertions, test))]
     pub fn budget(&self) -> u64 {
         self.budget
     }

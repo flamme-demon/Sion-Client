@@ -3409,6 +3409,7 @@ impl SionApp {
             // actions, comme Tauri. L'infobulle porte le titre entier et
             // l'adresse du lien — jamais le chemin de la copie cache.
             let tooltip_text = source_tooltip.clone();
+            #[cfg(debug_assertions)]
             let trace = self.preview_mode.then(|| {
                 (
                     self.backend.directory.clone(),

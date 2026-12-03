@@ -25,6 +25,7 @@ pub enum ModeSuppression {
 }
 
 impl ModeSuppression {
+    #[cfg(any(debug_assertions, test))]
     pub fn nom(self) -> &'static str {
         match self {
             Self::Own => "own",

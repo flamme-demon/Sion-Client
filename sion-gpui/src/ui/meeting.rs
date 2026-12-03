@@ -1363,6 +1363,8 @@ impl SionApp {
     }
 
     fn apply_meeting_rect(&mut self, rect: [f32; 4], position: Point<Pixels>, cx: &mut Context<Self>) {
+        #[cfg(not(debug_assertions))]
+        let _ = position;
         #[cfg(debug_assertions)]
         frame_trace::log(
             "MOVE",

@@ -81,6 +81,7 @@ impl TranscriptHistory {
             .is_some_and(|(_, pending_room)| pending_room == room)
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn pending_request(&self) -> Option<u64> {
         self.pending.as_ref().map(|(request, _)| *request)
     }
@@ -1497,6 +1498,8 @@ impl SionApp {
         }
         let request = self.next_request();
         self.transcript_delete.faits_pending = Some((request, room.clone()));
+        #[cfg(not(debug_assertions))]
+        let _ = &cx;
         #[cfg(debug_assertions)]
         if self.preview_mode {
             let facts = self.preview_delete_facts(&room);

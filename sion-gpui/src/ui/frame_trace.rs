@@ -121,13 +121,3 @@ pub(super) fn span(_: &'static str) -> Span {
     Span
 }
 
-#[cfg(not(debug_assertions))]
-pub(super) fn log(_: &str, _: &str) {}
-
-#[cfg(not(debug_assertions))]
-pub(super) fn end_frame() {}
-
-#[cfg(not(debug_assertions))]
-pub(super) fn enabled() -> bool {
-    false
-}

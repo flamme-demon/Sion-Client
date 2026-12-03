@@ -354,6 +354,7 @@ impl SionApp {
             },
         );
         menu.focus_handle(cx).focus(window, cx);
+        #[cfg(debug_assertions)]
         let position = current.position;
         if let Some(state) = &mut self.message_menu {
             state.menu = menu;
@@ -433,6 +434,8 @@ impl SionApp {
         let Some(menu) = self.message_menu.take() else {
             return;
         };
+        #[cfg(not(debug_assertions))]
+        let _ = menu;
         #[cfg(debug_assertions)]
         if self.preview_mode && menu.phase == MessageMenuPhase::ConfirmDelete {
             self.preview_message_delete_trace(json!({
@@ -459,6 +462,8 @@ impl SionApp {
             return;
         }
         let state = self.message_menu.take().unwrap();
+        #[cfg(not(debug_assertions))]
+        let _ = state;
         #[cfg(debug_assertions)]
         if self.preview_mode && state.phase == MessageMenuPhase::ConfirmDelete {
             self.preview_message_delete_trace(json!({

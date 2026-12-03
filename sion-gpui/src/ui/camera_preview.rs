@@ -273,6 +273,8 @@ impl SionApp {
     }
 
     pub(super) fn retry_camera_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(debug_assertions))]
+        let _ = window;
         let Some(modal) = self.camera_modal.as_mut() else {
             return;
         };

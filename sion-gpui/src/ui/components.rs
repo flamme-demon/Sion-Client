@@ -1034,6 +1034,7 @@ impl FieldInput {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
             Self::Line(state) => state.read(cx).focus_handle(cx),

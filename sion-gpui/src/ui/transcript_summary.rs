@@ -707,6 +707,8 @@ impl SionApp {
     ) {
         let lang = crate::i18n::language().to_owned();
         let transcript = lines.join("\n");
+        #[cfg(not(debug_assertions))]
+        let _ = target;
         #[cfg(debug_assertions)]
         if self.preview_mode {
             // Même fichier qu'avant pour le harnais existant (session +

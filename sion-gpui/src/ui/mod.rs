@@ -225,6 +225,8 @@ enum OverlayKind {
     Form(FormKind),
     Image {
         image: Arc<RenderImage>,
+        // Lu par le rapport d'aperçu seulement (debug).
+        #[cfg_attr(not(debug_assertions), allow(dead_code))]
         name: String,
     },
     Player(Arc<crate::media::Player>),
