@@ -224,6 +224,46 @@ it("charge les messages d'un salon vide même si le cœur a déjà annoncé qu'i
   expect(conteneur.textContent).toContain("chat.loading");
   await act(async () => terminer());
   expect(conteneur.querySelector('[data-event-id="$manjaro"]')).not.toBeNull();
+  // Un seul message ne remplit pas le fil : une page de plus, et une seule
+  // tant qu'elle n'a pas répondu.
+  expect(charger).toHaveBeenCalledTimes(2);
+});
+
+it("une conversation réduite au dernier message remonte l'historique jusqu'à remplir le fil", async () => {
+  const PRIVE = "!narko:sion.test";
+  const poke = message("$poke", "@narko:sion.test", 100);
+  const anciens = Array.from({ length: 29 }, (_, i) => message(`$ancien${i}`, "@narko:sion.test", i));
+  const charger = vi.fn(async (salon: string) => {
+    useMatrixStore.setState((s) => ({ roomLoadingHistory: { ...s.roomLoadingHistory, [salon]: true } }));
+    await Promise.resolve();
+    useMatrixStore.setState((s) => ({
+      messages: { ...s.messages, [salon]: [...anciens, ...(s.messages[salon] ?? [])] },
+      roomHasMore: { ...s.roomHasMore, [salon]: true },
+      roomLoadingHistory: { ...s.roomLoadingHistory, [salon]: false },
+    }));
+  });
+  await act(async () => {
+    useMatrixStore.setState((s) => ({ messages: { ...s.messages, [PRIVE]: [poke] }, roomHasMore: { ...s.roomHasMore, [PRIVE]: true }, loadRoomHistory: charger }));
+    useAppStore.setState({ activeChannel: PRIVE, lastReadMessageId: { [PRIVE]: "$poke" } });
+  });
+  // 30 messages : le fil est rempli, la suite viendra au défilement.
+  expect(charger).toHaveBeenCalledOnce();
+  expect(conteneur.querySelector('[data-event-id="$ancien0"]')).not.toBeNull();
+  expect(conteneur.querySelector('[data-event-id="$poke"]')).not.toBeNull();
+});
+
+it("une page qui n'apporte rien arrête le remplissage d'un fil court", async () => {
+  const COURT = "!court:sion.test";
+  const charger = vi.fn(async (salon: string) => {
+    useMatrixStore.setState((s) => ({ roomLoadingHistory: { ...s.roomLoadingHistory, [salon]: true } }));
+    await Promise.resolve();
+    useMatrixStore.setState((s) => ({ roomLoadingHistory: { ...s.roomLoadingHistory, [salon]: false } }));
+  });
+  await act(async () => {
+    useMatrixStore.setState((s) => ({ messages: { ...s.messages, [COURT]: [message("$seul", "@narko:sion.test", 1)] }, roomHasMore: { ...s.roomHasMore, [COURT]: true }, loadRoomHistory: charger }));
+    useAppStore.setState({ activeChannel: COURT, lastReadMessageId: { [COURT]: "$seul" } });
+  });
+  await act(async () => useMatrixStore.setState({ pinnedVersion: 2 }));
   expect(charger).toHaveBeenCalledOnce();
 });
 

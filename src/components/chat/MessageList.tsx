@@ -24,6 +24,9 @@ const MAX_JUMP_PAGES = 25;
  *  d'un salon (~30 messages chacune ; le cœur Rust n'en garde de toute façon
  *  que 300). */
 const MAX_PAGES_DERNIER_LU = 12;
+/** En dessous, un salon ouvert remonte son historique de lui-même (une page
+ *  du cœur Rust, comme `HISTORY_FILL` du client GPUI). */
+const HISTORIQUE_MINIMUM = 30;
 
 /** Returns true if both timestamps fall on the same calendar day (local time). */
 function isSameDay(a: number, b: number): boolean {
@@ -649,19 +652,24 @@ export function MessageList() {
   useEffect(() => { userHasScrolledRef.current = false; }, [activeChannel]);
 
   // Un fil Rust reçu à la connexion peut être vide tout en annonçant aPlus.
-  // Ce drapeau décrit la pagination, pas un historique déjà chargé.
-  const historiqueInitialRef = useRef({ salon: "", utilisateur: currentUserId, demande: false });
+  // Ce drapeau décrit la pagination, pas un historique déjà chargé. Un fil
+  // trop court est complété aussi : une conversation privée dont la
+  // synchronisation n'a ramené que le dernier message ne défile pas, et la
+  // remontée au défilement ne se déclencherait jamais.
+  const historiqueInitialRef = useRef({ salon: "", utilisateur: currentUserId, demandeA: null as number | null });
   useEffect(() => {
     if (historiqueInitialRef.current.salon !== activeChannel || historiqueInitialRef.current.utilisateur !== currentUserId) {
-      historiqueInitialRef.current = { salon: activeChannel, utilisateur: currentUserId, demande: false };
+      historiqueInitialRef.current = { salon: activeChannel, utilisateur: currentUserId, demandeA: null };
     }
     if (!activeChannel) return;
     const historique = roomHasMore[activeChannel];
-    if (historique === false || (historique === true && messages.length > 0) || roomLoadingHistory[activeChannel]) return;
-    // Une seule tentative automatique par visite, même si la page reste vide
-    // ou la requête échoue. Revenir dans le salon permet de réessayer.
-    if (historiqueInitialRef.current.demande) return;
-    historiqueInitialRef.current.demande = true;
+    if (historique === false || (historique === true && messages.length >= HISTORIQUE_MINIMUM) || roomLoadingHistory[activeChannel]) return;
+    // Une page à la fois, et la suivante seulement si la précédente a ajouté
+    // des messages : une page vide ou une requête en échec arrête le
+    // remplissage. Revenir dans le salon permet de réessayer.
+    const precedente = historiqueInitialRef.current.demandeA;
+    if (precedente !== null && messages.length <= precedente) return;
+    historiqueInitialRef.current.demandeA = messages.length;
     void import("@tauri-apps/plugin-log").then(({ info }) => info(
       `[Sion][historique] chargement initial salon=${activeChannel} messages=${messages.length}`,
     )).catch(() => {});
