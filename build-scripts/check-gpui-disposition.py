@@ -124,13 +124,17 @@ def exercise(window, process, log, destination):
             except (FileNotFoundError, KeyError, json.JSONDecodeError):
                 time.sleep(.05)
                 continue
-            if b[1] > p[1] + 120 and b[1] + b[3] < p[1] + p[3] - 14:
+            top, bottom = p[1] + 120, p[1] + p[3] - 14
+            if b[1] > top and b[1] + b[3] < bottom:
                 time.sleep(.22)
                 if bounds(name) == b:
                     return b
                 continue
-            # Un contrôle trop haut remonte, un contrôle trop bas descend.
-            wheel(b[1] + b[3] > p[1] + p[3])
+            # Un contrôle trop haut remonte, un contrôle trop bas descend. Même
+            # borne basse que le test ci-dessus : comparé au bord du panneau,
+            # un contrôle arrêté dans ses 14 derniers pixels faisait remonter,
+            # puis redescendre d'un cran, sans fin (849 ↔ 912).
+            wheel(b[1] + b[3] >= bottom)
         raise AssertionError(f"Contrôle hors du défilement : {name} {bounds(name)}")
 
     def click_visible(name):
