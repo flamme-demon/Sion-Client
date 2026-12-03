@@ -274,13 +274,33 @@ impl Diagnostic {
         #[cfg(target_os = "linux")]
         {
             let diagnostic = Arc::downgrade(self);
+            // Chasse mémoire : profils du tas Rust (voir `jemalloc_heap`).
+            let heap_profiles = std::env::var_os("SION_HEAP_PROFILE")
+                .map(std::path::PathBuf::from)
+                .filter(|dir| std::fs::create_dir_all(dir).is_ok());
             std::thread::Builder::new()
                 .name("sion-resource-watch".into())
                 .spawn(move || {
-                    loop {
+                    for minute in 0u64.. {
                         let Some(diagnostic) = diagnostic.upgrade() else {
                             break;
                         };
+                        if let Some(dir) = heap_profiles
+                            .as_ref()
+                            .filter(|_| crate::jemalloc_heap::profile_due(minute))
+                        {
+                            let file = dir.join(format!(
+                                "sion-{}-{minute:04}min.heap",
+                                std::process::id()
+                            ));
+                            if crate::jemalloc_heap::dump_profile(&file) {
+                                log::info!("[resources] profil du tas écrit ({minute} min)");
+                            } else {
+                                log::warn!(
+                                    "[resources] profil du tas impossible : lancer avec _RJEM_MALLOC_CONF=prof:true"
+                                );
+                            }
+                        }
                         // Keep one bounded numeric sample per minute in the private
                         // rotating file, without adding a stream of console messages.
                         let record = format!(

@@ -10,6 +10,8 @@ pub struct Sample {
     /// Heap of the C/C++ libraries (glibc malloc), outside jemalloc.
     #[cfg(target_env = "gnu")]
     glibc_heap: crate::glibc_heap::Heap,
+    /// Heap of the Rust code (jemalloc).
+    jemalloc_heap: Option<crate::jemalloc_heap::Heap>,
     drm_clients: Vec<Client>,
     system_cards: Vec<Card>,
 }
@@ -108,6 +110,7 @@ pub fn sample() -> Sample {
         process_peak_rss_bytes: field(&status, "VmHWM").and_then(kib),
         #[cfg(target_env = "gnu")]
         glibc_heap: crate::glibc_heap::sample(),
+        jemalloc_heap: crate::jemalloc_heap::sample(),
         drm_clients,
         system_cards,
     }

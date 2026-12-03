@@ -99,6 +99,10 @@ optional = true
 # Allocateur global sous Linux (voir main.rs) : rend à l'OS les arènes des
 # threads de décodage vidéo que la glibc malloc laisse réservées.
 tikv-jemallocator = "0.7"
+# Statistiques du `[resources]` et profil du tas à la demande
+# (voir src/jemalloc_heap.rs). Le profilage reste éteint sans
+# `_RJEM_MALLOC_CONF=prof:true`.
+tikv-jemalloc-sys = { version = "0.7.1", features = ["stats", "profiling"] }
 # Portail xdg ScreenCast : libwebrtc attache la seconde moitié de ses appels
 # D-Bus au contexte GLib global (aucun thread-default pendant les rappels de
 # signal). GPUI n'ayant pas de boucle GTK, on itère ce contexte sur un fil

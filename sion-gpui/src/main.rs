@@ -63,6 +63,8 @@ mod gifs;
 mod glibc_heap;
 #[cfg(target_os = "linux")]
 mod gpu_memory;
+#[cfg(target_os = "linux")]
+mod jemalloc_heap;
 mod i18n;
 mod image_cache;
 mod image_crop;
