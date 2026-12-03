@@ -62,3 +62,9 @@ __pycache__/
 
 # Sources de portage de vendor-patches.py (update) et sorties cargo à la racine.
 /target/
+
+# Dépendances corrigées : générées depuis crates.io + vendor-patches/ par
+# build-scripts/vendor-patches.py (`ensure`, appelé par les scripts de build).
+/sion-gpui/vendor/
+/src-tauri/vendor/
+/src-tauri/vendor-softbuffer/

@@ -29,9 +29,15 @@ native code. Keep platform-specific exceptions narrow and explain their purpose.
 Patched dependencies are not forks. Each `vendor/` directory listed in
 `vendor-patches/vendor.toml` is generated from the crates.io release (version and
 SHA-256) plus the patches in `vendor-patches/<consumer>/<crate>/`, applied in order.
-Never edit a `vendor/` directory by hand: edit it, turn the change into a patch
-with `build-scripts/vendor-patches.py diff`, then `apply` and `check`. Keep one
-topic per patch, with a header saying why and whether upstream has it.
+These directories are not tracked by git: the build scripts, CI and the hooks in
+`.githooks/` run `build-scripts/vendor-patches.py ensure`, which generates what is
+missing or out of date. Run it yourself after cloning before calling cargo or
+opening the project in an IDE. To change a dependency, edit its `vendor/`
+directory, build and test, turn the change into a patch with
+`vendor-patches.py diff`, then `apply` and `check`. `ensure` leaves your edits
+alone until the patches change; then it saves them in `target/vendor-backup/`
+before regenerating. Keep one topic per patch, with a header saying why and
+whether upstream has it.
 `vendor-patches.py outdated` lists newer releases and `update` moves to the
 latest one and re-applies the patches; a patch that no longer applies is ported,
 or deleted when upstream fixed the issue. Vendor source, generated files and

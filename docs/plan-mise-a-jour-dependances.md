@@ -649,6 +649,13 @@ garder les dépendances à jour avec de simples patchs. État :
 - Mise à jour hebdomadaire : `python3 build-scripts/vendor-patches.py update
   sion-gpui/vendor/gpui-pre --version <x>` (idem `-wgpu`, `-linux`), puis
   relever les `=0.3.x` de `sion-gpui/Cargo.toml` ensemble.
+- 3 décembre : les dossiers `vendor/` (et `src-tauri/vendor-softbuffer`) ne
+  sont plus suivis par git. `vendor-patches.py ensure` les génère avant cargo
+  dans tous les scripts de build (Linux, Windows, Android), la CI et les hooks
+  `.githooks/` (checkout, pull, rebase, pre-push). Le tampon
+  `.sion-vendor.json` de chaque dossier évite tout travail quand les patchs
+  n'ont pas bougé et protège les retouches en cours (copiées dans
+  `target/vendor-backup/` avant une régénération).
 
 ---
 
