@@ -149,7 +149,12 @@ def exercise(window, process, log, destination):
         return seen
 
     xdo("windowactivate", "--sync", window)
-    wait(lambda: lengths() == [2,1,3,1,10,1], "Regroupement initial incorrect")
+    # Aucune limite de nombre d'images (albums.rs, 30 novembre) : les onze
+    # images de Camille restent une seule mosaïque.
+    try:
+        wait(lambda: lengths() == [2,1,3,1,11], "Regroupement initial incorrect")
+    except AssertionError:
+        raise AssertionError(f"Regroupement initial incorrect : {read('preview-albums.json')}") from None
     if log.stem.endswith("-async"):
         key("F2")
         wait(lambda:"album-cell-album-0" in read("preview-layout.json"),"Album initial absent")
@@ -213,7 +218,8 @@ def exercise(window, process, log, destination):
             seen |= verify()
             if step in (0,4,8): capture(f"albums-{width}-{step}")
             xdo("click", "--repeat", 3, "--delay", 30, 5)
-        assert len(seen)==15, f"Images groupées non parcourues : {seen}"
+        # 2 + 3 + 11 images dans des albums (l'image 17 n'est plus seule).
+        assert len(seen)==16, f"Images groupées non parcourues : {seen}"
         results.append({"window":[width,height],"album_images":len(seen),"overlap":False})
 
     xdo("windowsize", "--sync", window, 1440, 900)
@@ -467,8 +473,8 @@ def exercise(window, process, log, destination):
 
     results.append({"gallery_buttons":True,"gallery_loop":True,"zoom_preserves_image":True,"zoom_pan":True,"menu_and_reaction_event":"$album-1","reply_event":"$album-1","save_target":"album-1"})
 
-    key("F5");wait(lambda:lengths()==[2,1,3,1,10,2],"Ajout à un album non invalidé")
-    key("F4");wait(lambda:lengths()==[2,1,1,2,1,10,2],"Nouvelle légende non séparée")
+    key("F5");wait(lambda:lengths()==[2,1,3,1,12],"Ajout à un album non invalidé")
+    key("F4");wait(lambda:lengths()==[2,1,1,2,1,12],"Nouvelle légende non séparée")
     # Deleting the very image currently open must close the viewer too.
     for _ in range(12):
         data=geometry();chat=data["chat-message-list"];rect=data.get("album-cell-album-4")
@@ -479,7 +485,7 @@ def exercise(window, process, log, destination):
     else:raise AssertionError("Image à supprimer hors du viewport")
     click("album-cell-album-4")
     wait(lambda:read("preview-gallery.json")["event"]=="$album-4","Image à supprimer non ouverte")
-    key("F3");wait(lambda:lengths()==[2,1,2,1,10,2],"Suppression non regroupée")
+    key("F3");wait(lambda:lengths()==[2,1,2,1,12],"Suppression non regroupée")
     wait(lambda:read("preview-interactions.json")["gallery"] is None,"Image supprimée gardée dans la galerie")
     key("F2");verify()
     before=geometry()["message-album-0"]
