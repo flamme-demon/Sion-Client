@@ -878,6 +878,54 @@ impl SionApp {
                 ),
             ];
         }
+        // Messages en attente, peints dans le fil comme les autres bulles :
+        // une modification sur son message, un envoi en cours (en réponse,
+        // donc avec sa citation) et un envoi en échec avec ses deux boutons.
+        if scenario == "chat-pending" {
+            self.notice = None;
+            self.preferences.panels.clear();
+            let template = self.timelines[&room].messages[0].clone();
+            let suite = |index: usize, sender: &str, name: &str, text: &str| {
+                let mut message = template.clone();
+                message.id = format!("pending-preview-{index}");
+                message.event_id = format!("$pending-preview-{index}");
+                message.transaction_id = None;
+                message.sender_id = sender.into();
+                message.user = name.into();
+                message.ts = template.ts + index as i64 * 60_000;
+                message.text = text.into();
+                message.formatted_body = None;
+                message.attachments = None;
+                message.edited = None;
+                message.reply_to = None;
+                message.reactions = None;
+                message.poll = None;
+                message
+            };
+            let me = self.user_id().to_owned();
+            self.timelines.get_mut(&room).unwrap().messages = vec![
+                suite(0, &me, "Aperçu", "Mon message, bientôt modifié."),
+                suite(1, "@camille:sion.test", "Camille", "Tu viens ce soir ?"),
+            ];
+            let created = template.ts + 5 * 60_000;
+            let pending = |transaction: &str, text: &str, reply: Option<&str>, edit: Option<&str>, error: Option<&str>| {
+                super::PendingMessage {
+                    room: room.clone(),
+                    transaction: transaction.into(),
+                    text: text.into(),
+                    reply: reply.map(str::to_owned),
+                    edit: edit.map(str::to_owned),
+                    error: error.map(str::to_owned),
+                    server_event: None,
+                    created,
+                }
+            };
+            self.pending = vec![
+                pending("preview-edit", "Mon message, modifié.", None, Some("$pending-preview-0"), None),
+                pending("preview-sending", "Oui, j'arrive vers 20 h !", Some("$pending-preview-1"), None, None),
+                pending("preview-failed", "Je ramène des chips.", None, None, Some("serveur injoignable")),
+            ];
+        }
         // Un album de deux images qui prolonge un message de moi : sa ligne
         // est `grouped`, donc ni avatar ni nom, mais la place de l'avatar est
         // réservée comme pour un message simple.

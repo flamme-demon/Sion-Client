@@ -759,76 +759,74 @@ impl SionApp {
             .unwrap_or_else(|| {
                 self.active_messages().len() + index.saturating_sub(self.chat_rows.len())
             });
-        let p = self.palette;
         let Some(message) = self.active_messages().get(index).cloned() else {
+            // Message pas encore confirmé par le serveur : une bulle comme les
+            // autres, à sa place dans le fil, avec une roue à la place de
+            // l'heure (Réessayer / Copier dessous en cas d'échec).
             let offset = index.saturating_sub(self.active_messages().len());
-            if let Some(pending) = self
-                .pending
-                .iter()
-                .filter(|pending| self.preferences.active_room.as_ref() == Some(&pending.room))
-                .nth(offset)
-            {
-                return div()
-                    .px_4()
-                    .py_3()
-                    .mb_3()
-                    .rounded(px(14.))
-                    .bg(p.card)
-                    .child(div().child(pending.text.clone()))
-                    .child(
-                        self.caption(
-                            pending
-                                .error
-                                .as_ref()
-                                .map(|error| {
-                                    t_args("gpui.pendingFailed", &[("error", error.clone())])
-                                })
-                                // Même repère que Tauri (`Message.tsx`) pendant
-                                // l'envoi : sablier devant la légende.
-                                .unwrap_or_else(|| format!("⏳ {}", t("memeboard.sending"))),
-                        ),
-                    )
-                    .when(pending.error.is_some(), |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .items_center()
-                                .child(
-                                    self.button(
-                                        SharedString::from(format!(
-                                            "retry-pending-{}",
-                                            pending.transaction
-                                        )),
-                                        t("gpui.ui.retry_send"),
-                                        UiAction::RetryPending(pending.transaction.clone()),
-                                        cx,
-                                    )
-                                    .ghost(),
-                                )
-                                .child(
-                                    self.button(
-                                        SharedString::from(format!(
-                                            "copy-pending-{}",
-                                            pending.transaction
-                                        )),
-                                        t("gpui.ui.copy_to_try_again"),
-                                        UiAction::Copy(pending.text.clone()),
-                                        cx,
-                                    )
-                                    .ghost(),
-                                ),
-                        )
-                    })
-                    .into_any_element();
-            }
-            return div().into_any_element();
+            let Some(pending) = self.active_pending_rows().nth(offset) else {
+                return div().into_any_element();
+            };
+            let state = SendState {
+                transaction: pending.transaction.clone(),
+                text: pending.text.clone(),
+                error: pending.error.clone(),
+            };
+            let message = self.pending_message(pending);
+            let previous = match offset.checked_sub(1).and_then(|o| self.active_pending_rows().nth(o)) {
+                Some(before) => Some((self.user_id().to_owned(), before.created)),
+                None => self.active_messages().last().map(|m| (m.sender_id.clone(), m.ts)),
+            };
+            let first = self.active_messages().is_empty() && offset == 0;
+            return self.render_chat_message(message, previous, first, None, Some(state), window, cx);
         };
         let previous = index
             .checked_sub(1)
             .and_then(|i| self.active_messages().get(i))
             .map(|m| (m.sender_id.clone(), m.ts));
-        self.render_chat_message(message, previous, index == 0, None, window, cx)
+        self.render_chat_message(message, previous, index == 0, None, None, window, cx)
+    }
+
+    /// Bulle d'un message en attente, construite comme un message reçu : mon
+    /// nom et mon avatar tels que le fil les montre, la réponse citée.
+    fn pending_message(&self, pending: &PendingMessage) -> Message {
+        let me = self.user_id().to_owned();
+        let own = self.active_messages().iter().rev().find(|m| m.sender_id == me);
+        let reply_to = pending.reply.as_ref().map(|id| {
+            let target = self.active_messages().iter().find(|m| &m.event_id == id);
+            sion_matrix::Reponse {
+                event_id: id.clone(),
+                sender_id: target.map(|m| m.sender_id.clone()),
+                user: target.map(|m| m.user.clone()),
+                text: target.map(|m| m.text.clone()),
+                msgtype: target.and_then(|m| m.msgtype.clone()),
+                attachment_name: target
+                    .and_then(|m| m.attachments.as_ref()?.first().map(|a| a.name.clone())),
+            }
+        });
+        Message {
+            id: format!("pending-{}", pending.transaction),
+            event_id: String::new(),
+            transaction_id: Some(pending.transaction.clone()),
+            sender_id: me.clone(),
+            user: own
+                .map(|m| m.user.clone())
+                .or_else(|| self.profile_name.clone())
+                .unwrap_or(me),
+            role: own.map_or("user", |m| m.role),
+            avatar_url: own
+                .and_then(|m| m.avatar_url.clone())
+                .or_else(|| self.profile_avatar.clone()),
+            ts: pending.created,
+            text: pending.text.clone(),
+            formatted_body: None,
+            msgtype: Some("m.text".into()),
+            attachments: None,
+            edited: None,
+            reply_to,
+            reactions: None,
+            poll: None,
+        }
     }
 
     /// Emplacement d'avatar d'une ligne de message. L'avatar n'est peint
@@ -860,14 +858,35 @@ impl SionApp {
 
     pub(super) fn render_chat_message(
         &mut self,
-        message: Message,
+        mut message: Message,
         previous: Option<(String, i64)>,
         first: bool,
         available_width: Option<f32>,
+        mut pending: Option<SendState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
+        // Modification en attente : le nouveau texte s'affiche déjà sur le
+        // message, avec la même roue qu'un envoi.
+        if pending.is_none() && !message.event_id.is_empty() {
+            let room = self.preferences.active_room.as_deref();
+            if let Some(edit) = self.pending.iter().find(|p| {
+                p.edit.as_deref() == Some(message.event_id.as_str()) && Some(p.room.as_str()) == room
+            }) {
+                message.text = edit.text.clone();
+                message.formatted_body = None;
+                message.edited = Some(true);
+                pending = Some(SendState {
+                    transaction: edit.transaction.clone(),
+                    text: edit.text.clone(),
+                    error: edit.error.clone(),
+                });
+            }
+        }
+        // Nouveau message sans identifiant serveur : ni menu, ni réactions.
+        let unsent = pending.is_some() && message.event_id.is_empty();
+        let sending = pending.as_ref().is_some_and(|state| state.error.is_none());
         let preview = available_width.is_some();
         let available_width = available_width.unwrap_or_else(|| {
             if self.chat_width > 0. {
@@ -1196,37 +1215,100 @@ impl SionApp {
                 cx,
             ));
         }
-        bubble = bubble.child(
-            div()
-                .absolute()
-                .bottom(px(4.))
-                .right(px(10.))
-                .text_size(px(10.))
-                .text_color(if mine {
-                    p.on_accent_container
+        let stamp_color = if mine { p.on_accent_container } else { p.outline };
+        let stamp = div()
+            .absolute()
+            .bottom(px(4.))
+            .right(px(10.))
+            .text_size(px(10.))
+            .text_color(stamp_color)
+            .opacity(0.65);
+        let stamp = match pending.as_ref().map(|state| state.error.is_some()) {
+            Some(false) => stamp.child(
+                gpui_component::spinner::Spinner::new()
+                    .icon(gpui_component::Icon::empty().path("icons/loader-circle.svg"))
+                    .with_size(gpui_component::Size::XSmall)
+                    .color(stamp_color),
+            ),
+            Some(true) => stamp.opacity(1.).child(
+                gpui_component::Icon::empty()
+                    .path("icons/circle-alert.svg")
+                    .with_size(gpui_component::Size::XSmall)
+                    .text_color(p.error),
+            ),
+            None => stamp.child(format!(
+                "{}{}",
+                if message.edited == Some(true) {
+                    t("gpui.editedPrefix")
                 } else {
-                    p.outline
-                })
-                .opacity(0.65)
-                .child(format!(
-                    "{}{}",
-                    if message.edited == Some(true) {
-                        t("gpui.editedPrefix")
-                    } else {
-                        ""
-                    },
-                    time
-                )),
-        );
+                    ""
+                },
+                time
+            )),
+        };
+        bubble = bubble.when(sending, |d| d.opacity(0.7)).child(stamp);
         if self.preview_mode {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
         body = body.child(bubble);
-        if let Some(reactions) = self.chat_reactions(&message, window, cx) {
-            body = body.child(reactions);
+        if let Some(SendState {
+            transaction,
+            text,
+            error: Some(error),
+        }) = pending.as_ref()
+        {
+            // Une ligne courte sous la bulle, alignée sur elle : le détail de
+            // l'erreur reste au survol de « Non envoyé ».
+            let link = |id: String, label: &str, action: UiAction| {
+                div()
+                    .id(SharedString::from(id))
+                    .cursor_pointer()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.accent)
+                    .hover(|d| d.underline())
+                    .child(label.to_owned())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(action.clone(), window, cx)
+                    }))
+            };
+            let detail = t_args("gpui.pendingSendFailed", &[("error", error.clone())]);
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px_1()
+                    .text_size(px(12.))
+                    .text_color(p.error)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("pending-error-{transaction}")))
+                            .child(t("gpui.pendingNotSent").to_owned())
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+                            }),
+                    )
+                    .child(div().text_color(p.muted).child("·"))
+                    .child(link(
+                        format!("retry-pending-{transaction}"),
+                        t("gpui.ui.retry_send"),
+                        UiAction::RetryPending(transaction.clone()),
+                    ))
+                    .child(div().text_color(p.muted).child("·"))
+                    .child(link(
+                        format!("copy-pending-{transaction}"),
+                        t("gpui.ui.copy"),
+                        UiAction::Copy(text.clone()),
+                    )),
+            );
         }
-        let actions = self.chat_message_actions(&message, cx);
-        body = body.child(actions);
+        if pending.is_none() {
+            if let Some(reactions) = self.chat_reactions(&message, window, cx) {
+                body = body.child(reactions);
+            }
+            let actions = self.chat_message_actions(&message, cx);
+            body = body.child(actions);
+        }
         let readers = self
             .preferences
             .active_room
@@ -1370,6 +1452,9 @@ impl SionApp {
                     }),
             )
             .children(readers);
+        if unsent {
+            return row.into_any_element();
+        }
         self.message_context_menu(row, message, image_menu, cx)
     }
 
@@ -1954,4 +2039,13 @@ pub(super) fn format_bytes(bytes: u64) -> String {
     } else {
         t_args("gpui.byteCount", &[("size", bytes.to_string())])
     }
+}
+
+/// Bulle pas encore confirmée par le serveur : une roue à la place de
+/// l'heure pendant l'envoi, puis Réessayer / Copier en cas d'échec.
+#[derive(Clone)]
+pub(super) struct SendState {
+    pub(super) transaction: String,
+    pub(super) text: String,
+    pub(super) error: Option<String>,
 }

@@ -570,6 +570,8 @@
     "retentionPreview": "{{messages}} messages and {{files}} files affected · {{protected}} protected files",
     "dateTimeFormat": "%m/%d at %H:%M",
     "pendingFailed": "Failed: {{error}} · you can copy the draft below",
+    "pendingSendFailed": "Sending failed: {{error}}",
+    "pendingNotSent": "Not sent",
     "readBy": "Read by {{names}}{{suffix}}",
     "currentDevice": " · This device",
     "localData": "Local data: {{path}}",

@@ -703,6 +703,8 @@ struct PendingMessage {
     edit: Option<String>,
     error: Option<String>,
     server_event: Option<String>,
+    /// Heure de l'envoi (ms) : place et regroupe la bulle comme un message.
+    created: i64,
 }
 
 /// Champs d'un renvoi, identiques à l'envoi initial : (room, text, reply,
@@ -3736,14 +3738,17 @@ impl SionApp {
         self.chat_rows = albums::groups(self.active_messages());
         #[cfg(debug_assertions)]
         self.trace_chat_rows();
-        self.list.reset(
-            self.chat_rows.len()
-                + self
-                    .pending
-                    .iter()
-                    .filter(|p| self.preferences.active_room.as_ref() == Some(&p.room))
-                    .count(),
-        );
+        self.list.reset(self.chat_rows.len() + self.active_pending_rows().count());
+    }
+
+    /// Messages en attente qui ont leur propre ligne en bas du fil : les
+    /// nouveaux messages du salon ouvert. Une modification en attente
+    /// s'affiche sur le message qu'elle modifie.
+    fn active_pending_rows(&self) -> impl Iterator<Item = &PendingMessage> {
+        let room = self.preferences.active_room.as_deref();
+        self.pending
+            .iter()
+            .filter(move |p| Some(p.room.as_str()) == room && p.edit.is_none())
     }
     fn next_request(&mut self) -> u64 {
         self.requests += 1;
@@ -5369,6 +5374,7 @@ impl SionApp {
                     edit: self.edit.clone(),
                     error: None,
                     server_event: None,
+                    created: chrono::Utc::now().timestamp_millis(),
                 });
                 self.backend.dispatch(Action::Send {
                     room: room.clone(),
@@ -8137,6 +8143,7 @@ mod pending_retry_tests {
             edit: Some("$edite".into()),
             error: error.map(str::to_owned),
             server_event: None,
+            created: 0,
         }
     }
 

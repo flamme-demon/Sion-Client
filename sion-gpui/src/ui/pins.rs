@@ -654,6 +654,7 @@ impl SionApp {
                 None,
                 true,
                 Some(width - 40.),
+                None,
                 window,
                 cx,
             ));

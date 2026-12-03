@@ -570,6 +570,8 @@
     "retentionPreview": "{{messages}} messages et {{files}} fichiers concernés · {{protected}} fichiers protégés",
     "dateTimeFormat": "%d/%m à %H:%M",
     "pendingFailed": "Échec : {{error}} · le brouillon peut être copié ci-dessous",
+    "pendingSendFailed": "Échec de l'envoi : {{error}}",
+    "pendingNotSent": "Non envoyé",
     "readBy": "Lu par {{names}}{{suffix}}",
     "currentDevice": " · Cet appareil",
     "localData": "Données locales : {{path}}",
