@@ -2579,14 +2579,11 @@ impl SionApp {
             Event::Timeline(timeline) => {
                 self.admin_notice(&timeline, window, cx);
                 // Son ou mème ajouté, modifié ou supprimé ailleurs (autre
-                // membre, autre appareil) : la board ouverte se relit.
+                // membre, autre appareil) : la board se relit, même panneau
+                // fermé. Sinon une carte supprimée restait dans la liste, et
+                // un clic la lançait encore pour tout l'appel.
                 if !self.preview_mode
                     && self.board_room.as_deref() == Some(timeline.salon.as_str())
-                    && self
-                        .preferences
-                        .panels
-                        .iter()
-                        .any(|panel| panel == "soundboard" || panel == "memeboard")
                 {
                     self.schedule_board_reload(cx);
                 }

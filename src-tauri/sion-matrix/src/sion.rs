@@ -469,6 +469,102 @@ pub(crate) fn niveaux_avec_version_ouverte(niveaux: &Value, mon_niveau: i64) -> 
     Some(nouveau)
 }
 
+// ── Suppression d'une carte et de ses fichiers ──────────────────────────────
+
+/// Ce qu'il faut retirer pour qu'une carte disparaisse vraiment. Une édition
+/// recopie tout le message d'origine, adresse du fichier comprise : la carte
+/// seule ne suffit pas. `fichiers` ne garde que les `mxc://` qu'aucun autre
+/// événement vivant du salon n'utilise encore.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct PlanSuppression {
+    /// La carte d'abord (si elle est encore là), puis ses éditions.
+    pub carte: Option<String>,
+    pub editions: Vec<String>,
+    pub fichiers: Vec<String>,
+}
+
+/// Le serveur vide le contenu d'un message supprimé. Continuwuity ne pose pas
+/// `redacted_because` : un `m.room.message` sans aucune clé est la preuve.
+fn est_vide(ev: &EvenementBrut) -> bool {
+    ev.supprime || ev.contenu.as_object().is_some_and(Map::is_empty)
+}
+
+fn cible_edition(ev: &EvenementBrut) -> Option<&str> {
+    est_edition(&ev.contenu)
+        .then(|| ev.contenu.pointer("/m.relates_to/event_id").and_then(Value::as_str))
+        .flatten()
+}
+
+/// Toutes les adresses `mxc://` d'un contenu (fichier, vignette, avatar de
+/// voix…), où qu'elles soient.
+fn adresses(valeur: &Value, sortie: &mut std::collections::BTreeSet<String>) {
+    match valeur {
+        Value::String(s) if s.starts_with("mxc://") => {
+            sortie.insert(s.clone());
+        }
+        Value::Array(liste) => liste.iter().for_each(|v| adresses(v, sortie)),
+        Value::Object(objet) => objet.values().for_each(|v| adresses(v, sortie)),
+        _ => {}
+    }
+}
+
+fn plan_pour(evenements: &[EvenementBrut], carte: Option<&str>, editions: &[&str]) -> PlanSuppression {
+    use std::collections::{BTreeSet, HashSet};
+    let retires: HashSet<&str> = carte.into_iter().chain(editions.iter().copied()).collect();
+    let vides: HashSet<&str> = evenements.iter().filter(|e| est_vide(e)).map(|e| e.id.as_str()).collect();
+    let mut candidats = BTreeSet::new();
+    let mut utilises = BTreeSet::new();
+    for ev in evenements.iter().filter(|e| !est_vide(e)) {
+        if retires.contains(ev.id.as_str()) {
+            adresses(&ev.contenu, &mut candidats);
+            continue;
+        }
+        // L'édition d'une carte supprimée ne fait plus vivre son fichier.
+        if cible_edition(ev).is_some_and(|c| retires.contains(c) || vides.contains(c)) {
+            continue;
+        }
+        adresses(&ev.contenu, &mut utilises);
+    }
+    let encore_la = |id: &str| evenements.iter().any(|e| e.id == id && !est_vide(e));
+    PlanSuppression {
+        carte: carte.filter(|id| encore_la(id)).map(str::to_owned),
+        editions: editions.iter().filter(|id| encore_la(id)).map(|id| (*id).to_owned()).collect(),
+        fichiers: candidats.difference(&utilises).cloned().collect(),
+    }
+}
+
+/// Supprimer la carte `id` : elle, ses éditions et ses fichiers libérés.
+pub(crate) fn plan_suppression_carte(evenements: &[EvenementBrut], id: &str) -> PlanSuppression {
+    let editions: Vec<&str> =
+        evenements.iter().filter(|e| cible_edition(e) == Some(id)).map(|e| e.id.as_str()).collect();
+    plan_pour(evenements, Some(id), &editions)
+}
+
+/// Restes d'une carte déjà supprimée (par un autre client, ou sans les droits
+/// d'administration du serveur) : ses éditions encore lisibles, et les
+/// fichiers qu'elles désignent. Il faut voir la carte vidée dans le salon :
+/// une carte simplement hors des pages lues ne compte pas.
+pub(crate) fn plan_restes(evenements: &[EvenementBrut]) -> PlanSuppression {
+    let vides: std::collections::HashSet<&str> =
+        evenements.iter().filter(|e| est_vide(e)).map(|e| e.id.as_str()).collect();
+    let editions: Vec<&str> = evenements
+        .iter()
+        .filter(|e| !est_vide(e) && cible_edition(e).is_some_and(|c| vides.contains(c)))
+        .map(|e| e.id.as_str())
+        .collect();
+    plan_pour(evenements, None, &editions)
+}
+
+/// Une adresse `mxc://` de ce serveur, sûre à passer au robot d'administration
+/// (aucun espace ni argument glissé dans la commande).
+pub(crate) fn mxc_local<'a>(mxc: &'a str, serveur: &str) -> Option<&'a str> {
+    let (hote, id) = mxc.strip_prefix("mxc://")?.split_once('/')?;
+    (hote == serveur
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then_some(mxc)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,5 +744,70 @@ mod tests {
         let mut deja = json!({ "events": { EVENEMENT_VERSION: 0 } });
         deja["events"][crate::appels::TYPE_TEMOIN_APPEL] = 0.into();
         assert!(niveaux_avec_version_ouverte(&deja, 100).is_none(), "déjà ouvert");
+    }
+
+    fn carte_meme(id: &str, fichier: &str, apercu: &str) -> EvenementBrut {
+        ev(id, 1, json!({ "msgtype": "m.video", "body": "x.mp4", "url": fichier,
+            "info": { "thumbnail_url": apercu }, ESPACE_MEME: { "label": "x" } }))
+    }
+
+    fn edition(id: &str, cible: &str, fichier: &str) -> EvenementBrut {
+        let base = json!({ "msgtype": "m.video", "url": fichier, ESPACE_MEME: { "label": "renommé" } });
+        let mut contenu = base.clone();
+        contenu["m.new_content"] = base;
+        contenu["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": cible });
+        ev(id, 2, contenu)
+    }
+
+    fn vide(id: &str) -> EvenementBrut {
+        ev(id, 1, json!({}))
+    }
+
+    #[test]
+    fn supprimer_une_carte_retire_ses_editions_et_ses_fichiers() {
+        let evenements = [
+            carte_meme("$a", "mxc://hs/video", "mxc://hs/apercu"),
+            edition("$a1", "$a", "mxc://hs/video"),
+            carte_meme("$b", "mxc://hs/autre", "mxc://hs/apercu-b"),
+        ];
+        let plan = plan_suppression_carte(&evenements, "$a");
+        assert_eq!(plan.carte.as_deref(), Some("$a"));
+        assert_eq!(plan.editions, ["$a1"]);
+        assert_eq!(plan.fichiers, ["mxc://hs/apercu", "mxc://hs/video"]);
+    }
+
+    #[test]
+    fn un_fichier_encore_utilise_par_une_autre_carte_reste() {
+        let evenements = [
+            carte_meme("$a", "mxc://hs/video", "mxc://hs/apercu"),
+            carte_meme("$b", "mxc://hs/video", "mxc://hs/apercu-b"),
+        ];
+        assert_eq!(plan_suppression_carte(&evenements, "$a").fichiers, ["mxc://hs/apercu"]);
+    }
+
+    #[test]
+    fn les_restes_d_une_carte_supprimee_sont_retrouves_par_ses_editions() {
+        // La carte vidée par le serveur, son édition garde l'adresse.
+        let evenements = [vide("$a"), edition("$a1", "$a", "mxc://hs/video"), carte_meme("$b", "mxc://hs/b", "mxc://hs/bb")];
+        let plan = plan_restes(&evenements);
+        assert_eq!((plan.carte, plan.editions, plan.fichiers), (None, vec!["$a1".to_owned()], vec!["mxc://hs/video".to_owned()]));
+        // Carte hors des pages lues : rien ne prouve qu'elle est supprimée.
+        assert_eq!(plan_restes(&[edition("$c1", "$c", "mxc://hs/c")]), PlanSuppression::default());
+        // Rien à faire sur une board propre.
+        assert_eq!(plan_restes(&[carte_meme("$b", "mxc://hs/b", "mxc://hs/bb")]), PlanSuppression::default());
+    }
+
+    #[test]
+    fn une_carte_deja_supprimee_n_est_pas_supprimee_deux_fois() {
+        let plan = plan_suppression_carte(&[vide("$a"), edition("$a1", "$a", "mxc://hs/video")], "$a");
+        assert_eq!((plan.carte, plan.editions.len(), plan.fichiers.len()), (None, 1, 1));
+    }
+
+    #[test]
+    fn seules_les_adresses_locales_et_propres_vont_au_robot() {
+        assert_eq!(mxc_local("mxc://hs/AbC-d_9", "hs"), Some("mxc://hs/AbC-d_9"));
+        for refus in ["mxc://autre/abc", "mxc://hs/", "mxc://hs/a b", "mxc://hs/a\n!admin", "https://hs/abc", "mxc://hs/a/b"] {
+            assert_eq!(mxc_local(refus, "hs"), None, "{refus:?}");
+        }
     }
 }

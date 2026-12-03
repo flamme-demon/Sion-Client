@@ -4071,6 +4071,17 @@ impl Backend {
             self.core.memes_dans(board.as_deref())
         )?;
         let room = board.clone().or(legacy);
+        // Cartes supprimées dont le fichier est resté sur le serveur (autre
+        // client, membre sans droits d'administration) : ménage en tâche de
+        // fond, une fois par board et par session, administrateurs seulement.
+        if let Some(id) = room.clone() {
+            let core = self.core.clone();
+            self.runtime.spawn(async move {
+                if let Err(error) = core.nettoyer_restes_dans(Some(&id)).await {
+                    log::warn!("[Sion][board] ménage des cartes supprimées impossible : {error}");
+                }
+            });
+        }
         self.events
             .send(Event::Boards {
                 board,

@@ -76,16 +76,19 @@ pub(crate) struct Sion {
     diffusion: broadcast::Sender<EvenementSion>,
     /// Salon de la soundboard résolu pour la session (`soundboardRoomCache`).
     soundboard: Mutex<Option<Option<String>>>,
+    /// Boards dont les restes de cartes supprimées ont déjà été nettoyés.
+    restes_vus: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Sion {
     pub fn nouveau() -> Arc<Self> {
         let (diffusion, _) = broadcast::channel(256);
-        Arc::new(Self { diffusion, soundboard: Mutex::new(None) })
+        Arc::new(Self { diffusion, soundboard: Mutex::new(None), restes_vus: Mutex::default() })
     }
 
     pub fn oublier(&self) {
         self.soundboard.lock().unwrap().take();
+        self.restes_vus.lock().unwrap().clear();
     }
 
     /// Relais des événements `com.sion.*` du fil (déchiffrés par matrix-sdk
@@ -376,9 +379,75 @@ impl CoeurMatrix {
         self.supprimer_du_soundboard_dans(None, event_id).await
     }
 
+    /// Une carte supprimée doit disparaître pour tous, fichier compris : la
+    /// rédaction Matrix vide le message mais laisse le fichier sur le serveur,
+    /// et chaque édition en garde l'adresse. La carte part d'abord ; puis, pour
+    /// un administrateur du serveur, ses fichiers (sauf ceux d'une autre carte)
+    /// et enfin ses éditions. Sans ces droits, les éditions restent : ce sont
+    /// les seules traces de l'adresse, pour le ménage d'un administrateur.
     pub async fn supprimer_du_soundboard_dans(&self, cible: Option<&str>, event_id: &str) -> Resultat<()> {
         let salon = self.salon_soundboard_requis(cible).await?;
-        self.supprimer(salon.room_id().as_str(), event_id).await
+        let evenements = messages_filtres(&salon, &["m.room.message"]).await?;
+        let plan = sion::plan_suppression_carte(&evenements, event_id);
+        // Carte hors des pages lues : la supprimer comme avant, sans ses fichiers.
+        self.supprimer(salon.room_id().as_str(), plan.carte.as_deref().unwrap_or(event_id)).await?;
+        log::info!("[Sion][board] carte {event_id} supprimée ; éditions {:?}, fichiers {:?}", plan.editions, plan.fichiers);
+        Box::pin(self.effacer_restes(&salon, plan.editions, plan.fichiers)).await;
+        Ok(())
+    }
+
+    /// Ménage des cartes déjà supprimées sans leurs fichiers (autre client,
+    /// membre sans droits sur le serveur). Une fois par board et par session,
+    /// et seulement pour un administrateur du serveur : lui seul peut effacer
+    /// les fichiers, et sans eux retirer les éditions perdrait leur adresse.
+    pub async fn nettoyer_restes_dans(&self, cible: Option<&str>) -> Resultat<()> {
+        let salon = self.salon_soundboard_requis(cible).await?;
+        if !self.sion.restes_vus.lock().unwrap().insert(salon.room_id().to_string()) {
+            return Ok(());
+        }
+        let plan = sion::plan_restes(&messages_filtres(&salon, &["m.room.message"]).await?);
+        if plan.editions.is_empty() && plan.fichiers.is_empty() {
+            return Ok(());
+        }
+        log::info!("[Sion][board] restes de cartes supprimées : éditions {:?}, fichiers {:?}", plan.editions, plan.fichiers);
+        Box::pin(self.effacer_restes(&salon, plan.editions, plan.fichiers)).await;
+        Ok(())
+    }
+
+    /// Fichiers d'abord, éditions ensuite : si un fichier ne peut pas être
+    /// effacé, son édition reste pour une prochaine tentative.
+    async fn effacer_restes(&self, salon: &Room, editions: Vec<String>, fichiers: Vec<String>) {
+        let Some(client) = self.client().await else { return };
+        let (Some(moi), Some(serveur)) = (client.user_id().map(ToString::to_string), client.user_id().map(|u| u.server_name().to_string())) else { return };
+        let locaux: Vec<&str> = fichiers.iter().filter_map(|f| sion::mxc_local(f, &serveur)).collect();
+        if !locaux.is_empty() && !self.admins_serveur().await.unwrap_or_default().contains(&moi) {
+            log::info!("[Sion][board] {} fichier(s) laissé(s) sur le serveur : seul un administrateur du serveur peut les effacer", locaux.len());
+            return;
+        }
+        let mut restants = 0;
+        for mxc in &locaux {
+            match Box::pin(self.commande_admin(&format!("!admin media delete --mxc {mxc}"))).await {
+                // Déjà absent du serveur : le but est atteint.
+                Ok(reponse) if reponse.contains("Deleted the MXC") || reponse.contains("Failed to find any media keys") => {}
+                Ok(reponse) => {
+                    restants += 1;
+                    log::warn!("[Sion][board] fichier {mxc} non effacé : {}", reponse.chars().take(200).collect::<String>());
+                }
+                Err(e) => {
+                    restants += 1;
+                    log::warn!("[Sion][board] fichier {mxc} non effacé : {e}");
+                }
+            }
+        }
+        log::info!("[Sion][board] {} fichier(s) effacé(s) du serveur, {restants} en échec", locaux.len() - restants);
+        if restants > 0 {
+            return;
+        }
+        for id in editions {
+            if let Err(e) = self.supprimer(salon.room_id().as_str(), &id).await {
+                log::warn!("[Sion][board] édition {id} non supprimée : {e}");
+            }
+        }
     }
 
     /// Envoi d'un meme préparé (`envoyerMeme`) : vidéo (ou GIF) et aperçu
