@@ -40,6 +40,15 @@ retire la section média et détruit le canal/encodeur.
 
 `RtpTransceiver::stop()` → `StopStandard()` du `libwebrtc` vendorisé.
 
+## Avertissements amont (`0002-masquer-avertissements-amont.patch`)
+
+`#![allow(warnings)]` en tête de `src/lib.rs`. Cargo coupe les avertissements
+des crates du registre (`--cap-lints allow`), mais pas ceux d'une dépendance
+par chemin : la copie locale affichait à chaque build les 23 avertissements du
+code amont 0.12.1 (champs et variantes dépréciés du protocole, code mort). Ce
+patch rend à ce crate le traitement d'un crate du registre ; il masque aussi
+ceux d'un futur patch Sion, à relire avec `cargo build` sans lui.
+
 ## À vérifier lors d'une mise à jour du SDK
 
 - Si `unpublish_track` amont arrête désormais le transceiver (ou rend

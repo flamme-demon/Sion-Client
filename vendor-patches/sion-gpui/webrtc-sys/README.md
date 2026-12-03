@@ -103,6 +103,15 @@ marqué `Sion`/`// Sion:` dans les sources.
   NVIDIA (vérifié sur `sion-client.exe` 2.0.2). Sans ce bloc, `sion-gpui.exe`
   sortait sans NVENC/NVDEC et le contrôle de la release échouait.
 
+- **CUDA sans bruit** (`0003-cuda-sans-bruit.patch`, 2026-12-03) — `build.rs`.
+  `sion-gpui/.cargo/config.toml` pose `CUDA_HOME=/opt/cuda` par défaut : sur
+  une machine sans CUDA (AMD, Intel), chaque build affichait deux
+  avertissements « cuda.h not found ». Le premier ne sort plus que si le
+  dossier `CUDA_HOME` existe sans `cuda.h` (installation cassée), le second
+  (Linux) que si un pilote NVIDIA est chargé (`/proc/driver/nvidia`). La
+  release n'en dépend pas : elle compte elle-même les marqueurs NVENC/NVDEC
+  du binaire. **Retirer quand** l'amont tait ces messages hors machine NVIDIA.
+
 ## Non reportés (GPUI ne les compile pas)
 
 - **Android** : rien de spécifique n'était nécessaire sur cette base. Le JAR
