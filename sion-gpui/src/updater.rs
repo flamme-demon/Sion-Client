@@ -53,6 +53,8 @@ pub struct UpdateInfo {
     pub package_size: u64,
     pub signature_url: String,
     pub release_url: String,
+    /// Notes de la release (Markdown GitHub), lues dans « Voir les nouveautés ».
+    pub notes: String,
 }
 
 /// Ce que la mise à jour remplace.
@@ -170,6 +172,7 @@ fn select_from(
                     .filter(|url| url.starts_with(&format!("https://github.com/{REPO}/releases/")))
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("https://github.com/{REPO}/releases/tag/{tag}")),
+                notes: release["body"].as_str().unwrap_or_default().trim().to_owned(),
             };
             Some((version, info))
         })
@@ -539,7 +542,8 @@ mod tests {
             assets.push(json!({"name": format!("{name}.sig"), "browser_download_url": format!("{base}/{name}.sig")}));
         }
         json!({"tag_name": tag, "prerelease": prerelease, "draft": false, "assets": assets,
-               "html_url": format!("https://github.com/{REPO}/releases/tag/{tag}")})
+               "html_url": format!("https://github.com/{REPO}/releases/tag/{tag}"),
+               "body": format!("## Sion {version}\r\n\r\n- Nouveauté\r\n")})
     }
 
     #[test]
@@ -553,6 +557,8 @@ mod tests {
         assert_eq!((stable.version.as_str(), stable.channel), ("2.0.4", "stable"));
         let beta = select(&releases, "2.1.0-beta.1", true, LINUX).unwrap();
         assert_eq!((beta.version.as_str(), beta.channel), ("2.1.0-beta.10", "beta"));
+        // Les notes affichées sont celles de la version proposée.
+        assert_eq!(beta.notes, "## Sion 2.1.0-beta.10\r\n\r\n- Nouveauté");
         assert!(select(&releases, "2.1.0-beta.10", true, LINUX).is_none());
         // Une bêta installée ne se voit pas proposer une stable plus ancienne.
         assert!(select(&releases, "2.1.0-beta.10", false, LINUX).is_none());
@@ -616,6 +622,7 @@ mod tests {
             package_size: 0,
             signature_url: String::new(),
             release_url: String::new(),
+            notes: String::new(),
         };
         let installation = Installation::AppImage(appimage.clone());
         let part = package_path(&installation, &info).unwrap();

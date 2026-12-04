@@ -4,11 +4,18 @@
 //! La recherche part 20 s après le démarrage puis toutes les heures ; elle ne
 //! se montre que si une version est proposée. « Plus tard » masque la bannière
 //! pour cette version seulement ; la carte d'Avancé la garde accessible.
+//!
+//! « Voir les nouveautés » ouvre les notes de la release dans une modale,
+//! comme Tauri (Markdown GitHub) ; la page de la release reste à un clic.
 use super::*;
 use crate::updater::UpdateInfo;
 
 const CHECK_DELAY: Duration = Duration::from_secs(20);
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Largeur de lecture des notes, comme la modale Tauri (650 px de contenu).
+const NOTES_WIDTH: f32 = 700.;
+/// Hauteur réellement allouée (son défilement en dépend), bornée par la fenêtre.
+const NOTES_MAX_HEIGHT: f32 = 760.;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) enum UpdatePhase {
@@ -33,6 +40,8 @@ pub(super) struct UpdateState {
     /// Lancé depuis son AppImage ou son installation Windows : mise à jour en
     /// place possible. Sinon, « Télécharger » ouvre la release.
     pub(super) installable: bool,
+    /// Modale « Voir les nouveautés » ouverte.
+    pub(super) notes_open: bool,
 }
 
 impl UpdateState {
@@ -121,7 +130,21 @@ impl SionApp {
         }
     }
 
-    pub(super) fn open_update_notes(&self) {
+    pub(super) fn open_update_notes(&mut self) {
+        self.update.notes_open = self.update.info.is_some();
+    }
+
+    pub(super) fn update_notes_open(&self) -> bool {
+        self.update.notes_open && self.update.info.is_some()
+    }
+
+    pub(super) fn close_update_notes(&mut self) {
+        self.update.notes_open = false;
+    }
+
+    /// Page GitHub de la release : depuis les notes, ou pour télécharger à la
+    /// main après un échec.
+    pub(super) fn open_update_release_page(&self) {
         if let Some(info) = &self.update.info {
             let _ = open::that_detached(&info.release_url);
         }
@@ -359,7 +382,7 @@ impl SionApp {
                     .child(self.update_secondary(
                         "update-banner-manual",
                         t("update.manual").to_owned(),
-                        UiAction::UpdateNotes,
+                        UiAction::UpdateReleasePage,
                         cx,
                     ))
                     .child(self.update_secondary(
@@ -373,6 +396,203 @@ impl SionApp {
             card = card.child(self.update_buttons(true, cx));
         }
         card.child(self.record_bounds("update-banner")).into_any_element()
+    }
+
+    /// Notes de la version proposée, au-dessus de tout le reste : titre,
+    /// Markdown défilant, « Ouvrir la release » et « Fermer ». Échap, la
+    /// croix et un clic sur le voile la referment.
+    pub(super) fn render_update_notes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(info) = self.update.info.clone().filter(|_| self.update.notes_open) else {
+            self.forget_preview_bounds("update-notes-");
+            return div().into_any_element();
+        };
+        let p = self.palette;
+        let viewport = window.viewport_size();
+        let view_width = f32::from(viewport.width);
+        let view_height = f32::from(viewport.height);
+        let width = NOTES_WIDTH.min((view_width - 32.).max(240.));
+        let max_height = (view_height - 32.).max(240.);
+        let height = (view_height * 0.8).min(NOTES_MAX_HEIGHT).clamp(240_f32.min(max_height), max_height);
+
+        let mut title = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_baseline()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(t("update.notes").to_owned()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(format!("Sion {}", info.version)),
+            );
+        if info.channel != "stable" {
+            title = title.child(
+                div()
+                    .flex_shrink_0()
+                    .rounded(px(6.))
+                    .px(px(6.))
+                    .py(px(1.))
+                    .bg(p.accent_container)
+                    .text_color(p.on_accent_container)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t(&format!("update.channel.{}", info.channel)).to_owned()),
+            );
+        }
+        let close_tip = t("update.close");
+        let header = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(20.))
+            .py(px(14.))
+            .border_b_1()
+            .border_color(p.outline_variant)
+            .child(title)
+            .child(
+                self.bare_control("update-notes-close", UiAction::UpdateNotesClose, cx)
+                    .w(px(28.))
+                    .h(px(28.))
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.muted)
+                    .hover(|style| style.bg(p.highest))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(close_tip).build(window, cx)
+                    })
+                    .child(Icon::new(IconName::X).size(px(15.)))
+                    .child(self.record_bounds("update-notes-close")),
+            );
+
+        // `flex_1` + `min_h_0` : la zone reçoit la hauteur de la carte et
+        // défile ; les notes GitHub sont du Markdown (titres, listes, liens).
+        let content = if info.notes.is_empty() {
+            div()
+                .text_size(px(14.))
+                .text_color(p.muted)
+                .child(t("update.noNotes").to_owned())
+                .into_any_element()
+        } else {
+            TextView::markdown("update-notes-markdown", info.notes.clone())
+                .selectable(true)
+                .into_any_element()
+        };
+        let body = self.with_scrollbar(
+            "update-notes-scroll",
+            ScrollbarAxis::Vertical,
+            div()
+                .id("update-notes-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .min_w_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .px(px(24.))
+                        .py(px(18.))
+                        .text_size(px(14.))
+                        .line_height(relative(1.5))
+                        .text_color(p.text)
+                        .child(content)
+                        .child(self.record_bounds("update-notes-markdown")),
+                ),
+        );
+
+        let footer_button = |id: &'static str, label: &'static str, action: UiAction, cx: &mut Context<Self>| {
+            self.bare_control(id, action, cx)
+                .px(px(12.))
+                .py(px(7.))
+                .rounded(px(8.))
+                .bg(p.highest)
+                .text_color(p.text)
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|style| style.bg(p.high))
+                .child(label)
+                .child(self.record_bounds(id))
+        };
+        let footer = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .px(px(20.))
+            .py(px(12.))
+            .border_t_1()
+            .border_color(p.outline_variant)
+            .child(footer_button(
+                "update-notes-release",
+                t("update.releasePage"),
+                UiAction::UpdateReleasePage,
+                cx,
+            ))
+            .child(footer_button(
+                "update-notes-dismiss",
+                t("update.close"),
+                UiAction::UpdateNotesClose,
+                cx,
+            ));
+
+        // Position absolue calculée plutôt qu'un centrage flex, comme le
+        // compte-rendu : centrées en flex, les puces Markdown restaient vides.
+        let left = ((view_width - width) / 2.).max(8.);
+        let top = ((view_height - height) / 2.).max(8.);
+        self.modal_backdrop(
+            "update-notes-backdrop",
+            rgba(0x00000099),
+            Some(|this, _, _| this.close_update_notes()),
+            cx,
+        )
+        .child(
+            div()
+                .id("update-notes-card")
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
+                .h(px(height))
+                .flex()
+                .flex_col()
+                .rounded(px(18.))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.card)
+                .text_color(p.text)
+                .shadow_lg()
+                .overflow_hidden()
+                // Un clic dans la modale ne doit pas atteindre le voile qui ferme.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.record_bounds("update-notes-card"))
+                .child(header)
+                .child(body)
+                .child(footer),
+        )
+        .into_any_element()
     }
 
     /// Contenu de la carte « Mises à jour » de Paramètres → Avancé.

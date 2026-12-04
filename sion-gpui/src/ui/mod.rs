@@ -460,7 +460,11 @@ enum UiAction {
     UpdateCheck,
     UpdateInstall,
     UpdateLater,
+    /// Modale des notes de la version proposée.
     UpdateNotes,
+    UpdateNotesClose,
+    /// Page GitHub de la release, dans le navigateur.
+    UpdateReleasePage,
     UpdateBeta(bool),
     /// Intention micro du module Transcription, revérifiée au clic.
     TranscriptMic(bool),
@@ -6242,7 +6246,15 @@ impl SionApp {
                 self.dismiss_update();
                 cx.notify();
             }
-            UiAction::UpdateNotes => self.open_update_notes(),
+            UiAction::UpdateNotes => {
+                self.open_update_notes();
+                cx.notify();
+            }
+            UiAction::UpdateNotesClose => {
+                self.close_update_notes();
+                cx.notify();
+            }
+            UiAction::UpdateReleasePage => self.open_update_release_page(),
             UiAction::UpdateBeta(enabled) => {
                 self.set_beta_updates(enabled);
                 cx.notify();
@@ -7367,6 +7379,13 @@ impl Render for SionApp {
             .bg(self.palette.background)
             .text_color(self.palette.text)
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+                if this.update_notes_open() {
+                    // Les notes de mise à jour sont peintes au-dessus de tout.
+                    this.close_update_notes();
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.camera_modal.is_some() {
                     // Échap ferme l'aperçu privé avant toute autre surface.
                     this.close_camera_modal(window, cx);
@@ -7714,6 +7733,7 @@ impl Render for SionApp {
         root = root.child(self.render_transcript_summary(window, cx));
         root = root.child(self.render_default_channel_menu(window, cx));
         root = root.child(self.render_emoji_picker(window, cx));
+        root = root.child(self.render_update_notes(window, cx));
         if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
