@@ -188,6 +188,8 @@ pub(crate) async fn evenements_temoin(salon: &Room) -> matrix_sdk::Result<Vec<Ev
             expediteur: chaine(v.get("sender")),
             cle_etat: chaine(v.get("state_key")),
             contenu: v.get("content").cloned().unwrap_or(Value::Null),
+            // Absent : 0, et le témoin ne masque rien.
+            ts: v.get("origin_server_ts").and_then(Value::as_i64).unwrap_or(0),
         })
         .collect();
     liste.sort_by(|a, b| a.cle_etat.cmp(&b.cle_etat));

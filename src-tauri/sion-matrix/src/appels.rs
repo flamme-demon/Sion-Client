@@ -35,6 +35,9 @@ pub(crate) struct EvenementTemoin {
     pub expediteur: String,
     pub cle_etat: String,
     pub contenu: Value,
+    /// `origin_server_ts` (ms) du témoin : borne son `left_ts`, que
+    /// l'auteur choisit librement.
+    pub ts: i64,
 }
 
 /// Une déclaration d'appel, telle que l'interface la lit pour écrire un témoin.
@@ -173,7 +176,11 @@ pub(crate) fn temoin_invalide<'a>(
         }
         // `left_ts` absent ou illisible : témoin ignoré (jamais masquant).
         let Some(left_ts) = nombre(temoin.contenu.get("left_ts")) else { return false };
-        if declaration.ts > left_ts {
+        // `left_ts` vient du client qui écrit le témoin : une date future
+        // masquerait la personne visée même après ses réécritures. Le témoin
+        // ne peut pas parler d'une coupure postérieure à sa propre arrivée
+        // sur le serveur.
+        if declaration.ts > left_ts.min(temoin.ts) {
             return false;
         }
         // `user_id` est informatif : s'il est là, il doit désigner la même
@@ -397,6 +404,8 @@ mod tests {
         EvenementTemoin {
             expediteur: expediteur.into(),
             cle_etat: cle.into(),
+            // Écrit au moment de la coupure, comme le fait un vrai client.
+            ts: left_ts,
             contenu: json!({
                 "user_id": vise,
                 "device_id": "dev1",
@@ -660,6 +669,26 @@ mod tests {
             participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW + 1, |_| true, |_| (None, None)).len(),
             1,
             "déclaration réécrite APRÈS le témoin : visible malgré la même jonction"
+        );
+    }
+
+    #[test]
+    fn un_left_ts_futur_ne_masque_pas_une_declaration_reecrite() {
+        // Un membre écrit un témoin daté de très loin dans le futur : il ne
+        // vaut qu'à partir de son arrivée sur le serveur.
+        let mut t = temoin("_@alice:hs_dev1_m.call", "@bob:hs", "@alice:hs", NOW, 9_000_000_000_000_000, "timeout");
+        t.ts = NOW;
+        let mut a = ev("@alice:hs", json!({ "application": "m.call", "device_id": "dev1" }));
+        a.ts = NOW - 1;
+        assert!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW, |_| true, |_| (None, None)).is_empty(),
+            "la déclaration antérieure au témoin reste masquée"
+        );
+        a.ts = NOW + 1;
+        assert_eq!(
+            participants(std::slice::from_ref(&a), std::slice::from_ref(&t), NOW + 1, |_| true, |_| (None, None)).len(),
+            1,
+            "la réécriture postérieure au témoin réapparaît malgré le left_ts futur"
         );
     }
 

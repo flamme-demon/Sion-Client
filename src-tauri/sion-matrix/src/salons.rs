@@ -270,6 +270,7 @@ mod tests {
             expediteur: "@b:hs".into(),
             cle_etat: appel.cle_etat.clone(),
             contenu: json!({ "user_id": "@a:hs", "device_id": "d", "membership_ts": 1, "left_ts": 2, "reason": "timeout" }),
+            ts: 2,
         };
         let salon = classer(&EntreesSalon { membres_appel: vec![appel], temoins: vec![temoin], ..base() }, 10);
         assert!(salon.voice_users.is_empty());
