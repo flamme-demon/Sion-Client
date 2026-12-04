@@ -754,6 +754,23 @@ fn wants_history(timeline: Option<&FilSalon>) -> bool {
     timeline.is_none_or(|t| t.a_plus && t.messages.len() < HISTORY_FILL)
 }
 
+/// Le plus ancien message du fil : repère de la remontée automatique.
+fn oldest_message(timeline: Option<&FilSalon>) -> Option<String> {
+    timeline
+        .and_then(|timeline| timeline.messages.first())
+        .map(|message| message.event_id.clone())
+}
+
+/// La remontée précédente de ce salon a-t-elle ajouté un message plus
+/// ancien ? Vrai aussi quand rien n'a encore été demandé pour ce salon.
+fn history_fill_progressed(
+    last: Option<&(String, Option<String>)>,
+    room: &str,
+    oldest: &Option<String>,
+) -> bool {
+    last.is_none_or(|(filled, from)| filled != room || from != oldest)
+}
+
 /// Marque le message en échec sans jamais dupliquer sa ligne : `true` quand un
 /// envoi en cours correspondait (sinon l'erreur reste globale).
 fn note_send_failed(
@@ -1166,6 +1183,13 @@ pub struct SionApp {
     /// Salon dont le dernier chargement d'historique a échoué : plus de
     /// remontée automatique avant d'y revenir, sinon une boucle d'erreurs.
     history_failed: Option<String>,
+    /// Salon et plus ancien message connus à la dernière remontée
+    /// automatique. La suivante n'est demandée que si celle-ci a ajouté un
+    /// message plus ancien : un salon vocal fait de milliers d'événements
+    /// d'appel et de quelques messages était sinon remonté jusqu'à sa
+    /// création dès l'ouverture. Comme `demandeA` côté Tauri, mais les
+    /// messages reçus en direct ne relancent rien.
+    history_fill_from: Option<(String, Option<String>)>,
     qr_request: Option<u64>,
     verification_qr: Option<Arc<RenderImage>>,
     login_qr: Option<Arc<RenderImage>>,
@@ -1760,6 +1784,7 @@ impl SionApp {
             expanded_voice_rooms: HashSet::new(),
             history_loading: None,
             history_failed: None,
+            history_fill_from: None,
             qr_request: None,
             verification_qr: None,
             login_qr: None,
@@ -2462,6 +2487,7 @@ impl SionApp {
                     self.profile_avatar = None;
                     self.history_loading = None;
                     self.history_failed = None;
+                    self.history_fill_from = None;
                     self.rooms.clear();
                     self.server_navigation = None;
                     self.timelines.clear();
@@ -3791,6 +3817,11 @@ impl SionApp {
         {
             return;
         }
+        let oldest = oldest_message(self.timelines.get(room));
+        if !history_fill_progressed(self.history_fill_from.as_ref(), room, &oldest) {
+            return;
+        }
+        self.history_fill_from = Some((room.to_owned(), oldest));
         self.history_loading = Some(room.to_owned());
         self.backend.dispatch(Action::More(room.to_owned()));
     }
@@ -3842,6 +3873,7 @@ impl SionApp {
         if self.preferences.active_room.as_ref() != Some(&room) {
             // Revenir dans un salon redonne sa chance à l'historique.
             self.history_failed = None;
+            self.history_fill_from = None;
         }
         let needs_history = if self.preview_mode {
             self.timelines
@@ -3900,6 +3932,8 @@ impl SionApp {
             self.backend.dispatch(Action::Select(room.clone()));
         }
         if needs_history {
+            let oldest = oldest_message(self.timelines.get(&room));
+            self.history_fill_from = Some((room.clone(), oldest));
             self.history_loading = Some(room.clone());
             self.backend.dispatch(Action::More(room));
         }
@@ -8209,7 +8243,9 @@ impl Drop for SionApp {
 
 #[cfg(test)]
 mod history_fill_tests {
-    use super::{wants_history, FilSalon, HISTORY_FILL};
+    use super::{
+        history_fill_progressed, oldest_message, wants_history, FilSalon, HISTORY_FILL,
+    };
 
     fn fil(messages: usize, a_plus: bool) -> FilSalon {
         let modele = sion_matrix::Message {
@@ -8255,6 +8291,28 @@ mod history_fill_tests {
         assert!(!wants_history(Some(&fil(HISTORY_FILL, true))));
         assert!(!wants_history(Some(&fil(1, false))));
         assert!(!wants_history(Some(&fil(0, false))));
+    }
+
+    #[test]
+    fn une_remontee_sans_message_plus_ancien_arrete_le_remplissage() {
+        let mut timeline = fil(3, true);
+        timeline.messages[0].event_id = "$ancien".into();
+        timeline.messages[2].event_id = "$recent".into();
+        let oldest = oldest_message(Some(&timeline));
+        assert_eq!(oldest.as_deref(), Some("$ancien"));
+        // Premier passage dans ce salon : on remonte.
+        assert!(history_fill_progressed(None, "!mp:sion.test", &oldest));
+        let last = ("!mp:sion.test".to_owned(), oldest.clone());
+        // La page n'a rien apporté de plus ancien (ou son fil n'est pas
+        // encore arrivé) : on s'arrête, même si un message arrive en direct.
+        timeline.messages.push(timeline.messages[2].clone());
+        assert!(!history_fill_progressed(Some(&last), "!mp:sion.test", &oldest_message(Some(&timeline))));
+        // Un message plus ancien est arrivé : on continue.
+        timeline.messages.insert(0, timeline.messages[1].clone());
+        timeline.messages[0].event_id = "$plus-ancien".into();
+        assert!(history_fill_progressed(Some(&last), "!mp:sion.test", &oldest_message(Some(&timeline))));
+        // Un autre salon n'hérite pas de l'arrêt.
+        assert!(history_fill_progressed(Some(&last), "!autre:sion.test", &oldest));
     }
 }
 
