@@ -47,6 +47,8 @@ mod poll;
 mod popout;
 #[cfg(debug_assertions)]
 mod preview;
+#[cfg(debug_assertions)]
+mod showcase_preview;
 #[cfg(feature = "native-voice")]
 mod reconnection_card;
 mod rich_text;

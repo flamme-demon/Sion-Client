@@ -4,6 +4,13 @@ use super::*;
 
 impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // README captures: a parity fixture for the structure, then the
+        // showcase data on top (see `showcase_preview.rs`).
+        let showcase = scenario.strip_prefix("showcase-").map(str::to_owned);
+        let scenario = match showcase.as_deref() {
+            Some(kind) => super::showcase_preview::showcase_base(kind),
+            None => scenario,
+        };
         self.preview_mode = true;
         // Les fixtures ont un historique daté : tout compter comme non lu
         // montre les pastilles dans les captures, sinon rien n'est récent.
@@ -3468,6 +3475,9 @@ impl SionApp {
             // Admissions vivantes : découverte initiale et pastille du bouton
             // serveur, sans ouvrir le panneau.
             self.watch_admissions(window, cx);
+        }
+        if let Some(kind) = showcase {
+            self.preview_showcase(&kind, window, cx);
         }
         self.persist();
         cx.notify();

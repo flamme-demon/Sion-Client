@@ -1,8 +1,14 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.png" alt="Sion logo" width="128">
+</p>
+
 # Sion Client
 
 A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/) protocol with [LiveKit](https://livekit.io/) for real-time audio/video — on Linux, Windows and Android.
 
 > **Current release:** [Sion Client 2.0.0](https://github.com/flamme-demon/Sion-Client/releases/tag/v2.0.0), for Linux (AppImage), Windows (installer) and Android (APK). See the [release notes](docs/release-notes-2.0.0.md) for the major changes since 1.6.4. Supported upgrades start at **2.0.0-beta.6**. The 1.x session/key-store migration has been retired; current native sessions and encryption keys use the Rust core's stores. The 1.x maintenance branch is `release/1.6`.
+
+![A Sion space: text and voice channels with who is talking, the chat, and the soundboard docked on the right](docs/screenshots/hero.png)
 
 ## Features
 
@@ -36,6 +42,43 @@ A TeamSpeak-like voice and text client built on the [Matrix](https://matrix.org/
 - Global keyboard shortcuts (mute/deafen/soundboard), including AZERTY keys
 - Admin panel for [Continuwuity](https://github.com/continuwuation/continuwuity) (pending users, registration tokens, server stats and actions)
 - French (default) and English
+
+## A closer look
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/memeboard.png" alt="Memeboard panel with video meme thumbnails">
+<br><b>Memeboard</b> — video memes with thumbnails, categories and a "Top" tab, played to the whole call. The soundboard works the same way for short sounds, with an emoji, a hotkey and a gain per sound.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/voices.png" alt="Generated voices tab of the soundboard">
+<br><b>Generated voices</b> — pick a voice and type what it should say. Speech is synthesized on your machine from a short reference clip (Chatterbox, Qwen3-TTS, Higgs Audio); add your own voice from a local file.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/transcript.png" alt="Live transcription panel during a call">
+<br><b>Live transcription</b> — nobody is transcribed without consent: each participant turns on "My voice transcribed" and their own microphone is transcribed locally (whisper.cpp or Parakeet v3). The panel shows who speaks, in real time.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/minutes.png" alt="Meeting minutes generated from a transcript">
+<br><b>Meeting minutes</b> — every session is kept in the history; a local model (llama.cpp) writes the minutes: decisions and actions per person. Copy them or export the session as Markdown; each participant can withdraw their part.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/screenshots/share.png" alt="Screen sharing options with advanced settings open">
+<br><b>Screen sharing options</b> — automatic quality (up to 1440p at 30 fps, adaptive bitrate) or your own resolution and frame rate, a video encoder choice (hardware first, H.264 so everyone can decode), system audio, and viewers' cursors and clicks shown on your screen.
+</td>
+<td width="50%" valign="top">
+<img src="docs/screenshots/appearance.png" alt="Appearance settings with themes and accent colours">
+<br><b>Make it yours</b> — dark, light and AMOLED themes, accent colours, JSON themes to import and share, and a background image for each panel.
+</td>
+</tr>
+</table>
+
+The screenshots show the French interface (the default) and a fictional community. They are generated from the client's debug preview, without any Matrix account: `python3 build-scripts/capture-readme-screenshots.py`.
 
 ## Stack
 
