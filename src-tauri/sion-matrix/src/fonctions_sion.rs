@@ -427,19 +427,46 @@ impl CoeurMatrix {
 
     /// Fichiers d'abord, éditions ensuite : si un fichier ne peut pas être
     /// effacé, son édition reste pour une prochaine tentative.
-    async fn effacer_restes(&self, salon: &Room, editions: Vec<String>, fichiers: Vec<String>) {
+    ///
+    /// Les adresses viennent de messages que n'importe quel membre peut
+    /// écrire : un fichier n'est effacé que si le serveur confirme qu'il a été
+    /// téléversé par l'auteur d'un message qui le désigne. Sinon (fichier d'un
+    /// autre, réponse illisible), il reste.
+    async fn effacer_restes(&self, salon: &Room, editions: Vec<String>, fichiers: Vec<sion::FichierCarte>) {
         let Some(client) = self.client().await else { return };
         let (Some(moi), Some(serveur)) = (client.user_id().map(ToString::to_string), client.user_id().map(|u| u.server_name().to_string())) else { return };
-        let locaux: Vec<&str> = fichiers.iter().filter_map(|f| sion::mxc_local(f, &serveur)).collect();
+        let locaux: Vec<(&str, &[String])> =
+            fichiers.iter().filter_map(|f| Some((sion::mxc_local(&f.mxc, &serveur)?, f.auteurs.as_slice()))).collect();
         if !locaux.is_empty() && !self.admins_serveur().await.unwrap_or_default().contains(&moi) {
             log::info!("[Sion][board] {} fichier(s) laissé(s) sur le serveur : seul un administrateur du serveur peut les effacer", locaux.len());
             return;
         }
-        let mut restants = 0;
-        for mxc in &locaux {
+        let (mut effaces, mut laisses, mut restants) = (0, 0, 0);
+        for (mxc, auteurs) in &locaux {
+            let televerseurs = match Box::pin(self.commande_admin(&format!("!admin query raw raw-keys mediaid_user {mxc}"))).await {
+                Ok(reponse) => sion::televerseurs(&reponse, mxc),
+                Err(e) => {
+                    log::warn!("[Sion][board] auteur du fichier {mxc} introuvable : {e}");
+                    restants += 1;
+                    continue;
+                }
+            };
+            // Rien de lisible (fichier déjà effacé, ancien téléversement, autre
+            // version du serveur) ou fichier d'un autre : il reste, et ce n'est
+            // pas un échec à retenter.
+            if televerseurs.is_empty() {
+                log::warn!("[Sion][board] auteur du fichier {mxc} inconnu : laissé sur le serveur");
+                laisses += 1;
+                continue;
+            }
+            if let Some(etranger) = televerseurs.iter().find(|t| !auteurs.contains(t)) {
+                log::warn!("[Sion][board] fichier {mxc} téléversé par {etranger}, pas par l'auteur de la carte ({auteurs:?}) : laissé sur le serveur");
+                laisses += 1;
+                continue;
+            }
             match Box::pin(self.commande_admin(&format!("!admin media delete --mxc {mxc}"))).await {
                 // Déjà absent du serveur : le but est atteint.
-                Ok(reponse) if reponse.contains("Deleted the MXC") || reponse.contains("Failed to find any media keys") => {}
+                Ok(reponse) if reponse.contains("Deleted the MXC") || reponse.contains("Failed to find any media keys") => effaces += 1,
                 Ok(reponse) => {
                     restants += 1;
                     log::warn!("[Sion][board] fichier {mxc} non effacé : {}", reponse.chars().take(200).collect::<String>());
@@ -450,7 +477,7 @@ impl CoeurMatrix {
                 }
             }
         }
-        log::info!("[Sion][board] {} fichier(s) effacé(s) du serveur, {restants} en échec", locaux.len() - restants);
+        log::info!("[Sion][board] {effaces} fichier(s) effacé(s) du serveur, {laisses} laissé(s), {restants} en échec");
         if restants > 0 {
             return;
         }

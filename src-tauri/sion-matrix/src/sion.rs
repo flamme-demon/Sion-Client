@@ -480,7 +480,17 @@ pub(crate) struct PlanSuppression {
     /// La carte d'abord (si elle est encore là), puis ses éditions.
     pub carte: Option<String>,
     pub editions: Vec<String>,
-    pub fichiers: Vec<String>,
+    pub fichiers: Vec<FichierCarte>,
+}
+
+/// Un fichier d'une carte retirée et ceux qui l'y ont désigné. N'importe quel
+/// membre peut écrire n'importe quelle adresse dans une carte ou une
+/// édition : le fichier n'est effacé du serveur que s'il a été téléversé par
+/// l'un d'eux (voir `televerseurs`), jamais l'avatar ou l'image d'un autre.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FichierCarte {
+    pub mxc: String,
+    pub auteurs: Vec<String>,
 }
 
 /// Le serveur vide le contenu d'un message supprimé. Continuwuity ne pose pas
@@ -495,8 +505,22 @@ fn cible_edition(ev: &EvenementBrut) -> Option<&str> {
         .flatten()
 }
 
-/// Toutes les adresses `mxc://` d'un contenu (fichier, vignette, avatar de
-/// voix…), où qu'elles soient.
+/// Les fichiers d'une carte ou d'une édition : `url`, `info.thumbnail_url` et
+/// l'avatar de voix, dans le contenu et dans son `m.new_content`. Une adresse
+/// glissée ailleurs (texte, étiquette) n'est jamais un fichier de la carte.
+fn adresses_fichiers(contenu: &Value, sortie: &mut std::collections::BTreeSet<String>) {
+    for c in std::iter::once(contenu).chain(contenu.get("m.new_content")) {
+        let champs = [c.get("url"), c.pointer("/info/thumbnail_url"), c.get(ESPACE_SON).and_then(|m| m.get("avatar"))];
+        for adresse in champs.into_iter().flatten().filter_map(Value::as_str) {
+            if adresse.starts_with("mxc://") {
+                sortie.insert(adresse.to_owned());
+            }
+        }
+    }
+}
+
+/// Toutes les adresses `mxc://` d'un contenu, où qu'elles soient : ce qu'un
+/// événement vivant mentionne n'est jamais effacé.
 fn adresses(valeur: &Value, sortie: &mut std::collections::BTreeSet<String>) {
     match valeur {
         Value::String(s) if s.starts_with("mxc://") => {
@@ -509,14 +533,18 @@ fn adresses(valeur: &Value, sortie: &mut std::collections::BTreeSet<String>) {
 }
 
 fn plan_pour(evenements: &[EvenementBrut], carte: Option<&str>, editions: &[&str]) -> PlanSuppression {
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
     let retires: HashSet<&str> = carte.into_iter().chain(editions.iter().copied()).collect();
     let vides: HashSet<&str> = evenements.iter().filter(|e| est_vide(e)).map(|e| e.id.as_str()).collect();
-    let mut candidats = BTreeSet::new();
+    let mut candidats: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut utilises = BTreeSet::new();
     for ev in evenements.iter().filter(|e| !est_vide(e)) {
         if retires.contains(ev.id.as_str()) {
-            adresses(&ev.contenu, &mut candidats);
+            let mut fichiers = BTreeSet::new();
+            adresses_fichiers(&ev.contenu, &mut fichiers);
+            for mxc in fichiers {
+                candidats.entry(mxc).or_default().insert(ev.expediteur.clone());
+            }
             continue;
         }
         // L'édition d'une carte supprimée ne fait plus vivre son fichier.
@@ -529,7 +557,11 @@ fn plan_pour(evenements: &[EvenementBrut], carte: Option<&str>, editions: &[&str
     PlanSuppression {
         carte: carte.filter(|id| encore_la(id)).map(str::to_owned),
         editions: editions.iter().filter(|id| encore_la(id)).map(|id| (*id).to_owned()).collect(),
-        fichiers: candidats.difference(&utilises).cloned().collect(),
+        fichiers: candidats
+            .into_iter()
+            .filter(|(mxc, _)| !utilises.contains(mxc))
+            .map(|(mxc, auteurs)| FichierCarte { mxc, auteurs: auteurs.into_iter().collect() })
+            .collect(),
     }
 }
 
@@ -553,6 +585,35 @@ pub(crate) fn plan_restes(evenements: &[EvenementBrut]) -> PlanSuppression {
         .map(|e| e.id.as_str())
         .collect();
     plan_pour(evenements, None, &editions)
+}
+
+/// Qui a téléversé `mxc`, d'après la réponse du robot à
+/// `!admin query raw raw-keys mediaid_user <mxc>` : Continuwuity y range une
+/// clé `<mxc>\xFF<utilisateur>` par téléversement local. La clé s'affiche
+/// échappée (`\u{fffd}` ou le caractère lui-même), en texte ou en HTML. Vide
+/// si la réponse ne dit rien de lisible : le fichier reste alors en place.
+pub(crate) fn televerseurs(reponse: &str, mxc: &str) -> Vec<String> {
+    // L'octet 0xFF, illisible en UTF-8 : le caractère de remplacement, tel
+    // quel ou échappé par `{:?}`, ou l'octet échappé.
+    const SEPARATEURS: [&str; 4] = ["\u{FFFD}", "\\u{fffd}", "\\u{FFFD}", "\\xff"];
+    let mut trouves = Vec::new();
+    for (position, _) in reponse.match_indices(mxc) {
+        let reste = &reponse[position + mxc.len()..];
+        // Un autre fichier dont l'identifiant commence pareil n'a pas de
+        // séparateur ici : ignoré.
+        let Some(apres) = SEPARATEURS.iter().find_map(|s| reste.strip_prefix(s)) else {
+            continue;
+        };
+        let Some(identifiant) = apres.strip_prefix('@') else { continue };
+        let identifiant: String =
+            identifiant.chars().take_while(|c| c.is_ascii_alphanumeric() || "._=-/+:[]".contains(*c)).collect();
+        let valide = identifiant.split_once(':').is_some_and(|(l, s)| !l.is_empty() && !s.is_empty());
+        let utilisateur = format!("@{identifiant}");
+        if valide && !trouves.contains(&utilisateur) {
+            trouves.push(utilisateur);
+        }
+    }
+    trouves
 }
 
 /// Une adresse `mxc://` de ce serveur, sûre à passer au robot d'administration
@@ -763,6 +824,10 @@ mod tests {
         ev(id, 1, json!({}))
     }
 
+    fn mxcs(plan: &PlanSuppression) -> Vec<&str> {
+        plan.fichiers.iter().map(|f| f.mxc.as_str()).collect()
+    }
+
     #[test]
     fn supprimer_une_carte_retire_ses_editions_et_ses_fichiers() {
         let evenements = [
@@ -773,7 +838,8 @@ mod tests {
         let plan = plan_suppression_carte(&evenements, "$a");
         assert_eq!(plan.carte.as_deref(), Some("$a"));
         assert_eq!(plan.editions, ["$a1"]);
-        assert_eq!(plan.fichiers, ["mxc://hs/apercu", "mxc://hs/video"]);
+        assert_eq!(mxcs(&plan), ["mxc://hs/apercu", "mxc://hs/video"]);
+        assert!(plan.fichiers.iter().all(|f| f.auteurs == ["@a:hs"]));
     }
 
     #[test]
@@ -782,7 +848,7 @@ mod tests {
             carte_meme("$a", "mxc://hs/video", "mxc://hs/apercu"),
             carte_meme("$b", "mxc://hs/video", "mxc://hs/apercu-b"),
         ];
-        assert_eq!(plan_suppression_carte(&evenements, "$a").fichiers, ["mxc://hs/apercu"]);
+        assert_eq!(mxcs(&plan_suppression_carte(&evenements, "$a")), ["mxc://hs/apercu"]);
     }
 
     #[test]
@@ -790,7 +856,7 @@ mod tests {
         // La carte vidée par le serveur, son édition garde l'adresse.
         let evenements = [vide("$a"), edition("$a1", "$a", "mxc://hs/video"), carte_meme("$b", "mxc://hs/b", "mxc://hs/bb")];
         let plan = plan_restes(&evenements);
-        assert_eq!((plan.carte, plan.editions, plan.fichiers), (None, vec!["$a1".to_owned()], vec!["mxc://hs/video".to_owned()]));
+        assert_eq!((plan.carte.as_deref(), plan.editions.as_slice(), mxcs(&plan)), (None, &["$a1".to_owned()][..], vec!["mxc://hs/video"]));
         // Carte hors des pages lues : rien ne prouve qu'elle est supprimée.
         assert_eq!(plan_restes(&[edition("$c1", "$c", "mxc://hs/c")]), PlanSuppression::default());
         // Rien à faire sur une board propre.
@@ -801,6 +867,44 @@ mod tests {
     fn une_carte_deja_supprimee_n_est_pas_supprimee_deux_fois() {
         let plan = plan_suppression_carte(&[vide("$a"), edition("$a1", "$a", "mxc://hs/video")], "$a");
         assert_eq!((plan.carte, plan.editions.len(), plan.fichiers.len()), (None, 1, 1));
+    }
+
+    #[test]
+    fn seuls_les_champs_de_fichier_designent_un_fichier_et_leur_auteur_est_note() {
+        // Un membre glisse l'avatar d'un autre dans le texte, l'étiquette et
+        // le fichier d'une édition de sa propre carte, puis la supprime.
+        let mut piege = edition("$p1", "$p", "mxc://hs/avatar-de-victime");
+        piege.expediteur = "@pirate:hs".into();
+        piege.contenu["body"] = "mxc://hs/image-de-victime".into();
+        piege.contenu["m.new_content"][ESPACE_MEME]["label"] = "mxc://hs/autre-image".into();
+        let plan = plan_restes(&[vide("$p"), piege]);
+        // Seul le champ `url` compte, et il est attribué au pirate : le robot
+        // n'effacera que si le serveur dit que c'est le pirate qui l'a
+        // téléversé (`televerseurs`).
+        assert_eq!(plan.fichiers, [FichierCarte { mxc: "mxc://hs/avatar-de-victime".into(), auteurs: vec!["@pirate:hs".into()] }]);
+        // Avatar de voix et vignette sont bien des fichiers de la carte.
+        let voix = ev("$v", 1, json!({ "msgtype": "m.audio", "url": "mxc://hs/son", "info": { "thumbnail_url": "mxc://hs/vignette" }, ESPACE_SON: { "avatar": "mxc://hs/portrait" } }));
+        assert_eq!(mxcs(&plan_suppression_carte(&[voix], "$v")), ["mxc://hs/portrait", "mxc://hs/son", "mxc://hs/vignette"]);
+    }
+
+    #[test]
+    fn le_televerseur_est_lu_dans_la_cle_brute_du_serveur() {
+        let mxc = "mxc://hs/AbC123";
+        // Réponse texte : la clé échappée par `{:?}`, ou avec le caractère.
+        let texte = "```\n\"mxc://hs/AbC123\\u{fffd}@alice:hs\"\n```\n\nQuery completed in 1ms";
+        assert_eq!(televerseurs(texte, mxc), ["@alice:hs"]);
+        let brut = "\"mxc://hs/AbC123\u{FFFD}@alice:hs\"";
+        assert_eq!(televerseurs(brut, mxc), ["@alice:hs"]);
+        // Réponse HTML (formatted_body) : guillemets échappés.
+        let html = "<pre><code>&quot;mxc://hs/AbC123\u{FFFD}@bob.b-2:hs&quot;\n</code></pre>";
+        assert_eq!(televerseurs(html, mxc), ["@bob.b-2:hs"]);
+        // Un fichier au nom plus long n'est pas celui-ci ; rien de lisible : vide.
+        assert!(televerseurs("\"mxc://hs/AbC1234\u{FFFD}@eve:hs\"", mxc).is_empty());
+        assert!(televerseurs("```\n\n```\n\nQuery completed in 1ms", mxc).is_empty());
+        assert!(televerseurs("Unknown command", mxc).is_empty());
+        // Deux téléversements : les deux auteurs, sans doublon.
+        let deux = "\"mxc://hs/AbC123\u{FFFD}@a:hs\"\n\"mxc://hs/AbC123\u{FFFD}@b:hs\"\n\"mxc://hs/AbC123\u{FFFD}@a:hs\"";
+        assert_eq!(televerseurs(deux, mxc), ["@a:hs", "@b:hs"]);
     }
 
     #[test]
