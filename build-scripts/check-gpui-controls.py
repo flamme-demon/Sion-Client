@@ -136,7 +136,14 @@ def exercise(window, process, log, destination):
             assert abs(band[2]-(menu[2]-8))<=1 and abs(band[2]/band[3]-3)<0.05, f"Bannière du menu non 3:1 : {band} dans {menu}"
         else:
             assert "member-kick" not in load("preview-layout.json"), "La modération est proposée sans droits"
-        capture("member-menu-admin" if scenario.endswith("admin") else "member-menu")
+        # Placé d'après sa taille réelle : tout le contenu tient, sans
+        # défilement, et le menu reste dans la fenêtre.
+        menu=bounds("member-menu"); inner=bounds("member-menu-content")
+        assert inner[3]+8 <= menu[3]+1, f"Menu rogné (défilement) : contenu {inner} dans {menu}"
+        name="member-menu-admin" if scenario.endswith("admin") else "member-menu"
+        capture(name)
+        hauteur=int(subprocess.run(["identify","-format","%h",str(destination/f"controls-{name}.png")],check=True,capture_output=True,text=True,timeout=8).stdout)
+        assert menu[1] >= 7 and menu[1]+menu[3] <= hauteur-7, f"Menu hors de la fenêtre ({hauteur} px) : {menu}"
         click("member-local-mute")
         wait(lambda:load("preferences.json")["participant_volumes"]["@lou:sion.test"]["muted"],"La coupure locale n’est pas persistée")
         point(bounds("member-volume-slider"));time.sleep(0.12)

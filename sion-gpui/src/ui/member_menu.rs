@@ -270,7 +270,11 @@ impl SionApp {
             change_role: can_change_role,
         } = MemberRights::new(own, mine, power);
         let separator = || div().h(px(1.)).mx(px(14.)).my(px(4.)).bg(p.border);
-        let mut content = div().flex().flex_col();
+        let mut content = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(self.record_bounds("member-menu-content"));
         if let Some(banner) = menu.data["banner"].as_str() {
             // 3:1 exact, comme l'éditeur de recadrage et Tauri : le bandeau
             // montre ce que son auteur a cadré, sans rognure supplémentaire.
@@ -535,34 +539,17 @@ impl SionApp {
             );
         }
         let width = 240.;
-        let left = f32::from(menu.position.x).clamp(
-            8.,
-            (f32::from(window.viewport_size().width) - width - 8.).max(8.),
-        );
-        let height = (if can_moderate {
-            650_f32
-        } else if own {
-            100.
-        } else {
-            470.
-        })
-        .min(f32::from(window.viewport_size().height) - 16.);
-        let top = f32::from(menu.position.y).clamp(
-            8.,
-            (f32::from(window.viewport_size().height) - height - 8.).max(8.),
-        );
-        self.with_scrollbar(
+        // Placé d'après sa taille réelle (bannière, droits, version) : GPUI
+        // le remonte ou le décale pour qu'il tienne dans la fenêtre. L'ancienne
+        // hauteur estimée (100 px pour son propre menu) ignorait la bannière :
+        // le menu partait trop bas, rogné, avec une barre de défilement.
+        let menu_box = self.with_scrollbar(
             "member-menu",
             ScrollbarAxis::Vertical,
             div()
                 .id("member-menu")
-                .absolute()
-                .left(px(left))
-                .top(px(top))
                 .w(px(width))
-                .max_h(px(
-                    (f32::from(window.viewport_size().height) - top - 8.).max(80.)
-                ))
+                .max_h(px((f32::from(window.viewport_size().height) - 16.).max(80.)))
                 .overflow_y_scroll()
                 .p(px(4.))
                 .rounded(px(12.))
@@ -581,8 +568,13 @@ impl SionApp {
                 }))
                 .child(self.record_bounds("member-menu"))
                 .child(content),
-        )
-        .into_any_element()
+        );
+        anchored()
+            .position(menu.position)
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(menu_box)
+            .into_any_element()
     }
 }
 
