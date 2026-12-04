@@ -839,7 +839,7 @@ impl SionApp {
             .bg(p.card)
             .shadow_lg()
             .text_size(px(12.))
-            .child(self.record_bounds("meeting-picker"))
+            .child(self.record_scroll_bounds("meeting-picker", (6., 6.)))
             .child(
                 div()
                     .id("meeting-picker-all")

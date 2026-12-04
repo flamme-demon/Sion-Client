@@ -1295,14 +1295,41 @@ pub(super) fn bounds_probe(
     trace: Option<std::path::PathBuf>,
     key: String,
 ) -> AnyElement {
+    bounds_probe_inset(bounds, trace, key, (0., 0.))
+}
+
+/// Sonde posée en retrait de `inset` (marge intérieure horizontale,
+/// verticale) et qui enregistre la boîte entière, retrait rajouté. Pour un
+/// enfant direct d'une zone **défilante** à marge intérieure : GPUI mesure la
+/// hauteur défilable sur les bornes des enfants directs puis y ajoute la
+/// marge (`vendor/gpui-pre/src/elements/div.rs`, `content_size` puis
+/// `scroll_max`). Une sonde sur toute la boîte comptait donc la marge deux
+/// fois et la zone défilait d'autant (menu utilisateur : 8 px).
+pub(super) fn bounds_probe_inset(
+    bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    trace: Option<std::path::PathBuf>,
+    key: String,
+    inset: (f32, f32),
+) -> AnyElement {
     #[cfg(not(debug_assertions))]
     let _ = &trace;
+    let (inset_x, inset_y) = (px(inset.0), px(inset.1));
     div()
         .absolute()
-        .inset_0()
+        .top(inset_y)
+        .bottom(inset_y)
+        .left(inset_x)
+        .right(inset_x)
         .child(
             canvas(
                 move |area, window, cx| {
+                    let area = Bounds {
+                        origin: point(area.origin.x - inset_x, area.origin.y - inset_y),
+                        size: size(
+                            area.size.width + inset_x * 2.,
+                            area.size.height + inset_y * 2.,
+                        ),
+                    };
                     let anchor = LAYOUT_ANCHORS.contains(&key.as_str());
                     let _previous = bounds.borrow_mut().insert(key, area);
                     // Le panneau Compte, les bannières, les cartes de survol et
@@ -1395,6 +1422,22 @@ impl SionApp {
         #[cfg(not(debug_assertions))]
         let trace: Option<std::path::PathBuf> = None;
         bounds_probe(self.module_bounds.clone(), trace, key.to_owned())
+    }
+
+    /// [`Self::record_bounds`] pour un enfant direct d'une zone défilante à
+    /// marge intérieure `padding` (horizontale, verticale) : même rectangle
+    /// enregistré, sans rallonger la zone défilable (voir
+    /// [`bounds_probe_inset`]).
+    pub(super) fn record_scroll_bounds(&self, key: &str, padding: (f32, f32)) -> AnyElement {
+        #[cfg(debug_assertions)]
+        let trace = if self.preview_mode {
+            Some(self.backend.directory.join("preview-layout.json"))
+        } else {
+            None
+        };
+        #[cfg(not(debug_assertions))]
+        let trace: Option<std::path::PathBuf> = None;
+        bounds_probe_inset(self.module_bounds.clone(), trace, key.to_owned(), padding)
     }
 
     fn target_at(

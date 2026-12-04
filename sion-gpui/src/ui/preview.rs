@@ -1227,7 +1227,14 @@ impl SionApp {
                 ]
                 .into_iter()
                 .map(|(name, power, presence)| sion_matrix::MembreSalon {
-                    user_id: format!("@{}:sion.test", name.to_lowercase()),
+                    // Le compte de l'aperçu est `@apercu` (sans cédille) :
+                    // sa ligne doit ouvrir son propre menu, pas celui d'un
+                    // homonyme.
+                    user_id: if name == "Aperçu" {
+                        "@apercu:sion.test".into()
+                    } else {
+                        format!("@{}:sion.test", name.to_lowercase())
+                    },
                     display_name: name.into(),
                     avatar_url: None,
                     power_level: power,
@@ -2739,6 +2746,8 @@ impl SionApp {
         }
         if scenario == "parity-member-menu-admin" {
             Arc::make_mut(self.details.get_mut(&room).unwrap()).moi = 100;
+        }
+        if scenario == "parity-member-menu-admin" || scenario.starts_with("parity-members-band") {
             // Bannière 1500×500 (sortie de l'éditeur) : le menu doit la
             // montrer en 3:1 exact, sans que sa taille propre l'agrandisse.
             let bitmap = image::RgbaImage::from_fn(1500, 500, |x, y| {

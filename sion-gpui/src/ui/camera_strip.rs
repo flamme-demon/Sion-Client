@@ -55,7 +55,7 @@ impl SionApp {
             .px(px(12.))
             .py(px(8.))
             .overflow_x_scroll()
-            .child(self.record_bounds("camera-strip"));
+            .child(self.record_scroll_bounds("camera-strip", (12., 8.)));
         for key in keys {
             let frame = self.stream_frame(&key);
             let frame_none = frame.is_none();

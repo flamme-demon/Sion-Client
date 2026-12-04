@@ -566,7 +566,7 @@ impl SionApp {
                     this.queue_voice_hover(None, cx);
                     cx.notify();
                 }))
-                .child(self.record_bounds("member-menu"))
+                .child(self.record_scroll_bounds("member-menu", (4., 4.)))
                 .child(content),
         );
         anchored()

@@ -140,6 +140,11 @@ def exercise(window, process, log, destination):
         # défilement, et le menu reste dans la fenêtre.
         menu=bounds("member-menu"); inner=bounds("member-menu-content")
         assert inner[3]+8 <= menu[3]+1, f"Menu rogné (défilement) : contenu {inner} dans {menu}"
+        # Et rien à faire défiler : la marge intérieure n'est plus comptée deux
+        # fois dans la hauteur défilable (sondes au bord de la marge).
+        point(bounds("member-menu")); time.sleep(0.3)
+        vue=bounds("scroll-view-member-menu"); total=bounds("scroll-total-member-menu")
+        assert total[3]-vue[3] < 0.5, f"Le menu défile de {total[3]-vue[3]:.1f} px alors que tout tient"
         name="member-menu-admin" if scenario.endswith("admin") else "member-menu"
         capture(name)
         hauteur=int(subprocess.run(["identify","-format","%h",str(destination/f"controls-{name}.png")],check=True,capture_output=True,text=True,timeout=8).stdout)

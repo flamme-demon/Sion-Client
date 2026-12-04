@@ -673,9 +673,26 @@ impl SionApp {
         &self,
         key: &str,
         axis: ScrollbarAxis,
-        area: Stateful<Div>,
+        mut area: Stateful<Div>,
     ) -> Stateful<Div> {
         let handle = self.scroll_handle(key);
+        // GPUI mesure la zone défilable depuis l'enfant direct le plus haut,
+        // puis y rajoute la marge intérieure : une boîte posée au bord de la
+        // marge (`top_0`) la comptait deux fois et la zone défilait d'autant
+        // (menu utilisateur : 4 px). La boîte nulle se pose donc au début du
+        // contenu, et ses enfants remontent d'autant.
+        let marge = |longueur: Option<DefiniteLength>| match longueur {
+            Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(valeur))) => valeur,
+            // Rem par défaut de GPUI : l'application ne le change pas.
+            Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems))) => px(rems.0 * 16.),
+            _ => px(0.),
+        };
+        let padding = &area.style().padding;
+        let ancre = if axis.is_vertical() {
+            point(px(0.), marge(padding.top))
+        } else {
+            point(marge(padding.left), px(0.))
+        };
         // Un enfant absolu d'une zone défilante est translaté avec le contenu :
         // on l'ancre d'avance sur l'offset courant pour qu'il reste collé au
         // bord de la fenêtre de défilement au lieu de partir avec le texte.
@@ -709,7 +726,7 @@ impl SionApp {
         };
         let probe = self
             .preview_mode
-            .then(|| self.scroll_probe(key, axis, &handle, decalage));
+            .then(|| self.scroll_probe(key, axis, &handle, decalage - ancre));
         let live = self.preview_mode.then(|| {
             let handle = handle.clone();
             let directory = self.backend.directory.clone();
@@ -749,8 +766,8 @@ impl SionApp {
         // seulement décalée pour compenser la translation du contenu.
         let barre = div()
             .absolute()
-            .top(decalage.y)
-            .left(decalage.x)
+            .top(decalage.y - ancre.y)
+            .left(decalage.x - ancre.x)
             .when(vertical, |d| d.left_0().right_0().h(fenetre))
             .when(!vertical, |d| d.top_0().bottom_0().w(fenetre))
             .child(
@@ -764,8 +781,8 @@ impl SionApp {
             // ses enfants absolus débordent librement vers le bas.
             div()
                 .absolute()
-                .top_0()
-                .left_0()
+                .top(ancre.y)
+                .left(ancre.x)
                 .when(vertical, |d| d.w_full().h(px(0.)))
                 .when(!vertical, |d| d.h_full().w(px(0.)))
                 .children(probe)

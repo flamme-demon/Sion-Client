@@ -360,7 +360,7 @@ impl SionApp {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .child(self.record_bounds("autocomplete-list"));
+            .child(self.record_scroll_bounds("autocomplete-list", (4., 4.)));
         for (index, item) in items.into_iter().enumerate() {
             let mut row = div()
                 .id(("autocomplete-row", index))

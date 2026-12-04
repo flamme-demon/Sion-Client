@@ -1667,7 +1667,7 @@ impl SionApp {
                 .border_color(p.border)
                 .bg(p.card)
                 .p(px(4.))
-                .child(self.record_bounds("space-link-options"));
+                .child(self.record_scroll_bounds("space-link-options", (4., 4.)));
             for (index, (id, nom)) in candidats.iter().enumerate() {
                 let cible = id.clone();
                 menu = menu.child(
