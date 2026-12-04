@@ -3104,6 +3104,13 @@ impl SionApp {
                             )
                     });
                 let completed_data_is_null = data.is_null();
+                // « Débloquer » ne rend rien : la liste est relue, sinon la
+                // personne débloquée restait affichée jusqu'à « Rafraîchir ».
+                let completed_unignore = data.is_null()
+                    && self.overlay.as_ref().is_some_and(|overlay| {
+                        overlay.request == Some(id)
+                            && matches!(overlay.kind, OverlayKind::Page(Page::Ignored))
+                    });
                 if let Some(overlay) = &mut self.overlay {
                     if overlay.request == Some(id) {
                         overlay.request = None;
@@ -3199,6 +3206,9 @@ impl SionApp {
                     {
                         self.overlay_query(Query::Devices, String::new());
                     }
+                }
+                if completed_unignore {
+                    self.overlay_query(Query::Ignored, String::new());
                 }
             }
             Event::Failed { id, message } => {
