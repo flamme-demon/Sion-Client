@@ -387,10 +387,21 @@ impl CoeurMatrix {
     /// les seules traces de l'adresse, pour le ménage d'un administrateur.
     pub async fn supprimer_du_soundboard_dans(&self, cible: Option<&str>, event_id: &str) -> Resultat<()> {
         let salon = self.salon_soundboard_requis(cible).await?;
-        let evenements = messages_filtres(&salon, &["m.room.message"]).await?;
-        let plan = sion::plan_suppression_carte(&evenements, event_id);
+        // La lecture du board ne sert qu'au ménage : si elle échoue (délai,
+        // 429, réseau), la carte part quand même, seule, comme avant. Ses
+        // éditions éventuelles gardent l'adresse de ses fichiers pour le
+        // ménage d'un administrateur (`nettoyer_restes_dans`).
+        let plan = match messages_filtres(&salon, &["m.room.message"]).await {
+            Ok(evenements) => Some(sion::plan_suppression_carte(&evenements, event_id)),
+            Err(e) => {
+                log::warn!("[Sion][board] lecture du board impossible ({e}) : carte {event_id} supprimée sans ses fichiers");
+                None
+            }
+        };
         // Carte hors des pages lues : la supprimer comme avant, sans ses fichiers.
-        self.supprimer(salon.room_id().as_str(), plan.carte.as_deref().unwrap_or(event_id)).await?;
+        let carte = plan.as_ref().and_then(|p| p.carte.as_deref()).unwrap_or(event_id);
+        self.supprimer(salon.room_id().as_str(), carte).await?;
+        let Some(plan) = plan else { return Ok(()) };
         log::info!("[Sion][board] carte {event_id} supprimée ; éditions {:?}, fichiers {:?}", plan.editions, plan.fichiers);
         Box::pin(self.effacer_restes(&salon, plan.editions, plan.fichiers)).await;
         Ok(())
