@@ -208,6 +208,13 @@ impl SionApp {
             Node::Table(table) => self.markdown_table(table, source, id, flavor, cx),
             _ => {
                 let code = matches!(node, Node::Code(_));
+                // Langage annoncé par la clôture (```bash) : affiché en
+                // haut à droite, devant le bouton copier ; le code descend
+                // sous cette ligne au lieu de passer dessous.
+                let language = match node {
+                    Node::Code(block) => block.lang.as_deref().is_some_and(|lang| !lang.trim().is_empty()),
+                    _ => false,
+                };
                 // Tauri : `.matrix-html` h1/h2/h3 valent 18/16/14 px et le
                 // cadre de code 12 px de rayon et de rembourrage ; le markdown
                 // garde 20/17/15 et 16 px.
@@ -249,6 +256,7 @@ impl SionApp {
                             .border_1()
                             .border_color(p.border)
                             .p(px(if html { 12. } else { 16. }))
+                            .when(language, |d| d.pt(px(38.)))
                             .my(px(8.))
                             .font_family("Sion Mono")
                             .text_size(px(12.))
@@ -263,21 +271,64 @@ impl SionApp {
                 .text_size(px(14.))
                 .line_height(px(21.7))
                 .py(px(if code { 0. } else { pad }))
-                .code_block_actions(move |block, _, _| {
+                .code_block_actions(move |block, window, cx| {
                     let code = block.code();
-                    div()
+                    // « ✓ » deux secondes après la copie, comme Tauri. L'état
+                    // vit avec le bloc ; le numéro de clic empêche le délai
+                    // d'un clic précédent d'effacer trop tôt le suivant.
+                    let key = {
+                        use std::hash::{Hash, Hasher};
+                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                        code.hash(&mut hasher);
+                        hasher.finish()
+                    };
+                    let copied = window.use_keyed_state(
+                        ElementId::NamedInteger("copy-code-done".into(), key),
+                        cx,
+                        |_, _| (0_u64, false),
+                    );
+                    let done = copied.read(cx).1;
+                    let language = block.lang().filter(|lang| !lang.trim().is_empty()).map(|lang| {
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(lang)
+                    });
+                    let copy = div()
                         .id("copy-code")
                         .px(px(8.))
                         .py(px(4.))
                         .rounded(px(8.))
-                        .bg(p.high)
-                        .text_color(p.muted)
+                        .bg(if done { p.accent_container } else { p.high })
+                        .text_color(if done { p.accent } else { p.muted })
                         .text_size(px(11.))
                         .cursor_pointer()
-                        .child("⎘")
+                        .child(if done { "✓" } else { "⎘" })
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
-                        })
+                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+                            let click = copied.update(cx, |state, cx| {
+                                *state = (state.0 + 1, true);
+                                cx.notify();
+                                state.0
+                            });
+                            let copied = copied.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor().timer(Duration::from_secs(2)).await;
+                                let _ = copied.update(cx, |state, cx| {
+                                    if state.0 == click {
+                                        state.1 = false;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        });
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(language.map(|label| label.pl(px(6.))))
+                        .child(copy)
                 })
                 .selectable(true);
                 div()
