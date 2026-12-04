@@ -2854,8 +2854,11 @@ impl Backend {
                     .find(|m| m.user_id == target)
                     .map(|m| m.power_level)
                     .unwrap_or(100);
+                // Signal Sion, pas une expulsion Matrix : un admin peut sortir
+                // un autre admin, et un créateur (niveau infini) compte pour
+                // 100. Les clients qui reçoivent exigent seulement 50.
                 anyhow::ensure!(
-                    details.moi >= 50 && details.moi > target_power,
+                    details.moi >= 50 && details.moi >= target_power.min(100),
                     t("gpui.ui.insufficient_permissions_to_remove_this_participant")
                 );
                 let me = self

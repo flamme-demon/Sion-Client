@@ -29,6 +29,31 @@ pub(super) enum MemberAction {
     Suspend,
 }
 
+/// Actions de modération proposées sur un membre, selon les niveaux de
+/// pouvoir du salon. Mêmes règles que Tauri (`UserContextMenu.tsx`).
+#[derive(Debug, PartialEq, Eq)]
+struct MemberRights {
+    /// Sortir du vocal n'est qu'un signal Sion (`com.sion.voice_kick`), pas
+    /// une expulsion Matrix : un admin peut en sortir un autre, et le niveau
+    /// infini d'un créateur de salon (v12) compte pour 100.
+    voice_kick: bool,
+    /// Expulsion et bannissement Matrix : niveau strictement supérieur, sinon
+    /// le serveur refuse.
+    moderate: bool,
+    /// Changer un rôle exige d'être admin, au-dessus de la cible.
+    change_role: bool,
+}
+
+impl MemberRights {
+    fn new(own: bool, mine: i64, power: i64) -> Self {
+        Self {
+            voice_kick: !own && mine >= 50 && mine >= power.min(100),
+            moderate: !own && mine >= 50 && mine > power,
+            change_role: !own && mine >= 100 && mine > power,
+        }
+    }
+}
+
 impl SionApp {
     pub(super) fn open_member_menu(
         &mut self,
@@ -233,7 +258,11 @@ impl SionApp {
             .unwrap_or_default();
         let power = menu.data["power"].as_i64().unwrap_or(0);
         let mine = menu.data["my_power"].as_i64().unwrap_or(0);
-        let can_moderate = !own && mine >= 50 && mine > power;
+        let MemberRights {
+            voice_kick: can_voice_kick,
+            moderate: can_moderate,
+            change_role: can_change_role,
+        } = MemberRights::new(own, mine, power);
         let separator = || div().h(px(1.)).mx(px(14.)).my(px(4.)).bg(p.border);
         let mut content = div().flex().flex_col();
         if let Some(banner) = menu.data["banner"].as_str() {
@@ -416,16 +445,20 @@ impl SionApp {
                 );
             }
         }
+        if can_voice_kick || can_moderate {
+            content = content.child(separator());
+        }
+        if can_voice_kick {
+            content = content.child(self.member_menu_button(
+                "member-kick",
+                t("contextMenu.kickVoice").into(),
+                MemberAction::KickVoice,
+                rgb(0xffb454).into(),
+                cx,
+            ));
+        }
         if can_moderate {
             content = content
-                .child(separator())
-                .child(self.member_menu_button(
-                    "member-kick",
-                    t("contextMenu.kickVoice").into(),
-                    MemberAction::KickVoice,
-                    rgb(0xffb454).into(),
-                    cx,
-                ))
                 .child(self.member_menu_button(
                     "member-kick-room",
                     t("gpui.ui.kick_the_member").into(),
@@ -439,7 +472,10 @@ impl SionApp {
                     MemberAction::Ban,
                     p.error,
                     cx,
-                ))
+                ));
+        }
+        if can_change_role {
+            content = content
                 .child(separator())
                 .child(
                     div()
@@ -455,16 +491,14 @@ impl SionApp {
                     MemberAction::Role(0),
                     p.text,
                     cx,
-                ));
-            if mine > 50 {
-                content = content.child(self.member_menu_button(
+                ))
+                .child(self.member_menu_button(
                     "member-role-moderator",
                     t("contextMenu.roleModerator").into(),
                     MemberAction::Role(50),
                     p.text,
                     cx,
                 ));
-            }
         }
         if !own && menu.data["server_admin"].as_bool() == Some(true) {
             let suspended = self.admin_is_suspended(&menu.user);
@@ -536,5 +570,33 @@ impl SionApp {
                 .child(content),
         )
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MemberRights;
+
+    fn rights(mine: i64, power: i64) -> (bool, bool, bool) {
+        let r = MemberRights::new(false, mine, power);
+        (r.voice_kick, r.moderate, r.change_role)
+    }
+
+    #[test]
+    fn un_admin_sort_un_autre_admin_du_vocal_sans_pouvoir_l_expulser() {
+        assert_eq!(rights(100, 100), (true, false, false));
+        // Créateur d'un salon v12 : niveau infini, compté pour 100.
+        assert_eq!(rights(100, i64::MAX), (true, false, false));
+    }
+
+    #[test]
+    fn les_roles_restent_aux_admins_et_la_moderation_au_dessus_de_la_cible() {
+        assert_eq!(rights(100, 0), (true, true, true));
+        assert_eq!(rights(100, 50), (true, true, true));
+        assert_eq!(rights(50, 0), (true, true, false));
+        assert_eq!(rights(50, 50), (true, false, false));
+        assert_eq!(rights(50, 100), (false, false, false));
+        assert_eq!(rights(0, 0), (false, false, false));
+        assert_eq!(MemberRights::new(true, 100, 0), MemberRights::new(false, 0, 0));
     }
 }
