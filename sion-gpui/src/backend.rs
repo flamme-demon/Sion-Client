@@ -2128,9 +2128,10 @@ impl Backend {
                 }
             }
             Action::ProfileBannerUpload { jpeg } => {
+                let mime = crate::image_crop::mime(&jpeg);
                 let result = self
                     .core
-                    .changer_banniere(Some((jpeg, "image/jpeg".into())))
+                    .changer_banniere(Some((jpeg, mime.into())))
                     .await;
                 self.send_banner(result.map_err(anyhow::Error::from)).await?;
             }
@@ -2182,7 +2183,8 @@ impl Backend {
             }
             Action::ProfileAvatarUpload { jpeg } => {
                 let result = async {
-                    self.core.changer_avatar(jpeg, "image/jpeg").await?;
+                    let mime = crate::image_crop::mime(&jpeg);
+                    self.core.changer_avatar(jpeg, mime).await?;
                     self.publish_profile().await?;
                     Ok::<(), anyhow::Error>(())
                 }
@@ -2204,8 +2206,9 @@ impl Backend {
                     .await?;
             }
             Action::SpaceAvatarUpload { id, space, jpeg } => {
+                let mime = crate::image_crop::mime(&jpeg);
                 self.core
-                    .changer_avatar_salon(&space, jpeg, "image/jpeg")
+                    .changer_avatar_salon(&space, jpeg, mime)
                     .await?;
                 self.events
                     .send(Event::Completed {
@@ -2219,8 +2222,9 @@ impl Backend {
                     .await?;
             }
             Action::RoomAvatarUpload { id, room, jpeg } => {
+                let mime = crate::image_crop::mime(&jpeg);
                 self.core
-                    .changer_avatar_salon(&room, jpeg, "image/jpeg")
+                    .changer_avatar_salon(&room, jpeg, mime)
                     .await?;
                 self.events
                     .send(Event::Completed {
@@ -3628,9 +3632,10 @@ impl Backend {
             }
         }
         if let Some(logo) = logo {
+            let mime = crate::image_crop::mime(&logo);
             if let Err(error) = self
                 .core
-                .changer_avatar_salon(&reponse, logo, "image/jpeg")
+                .changer_avatar_salon(&reponse, logo, mime)
                 .await
             {
                 failures.push(format!("logo : {error}"));

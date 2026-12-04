@@ -438,7 +438,7 @@ fn un_salon_est_commun_par_sa_regle_publique_ou_son_allow_d_espace() {
 
 #[test]
 fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
-    use crate::image_crop::{crop_rect, decode, final_jpeg};
+    use crate::image_crop::{crop_rect, decode, final_image};
     use image::{Rgba, RgbaImage};
     // 400×240 : le carré vient de la hauteur (240), centré, puis 256×256.
     let source = RgbaImage::from_fn(400, 240, |x, y| {
@@ -451,7 +451,7 @@ fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
     let decoded = decode(&png).unwrap();
     let rect = crop_rect(decoded.width(), decoded.height(), 1., (0., 0.), (crate::image_crop::VIEW, crate::image_crop::VIEW));
     assert!((rect.width - 240.).abs() < 0.01, "{rect:?}");
-    let jpeg = final_jpeg(&decoded, rect, (256, 256)).unwrap();
+    let jpeg = final_image(&decoded, rect, (256, 256)).unwrap();
     let decoded = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (256, 256));
     assert!(jpeg.starts_with(&[0xFF, 0xD8]), "l'avatar part en JPEG");

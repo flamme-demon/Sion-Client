@@ -7,8 +7,9 @@
 //! coordonnées de la source (il déborde de l'image quand on a dézoomé).
 //! Le cadre est carré pour un avatar ou un logo, en 3:1 pour la bannière de
 //! profil. L'interface ne fait que peindre l'aperçu de ce rectangle et
-//! déplacer/zoomer celui-ci ; le rendu final (JPEG 90) se fait ici, en Rust,
-//! sur l'image d'origine — jamais sur l'aperçu.
+//! déplacer/zoomer celui-ci ; le rendu final se fait ici, en Rust, sur
+//! l'image d'origine — jamais sur l'aperçu : JPEG 90, ou PNG quand l'image a
+//! de la transparence (un JPEG la remplirait).
 use anyhow::Result;
 use image::{imageops::FilterType, RgbaImage};
 use std::cell::Cell;
@@ -244,9 +245,25 @@ pub fn reduce(source: &RgbaImage, side: u32) -> RgbaImage {
     image::imageops::resize(source, target_width, target_height, FilterType::Triangle)
 }
 
-/// Couleur des bandes (image dézoomée) et du fond des zones transparentes :
-/// la moyenne de ses bords, pondérée par l'opacité, prolonge un fond uni
-/// (logo sur fond) sans trait visible. Bords tout transparents : noir.
+/// L'image a-t-elle des pixels transparents ? Alors le rendu la garde : PNG,
+/// bandes transparentes, au lieu d'un JPEG qui mettrait du noir derrière.
+pub fn has_transparency(source: &RgbaImage) -> bool {
+    source.pixels().any(|pixel| pixel.0[3] < 255)
+}
+
+/// Fond du rendu : transparent si l'image l'est, sinon la couleur de ses
+/// bords, qui remplit les bandes d'un dézoom.
+pub fn background(source: &RgbaImage) -> image::Rgba<u8> {
+    if has_transparency(source) {
+        image::Rgba([0, 0, 0, 0])
+    } else {
+        edge_color(source)
+    }
+}
+
+/// Couleur des bandes d'une image opaque dézoomée : la moyenne de ses bords
+/// (pondérée par l'opacité) prolonge un fond uni (logo sur fond) sans trait
+/// visible. Bords tout transparents : noir.
 pub fn edge_color(source: &RgbaImage) -> image::Rgba<u8> {
     let (width, height) = source.dimensions();
     let mut sum = [0u64; 3];
@@ -280,13 +297,13 @@ pub fn edge_color(source: &RgbaImage) -> image::Rgba<u8> {
     image::Rgba([channel(sum[0]), channel(sum[1]), channel(sum[2]), 255])
 }
 
-/// Zone recadrée, redimensionnée à `out` (largeur, hauteur), toujours opaque :
-/// posée sur la couleur des bords, qui remplit aussi les bandes quand la
-/// fenêtre déborde de l'image (dézoom).
+/// Zone recadrée, redimensionnée à `out` (largeur, hauteur), posée sur
+/// [`background`] : les bandes d'un dézoom prennent la couleur des bords, ou
+/// restent transparentes si l'image l'est.
 pub fn cropped(source: &RgbaImage, rect: CropRect, out: (u32, u32), filter: FilterType) -> RgbaImage {
     CROPS.with(|crops| crops.set(crops.get() + 1));
     let out = (out.0.max(1), out.1.max(1));
-    let mut canvas = RgbaImage::from_pixel(out.0, out.1, edge_color(source));
+    let mut canvas = RgbaImage::from_pixel(out.0, out.1, background(source));
     let (width, height) = source.dimensions();
     if width == 0 || height == 0 || rect.width <= 0. || rect.height <= 0. {
         return canvas;
@@ -324,9 +341,39 @@ pub fn jpeg(image: &RgbaImage) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Recadrage final : l'image d'origine à la résolution de sortie, puis JPEG.
-pub fn final_jpeg(source: &RgbaImage, rect: CropRect, out: (u32, u32)) -> Result<Vec<u8>> {
-    jpeg(&cropped(source, rect, out, FilterType::Lanczos3))
+/// PNG sans perte, pour une image qui garde sa transparence.
+pub fn png(image: &RgbaImage) -> Result<Vec<u8>> {
+    use image::ImageEncoder as _;
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut bytes,
+        image::codecs::png::CompressionType::Best,
+        image::codecs::png::FilterType::Adaptive,
+    )
+    .write_image(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8)?;
+    Ok(bytes)
+}
+
+/// Recadrage final : l'image d'origine à la résolution de sortie, puis JPEG,
+/// ou PNG si elle a de la transparence (voir [`mime`] pour l'envoi).
+pub fn final_image(source: &RgbaImage, rect: CropRect, out: (u32, u32)) -> Result<Vec<u8>> {
+    let image = cropped(source, rect, out, FilterType::Lanczos3);
+    if has_transparency(source) {
+        png(&image)
+    } else {
+        jpeg(&image)
+    }
+}
+
+/// Type MIME d'un rendu de [`final_image`], d'après sa signature : les
+/// actions d'envoi portent encore le nom `jpeg`, mais un logo transparent y
+/// arrive en PNG.
+pub fn mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    }
 }
 
 /// Image d'aperçu déterministe du harnais : quatre quadrants francs, pour
@@ -455,7 +502,8 @@ mod tests {
         );
         // La sortie JPEG n'a pas de transparence : le masque rond de l'aperçu
         // est peint par l'interface, pas découpé ici.
-        let jpeg = super::final_jpeg(&source, rect, (256, 256)).expect("jpeg");
+        let jpeg = super::final_image(&source, rect, (256, 256)).expect("jpeg");
+        assert_eq!(super::mime(&jpeg), "image/jpeg", "image opaque : JPEG");
         assert_eq!(&jpeg[0..2], &[0xff, 0xd8], "en-tête JPEG attendu");
         assert!(jpeg.len() > 1000, "JPEG vide : {}", jpeg.len());
     }
@@ -511,7 +559,7 @@ mod tests {
         assert_eq!(Target::Banner.output(crop_rect(1000, 600, 1., (0., 0.), cadre)), (999, 333));
         assert_eq!(Target::Account.output(large), (256, 256));
         let source = super::fixture(1600, 1200);
-        let jpeg = super::final_jpeg(&source, rect, Target::Banner.output(rect)).unwrap();
+        let jpeg = super::final_image(&source, rect, Target::Banner.output(rect)).unwrap();
         let image = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((image.width(), image.height()), (1500, 500));
     }
@@ -547,10 +595,31 @@ mod tests {
             assert_eq!(rendu.get_pixel(x, 250), &image::Rgba([60, 62, 66, 255]), "bande à x={x}");
         }
         assert_eq!(rendu.get_pixel(750, 250), &image::Rgba([250, 210, 20, 255]), "logo au centre");
-        // Une image transparente est posée sur la couleur de ses bords opaques.
-        let mut transparent = image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]));
-        transparent.put_pixel(0, 0, image::Rgba([200, 100, 50, 255]));
-        assert_eq!(super::edge_color(&transparent), image::Rgba([200, 100, 50, 255]));
         assert_eq!(super::edge_color(&image::RgbaImage::new(4, 4)), image::Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn une_image_transparente_garde_sa_transparence_en_png() {
+        let cadre = Target::Banner.frame();
+        // Logo jaune sur fond transparent, dézoomé au plus loin : le fond et
+        // les bandes restent transparents, le logo opaque.
+        let mut logo = image::RgbaImage::from_pixel(900, 900, image::Rgba([0, 0, 0, 0]));
+        for y in 300..600 {
+            for x in 300..600 {
+                logo.put_pixel(x, y, image::Rgba([250, 210, 20, 255]));
+            }
+        }
+        assert!(super::has_transparency(&logo));
+        let rect = crop_rect(900, 900, 0.01, (0., 0.), cadre);
+        let out = Target::Banner.output(rect);
+        let bytes = super::final_image(&logo, rect, out).unwrap();
+        assert_eq!(super::mime(&bytes), "image/png");
+        let rendu = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(rendu.dimensions(), (1500, 500));
+        assert_eq!(rendu.get_pixel(100, 250).0[3], 0, "bande transparente");
+        assert_eq!(rendu.get_pixel(520, 250).0[3], 0, "fond du logo transparent");
+        assert_eq!(rendu.get_pixel(750, 250), &image::Rgba([250, 210, 20, 255]), "logo intact");
+        // Une image opaque reste en JPEG, bandes de la couleur des bords.
+        assert!(!super::has_transparency(&super::fixture(40, 40)));
     }
 }

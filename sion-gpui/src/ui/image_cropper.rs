@@ -28,9 +28,11 @@ pub(super) struct CropSession {
     light: Arc<RenderImage>,
     pub(super) zoom: f32,
     pub(super) offset: (f32, f32),
-    /// Couleur des bords de l'image : fond du cadre quand on dézoome, la
-    /// même que `image_crop::cropped` met dans les bandes du JPEG.
-    fill: Hsla,
+    /// Fond du cadre quand on dézoome : la couleur des bords que
+    /// `image_crop::cropped` met dans les bandes du JPEG, ou `None` pour une
+    /// image transparente (le rendu PNG garde des bandes transparentes, le
+    /// cadre montre alors le fond du panneau).
+    fill: Option<Hsla>,
     drag: Option<CropDrag>,
     /// Découpes CPU déjà exécutées à l'ouverture : le harnais vérifie qu'un
     /// glisser n'en ajoute aucune (aucun recadrage n'est refait en direct).
@@ -69,14 +71,16 @@ impl CropSession {
         let light = image_crop::reduce(&working, image_crop::PREVIEW_TEX);
         let shared = light.dimensions() == size;
         let light = texture(light);
-        let [r, g, b, _] = image_crop::edge_color(&source).0;
-        let fill = gpui::Rgba {
-            r: f32::from(r) / 255.,
-            g: f32::from(g) / 255.,
-            b: f32::from(b) / 255.,
-            a: 1.,
-        }
-        .into();
+        let [r, g, b, a] = image_crop::background(&source).0;
+        let fill = (a == 255).then(|| {
+            gpui::Rgba {
+                r: f32::from(r) / 255.,
+                g: f32::from(g) / 255.,
+                b: f32::from(b) / 255.,
+                a: 1.,
+            }
+            .into()
+        });
         Self {
             target,
             source,
@@ -323,13 +327,13 @@ impl SionApp {
         let source = session.source.clone();
         // Compté **avant** le recadrage final : c'est le nombre de découpes
         // faites pendant la session ouverte (glisser, molette). Le lire après
-        // `final_jpeg` y ajoutait la validation elle-même (1 au lieu de 0).
+        // `final_image` y ajoutait la validation elle-même (1 au lieu de 0).
         #[cfg(debug_assertions)]
         let crops = self
             .preview_mode
             .then(|| image_crop::crops().saturating_sub(session.crops_at_open));
         let out = target.output(rect);
-        let jpeg = match image_crop::final_jpeg(&source, rect, out) {
+        let jpeg = match image_crop::final_image(&source, rect, out) {
             Ok(jpeg) => jpeg,
             Err(error) => {
                 self.set_error(error.to_string());
@@ -366,6 +370,7 @@ impl SionApp {
                 "offset": [session.offset.0, session.offset.1],
                 "out": [out.0, out.1],
                 "bytes": jpeg.len(),
+                "mime": image_crop::mime(&jpeg),
                 // Découpes CPU exécutées depuis l'ouverture de l'éditeur.
                 "crops": crops.unwrap_or(0),
             });
@@ -456,7 +461,7 @@ impl SionApp {
             .when(!round, |d| d.rounded(px(12.)))
             .border_2()
             .border_color(p.accent)
-            .bg(session.fill)
+            .bg(session.fill.unwrap_or(p.highest))
             .cursor(if dragging {
                 CursorStyle::ClosedHand
             } else {
