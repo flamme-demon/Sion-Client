@@ -132,6 +132,8 @@ def exercise(window, process, log, destination):
         assert not (profile/"preview-chat-menu-opened").exists(), "Le clic traverse encore vers le menu du message"
         if scenario.endswith("admin"):
             assert "member-kick" in load("preview-layout.json"), "La modération autorisée n’est pas proposée"
+            band=bounds("member-menu-banner"); menu=bounds("member-menu")
+            assert abs(band[2]-(menu[2]-8))<=1 and abs(band[2]/band[3]-3)<0.05, f"Bannière du menu non 3:1 : {band} dans {menu}"
         else:
             assert "member-kick" not in load("preview-layout.json"), "La modération est proposée sans droits"
         capture("member-menu-admin" if scenario.endswith("admin") else "member-menu")

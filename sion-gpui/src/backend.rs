@@ -384,7 +384,13 @@ pub enum Action {
         room: String,
         jpeg: Vec<u8>,
     },
+    /// `true` retire la bannière ; `false` ouvre le sélecteur, puis l'éditeur
+    /// de recadrage 3:1.
     ProfileBanner(bool),
+    /// Bannière recadrée par l'éditeur d'image (JPEG 3:1).
+    ProfileBannerUpload {
+        jpeg: Vec<u8>,
+    },
     /// Import corrélé : l'UI ignore tout résultat qui ne porte pas la demande
     /// courante (fermeture, changement de compte ou choix plus récent).
     PickCameraBackground {
@@ -485,6 +491,11 @@ pub enum Event {
     ServerNavigation(Option<sion_matrix::NavigationAdministration>),
     AccountBanner {
         banner: Option<String>,
+        error: Option<String>,
+    },
+    /// Sélecteur de bannière fermé sans image pour l'éditeur : annulé, ou
+    /// fichier refusé (`error`).
+    BannerPickClosed {
         error: Option<String>,
     },
     AsrInstalled {
@@ -2071,45 +2082,57 @@ impl Backend {
                 let data = self.mutate(kind, &room, &target, fields).await?;
                 self.events.send(Event::Completed { id, data }).await?;
             }
-            Action::ProfileBanner(clear) => {
-                let result = async {
-                    let image = if clear {
-                        None
-                    } else {
-                        let Some(file) = rfd::AsyncFileDialog::new()
-                            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-                            .pick_file()
-                            .await
-                        else {
-                            return Ok::<_, anyhow::Error>(None);
-                        };
-                        anyhow::ensure!(
-                            tokio::fs::metadata(file.path()).await?.len() <= 20 * 1024 * 1024,
-                            t("gpui.ui.media_too_large")
-                        );
-                        let bytes = file.read().await;
-                        let format = image::guess_format(&bytes)?;
-                        Some((bytes, format.to_mime_type().to_owned()))
-                    };
-                    let banner = self.core.changer_banniere(image).await?;
-                    Ok::<_, anyhow::Error>(Some(banner))
+            Action::ProfileBanner(true) => {
+                let result = self.core.changer_banniere(None).await;
+                self.send_banner(result.map_err(anyhow::Error::from)).await?;
+            }
+            Action::ProfileBanner(false) => {
+                // Comme l'avatar : le fichier choisi part vers l'éditeur de
+                // recadrage (bandeau 3:1), qui renvoie le JPEG à téléverser.
+                let Some(file) = rfd::AsyncFileDialog::new()
+                    .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                    .await
+                else {
+                    // Annulé : le bouton redevient disponible.
+                    self.events
+                        .send(Event::BannerPickClosed { error: None })
+                        .await?;
+                    return Ok(());
+                };
+                let path = file.path().to_path_buf();
+                let picked = async {
+                    anyhow::ensure!(
+                        tokio::fs::metadata(&path).await?.len() <= AVATAR_MAX_BYTES,
+                        t("gpui.imageTooLarge")
+                    );
+                    Ok::<Vec<u8>, anyhow::Error>(file.read().await)
                 }
                 .await;
-                if let Ok(Some(banner)) = result {
-                    self.events
-                        .send(Event::AccountBanner {
-                            banner,
-                            error: None,
-                        })
-                        .await?;
-                } else if let Err(error) = result {
-                    self.events
-                        .send(Event::AccountBanner {
-                            banner: None,
-                            error: Some(error.to_string()),
-                        })
-                        .await?;
+                match picked {
+                    Ok(bytes) => {
+                        self.events
+                            .send(Event::AvatarPicked {
+                                target: crate::image_crop::Target::Banner,
+                                bytes,
+                            })
+                            .await?;
+                    }
+                    Err(error) => {
+                        self.events
+                            .send(Event::BannerPickClosed {
+                                error: Some(error.to_string()),
+                            })
+                            .await?;
+                    }
                 }
+            }
+            Action::ProfileBannerUpload { jpeg } => {
+                let result = self
+                    .core
+                    .changer_banniere(Some((jpeg, "image/jpeg".into())))
+                    .await;
+                self.send_banner(result.map_err(anyhow::Error::from)).await?;
             }
             Action::ProfileAvatar => {
                 let Some(file) = rfd::AsyncFileDialog::new()
@@ -2330,6 +2353,22 @@ impl Backend {
     }
     async fn notice(&self, message: &str) {
         let _ = self.events.send(Event::Notice(message.into())).await;
+    }
+
+    /// Résultat d'un changement de bannière (nouvelle adresse, ou retrait).
+    async fn send_banner(&self, result: Result<Option<String>>) -> Result<()> {
+        let event = match result {
+            Ok(banner) => Event::AccountBanner {
+                banner,
+                error: None,
+            },
+            Err(error) => Event::AccountBanner {
+                banner: None,
+                error: Some(error.to_string()),
+            },
+        };
+        self.events.send(event).await?;
+        Ok(())
     }
 
     /// Sélecteur d'image d'un espace ou d'un salon : le fichier part vers

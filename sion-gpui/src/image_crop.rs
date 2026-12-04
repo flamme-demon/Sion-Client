@@ -1,19 +1,25 @@
-//! Recadrage carré d'une image choisie — port de `src/components/chat/ImageCropper.tsx`.
+//! Recadrage d'une image choisie — port de `src/components/chat/ImageCropper.tsx`.
 //!
 //! La géométrie est pure et testée sans interface : la zone de cadrage est
 //! toujours couverte par l'image (zoom minimal), le déplacement est borné aux
 //! bords, et le rectangle final est exprimé dans les coordonnées de la source.
-//! L'interface ne fait que peindre l'aperçu de ce rectangle et déplacer/zoomer
-//! celui-ci ; le rendu final (256 px, JPEG 90) se fait ici, en Rust, sur
-//! l'image d'origine — jamais sur l'aperçu.
+//! Le cadre est carré pour un avatar ou un logo, en 3:1 pour la bannière de
+//! profil. L'interface ne fait que peindre l'aperçu de ce rectangle et
+//! déplacer/zoomer celui-ci ; le rendu final (JPEG 90) se fait ici, en Rust,
+//! sur l'image d'origine — jamais sur l'aperçu.
 use anyhow::Result;
 use image::{imageops::FilterType, RgbaImage};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::cell::Cell;
 
 /// Côté de la zone de recadrage affichée, comme `VIEW` dans le composant React.
 pub const VIEW: f32 = 260.;
 /// Côté du rendu final : 256 suffit pour un médaillon et reste léger.
 pub const OUT: u32 = 256;
+/// Cadre de la bannière de profil à l'écran : 3:1, comme son affichage.
+pub const BANNER_VIEW: (f32, f32) = (450., 150.);
+/// Largeur maximale de la bannière envoyée (1500×500) : nette sur un écran
+/// dense, sans téléverser une photo de 4000 px pour un bandeau.
+pub const BANNER_OUT_WIDTH: u32 = 1500;
 pub const MAX_ZOOM: f32 = 5.;
 /// Même plafond que l'ancien recadrage automatique du compte.
 pub const MAX_SIDE: u32 = 4096;
@@ -26,15 +32,20 @@ pub const WORKING_SIDE: u32 = (VIEW as u32) * 6;
 /// rendu n'a pas de mipmaps : une réduction de 6 pour 1 scintille).
 pub const PREVIEW_TEX: u32 = (VIEW as u32) * 2;
 
-/// Nombre de découpes CPU exécutées depuis le démarrage : le harnais vérifie
-/// qu'un glisser dans l'éditeur n'en déclenche aucune (l'aperçu est une
-/// texture peinte et déplacée par la mise en page, pas un recadrage refait).
-static CROPS: AtomicU32 = AtomicU32::new(0);
+thread_local! {
+    /// Nombre de découpes CPU exécutées depuis le démarrage : le harnais
+    /// vérifie qu'un glisser dans l'éditeur n'en déclenche aucune (l'aperçu
+    /// est une texture peinte et déplacée par la mise en page, pas un
+    /// recadrage refait). Par fil : l'éditeur découpe sur le fil de
+    /// l'interface, et les tests, chacun sur le sien, ne se comptent pas
+    /// entre eux.
+    static CROPS: Cell<u32> = const { Cell::new(0) };
+}
 
 /// Découpes CPU déjà exécutées (voir `CROPS`).
 #[cfg(any(debug_assertions, test))]
 pub fn crops() -> u32 {
-    CROPS.load(Ordering::Relaxed)
+    CROPS.with(Cell::get)
 }
 
 /// Ce que l'image recadrée devient. `round` ne change que l'aperçu : la sortie
@@ -48,11 +59,35 @@ pub enum Target {
     /// Logo d'un Espace en cours de création : le JPEG reste en brouillon
     /// dans la modale au lieu d'être téléversé (nom du fichier d'origine).
     SpaceDraft(String),
+    /// Bannière du profil (3:1).
+    Banner,
 }
 
 impl Target {
     pub fn round(&self) -> bool {
         matches!(self, Self::Account)
+    }
+
+    /// Cadre affiché, (largeur, hauteur) : carré, ou 3:1 pour la bannière.
+    pub fn frame(&self) -> (f32, f32) {
+        match self {
+            Self::Banner => BANNER_VIEW,
+            _ => (VIEW, VIEW),
+        }
+    }
+
+    /// Taille du JPEG envoyé pour ce cadrage. Un avatar ou un logo fait
+    /// toujours 256×256 ; la bannière garde la finesse de la zone choisie,
+    /// sans l'agrandir, jusqu'à 1500×500, et toujours en 3:1 exact.
+    pub fn output(&self, rect: CropRect) -> (u32, u32) {
+        match self {
+            Self::Banner => {
+                let width = (rect.width.round() as u32).clamp(3, BANNER_OUT_WIDTH);
+                let width = width - width % 3;
+                (width, width / 3)
+            }
+            _ => (OUT, OUT),
+        }
     }
 
     /// Clé de la surface qui a ouvert l'éditeur, pour la trace de vérification.
@@ -63,70 +98,103 @@ impl Target {
             Self::Space(id) => format!("space:{id}"),
             Self::Room(id) => format!("room:{id}"),
             Self::SpaceDraft(name) => format!("space-draft:{name}"),
+            Self::Banner => "banner".into(),
         }
     }
 }
 
-/// Rectangle du cadrage, en pixels de la source.
+/// Rectangle du cadrage, en pixels de la source, aux proportions du cadre.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CropRect {
     pub x: f32,
     pub y: f32,
-    pub side: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
-/// Échelle minimale pour que l'image couvre toute la zone : en-dessous, des
-/// bords vides apparaîtraient dans le médaillon.
-pub fn base_scale(width: u32, height: u32) -> f32 {
+/// Échelle minimale pour que l'image couvre tout le cadre `frame` : en
+/// dessous, des bords vides apparaîtraient dans le médaillon ou le bandeau.
+pub fn base_scale(width: u32, height: u32, frame: (f32, f32)) -> f32 {
     if width == 0 || height == 0 {
         return 1.;
     }
-    (VIEW / width as f32).max(VIEW / height as f32)
+    (frame.0 / width as f32).max(frame.1 / height as f32)
 }
 
-/// Borne le déplacement pour que l'image couvre toujours la zone.
-pub fn clamp_offset(offset: (f32, f32), width: u32, height: u32, zoom: f32) -> (f32, f32) {
-    let scale = base_scale(width, height) * zoom.clamp(1., MAX_ZOOM);
-    let max_x = ((width as f32 * scale - VIEW) / 2.).max(0.);
-    let max_y = ((height as f32 * scale - VIEW) / 2.).max(0.);
+/// Borne le déplacement pour que l'image couvre toujours le cadre.
+pub fn clamp_offset(
+    offset: (f32, f32),
+    width: u32,
+    height: u32,
+    zoom: f32,
+    frame: (f32, f32),
+) -> (f32, f32) {
+    let scale = base_scale(width, height, frame) * zoom.clamp(1., MAX_ZOOM);
+    let max_x = ((width as f32 * scale - frame.0) / 2.).max(0.);
+    let max_y = ((height as f32 * scale - frame.1) / 2.).max(0.);
     (
         offset.0.clamp(-max_x, max_x),
         offset.1.clamp(-max_y, max_y),
     )
 }
 
-/// Rectangle source visible dans la zone, pour un zoom et un déplacement
-/// donnés. Les deux côtés valent toujours `side` : la sortie est un carré.
-pub fn crop_rect(width: u32, height: u32, zoom: f32, offset: (f32, f32)) -> CropRect {
+/// Rectangle source visible dans le cadre, pour un zoom et un déplacement
+/// donnés : toujours aux proportions du cadre (carré, ou 3:1).
+pub fn crop_rect(
+    width: u32,
+    height: u32,
+    zoom: f32,
+    offset: (f32, f32),
+    frame: (f32, f32),
+) -> CropRect {
     if width == 0 || height == 0 {
         return CropRect {
             x: 0.,
             y: 0.,
-            side: 0.,
+            width: 0.,
+            height: 0.,
         };
     }
-    let scale = base_scale(width, height) * zoom.clamp(1., MAX_ZOOM);
-    let side = (VIEW / scale)
-        .min(width as f32)
-        .min(height as f32)
-        .max(1.);
+    let scale = base_scale(width, height, frame) * zoom.clamp(1., MAX_ZOOM);
+    let crop_width = (frame.0 / scale).min(width as f32).max(1.);
+    let crop_height = (frame.1 / scale).min(height as f32).max(1.);
     // Le centre de l'image reste au centre de la zone ; `offset` déplace la
     // fenêtre de cadrage dans le sens inverse du glissement.
-    let x = ((width as f32 - side) / 2. - offset.0 / scale).clamp(0., (width as f32 - side).max(0.));
-    let y =
-        ((height as f32 - side) / 2. - offset.1 / scale).clamp(0., (height as f32 - side).max(0.));
-    CropRect { x, y, side }
+    let x = ((width as f32 - crop_width) / 2. - offset.0 / scale)
+        .clamp(0., (width as f32 - crop_width).max(0.));
+    let y = ((height as f32 - crop_height) / 2. - offset.1 / scale)
+        .clamp(0., (height as f32 - crop_height).max(0.));
+    CropRect {
+        x,
+        y,
+        width: crop_width,
+        height: crop_height,
+    }
 }
 
-/// Décode l'image choisie et applique le plafond de côté du recadrage.
+/// Décode l'image choisie au plafond d'un avatar (les tests du backend).
+#[cfg(test)]
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
+    decode_for(bytes, &Target::Account)
+}
+
+/// Comme [`decode`], au plafond de la cible : un bandeau part souvent d'une
+/// photo large (jusqu'à 8192 px de côté), mais jamais de plus de pixels
+/// qu'un avatar de `MAX_SIDE`².
+pub fn decode_for(bytes: &[u8], target: &Target) -> Result<RgbaImage> {
+    let (max_side, too_large) = match target {
+        Target::Banner => (2 * MAX_SIDE, "gpui.imageTooLarge"),
+        _ => (MAX_SIDE, "gpui.avatarTooLarge"),
+    };
     let image = image::load_from_memory(bytes)
         .map_err(|_| anyhow::anyhow!(crate::i18n::t("gpui.unreadableImage")))?;
     let (width, height) = (image.width(), image.height());
     anyhow::ensure!(width > 0 && height > 0, crate::i18n::t("gpui.unreadableImage"));
     anyhow::ensure!(
-        width <= MAX_SIDE && height <= MAX_SIDE,
-        crate::i18n::t("gpui.avatarTooLarge")
+        width <= max_side
+            && height <= max_side
+            && u64::from(width) * u64::from(height) <= u64::from(MAX_SIDE) * u64::from(MAX_SIDE),
+        crate::i18n::t(too_large)
     );
     Ok(image.to_rgba8())
 }
@@ -152,34 +220,33 @@ pub fn reduce(source: &RgbaImage, side: u32) -> RgbaImage {
     image::imageops::resize(source, target_width, target_height, FilterType::Triangle)
 }
 
-/// Zone recadrée, redimensionnée en carré.
-pub fn square(source: &RgbaImage, rect: CropRect, out: u32, filter: FilterType) -> RgbaImage {
-    CROPS.fetch_add(1, Ordering::Relaxed);
+/// Zone recadrée, redimensionnée à `out` (largeur, hauteur).
+pub fn cropped(source: &RgbaImage, rect: CropRect, out: (u32, u32), filter: FilterType) -> RgbaImage {
+    CROPS.with(|crops| crops.set(crops.get() + 1));
     let width = source.width();
     let height = source.height();
-    let side = rect.side.round().max(1.) as u32;
-    let side = side.min(width).min(height);
-    let x = (rect.x.round().max(0.) as u32).min(width.saturating_sub(side));
-    let y = (rect.y.round().max(0.) as u32).min(height.saturating_sub(side));
-    let crop = image::imageops::crop_imm(source, x, y, side, side).to_image();
-    if side == out {
+    let crop_width = (rect.width.round().max(1.) as u32).min(width);
+    let crop_height = (rect.height.round().max(1.) as u32).min(height);
+    let x = (rect.x.round().max(0.) as u32).min(width.saturating_sub(crop_width));
+    let y = (rect.y.round().max(0.) as u32).min(height.saturating_sub(crop_height));
+    let crop = image::imageops::crop_imm(source, x, y, crop_width, crop_height).to_image();
+    if (crop_width, crop_height) == out {
         crop
     } else {
-        image::imageops::resize(&crop, out, out, filter)
+        image::imageops::resize(&crop, out.0, out.1, filter)
     }
 }
 
 /// JPEG qualité 90, comme `canvas.toBlob(..., "image/jpeg", 0.9)`.
-pub fn jpeg(square: &RgbaImage) -> Result<Vec<u8>> {
+pub fn jpeg(image: &RgbaImage) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(square)?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(image)?;
     Ok(bytes)
 }
 
 /// Recadrage final : l'image d'origine à la résolution de sortie, puis JPEG.
-pub fn final_jpeg(source: &RgbaImage, rect: CropRect) -> Result<Vec<u8>> {
-    let square = square(source, rect, OUT, FilterType::Lanczos3);
-    jpeg(&square)
+pub fn final_jpeg(source: &RgbaImage, rect: CropRect, out: (u32, u32)) -> Result<Vec<u8>> {
+    jpeg(&cropped(source, rect, out, FilterType::Lanczos3))
 }
 
 /// Image d'aperçu déterministe du harnais : quatre quadrants francs, pour
@@ -212,34 +279,37 @@ pub fn fixture(width: u32, height: u32) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    use super::{base_scale, clamp_offset, crop_rect, square, MAX_ZOOM, VIEW};
+    use super::{base_scale, clamp_offset, crop_rect, cropped, Target, MAX_ZOOM, VIEW};
     use image::imageops::FilterType;
+
+    /// Cadre carré des avatars et logos.
+    const CARRE: (f32, f32) = (VIEW, VIEW);
 
     #[test]
     fn le_cadrage_couvre_toute_la_zone_et_reste_centre() {
         // Paysage 1200×800 : au zoom 1, le carré fait la hauteur et se centre.
-        let rect = crop_rect(1200, 800, 1., (0., 0.));
-        assert!((rect.side - 800.).abs() < 0.01, "{rect:?}");
+        let rect = crop_rect(1200, 800, 1., (0., 0.), CARRE);
+        assert!((rect.width - 800.).abs() < 0.01, "{rect:?}");
         assert!((rect.x - 200.).abs() < 0.01, "{rect:?}");
         assert!((rect.y - 0.).abs() < 0.01, "{rect:?}");
         // Portrait 800×1200 : symétrique.
-        let rect = crop_rect(800, 1200, 1., (0., 0.));
-        assert!((rect.side - 800.).abs() < 0.01, "{rect:?}");
+        let rect = crop_rect(800, 1200, 1., (0., 0.), CARRE);
+        assert!((rect.width - 800.).abs() < 0.01, "{rect:?}");
         assert!((rect.x - 0.).abs() < 0.01, "{rect:?}");
         assert!((rect.y - 200.).abs() < 0.01, "{rect:?}");
         // Zoom 2 : le carré est deux fois plus petit, toujours au centre.
-        let rect = crop_rect(1200, 800, 2., (0., 0.));
-        assert!((rect.side - 400.).abs() < 0.01, "{rect:?}");
+        let rect = crop_rect(1200, 800, 2., (0., 0.), CARRE);
+        assert!((rect.width - 400.).abs() < 0.01, "{rect:?}");
         assert!((rect.x - 400.).abs() < 0.01, "{rect:?}");
         assert!((rect.y - 200.).abs() < 0.01, "{rect:?}");
         // Le zoom est borné à MAX_ZOOM : au-delà, le cadrage ne change plus.
         assert_eq!(
-            crop_rect(1200, 800, 9., (0., 0.)),
-            crop_rect(1200, 800, MAX_ZOOM, (0., 0.))
+            crop_rect(1200, 800, 9., (0., 0.), CARRE),
+            crop_rect(1200, 800, MAX_ZOOM, (0., 0.), CARRE)
         );
         assert_eq!(
-            crop_rect(1200, 800, 0.2, (0., 0.)),
-            crop_rect(1200, 800, 1., (0., 0.))
+            crop_rect(1200, 800, 0.2, (0., 0.), CARRE),
+            crop_rect(1200, 800, 1., (0., 0.), CARRE)
         );
     }
 
@@ -247,18 +317,18 @@ mod tests {
     fn le_deplacement_est_borne_et_amene_le_bord_de_l_image() {
         // Zoom 1.2 sur 1200×800 : 468 px de large à l'écran, donc 104 px de
         // marge de chaque côté — un glissement de 1000 px s'arrête là.
-        let (x, y) = clamp_offset((1000., 1000.), 1200, 800, 1.2);
+        let (x, y) = clamp_offset((1000., 1000.), 1200, 800, 1.2, CARRE);
         assert!((x - 104.).abs() < 0.01, "{x}");
         assert!((y - 26.).abs() < 0.01, "{y}");
         // À la borne droite, la fenêtre de cadrage touche le bord gauche.
-        let rect = crop_rect(1200, 800, 1.2, (x, y));
+        let rect = crop_rect(1200, 800, 1.2, (x, y), CARRE);
         assert!((rect.x - 0.).abs() < 0.01, "{rect:?}");
         // Même borne à gauche : le bord droit de l'image.
-        let rect = crop_rect(1200, 800, 1.2, (-x, 0.));
-        assert!((rect.x + rect.side - 1200.).abs() < 0.01, "{rect:?}");
+        let rect = crop_rect(1200, 800, 1.2, (-x, 0.), CARRE);
+        assert!((rect.x + rect.width - 1200.).abs() < 0.01, "{rect:?}");
         // Un déplacement hors bornes est ramené avant d'être appliqué.
-        let clamped = clamp_offset((5., -5.), 1200, 800, 1.);
-        let rect = crop_rect(1200, 800, 1., clamped);
+        let clamped = clamp_offset((5., -5.), 1200, 800, 1., CARRE);
+        let rect = crop_rect(1200, 800, 1., clamped, CARRE);
         assert!((rect.x - 184.62).abs() < 0.05, "{rect:?}");
     }
 
@@ -266,21 +336,21 @@ mod tests {
     fn la_copie_de_travail_garde_le_meme_cadrage_relatif() {
         // Une copie réduite de moitié donne le même rectangle relatif : c'est
         // ce qui autorise l'aperçu rapide sans changer le cadrage final.
-        let full = base_scale(1200, 800);
-        let half = base_scale(600, 400);
+        let full = base_scale(1200, 800, CARRE);
+        let half = base_scale(600, 400, CARRE);
         assert!((half - full * 2.).abs() < 1e-4, "{full} {half}");
-        let full_rect = crop_rect(1200, 800, 1.7, (30., -12.));
-        let half_rect = crop_rect(600, 400, 1.7, (30., -12.));
+        let full_rect = crop_rect(1200, 800, 1.7, (30., -12.), CARRE);
+        let half_rect = crop_rect(600, 400, 1.7, (30., -12.), CARRE);
         assert!((full_rect.x / 2. - half_rect.x).abs() < 0.01);
         assert!((full_rect.y / 2. - half_rect.y).abs() < 0.01);
-        assert!((full_rect.side / 2. - half_rect.side).abs() < 0.01);
+        assert!((full_rect.width / 2. - half_rect.width).abs() < 0.01);
     }
 
     #[test]
     fn le_rendu_de_sortie_est_un_carre_de_la_taille_demandee() {
         let source = super::fixture(1200, 800);
-        let rect = crop_rect(1200, 800, 1., (0., 0.));
-        let out = square(&source, rect, 256, FilterType::Lanczos3);
+        let rect = crop_rect(1200, 800, 1., (0., 0.), CARRE);
+        let out = cropped(&source, rect, (256, 256), FilterType::Lanczos3);
         assert_eq!(out.dimensions(), (256, 256));
         // Le repère blanc est au centre de l'image : un cadrage centré le
         // garde au centre de la sortie.
@@ -290,11 +360,11 @@ mod tests {
             "cadrage décentré : {centre:?}"
         );
         // Déplacé à la borne, le repère sort du cadre.
-        let offset = super::clamp_offset((1e6, 0.), 1200, 800, 1.);
-        let panned = square(
+        let offset = super::clamp_offset((1e6, 0.), 1200, 800, 1., CARRE);
+        let panned = cropped(
             &source,
-            crop_rect(1200, 800, 1., offset),
-            256,
+            crop_rect(1200, 800, 1., offset, CARRE),
+            (256, 256),
             FilterType::Triangle,
         );
         let centre = panned.get_pixel(128, 128);
@@ -304,7 +374,7 @@ mod tests {
         );
         // La sortie JPEG n'a pas de transparence : le masque rond de l'aperçu
         // est peint par l'interface, pas découpé ici.
-        let jpeg = super::final_jpeg(&source, rect).expect("jpeg");
+        let jpeg = super::final_jpeg(&source, rect, (256, 256)).expect("jpeg");
         assert_eq!(&jpeg[0..2], &[0xff, 0xd8], "en-tête JPEG attendu");
         assert!(jpeg.len() > 1000, "JPEG vide : {}", jpeg.len());
     }
@@ -321,18 +391,47 @@ mod tests {
         let light = super::reduce(&working, super::PREVIEW_TEX);
         assert_eq!(light.dimensions(), working.dimensions());
         assert_eq!(super::crops(), before, "réduire n'est pas découper");
-        let _ = square(&source, crop_rect(1200, 800, 1., (0., 0.)), 256, FilterType::Triangle);
+        let _ = cropped(&source, crop_rect(1200, 800, 1., (0., 0.), CARRE), (256, 256), FilterType::Triangle);
         assert_eq!(super::crops(), before + 1, "une découpe doit être comptée");
     }
 
     #[test]
     fn le_plafond_de_zoom_ne_deborde_jamais_la_source() {
         for zoom in [1., 2.5, MAX_ZOOM] {
-            let rect = crop_rect(1200, 800, zoom, (1e6, -1e6));
+            let rect = crop_rect(1200, 800, zoom, (1e6, -1e6), CARRE);
             assert!(rect.x >= 0. && rect.y >= 0.);
-            assert!(rect.x + rect.side <= 1200.01);
-            assert!(rect.y + rect.side <= 800.01);
-            assert!((rect.side * base_scale(1200, 800) * zoom - VIEW).abs() < 0.01);
+            assert!(rect.x + rect.width <= 1200.01);
+            assert!(rect.y + rect.height <= 800.01);
+            assert!((rect.width * base_scale(1200, 800, CARRE) * zoom - VIEW).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn la_banniere_se_cadre_en_3_1_et_sort_sans_agrandir() {
+        let cadre = Target::Banner.frame();
+        assert_eq!(cadre.0 / cadre.1, 3.);
+        // Photo 1600×1200 : au zoom 1, le bandeau prend toute la largeur et
+        // se centre en hauteur.
+        let rect = crop_rect(1600, 1200, 1., (0., 0.), cadre);
+        assert!((rect.width - 1600.).abs() < 0.01, "{rect:?}");
+        assert!((rect.height - 533.33).abs() < 0.01, "{rect:?}");
+        assert!((rect.y - 333.33).abs() < 0.01, "{rect:?}");
+        // Glisser vers le bas jusqu'à la borne montre le haut de la photo ;
+        // à zoom 1, aucun jeu en largeur.
+        let offset = clamp_offset((1e6, 1e6), 1600, 1200, 1., cadre);
+        assert!(offset.0.abs() < 0.01, "{offset:?}");
+        assert!(crop_rect(1600, 1200, 1., offset, cadre).y.abs() < 0.01);
+        // Image déjà plus large que 3:1 : le bandeau prend la hauteur.
+        let large = crop_rect(4000, 1000, 1., (0., 0.), cadre);
+        assert!((large.width - 3000.).abs() < 0.01, "{large:?}");
+        assert!((large.height - 1000.).abs() < 0.01, "{large:?}");
+        // Sortie : 1500×500 au plus, jamais agrandie, toujours 3:1 exact.
+        assert_eq!(Target::Banner.output(large), (1500, 500));
+        assert_eq!(Target::Banner.output(crop_rect(1000, 600, 1., (0., 0.), cadre)), (999, 333));
+        assert_eq!(Target::Account.output(large), (256, 256));
+        let source = super::fixture(1600, 1200);
+        let jpeg = super::final_jpeg(&source, rect, Target::Banner.output(rect)).unwrap();
+        let image = image::load_from_memory(&jpeg).unwrap();
+        assert_eq!((image.width(), image.height()), (1500, 500));
     }
 }

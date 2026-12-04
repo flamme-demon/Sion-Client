@@ -1,7 +1,7 @@
 //! Éditeur de recadrage d'image — port de `src/components/chat/ImageCropper.tsx`.
 //!
-//! Ouvert depuis le panneau Compte (avatar), la fenêtre « Gérer l'Espace »
-//! (logo) et les paramètres d'un salon (logo). La modale est peinte à la racine
+//! Ouvert depuis le panneau Compte (avatar, bannière en 3:1), la fenêtre
+//! « Gérer l'Espace » (logo) et les paramètres d'un salon (logo). La modale est peinte à la racine
 //! de la fenêtre, par-dessus la surface qui l'a ouverte — dans Tauri le
 //! recadreur s'ouvre depuis une boîte modale et doit passer devant elle.
 //!
@@ -101,6 +101,7 @@ impl CropSession {
             self.source.height(),
             self.zoom,
             self.offset,
+            self.target.frame(),
         )
     }
 
@@ -114,12 +115,18 @@ impl CropSession {
             self.source.width(),
             self.source.height(),
             self.zoom,
+            self.target.frame(),
         );
     }
 
     fn set_offset(&mut self, offset: (f32, f32)) {
-        self.offset =
-            image_crop::clamp_offset(offset, self.source.width(), self.source.height(), self.zoom);
+        self.offset = image_crop::clamp_offset(
+            offset,
+            self.source.width(),
+            self.source.height(),
+            self.zoom,
+            self.target.frame(),
+        );
     }
 }
 
@@ -237,7 +244,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> std::result::Result<(), String> {
-        match image_crop::decode(bytes) {
+        match image_crop::decode_for(bytes, &target) {
             Ok(source) => {
                 self.open_crop(target, source, window, cx);
                 Ok(())
@@ -283,8 +290,8 @@ impl SionApp {
         cx.notify();
     }
 
-    /// Valide : recadre l'image d'origine à 256 px et envoie le JPEG au niveau
-    /// qui a ouvert l'éditeur.
+    /// Valide : recadre l'image d'origine (256 px, ou bandeau 3:1) et envoie le
+    /// JPEG au niveau qui a ouvert l'éditeur.
     pub(super) fn crop_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.crop.as_ref() else {
             return;
@@ -299,7 +306,8 @@ impl SionApp {
         let crops = self
             .preview_mode
             .then(|| image_crop::crops().saturating_sub(session.crops_at_open));
-        let jpeg = match image_crop::final_jpeg(&source, rect) {
+        let out = target.output(rect);
+        let jpeg = match image_crop::final_jpeg(&source, rect, out) {
             Ok(jpeg) => jpeg,
             Err(error) => {
                 self.set_error(error.to_string());
@@ -314,15 +322,18 @@ impl SionApp {
             let payload = json!({
                 "target": target.key(),
                 "round": target.round(),
-                "rect": { "x": rect.x, "y": rect.y, "side": rect.side },
+                "rect": { "x": rect.x, "y": rect.y, "side": rect.width, "width": rect.width, "height": rect.height },
                 "clamped": {
                     "x": (rect.x * 100.).round() / 100.,
                     "y": (rect.y * 100.).round() / 100.,
-                    "side": (rect.side * 100.).round() / 100.,
+                    "side": (rect.width * 100.).round() / 100.,
+                    "width": (rect.width * 100.).round() / 100.,
+                    "height": (rect.height * 100.).round() / 100.,
                 },
+                "frame": [target.frame().0, target.frame().1],
                 "zoom": session.zoom,
                 "offset": [session.offset.0, session.offset.1],
-                "out": [image_crop::OUT, image_crop::OUT],
+                "out": [out.0, out.1],
                 "bytes": jpeg.len(),
                 // Découpes CPU exécutées depuis l'ouverture de l'éditeur.
                 "crops": crops.unwrap_or(0),
@@ -361,6 +372,13 @@ impl SionApp {
                         .dispatch(Action::RoomAvatarUpload { id, room, jpeg });
                 }
             }
+            Target::Banner => {
+                self.banner_uploading = true;
+                self.account_notice = None;
+                if !self.preview_mode {
+                    self.backend.dispatch(Action::ProfileBannerUpload { jpeg });
+                }
+            }
         }
         cx.notify();
     }
@@ -380,24 +398,28 @@ impl SionApp {
         let texture = session.texture();
         let (image_width, image_height) = session.size;
         let dragging = session.drag.is_some();
-        // Le cadre peint une bordure de 2 px : c'est sa boîte de contenu
-        // (VIEW - 4) qui porte l'image. L'échelle et le déplacement y sont
-        // ajustés du même rapport, pour que la zone visible soit exactement le
-        // rectangle envoyé à la validation.
-        let side = image_crop::VIEW - 4.;
-        let ratio = side / image_crop::VIEW;
-        let scale = image_crop::base_scale(image_width, image_height) * zoom * ratio;
+        let cadre = session.target.frame();
+        // Le cadre peint une bordure de 2 px : c'est sa boîte de contenu qui
+        // porte l'image, aux proportions exactes du cadre (largeur − 4, et la
+        // hauteur du même rapport). L'échelle et le déplacement y sont ajustés
+        // de ce rapport, pour que la zone visible soit exactement le
+        // rectangle envoyé à la validation. Carré : 260 de boîte, 256 de
+        // contenu, comme avant.
+        let ratio = (cadre.0 - 4.) / cadre.0;
+        let contenu = (cadre.0 - 4., cadre.1 * ratio);
+        let boite = (cadre.0, contenu.1 + 4.);
+        let scale = image_crop::base_scale(image_width, image_height, cadre) * zoom * ratio;
         let width = image_width as f32 * scale;
         let height = image_height as f32 * scale;
-        let left = (side - width) / 2. + session.offset.0 * ratio;
-        let top = (side - height) / 2. + session.offset.1 * ratio;
-        let rayon = if round { image_crop::VIEW / 2. } else { 12. };
+        let left = (contenu.0 - width) / 2. + session.offset.0 * ratio;
+        let top = (contenu.1 - height) / 2. + session.offset.1 * ratio;
+        let rayon = if round { boite.0 / 2. } else { 12. };
         let frame = div()
             .id("image-cropper-frame")
             .relative()
             .flex_shrink_0()
-            .w(px(image_crop::VIEW))
-            .h(px(image_crop::VIEW))
+            .w(px(boite.0))
+            .h(px(boite.1))
             .overflow_hidden()
             .when(round, |d| d.rounded_full())
             .when(!round, |d| d.rounded(px(12.)))
@@ -487,14 +509,14 @@ impl SionApp {
         let cadrage = div()
             .relative()
             .flex_shrink_0()
-            .w(px(image_crop::VIEW))
-            .h(px(image_crop::VIEW))
+            .w(px(boite.0))
+            .h(px(boite.1))
             .child(frame)
             .child(corner_mask(rayon, p.card));
 
         let panel = div()
             .id("image-cropper-dialog")
-            .w(px(image_crop::VIEW + 40.))
+            .w(px(boite.0 + 40.))
             .max_h(relative(0.94))
             .relative()
             .p(px(20.))
@@ -595,7 +617,7 @@ impl SionApp {
             );
 
         // La fenêtre reste dans la surface utile même sur une petite fenêtre.
-        let width = (image_crop::VIEW + 40.).min(f32::from(viewport.width) - 24.);
+        let width = (boite.0 + 40.).min(f32::from(viewport.width) - 24.);
         self.modal_backdrop(
             "image-cropper",
             gpui::rgba(0x00000080),

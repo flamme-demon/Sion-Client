@@ -1,5 +1,8 @@
 use super::*;
 
+/// Bannière de l'aperçu (scénario `parity-member-menu-admin`).
+pub(super) const PREVIEW_BANNER: &str = "mxc://sion.test/preview-banner";
+
 #[derive(Clone)]
 pub(super) struct MemberMenu {
     pub user: String,
@@ -88,6 +91,7 @@ impl SionApp {
                 "my_power":details.map(|d| d.moi).unwrap_or(0),"ignored":false,
                 "version":{"version":"2.0.2","os":"Linux"},"common":["!preview-3:sion.test"],
                 "server_admin":self.server_admin(),
+                "banner": self.images.contains_key(PREVIEW_BANNER).then_some(PREVIEW_BANNER),
             });
         } else {
             self.backend.dispatch(Action::Query {
@@ -268,19 +272,26 @@ impl SionApp {
         let separator = || div().h(px(1.)).mx(px(14.)).my(px(4.)).bg(p.border);
         let mut content = div().flex().flex_col();
         if let Some(banner) = menu.data["banner"].as_str() {
-            content =
-                content.child(
-                    div()
-                        .relative()
-                        .h(px(76.))
-                        .w_full()
-                        .overflow_hidden()
-                        .rounded(px(8.))
-                        .child(self.watch_image(banner, 512))
-                        .children(self.images.get(banner).map(|image| {
-                            img(image.clone()).size_full().object_fit(ObjectFit::Cover)
-                        })),
-                );
+            // 3:1 exact, comme l'éditeur de recadrage et Tauri : le bandeau
+            // montre ce que son auteur a cadré, sans rognure supplémentaire.
+            let mut bandeau = div()
+                .relative()
+                .w_full()
+                .overflow_hidden()
+                .rounded(px(8.))
+                .child(self.record_bounds("member-menu-banner"))
+                .child(self.watch_image(banner, 512))
+                .children(self.images.get(banner).map(|image| {
+                    // Hors du flux : la taille propre de l'image (1500×500)
+                    // ne doit pas agrandir le bandeau.
+                    img(image.clone())
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                }));
+            bandeau.style().aspect_ratio = Some(3.);
+            content = content.child(bandeau);
         }
         content = content.child(
             div()

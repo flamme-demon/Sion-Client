@@ -227,8 +227,39 @@ def french(window, process, log, destination):
     f.wait(lambda: (f.account().get("notice") or {}).get("ok") is True, "Message du nom absent")
     f.capture("04-name-saved")
 
-    # Bannière : état occupé puis retour au repos.
+    # Bannière : l'éditeur s'ouvre en 3:1 sur l'image de l'aperçu (1800×1200),
+    # le bandeau se déplace au glisser, puis part en 1500×500.
     f.click("account-banner")
+    f.wait(lambda: "image-cropper-frame" in f.layout() and "crop-confirm" in f.layout(),
+           "La bannière n’ouvre pas l’éditeur de recadrage")
+    frame = f.bounds("image-cropper-frame")
+    assert abs(frame[2] - 446) < 1.5 and abs(frame[3] - 446 / 3) < 1.5, f"Cadre de bannière non 3:1 : {frame}"
+    image = f.bounds("image-cropper-image")
+    assert image[2] >= frame[2] - 1 and image[3] >= frame[3] - 1, f"L’image ne couvre pas le bandeau : {image}"
+    f.capture("05-banner-editor")
+    x, y = frame[0] + frame[2] / 2, frame[1] + frame[3] / 2
+    f.point(x, y)
+    f.xdo("mousedown", 1)
+    for step in range(1, 6):
+        f.xdo("mousemove", "--window", f.window, round(x), round(y + 40 * step / 5))
+        time.sleep(.06)
+    f.xdo("mouseup", 1)
+    time.sleep(.3)
+    f.wait(lambda: "image-cropper-image" in f.layout(), "L’éditeur de bannière s’est fermé pendant le glisser")
+    moved = f.bounds("image-cropper-image")
+    assert abs(moved[0] - image[0]) <= 1 and 35 < moved[1] - image[1] < 45, \
+        f"Le bandeau n’a pas suivi le glisser vertical : {image} -> {moved}"
+    f.capture("05-banner-moved")
+    f.click("crop-confirm", None)
+    f.wait(lambda: "image-cropper" not in f.layout(), "Valider ne ferme pas l’éditeur de bannière")
+    crop = f.load("preview-crop.json")
+    assert crop["target"] == "banner" and crop["round"] is False, crop
+    assert crop["frame"] == [450, 150] and crop["out"] == [1500, 500], crop
+    assert crop["crops"] == 0, f"Recadrage CPU pendant le glisser : {crop['crops']}"
+    rect = crop["rect"]
+    # Échelle 0,25 (450 / 1800) : 40 px vers le bas montrent 160 px plus haut.
+    assert abs(rect["width"] - 1800) < 1.5 and abs(rect["height"] - 600) < 1.5 \
+        and abs(rect["y"] - 140) < 3, f"Rectangle de bannière inattendu : {rect}"
     f.wait(lambda: f.account()["banner_uploading"] is True, "L’état occupé de la bannière n’apparaît pas")
     f.capture("05-banner-busy")
     f.command("banner-done")

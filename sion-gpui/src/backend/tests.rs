@@ -449,9 +449,9 @@ fn un_avatar_est_recadre_en_carre_256_pixels_avant_l_envoi() {
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
     let decoded = decode(&png).unwrap();
-    let rect = crop_rect(decoded.width(), decoded.height(), 1., (0., 0.));
-    assert!((rect.side - 240.).abs() < 0.01, "{rect:?}");
-    let jpeg = final_jpeg(&decoded, rect).unwrap();
+    let rect = crop_rect(decoded.width(), decoded.height(), 1., (0., 0.), (crate::image_crop::VIEW, crate::image_crop::VIEW));
+    assert!((rect.width - 240.).abs() < 0.01, "{rect:?}");
+    let jpeg = final_jpeg(&decoded, rect, (256, 256)).unwrap();
     let decoded = image::load_from_memory(&jpeg).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (256, 256));
     assert!(jpeg.starts_with(&[0xFF, 0xD8]), "l'avatar part en JPEG");

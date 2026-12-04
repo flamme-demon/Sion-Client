@@ -2152,8 +2152,12 @@ impl SionApp {
             }
             Event::AvatarPicked { target, bytes } => {
                 let account = matches!(target, crate::image_crop::Target::Account);
+                let banner = matches!(target, crate::image_crop::Target::Banner);
                 if account {
                     self.avatar_uploading = false;
+                }
+                if banner {
+                    self.banner_uploading = false;
                 }
                 if let Err(message) = self.open_crop_bytes(target, &bytes, window, cx) {
                     // Le fichier choisi n'est pas une image lisible : la
@@ -2162,7 +2166,18 @@ impl SionApp {
                         self.account_notice =
                             Some((false, t("settings.errorProfile").to_owned()));
                     }
+                    if banner {
+                        self.account_notice = Some((false, t("account.bannerError").to_owned()));
+                    }
                     self.set_error(message);
+                }
+                cx.notify();
+            }
+            Event::BannerPickClosed { error } => {
+                self.banner_uploading = false;
+                if let Some(error) = error {
+                    self.account_notice = Some((false, t("account.bannerError").to_owned()));
+                    self.set_error(error);
                 }
                 cx.notify();
             }
@@ -4183,17 +4198,32 @@ impl SionApp {
                 }
             }
             UiAction::ProfileBanner(clear) => {
-                if self.banner_uploading {
+                if self.banner_uploading || self.crop.is_some() {
                     return;
                 }
-                self.banner_uploading = true;
                 self.account_notice = None;
                 if self.preview_mode {
                     self.preview_settings_action(
                         "account-banner",
                         if clear { "remove" } else { "pick" },
                     );
+                    // L'aperçu n'a pas de sélecteur de fichiers : l'éditeur
+                    // 3:1 s'ouvre sur une image déterministe (harnais).
+                    #[cfg(debug_assertions)]
+                    if !clear {
+                        self.open_crop(
+                            crate::image_crop::Target::Banner,
+                            crate::image_crop::fixture(1800, 1200),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    self.banner_uploading = true;
                 } else {
+                    // Occupé pendant le sélecteur (pas de second sélecteur),
+                    // puis pendant le téléversement après recadrage.
+                    self.banner_uploading = true;
                     self.backend.dispatch(Action::ProfileBanner(clear));
                 }
             }

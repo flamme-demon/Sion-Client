@@ -614,6 +614,7 @@
     },
     "audioOutputTestFailed": "Impossible de démarrer le test haut-parleur.",
     "avatarTooLarge": "Avatar trop volumineux (20 Mio maximum).",
+    "imageTooLarge": "Image trop grande (20 Mio et 8192 px de côté maximum).",
     "unreadableImage": "Image illisible.",
     "settings": {
       "videoModuleTitle": "Module vidéo intégré",

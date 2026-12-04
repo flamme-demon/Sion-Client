@@ -614,6 +614,7 @@
     },
     "audioOutputTestFailed": "Could not start the speaker test.",
     "avatarTooLarge": "Avatar too large (20 MiB maximum).",
+    "imageTooLarge": "Image too large (20 MiB and 8192 px per side maximum).",
     "unreadableImage": "Unreadable image.",
     "settings": {
       "videoModuleTitle": "Built-in video module",

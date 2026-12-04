@@ -2739,6 +2739,15 @@ impl SionApp {
         }
         if scenario == "parity-member-menu-admin" {
             Arc::make_mut(self.details.get_mut(&room).unwrap()).moi = 100;
+            // Bannière 1500×500 (sortie de l'éditeur) : le menu doit la
+            // montrer en 3:1 exact, sans que sa taille propre l'agrandisse.
+            let bitmap = image::RgbaImage::from_fn(1500, 500, |x, y| {
+                image::Rgba([(40 + x / 8) as u8, (60 + y / 4) as u8, 150, 255])
+            });
+            self.images.insert(
+                super::member_menu::PREVIEW_BANNER.into(),
+                Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
+            );
         }
         if scenario.starts_with("parity-members-band") || scenario == "parity-wave" {
             self.notice = None;
