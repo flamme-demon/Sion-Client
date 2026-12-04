@@ -9157,6 +9157,13 @@ fn prepare_share_capture(
         source.id(),
         source.title()
     );
+    // Sous Windows, l'overlay des curseurs des spectateurs se place sur ce
+    // moniteur (`moniteur_par_index`) ; sans lui, il couvre tout le bureau
+    // virtuel et, avec deux écrans, les pointeurs tombent à côté. Même
+    // identifiant que Tauri (`voice_engine.rs`), annoncé avant l'ouverture
+    // de l'overlay, qui suit la première image.
+    #[cfg(all(feature = "native-voice", not(target_os = "android")))]
+    crate::cursor_overlay::cursor_overlay_set_shared_screen(Some(source.id()));
     let video = NativeVideoSource::new(
         VideoResolution {
             width: config.max_width,
