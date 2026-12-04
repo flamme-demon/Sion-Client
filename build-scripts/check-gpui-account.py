@@ -339,6 +339,12 @@ def french(window, process, log, destination):
     f.click("account-phone")
     f.wait(lambda: "password" in f.status()["fields"], "Formulaire téléphone absent")
     f.wait(lambda: "login-qr-hint" in f.layout(), "Hint du mot de passe absent")
+    # Les deux lignes d'explication passaient sous l'estimation de hauteur du
+    # formulaire : Annuler et Confirmer sortaient de la fenêtre.
+    f.wait(lambda: "submit-form" in f.layout(), "Bouton Confirmer absent")
+    for button in ("cancel-form", "submit-form"):
+        assert f.contains(f.bounds("dialog"), f.bounds(button)), \
+            f"{button} déborde de la fenêtre QR : {f.bounds(button)} hors de {f.bounds('dialog')}"
     f.capture("10-phone-password")
     f.type("motdepasse")
     f.key("Return")

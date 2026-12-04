@@ -1297,6 +1297,13 @@ impl SionApp {
             overlay.kind,
             OverlayKind::Form(FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)
         );
+        // Mot de passe avant le QR : une explication de deux lignes au-dessus
+        // du champ, que l'estimation par champ ne compte pas (les boutons
+        // sortaient de la fenêtre). À la hauteur de son contenu, erreur de
+        // mot de passe comprise.
+        let fit_content = moderation
+            || (matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
+                && overlay.data["qr"] != true);
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
@@ -1408,7 +1415,7 @@ impl SionApp {
                     .into_any_element()
             }
         };
-        let body = if confirm_only || moderation {
+        let body = if confirm_only || fit_content {
             div().flex().flex_col().child(content)
         } else {
             div().flex_1().min_h_0().flex().gap_6().child(
@@ -1439,7 +1446,7 @@ impl SionApp {
                 920.
             }))
             .max_w(relative(0.94))
-            .when(!confirm_only && !moderation, |d| {
+            .when(!confirm_only && !fit_content, |d| {
                 d.h(px(if compact { compact_height } else { 650. }))
             })
             .max_h(relative(0.90))
