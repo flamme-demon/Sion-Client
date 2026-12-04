@@ -736,6 +736,51 @@ fn preview_voice_reference(url: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Mode aperçu de développement : le serveur de fixture des liens écoute sur
+/// la boucle locale. Jamais vrai hors build debug.
+fn link_fixture_allows_private() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("SION_GPUI_PREVIEW_LINK_FIXTURE").is_some()
+}
+
+/// Média http(s) : image d'aperçu de lien, GIF, son de signal. L'adresse vient
+/// souvent du message de quelqu'un d'autre et part de cette machine : jamais
+/// vers une cible locale ou privée, ni d'emblée, ni après redirection, ni par
+/// un nom qui y pointe (même garde que les aperçus, module partagé).
+pub(crate) async fn download_http(url: &str, allow_private: bool) -> Result<Vec<u8>> {
+    const MAX_BYTES: usize = 100 * 1024 * 1024;
+    static PUBLIC: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    crate::link_preview_fetch::validate_preview_url_with(url, allow_private)
+        .map_err(anyhow::Error::msg)?;
+    let client = if allow_private {
+        reqwest::Client::new()
+    } else {
+        PUBLIC
+            .get_or_init(|| {
+                crate::link_preview_fetch::public_client_builder()
+                    .build()
+                    .unwrap_or_else(|error| {
+                        log::error!("[Sion] client HTTP des médias indisponible : {error}");
+                        crate::link_preview_fetch::client().clone()
+                    })
+            })
+            .clone()
+    };
+    let mut response = client.get(url).send().await?.error_for_status()?;
+    anyhow::ensure!(
+        response.content_length().unwrap_or(0) <= MAX_BYTES as u64,
+        t("gpui.ui.media_too_large")
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(
+            bytes.len() + chunk.len() <= MAX_BYTES,
+            t("gpui.ui.media_too_large")
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 pub struct Backend {
     pub core: Arc<CoeurMatrix>,
     pub runtime: Arc<crate::runtime::Runtime>,
@@ -1537,8 +1582,7 @@ impl Backend {
                 // 2) Appareil, en secours (ou seul selon le réglage). La garde
                 // SSRF est dans le module partagé avec Tauri.
                 if preview.is_none() && client_fallback {
-                    let allow_private = cfg!(debug_assertions)
-                        && std::env::var_os("SION_GPUI_PREVIEW_LINK_FIXTURE").is_some();
+                    let allow_private = link_fixture_allows_private();
                     preview = tokio::time::timeout(
                         std::time::Duration::from_secs(10),
                         crate::link_preview_fetch::fetch_link_preview_allowing_private(
@@ -4132,24 +4176,7 @@ impl Backend {
             url.starts_with("https://") || url.starts_with("http://"),
             t("gpui.ui.unsupported_media_address")
         );
-        let mut response = reqwest::Client::new()
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?;
-        anyhow::ensure!(
-            response.content_length().unwrap_or(0) <= 100 * 1024 * 1024,
-            t("gpui.ui.media_too_large")
-        );
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            anyhow::ensure!(
-                bytes.len() + chunk.len() <= 100 * 1024 * 1024,
-                t("gpui.ui.media_too_large")
-            );
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+        download_http(url, link_fixture_allows_private()).await
     }
 
     pub async fn cached_media(&self, url: &str, name: &str) -> Result<PathBuf> {

@@ -210,7 +210,14 @@ impl Backend {
             matches!(parsed.scheme(), "http" | "https"),
             t("gpui.ui.choose_an_http_or_https_address")
         );
-        let bytes = tokio::time::timeout(Duration::from_secs(30), self.media(&url)).await??;
+        // Adresse tapée par l'utilisateur lui-même : son propre réseau local
+        // (NAS, serveur maison) reste permis, contrairement aux médias venus
+        // des messages des autres.
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::backend::download_http(&url, true),
+        )
+        .await??;
         let file = tempfile::Builder::new().suffix(".audio").tempfile()?;
         crate::config::private_write(file.path(), &bytes)?;
         self.install_cue(key, file.path().into(), "Audio".into(), gain)

@@ -521,3 +521,50 @@ fn un_echec_de_lecture_apres_creation_conserve_l_id_de_l_espace() {
     assert_eq!(complet["space"], "!cree:sion.test");
     assert!(complet["partial_failures"].as_array().unwrap().is_empty());
 }
+
+/// Petit serveur HTTP local : `/` redirige vers `location`, toute autre page
+/// répond « secret ». Renvoie le port et le compteur des pages secrètes servies.
+fn redirecting_server(
+    location: impl Fn(u16) -> String + Send + 'static,
+) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let secrets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let served = secrets.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..read]);
+            let reply = if request.starts_with("GET / ") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    location(port)
+                )
+            } else {
+                served.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret".into()
+            };
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (port, secrets)
+}
+
+#[tokio::test]
+async fn media_from_messages_never_reaches_the_local_network() {
+    let (port, secrets) = redirecting_server(|port| format!("http://127.0.0.1:{port}/secret"));
+    // Adresse privée d'emblée : refusée avant toute connexion.
+    assert!(download_http(&format!("http://127.0.0.1:{port}/secret"), false).await.is_err());
+    // Redirection vers le réseau local : refusée AVANT d'être suivie. Le
+    // premier saut est forcé ici par le client public lui-même (un vrai
+    // appelant aurait refusé l'adresse de départ).
+    let client = crate::link_preview_fetch::public_client_builder().build().unwrap();
+    assert!(client.get(format!("http://127.0.0.1:{port}/")).send().await.is_err());
+    assert!(crate::link_preview_fetch::client().get(format!("http://127.0.0.1:{port}/")).send().await.is_err());
+    assert_eq!(secrets.load(std::sync::atomic::Ordering::SeqCst), 0, "aucune page privée servie");
+    // L'adresse tapée par l'utilisateur lui-même (son de signal) passe.
+    assert_eq!(download_http(&format!("http://127.0.0.1:{port}/secret"), true).await.unwrap(), b"secret");
+}
