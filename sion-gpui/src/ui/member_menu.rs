@@ -201,6 +201,8 @@ impl SionApp {
                 if let Some(overlay) = &mut self.overlay {
                     if !account_action {
                         overlay.room = menu.room;
+                        // Nommée dans la phrase de confirmation.
+                        overlay.data = json!({"name": menu.name});
                     }
                 }
                 return;

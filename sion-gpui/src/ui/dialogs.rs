@@ -7,7 +7,10 @@ use super::components::DialogButton;
 fn submit_presentation(form: &FormKind) -> (&'static str, DialogButton) {
     match form {
         FormKind::DeleteBoardEntry => (t("boardDelete.confirm"), DialogButton::Danger),
-        FormKind::Kick | FormKind::VoiceKick => (t("gpui.roomThresholdKick"), DialogButton::Danger),
+        FormKind::Kick => (t("gpui.roomThresholdKick"), DialogButton::Danger),
+        // Même mot que l'entrée du menu (Tauri) : ce n'est pas une expulsion
+        // du salon.
+        FormKind::VoiceKick => (t("contextMenu.kickVoice"), DialogButton::Danger),
         FormKind::Ban => (t("gpui.roomThresholdBan"), DialogButton::Danger),
         FormKind::RemoveDevice | FormKind::DeleteAccount => {
             (t("admin.actions.confirmYes"), DialogButton::Danger)
@@ -438,14 +441,21 @@ impl SionApp {
                     );
                 }
             }
-            FormKind::Kick | FormKind::VoiceKick | FormKind::Ban => add(
-                "reason",
-                t("gpui.ui.reason"),
-                String::new(),
-                false,
-                false,
-                true,
-            ),
+            FormKind::Kick | FormKind::VoiceKick | FormKind::Ban => {
+                // Une ligne, sans libellé : la raison est facultative et la
+                // phrase de confirmation dit déjà à qui elle s'applique
+                // (fenêtre Tauri du kick).
+                add("reason", "", String::new(), false, false, false);
+                placeholders.push((
+                    "reason",
+                    if matches!(kind, FormKind::VoiceKick) {
+                        t("contextMenu.kickReason")
+                    } else {
+                        t("gpui.moderationReason")
+                    }
+                    .to_owned(),
+                ));
+            }
             FormKind::GenerateVoice => {
                 let voice = self
                     .sounds
@@ -501,6 +511,9 @@ impl SionApp {
                     | FormKind::ImportMeme
                     | FormKind::LoginQr
                     | FormKind::RemoveDevice
+                    | FormKind::Kick
+                    | FormKind::VoiceKick
+                    | FormKind::Ban
             ) {
                 let is_url = field.key == "url";
                 let is_range = matches!(field.key, "start" | "end");
@@ -1278,6 +1291,12 @@ impl SionApp {
             OverlayKind::Form(FormKind::DeleteBoardEntry | FormKind::LogoutConfirm)
         ) && overlay.fields.is_empty()
             && overlay.flags.is_empty();
+        // Kick, expulsion, bannissement : une phrase et une ligne de raison.
+        // Étroite et à la hauteur de son contenu, comme la fenêtre Tauri.
+        let moderation = matches!(
+            overlay.kind,
+            OverlayKind::Form(FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)
+        );
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
@@ -1389,7 +1408,7 @@ impl SionApp {
                     .into_any_element()
             }
         };
-        let body = if confirm_only {
+        let body = if confirm_only || moderation {
             div().flex().flex_col().child(content)
         } else {
             div().flex_1().min_h_0().flex().gap_6().child(
@@ -1410,7 +1429,9 @@ impl SionApp {
         let mut dialog = div()
             .id("dialog")
             .relative()
-            .w(px(if confirm_only {
+            .w(px(if moderation {
+                420.
+            } else if confirm_only {
                 460.
             } else if compact {
                 500.
@@ -1418,7 +1439,9 @@ impl SionApp {
                 920.
             }))
             .max_w(relative(0.94))
-            .when(!confirm_only, |d| d.h(px(if compact { compact_height } else { 650. })))
+            .when(!confirm_only && !moderation, |d| {
+                d.h(px(if compact { compact_height } else { 650. }))
+            })
             .max_h(relative(0.90))
             .when(compact, |d| d.p(px(20.)))
             .when(!compact, |d| d.p_6())
@@ -1491,7 +1514,15 @@ impl SionApp {
         let Some(overlay) = &self.overlay else {
             return div().into_any_element();
         };
-        let mut body = div().flex().flex_col().gap_5();
+        let moderation = matches!(
+            overlay.kind,
+            OverlayKind::Form(FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)
+        );
+        // Kick, expulsion, bannissement : espacement serré de la fenêtre Tauri.
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(if moderation { 14. } else { 20. }));
         let preview = overlay.data.get("conservation_preview").is_some()
             || overlay.data.get("import_preview").is_some();
         if let Some(retention) = overlay.data.get("conservation") {
@@ -1519,6 +1550,27 @@ impl SionApp {
                 .child(self.caption(t("qr.passwordHint")))
                 .child(self.record_bounds("login-qr-hint"));
         }
+        if let OverlayKind::Form(kind @ (FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)) =
+            &overlay.kind
+        {
+            let name = overlay.data["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&overlay.target)
+                .to_owned();
+            let key = match kind {
+                FormKind::VoiceKick => "contextMenu.kickConfirm",
+                FormKind::Kick => "gpui.kickConfirm",
+                _ => "gpui.banConfirm",
+            };
+            body = body.child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.5))
+                    .text_color(self.palette.muted)
+                    .child(t_args(key, &[("name", name)])),
+            );
+        }
         for field in &overlay.fields {
             let disabled = preview || field.key == "source";
             let input = match &field.input {
@@ -1539,7 +1591,7 @@ impl SionApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(self.caption(field.label))
+                    .when(!field.label.is_empty(), |d| d.child(self.caption(field.label)))
                     .child(input),
             );
         }

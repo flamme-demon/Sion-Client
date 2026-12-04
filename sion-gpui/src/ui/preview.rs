@@ -1893,6 +1893,19 @@ impl SionApp {
             "models" => self.open_page(Page::Models, window, cx),
             "emoji" => self.act(UiAction::EmojiPicker(String::new()), window, cx),
             "notifications" => self.open_page(Page::Notifications, window, cx),
+            // Fenêtres de modération ouvertes depuis le menu d'un membre (le
+            // menu de l'aperçu n'ouvre pas de formulaire).
+            "moderation-voice-kick" | "moderation-kick" | "moderation-ban" => {
+                let kind = match scenario {
+                    "moderation-voice-kick" => FormKind::VoiceKick,
+                    "moderation-kick" => FormKind::Kick,
+                    _ => FormKind::Ban,
+                };
+                self.open_form(kind, "@lou:sion.test".into(), window, cx);
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.data = json!({"name": "Lou"});
+                }
+            }
             "import-sound" => self.open_form(FormKind::ImportSound, String::new(), window, cx),
             "import-video" => self.open_form(FormKind::ImportMeme, String::new(), window, cx),
             "admin" => {
