@@ -28,6 +28,9 @@ pub(super) struct CropSession {
     light: Arc<RenderImage>,
     pub(super) zoom: f32,
     pub(super) offset: (f32, f32),
+    /// Couleur des bords de l'image : fond du cadre quand on dézoome, la
+    /// même que `image_crop::cropped` met dans les bandes du JPEG.
+    fill: Hsla,
     drag: Option<CropDrag>,
     /// Découpes CPU déjà exécutées à l'ouverture : le harnais vérifie qu'un
     /// glisser n'en ajoute aucune (aucun recadrage n'est refait en direct).
@@ -66,6 +69,14 @@ impl CropSession {
         let light = image_crop::reduce(&working, image_crop::PREVIEW_TEX);
         let shared = light.dimensions() == size;
         let light = texture(light);
+        let [r, g, b, _] = image_crop::edge_color(&source).0;
+        let fill = gpui::Rgba {
+            r: f32::from(r) / 255.,
+            g: f32::from(g) / 255.,
+            b: f32::from(b) / 255.,
+            a: 1.,
+        }
+        .into();
         Self {
             target,
             source,
@@ -78,6 +89,7 @@ impl CropSession {
             light,
             zoom: 1.,
             offset: (0., 0.),
+            fill,
             drag: None,
             #[cfg(debug_assertions)]
             crops_at_open: image_crop::crops(),
@@ -105,11 +117,16 @@ impl CropSession {
         )
     }
 
+    /// Zoom le plus faible : l'image entière dans le cadre.
+    pub(super) fn min_zoom(&self) -> f32 {
+        image_crop::min_zoom(self.source.width(), self.source.height(), self.target.frame())
+    }
+
     /// Zoom et déplacement ne touchent plus l'image : la texture est déjà
     /// chargée et la mise en page la positionne. Le cadrage réel n'est
     /// calculé qu'à la validation.
     pub(super) fn set_zoom(&mut self, zoom: f32) {
-        self.zoom = zoom.clamp(1., image_crop::MAX_ZOOM);
+        self.zoom = zoom.clamp(self.min_zoom(), image_crop::MAX_ZOOM);
         self.offset = image_crop::clamp_offset(
             self.offset,
             self.source.width(),
@@ -228,8 +245,14 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) {
         self.release_crop(window);
-        self.crop = Some(CropSession::new(target, source));
+        let session = CropSession::new(target, source);
+        let min = session.min_zoom();
+        self.crop = Some(session);
+        // Le curseur descend jusqu'au zoom où l'image tient entière : sa
+        // borne change à chaque image (100 % reste l'image qui couvre juste).
         self.crop_zoom.update(cx, |slider, cx| {
+            let state = std::mem::replace(slider, SliderState::new());
+            *slider = state.min(min);
             slider.set_value(1., window, cx);
         });
         self.focus.focus(window, cx);
@@ -272,7 +295,7 @@ impl SionApp {
     }
 
     /// Zoom par pas multiplicatifs (molette, curseur) : ×1,1 comme le canvas
-    /// Tauri, borné à `MAX_ZOOM`.
+    /// Tauri, de l'image entière à `MAX_ZOOM`.
     pub(super) fn crop_zoom_by(
         &mut self,
         factor: f32,
@@ -282,8 +305,7 @@ impl SionApp {
         let Some(session) = self.crop.as_mut() else {
             return;
         };
-        let zoom = (session.zoom * factor).clamp(1., image_crop::MAX_ZOOM);
-        session.set_zoom(zoom);
+        session.set_zoom(session.zoom * factor);
         let zoom = session.zoom;
         self.crop_zoom
             .update(cx, |slider, cx| slider.set_value(zoom, window, cx));
@@ -332,6 +354,15 @@ impl SionApp {
                 },
                 "frame": [target.frame().0, target.frame().1],
                 "zoom": session.zoom,
+                "min_zoom": session.min_zoom(),
+                // Pixel du bord gauche, à mi-hauteur, du JPEG réellement
+                // envoyé : la bande d'un dézoom, ou l'image sinon.
+                "left_pixel": image::load_from_memory(&jpeg)
+                    .ok()
+                    .map(|image| {
+                        let image = image.to_rgb8();
+                        image.get_pixel(2, image.height() / 2).0
+                    }),
                 "offset": [session.offset.0, session.offset.1],
                 "out": [out.0, out.1],
                 "bytes": jpeg.len(),
@@ -425,7 +456,7 @@ impl SionApp {
             .when(!round, |d| d.rounded(px(12.)))
             .border_2()
             .border_color(p.accent)
-            .bg(p.highest)
+            .bg(session.fill)
             .cursor(if dragging {
                 CursorStyle::ClosedHand
             } else {

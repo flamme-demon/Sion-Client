@@ -1,8 +1,10 @@
 //! Recadrage d'une image choisie — port de `src/components/chat/ImageCropper.tsx`.
 //!
-//! La géométrie est pure et testée sans interface : la zone de cadrage est
-//! toujours couverte par l'image (zoom minimal), le déplacement est borné aux
-//! bords, et le rectangle final est exprimé dans les coordonnées de la source.
+//! La géométrie est pure et testée sans interface. Au zoom 1, l'image couvre
+//! juste le cadre ; on peut dézoomer jusqu'à la voir en entier (bandes de la
+//! couleur de ses bords autour) et zoomer jusqu'à `MAX_ZOOM`. Le déplacement
+//! est borné aux bords, et le rectangle final est exprimé dans les
+//! coordonnées de la source (il déborde de l'image quand on a dézoomé).
 //! Le cadre est carré pour un avatar ou un logo, en 3:1 pour la bannière de
 //! profil. L'interface ne fait que peindre l'aperçu de ce rectangle et
 //! déplacer/zoomer celui-ci ; le rendu final (JPEG 90) se fait ici, en Rust,
@@ -121,7 +123,22 @@ pub fn base_scale(width: u32, height: u32, frame: (f32, f32)) -> f32 {
     (frame.0 / width as f32).max(frame.1 / height as f32)
 }
 
-/// Borne le déplacement pour que l'image couvre toujours le cadre.
+/// Zoom minimal : l'image entière tient dans le cadre. 1 si elle a déjà ses
+/// proportions (aucune bande possible), 1/3 pour un carré dans le bandeau 3:1.
+pub fn min_zoom(width: u32, height: u32, frame: (f32, f32)) -> f32 {
+    if width == 0 || height == 0 {
+        return 1.;
+    }
+    let contain = (frame.0 / width as f32).min(frame.1 / height as f32);
+    (contain / base_scale(width, height, frame)).min(1.)
+}
+
+fn bounded_zoom(zoom: f32, width: u32, height: u32, frame: (f32, f32)) -> f32 {
+    zoom.clamp(min_zoom(width, height, frame), MAX_ZOOM)
+}
+
+/// Borne le déplacement : une image plus grande que le cadre le couvre
+/// toujours, une image plus petite (dézoomée) reste entière dedans.
 pub fn clamp_offset(
     offset: (f32, f32),
     width: u32,
@@ -129,9 +146,9 @@ pub fn clamp_offset(
     zoom: f32,
     frame: (f32, f32),
 ) -> (f32, f32) {
-    let scale = base_scale(width, height, frame) * zoom.clamp(1., MAX_ZOOM);
-    let max_x = ((width as f32 * scale - frame.0) / 2.).max(0.);
-    let max_y = ((height as f32 * scale - frame.1) / 2.).max(0.);
+    let scale = base_scale(width, height, frame) * bounded_zoom(zoom, width, height, frame);
+    let max_x = (width as f32 * scale - frame.0).abs() / 2.;
+    let max_y = (height as f32 * scale - frame.1).abs() / 2.;
     (
         offset.0.clamp(-max_x, max_x),
         offset.1.clamp(-max_y, max_y),
@@ -155,15 +172,22 @@ pub fn crop_rect(
             height: 0.,
         };
     }
-    let scale = base_scale(width, height, frame) * zoom.clamp(1., MAX_ZOOM);
-    let crop_width = (frame.0 / scale).min(width as f32).max(1.);
-    let crop_height = (frame.1 / scale).min(height as f32).max(1.);
+    let zoom = bounded_zoom(zoom, width, height, frame);
+    let scale = base_scale(width, height, frame) * zoom;
+    let (w, h) = (width as f32, height as f32);
+    // Au zoom ≥ 1 la fenêtre reste dans l'image (l'arrondi flottant ne doit
+    // pas la faire déborder d'un millième de pixel) ; dézoomée, elle déborde
+    // et `cropped` remplit les bandes.
+    let fit = |window: f32, side: f32| if zoom >= 1. { window.min(side) } else { window };
+    let crop_width = fit(frame.0 / scale, w).max(1.);
+    let crop_height = fit(frame.1 / scale, h).max(1.);
     // Le centre de l'image reste au centre de la zone ; `offset` déplace la
-    // fenêtre de cadrage dans le sens inverse du glissement.
-    let x = ((width as f32 - crop_width) / 2. - offset.0 / scale)
-        .clamp(0., (width as f32 - crop_width).max(0.));
-    let y = ((height as f32 - crop_height) / 2. - offset.1 / scale)
-        .clamp(0., (height as f32 - crop_height).max(0.));
+    // fenêtre de cadrage dans le sens inverse du glissement. Bornes : dans
+    // l'image si la fenêtre est plus petite, autour d'elle sinon.
+    let x = ((w - crop_width) / 2. - offset.0 / scale)
+        .clamp((w - crop_width).min(0.), (w - crop_width).max(0.));
+    let y = ((h - crop_height) / 2. - offset.1 / scale)
+        .clamp((h - crop_height).min(0.), (h - crop_height).max(0.));
     CropRect {
         x,
         y,
@@ -220,21 +244,77 @@ pub fn reduce(source: &RgbaImage, side: u32) -> RgbaImage {
     image::imageops::resize(source, target_width, target_height, FilterType::Triangle)
 }
 
-/// Zone recadrée, redimensionnée à `out` (largeur, hauteur).
+/// Couleur des bandes (image dézoomée) et du fond des zones transparentes :
+/// la moyenne de ses bords, pondérée par l'opacité, prolonge un fond uni
+/// (logo sur fond) sans trait visible. Bords tout transparents : noir.
+pub fn edge_color(source: &RgbaImage) -> image::Rgba<u8> {
+    let (width, height) = source.dimensions();
+    let mut sum = [0u64; 3];
+    let mut weight = 0u64;
+    let mut add = |x: u32, y: u32| {
+        let pixel = source.get_pixel(x, y).0;
+        let alpha = u64::from(pixel[3]);
+        for (total, value) in sum.iter_mut().zip(pixel) {
+            *total += u64::from(value) * alpha;
+        }
+        weight += alpha;
+    };
+    if width > 0 && height > 0 {
+        for x in 0..width {
+            add(x, 0);
+            if height > 1 {
+                add(x, height - 1);
+            }
+        }
+        for y in 1..height.saturating_sub(1) {
+            add(0, y);
+            if width > 1 {
+                add(width - 1, y);
+            }
+        }
+    }
+    if weight < 255 {
+        return image::Rgba([0, 0, 0, 255]);
+    }
+    let channel = |total: u64| (total / weight).min(255) as u8;
+    image::Rgba([channel(sum[0]), channel(sum[1]), channel(sum[2]), 255])
+}
+
+/// Zone recadrée, redimensionnée à `out` (largeur, hauteur), toujours opaque :
+/// posée sur la couleur des bords, qui remplit aussi les bandes quand la
+/// fenêtre déborde de l'image (dézoom).
 pub fn cropped(source: &RgbaImage, rect: CropRect, out: (u32, u32), filter: FilterType) -> RgbaImage {
     CROPS.with(|crops| crops.set(crops.get() + 1));
-    let width = source.width();
-    let height = source.height();
-    let crop_width = (rect.width.round().max(1.) as u32).min(width);
-    let crop_height = (rect.height.round().max(1.) as u32).min(height);
-    let x = (rect.x.round().max(0.) as u32).min(width.saturating_sub(crop_width));
-    let y = (rect.y.round().max(0.) as u32).min(height.saturating_sub(crop_height));
+    let out = (out.0.max(1), out.1.max(1));
+    let mut canvas = RgbaImage::from_pixel(out.0, out.1, edge_color(source));
+    let (width, height) = source.dimensions();
+    if width == 0 || height == 0 || rect.width <= 0. || rect.height <= 0. {
+        return canvas;
+    }
+    let scale_x = out.0 as f32 / rect.width;
+    let scale_y = out.1 as f32 / rect.height;
+    // Partie de l'image visible dans la fenêtre : toute la fenêtre au zoom
+    // ≥ 1, l'image entière ou presque quand on a dézoomé.
+    let left = rect.x.max(0.);
+    let top = rect.y.max(0.);
+    let right = (rect.x + rect.width).min(width as f32);
+    let bottom = (rect.y + rect.height).min(height as f32);
+    let x = (left.round() as u32).min(width - 1);
+    let y = (top.round() as u32).min(height - 1);
+    let crop_width = (right.round() as u32).min(width).saturating_sub(x).max(1);
+    let crop_height = (bottom.round() as u32).min(height).saturating_sub(y).max(1);
+    let dest_x = ((left - rect.x) * scale_x).round() as i64;
+    let dest_y = ((top - rect.y) * scale_y).round() as i64;
+    let dest_width = (((right - left) * scale_x).round() as u32).clamp(1, out.0);
+    let dest_height = (((bottom - top) * scale_y).round() as u32).clamp(1, out.1);
     let crop = image::imageops::crop_imm(source, x, y, crop_width, crop_height).to_image();
-    if (crop_width, crop_height) == out {
+    let placed = if (crop_width, crop_height) == (dest_width, dest_height) {
         crop
     } else {
-        image::imageops::resize(&crop, out.0, out.1, filter)
-    }
+        image::imageops::resize(&crop, dest_width, dest_height, filter)
+    };
+    image::imageops::overlay(&mut canvas, &placed, dest_x, dest_y);
+    canvas
 }
 
 /// JPEG qualité 90, comme `canvas.toBlob(..., "image/jpeg", 0.9)`.
@@ -279,7 +359,7 @@ pub fn fixture(width: u32, height: u32) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    use super::{base_scale, clamp_offset, crop_rect, cropped, Target, MAX_ZOOM, VIEW};
+    use super::{base_scale, clamp_offset, crop_rect, cropped, min_zoom, Target, MAX_ZOOM, VIEW};
     use image::imageops::FilterType;
 
     /// Cadre carré des avatars et logos.
@@ -307,9 +387,10 @@ mod tests {
             crop_rect(1200, 800, 9., (0., 0.), CARRE),
             crop_rect(1200, 800, MAX_ZOOM, (0., 0.), CARRE)
         );
+        // Et dézoomé au plus loin, l'image entière tient dans le carré.
         assert_eq!(
             crop_rect(1200, 800, 0.2, (0., 0.), CARRE),
-            crop_rect(1200, 800, 1., (0., 0.), CARRE)
+            crop_rect(1200, 800, min_zoom(1200, 800, CARRE), (0., 0.), CARRE)
         );
     }
 
@@ -433,5 +514,43 @@ mod tests {
         let jpeg = super::final_jpeg(&source, rect, Target::Banner.output(rect)).unwrap();
         let image = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((image.width(), image.height()), (1500, 500));
+    }
+
+    #[test]
+    fn on_peut_dezoomer_jusqu_a_voir_toute_l_image_avec_des_bandes() {
+        let cadre = Target::Banner.frame();
+        // Logo carré dans le bandeau 3:1 : au plus loin, 33 %, toute la
+        // hauteur tient et des bandes s'ajoutent à gauche et à droite.
+        let zoom = min_zoom(900, 900, cadre);
+        assert!((zoom - 1. / 3.).abs() < 1e-4, "{zoom}");
+        assert_eq!(min_zoom(1500, 500, cadre), 1., "déjà en 3:1 : rien à dézoomer");
+        let rect = crop_rect(900, 900, 0.01, (0., 0.), cadre);
+        assert!((rect.height - 900.).abs() < 0.01 && (rect.width - 2700.).abs() < 0.01, "{rect:?}");
+        assert!((rect.x + 900.).abs() < 0.01 && rect.y.abs() < 0.01, "{rect:?}");
+        // Dézoomé, le logo se déplace dans le bandeau sans en sortir.
+        let offset = clamp_offset((1e6, 1e6), 900, 900, zoom, cadre);
+        assert!((offset.0 - 150.).abs() < 0.01 && offset.1.abs() < 0.01, "{offset:?}");
+        let collé = crop_rect(900, 900, zoom, offset, cadre);
+        assert!((collé.x + 1800.).abs() < 0.01, "logo collé à droite : {collé:?}");
+        // Le rendu : bandes de la couleur des bords, logo intact au milieu.
+        let mut logo = image::RgbaImage::from_pixel(900, 900, image::Rgba([60, 62, 66, 255]));
+        for y in 300..600 {
+            for x in 300..600 {
+                logo.put_pixel(x, y, image::Rgba([250, 210, 20, 255]));
+            }
+        }
+        assert_eq!(super::edge_color(&logo), image::Rgba([60, 62, 66, 255]));
+        let out = Target::Banner.output(rect);
+        assert_eq!(out, (1500, 500));
+        let rendu = cropped(&logo, rect, out, FilterType::Triangle);
+        for x in [2, 200, 1300, 1497] {
+            assert_eq!(rendu.get_pixel(x, 250), &image::Rgba([60, 62, 66, 255]), "bande à x={x}");
+        }
+        assert_eq!(rendu.get_pixel(750, 250), &image::Rgba([250, 210, 20, 255]), "logo au centre");
+        // Une image transparente est posée sur la couleur de ses bords opaques.
+        let mut transparent = image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]));
+        transparent.put_pixel(0, 0, image::Rgba([200, 100, 50, 255]));
+        assert_eq!(super::edge_color(&transparent), image::Rgba([200, 100, 50, 255]));
+        assert_eq!(super::edge_color(&image::RgbaImage::new(4, 4)), image::Rgba([0, 0, 0, 255]));
     }
 }

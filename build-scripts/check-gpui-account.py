@@ -265,6 +265,37 @@ def french(window, process, log, destination):
     f.command("banner-done")
     f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
 
+    # Dézoom : la photo 3:2 entre entière dans le bandeau (50 %), avec des
+    # bandes de la couleur moyenne de ses bords à gauche et à droite.
+    f.click("account-banner")
+    f.wait(lambda: "image-cropper-frame" in f.layout() and "crop-confirm" in f.layout(),
+           "La bannière ne rouvre pas l’éditeur")
+    frame = f.bounds("image-cropper-frame")
+    f.point(frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
+    f.xdo("click", "--repeat", 12, "--delay", 80, 5)
+    time.sleep(.4)
+    f.wait(lambda: abs(f.bounds("image-cropper-image")[3] - frame[3]) < 1.5,
+           "Le dézoom ne ramène pas l’image entière dans le bandeau")
+    image = f.bounds("image-cropper-image")
+    assert abs(image[2] - frame[3] * 1.5) < 2 and abs(image[0] + image[2] / 2 - (frame[0] + frame[2] / 2)) < 2, \
+        f"Image dézoomée non centrée en 3:2 : {image} dans {frame}"
+    f.capture("05-banner-zoomed-out")
+    f.click("crop-confirm", None)
+    f.wait(lambda: "image-cropper" not in f.layout(), "Valider ne ferme pas l’éditeur dézoomé")
+    crop = f.load("preview-crop.json")
+    rect = crop["rect"]
+    assert abs(crop["zoom"] - .5) < .01 and abs(crop["min_zoom"] - .5) < .001, crop
+    assert abs(rect["width"] - 3600) < 2 and abs(rect["x"] + 900) < 2 and abs(rect["y"]) < 1, \
+        f"Rectangle dézoomé inattendu : {rect}"
+    assert crop["out"] == [1500, 500], crop
+    # Moyenne des bords de la photo d'aperçu : ses quatre quadrants à parts égales.
+    expected = (156, 160, 127)
+    assert all(abs(a - b) <= 12 for a, b in zip(crop["left_pixel"], expected)), \
+        f"Bande gauche {crop['left_pixel']} au lieu de la couleur des bords {expected}"
+    f.wait(lambda: f.account()["banner_uploading"] is True, "La bannière dézoomée ne part pas")
+    f.command("banner-done")
+    f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
+
     # Appareils : cinq lignes, badge courant, corbeille seulement ailleurs.
     f.click("account-devices")
     f.wait(lambda: "device-row-APERCU" in f.layout(), "Les appareils ne se peignent pas")
