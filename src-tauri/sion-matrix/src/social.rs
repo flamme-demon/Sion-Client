@@ -5,7 +5,8 @@ use std::future::IntoFuture;
 use matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent;
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
-use matrix_sdk::ruma::{EventId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedUserId, UserId};
+use matrix_sdk::Client;
 use tokio::sync::broadcast;
 
 use crate::coeur::CoeurMatrix;
@@ -17,6 +18,32 @@ use crate::{Erreur, Resultat};
 /// sous son nom stable.
 pub(crate) const CHAMP_BANNIERE: &str = "chat.commet.profile_banner";
 const CHAMP_BANNIERE_STABLE: &str = "m.banner_url";
+
+/// Ignore (ou n'ignore plus) puis attend, au plus 5 s, que la synchro
+/// ramène la liste modifiée : `ignores()` lit la copie locale, et le menu
+/// rouvert juste après doit déjà montrer le nouvel état. Sans synchro, la
+/// demande reste faite ; seule la copie locale arrive plus tard.
+async fn changer_ignore(client: &Client, cible: &UserId, ignorer: bool) -> Resultat<()> {
+    let mut changements = client.subscribe_to_ignore_user_list_changes();
+    if ignorer {
+        Box::pin(client.account().ignore_user(cible)).await?;
+    } else {
+        Box::pin(client.account().unignore_user(cible)).await?;
+    }
+    let voulu = |liste: &[OwnedUserId]| liste.iter().any(|u| u == cible) == ignorer;
+    let attente = async {
+        if voulu(&changements.get()) {
+            return;
+        }
+        while let Some(liste) = changements.next().await {
+            if voulu(&liste) {
+                return;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), attente).await;
+    Ok(())
+}
 
 fn utilisateur(id: &str) -> Resultat<&UserId> {
     <&UserId>::try_from(id).map_err(|e| Erreur::Autre(format!("identifiant invalide {id} : {e}")))
@@ -120,21 +147,21 @@ impl CoeurMatrix {
     /// fils rechargent aussitôt.
     pub async fn ignorer(&self, id: &str) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        Box::pin(client.account().ignore_user(utilisateur(id)?)).await?;
-        Ok(())
+        changer_ignore(&client, utilisateur(id)?, true).await
     }
 
     pub async fn ne_plus_ignorer(&self, id: &str) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        Box::pin(client.account().unignore_user(utilisateur(id)?)).await?;
-        Ok(())
+        changer_ignore(&client, utilisateur(id)?, false).await
     }
 
-    /// Utilisateurs ignorés, lus sur le serveur : la liste locale n'est à jour
-    /// qu'à la synchro suivante.
+    /// Utilisateurs ignorés, lus dans la copie locale que la synchro tient à
+    /// jour (celle dont matrix-sdk part lui-même pour ignorer). Aucune
+    /// requête : la lire sur le serveur à chaque menu donnait un 404, journalisé
+    /// en ERROR par le SDK, tant que je n'avais jamais ignoré personne.
     pub async fn ignores(&self) -> Resultat<Vec<String>> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
-        let contenu = Box::pin(client.account().fetch_account_data_static::<IgnoredUserListEventContent>()).await?;
+        let contenu = Box::pin(client.account().account_data::<IgnoredUserListEventContent>()).await?;
         let mut liste: Vec<String> = match contenu {
             Some(brut) => brut.deserialize()?.ignored_users.into_keys().map(|u| u.to_string()).collect(),
             None => Vec::new(),

@@ -656,6 +656,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn la_liste_des_ignores_se_lit_en_local_sans_requete() {
+        use std::net::TcpListener;
+        use matrix_sdk::ruma::api::MatrixVersion;
+        use matrix_sdk::ruma::events::{AnyGlobalAccountDataEvent, GlobalAccountDataEventType};
+        use matrix_sdk::ruma::serde::Raw;
+        // Le moindre accès réseau se verrait ici : le serveur n'accepte
+        // aucune connexion attendue (l'ancien GET rendait 404 « Data not
+        // found. », journalisé en ERROR, à chaque menu ouvert).
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::builder().homeserver_url(url).server_versions([MatrixVersion::V1_1]).build().await.unwrap();
+        client.restore_session(MatrixSession {
+            meta: SessionMeta { user_id: UserId::parse("@moi:example.test").unwrap(), device_id: OwnedDeviceId::from("FICTIF") },
+            tokens: SessionTokens { access_token: "fictif".into(), refresh_token: None },
+        }).await.unwrap();
+        let dossier = tempfile::tempdir().unwrap();
+        let c = coeur(dossier.path());
+        *c.client.lock().await = Some(client.clone());
+        // Jamais ignoré personne : liste vide, sans erreur.
+        assert!(tokio::time::timeout(Duration::from_secs(5), c.ignores()).await.expect("ignores() attend le serveur").unwrap().is_empty());
+        // Liste reçue par la synchro : lue telle quelle, triée.
+        let mut changements = matrix_sdk::StateChanges::default();
+        changements.account_data.insert(
+            GlobalAccountDataEventType::IgnoredUserList,
+            Raw::<AnyGlobalAccountDataEvent>::from_json_string(
+                serde_json::json!({ "type": "m.ignored_user_list", "content": { "ignored_users": {
+                    "@zoe:example.test": {}, "@abel:example.test": {}
+                } } }).to_string(),
+            ).unwrap(),
+        );
+        client.state_store().save_changes(&changements).await.unwrap();
+        assert_eq!(c.ignores().await.unwrap(), ["@abel:example.test", "@zoe:example.test"]);
+        assert!(listener.accept().is_err(), "ignores() a contacté le serveur");
+    }
+
+    #[tokio::test]
     async fn purge_medias_sqlite_preserve_session_et_magasin_de_chiffrement() {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, store::IgnoreMediaRetentionPolicy};
         use matrix_sdk::ruma::{OwnedMxcUri, events::room::MediaSource};
