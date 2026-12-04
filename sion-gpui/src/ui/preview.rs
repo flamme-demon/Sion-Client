@@ -12,6 +12,12 @@ impl SionApp {
             None => scenario,
         };
         self.preview_mode = true;
+        // `showcase-<kind>-en`: English interface before the base fixture
+        // builds its views, so every label is translated.
+        if showcase.as_deref().is_some_and(|kind| kind.ends_with("-en")) {
+            self.preferences.language = "en".into();
+            self.refresh_language(window, cx);
+        }
         // Les fixtures ont un historique daté : tout compter comme non lu
         // montre les pastilles dans les captures, sinon rien n'est récent.
         self.started_at = 0;

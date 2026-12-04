@@ -27,7 +27,7 @@ const PEOPLE: [(&str, &str, &str); 7] = [
 
 /// The base scenario each showcase builds on.
 pub(super) fn showcase_base(kind: &str) -> &'static str {
-    match kind {
+    match kind.strip_suffix("-en").unwrap_or(kind) {
         "transcript" | "minutes" => "parity-transcript",
         "share" => "parity-share-options",
         "voices" => "parity-board-voices",
@@ -44,6 +44,13 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // `-en`: the same community in English (`preview` already switched
+        // the interface language).
+        let (kind, english) = match kind.strip_suffix("-en") {
+            Some(kind) => (kind, true),
+            None => (kind, false),
+        };
+        let l = |fr: &'static str, en: &'static str| if english { en } else { fr };
         let source = std::env::var_os("SION_PREVIEW_SHOWCASE_ASSETS").map(PathBuf::from);
         let imports = self.backend.directory.join("cache/imports");
         std::fs::create_dir_all(&imports).unwrap();
@@ -85,15 +92,23 @@ impl SionApp {
         self.profile_avatar = avatar("@apercu:sion.test");
         let logo = asset("space-logo.png");
         for room in &mut self.rooms {
-            if room.id == SPACE {
-                room.name = "Le Repaire".into();
-                room.icon = logo.clone();
-            }
-            if room.id == "!preview-2:sion.test" {
-                room.name = "Captures et clips".into();
+            let name = match room.id.as_str() {
+                SPACE => {
+                    room.icon = logo.clone();
+                    Some(l("Le Repaire", "The Den"))
+                }
+                "!preview-0:sion.test" => Some(l("Général", "General")),
+                "!preview-1:sion.test" => Some(l("Annonces", "Announcements")),
+                "!preview-2:sion.test" => Some(l("Captures et clips", "Clips and screenshots")),
+                VOICE_ROOM => Some(l("Le salon", "Lounge")),
+                GAMES_ROOM => Some(l("Jeux et détente", "Games and chill")),
+                _ => None,
+            };
+            if let Some(name) = name {
+                room.name = name.into();
             }
         }
-        self.showcase_messages(&avatar, &name_of);
+        self.showcase_messages(english, &avatar, &name_of);
         for details in self.details.values_mut() {
             let details = Arc::make_mut(details);
             for member in &mut details.membres {
@@ -103,7 +118,7 @@ impl SionApp {
                 member.avatar_url = avatar(&member.user_id);
             }
         }
-        self.showcase_sounds(&asset);
+        self.showcase_sounds(english, &asset);
 
         #[cfg(feature = "native-voice")]
         {
@@ -196,22 +211,24 @@ impl SionApp {
                 self.preferences.layout.set_size("right", 475.);
             }
             "transcript" | "minutes" => {
-                self.showcase_transcript();
+                self.showcase_transcript(english);
                 self.preferences.layout.set_size("right", 380.);
             }
             _ => {}
         }
         self.composer.update(cx, |input, cx| {
-            input.set_placeholder("Message #Général", window, cx)
+            input.set_placeholder(l("Message #Général", "Message #General"), window, cx)
         });
         self.refresh_list();
     }
 
     fn showcase_messages(
         &mut self,
+        english: bool,
         avatar: &dyn Fn(&str) -> Option<String>,
         name_of: &dyn Fn(&str) -> Option<String>,
     ) {
+        let l = |fr: &'static str, en: &'static str| if english { en } else { fr };
         let Some(room) = self.preferences.active_room.clone() else {
             return;
         };
@@ -237,7 +254,10 @@ impl SionApp {
         let lines: [(&str, &str, Option<Vec<sion_matrix::Reaction>>); 4] = [
             (
                 "@camille:sion.test",
-                "Salut tout le monde 👋 Soirée jeux vendredi, qui est partant ?",
+                l(
+                    "Salut tout le monde 👋 Soirée jeux vendredi, qui est partant ?",
+                    "Hi everyone 👋 Game night on Friday, who is in?",
+                ),
                 Some(vec![reaction(
                     "🙋",
                     &["@alex:sion.test", "@lou:sion.test", "@sam:sion.test"],
@@ -245,7 +265,10 @@ impl SionApp {
             ),
             (
                 "@lou:sion.test",
-                "J'ai ajouté une dizaine de sons à la **soundboard**, testez *Ba dum tss* 🥁",
+                l(
+                    "J'ai ajouté une dizaine de sons à la **soundboard**, testez *Ba dum tss* 🥁",
+                    "I added a dozen sounds to the **soundboard**, try *Ba dum tss* 🥁",
+                ),
                 Some(vec![
                     reaction("🤣", &["@camille:sion.test", "@apercu:sion.test"]),
                     reaction("🥁", &["@sam:sion.test"]),
@@ -253,7 +276,10 @@ impl SionApp {
             ),
             (
                 "@apercu:sion.test",
-                "Parfait ! Je partagerai mon écran pour la finale, avec le son 🍿",
+                l(
+                    "Parfait ! Je partagerai mon écran pour la finale, avec le son 🍿",
+                    "Perfect! I will share my screen for the final, with sound 🍿",
+                ),
                 Some(vec![reaction(
                     "🔥",
                     &[
@@ -266,7 +292,10 @@ impl SionApp {
             ),
             (
                 "@mae:sion.test",
-                "On lance la transcription pour le compte-rendu 📝",
+                l(
+                    "On lance la transcription pour le compte-rendu 📝",
+                    "Starting the transcription for the minutes 📝",
+                ),
                 None,
             ),
         ];
@@ -290,7 +319,14 @@ impl SionApp {
             .collect();
     }
 
-    fn showcase_sounds(&mut self, asset: &dyn Fn(&str) -> Option<String>) {
+    fn showcase_sounds(&mut self, english: bool, asset: &dyn Fn(&str) -> Option<String>) {
+        let l = |fr: &'static str, en: &'static str| if english { en } else { fr };
+        let (reactions, games, ambience, music) = (
+            l("Réactions", "Reactions"),
+            l("Jeux", "Games"),
+            l("Ambiance", "Ambience"),
+            l("Musique", "Music"),
+        );
         let template = self.sounds.first().cloned();
         let voices: Vec<Son> = self
             .sounds
@@ -302,20 +338,20 @@ impl SionApp {
             return;
         };
         let mut sounds: Vec<Son> = [
-            ("Applaudissements", "Réactions", "👏"),
-            ("Ba dum tss", "Réactions", "🥁"),
-            ("Oh non !", "Réactions", "🤦"),
-            ("Fou rire", "Réactions", "🤣"),
-            ("Victoire", "Jeux", "🏆"),
-            ("Game over", "Jeux", "💀"),
-            ("Level up", "Jeux", "⭐"),
-            ("Jackpot", "Jeux", "💰"),
-            ("Grillons", "Ambiance", "🦗"),
-            ("Feu de camp", "Ambiance", "🔥"),
-            ("Suspense", "Ambiance", "🎬"),
-            ("Fanfare", "Musique", "🎺"),
-            ("Disco", "Musique", "🕺"),
-            ("Violon triste", "Musique", "🎻"),
+            (l("Applaudissements", "Applause"), reactions, "👏"),
+            (l("Ba dum tss", "Ba dum tss"), reactions, "🥁"),
+            (l("Oh non !", "Oh no!"), reactions, "🤦"),
+            (l("Fou rire", "Laughing fit"), reactions, "🤣"),
+            (l("Victoire", "Victory"), games, "🏆"),
+            (l("Game over", "Game over"), games, "💀"),
+            (l("Level up", "Level up"), games, "⭐"),
+            (l("Jackpot", "Jackpot"), games, "💰"),
+            (l("Grillons", "Crickets"), ambience, "🦗"),
+            (l("Feu de camp", "Campfire"), ambience, "🔥"),
+            (l("Suspense", "Suspense"), ambience, "🎬"),
+            (l("Fanfare", "Fanfare"), music, "🎺"),
+            (l("Disco", "Disco"), music, "🕺"),
+            (l("Violon triste", "Sad violin"), music, "🎻"),
         ]
         .into_iter()
         .enumerate()
@@ -335,7 +371,7 @@ impl SionApp {
         // Generated voices: portraits for some, emoji for the others.
         for (index, (label, model, emoji, portrait)) in [
             (
-                "Narrateur",
+                l("Narrateur", "Narrator"),
                 Some("chatterbox"),
                 "📖",
                 Some("voice-narrateur.png"),
@@ -343,13 +379,13 @@ impl SionApp {
             ("Robot", Some("qwen3_tts"), "🤖", Some("voice-robot.png")),
             ("Pirate", Some("higgs_v3"), "🦜", Some("voice-pirate.png")),
             (
-                "Présentatrice",
+                l("Présentatrice", "Host"),
                 Some("chatterbox"),
                 "🎤",
                 Some("voice-presentatrice.png"),
             ),
-            ("Fantôme", None, "👻", None),
-            ("Grand-père", None, "👴", None),
+            (l("Fantôme", "Ghost"), None, "👻", None),
+            (l("Grand-père", "Grandpa"), None, "👴", None),
         ]
         .into_iter()
         .enumerate()
@@ -368,20 +404,43 @@ impl SionApp {
         self.sounds = sounds;
         if !self.memes.is_empty() {
             let template = self.memes[0].clone();
+            // The thumbnails carry their caption: one file per language.
+            let thumbnail = |name: &str| {
+                if english {
+                    format!("meme-{name}-en.png")
+                } else {
+                    format!("meme-{name}.png")
+                }
+            };
             self.memes = [
-                ("GG", "Réactions", "🏆", "meme-gg.png"),
-                ("Nooon !", "Réactions", "🤯", "meme-non.png"),
-                ("Pause café", "Détente", "🥐", "meme-cafe.png"),
-                ("Plot twist", "Films", "🎬", "meme-twist.png"),
-                ("Ça charge…", "Jeux", "🐢", "meme-charge.png"),
-                ("Danse de la victoire", "Jeux", "🕺", "meme-danse.png"),
+                ("GG", reactions, "🏆", thumbnail("gg")),
+                (l("Nooon !", "Noooo!"), reactions, "🤯", thumbnail("non")),
+                (
+                    l("Pause café", "Coffee break"),
+                    l("Détente", "Chill"),
+                    "🥐",
+                    thumbnail("cafe"),
+                ),
+                ("Plot twist", l("Films", "Movies"), "🎬", thumbnail("twist")),
+                (
+                    l("Ça charge…", "Loading…"),
+                    games,
+                    "🐢",
+                    thumbnail("charge"),
+                ),
+                (
+                    l("Danse de la victoire", "Victory dance"),
+                    games,
+                    "🕺",
+                    thumbnail("danse"),
+                ),
             ]
             .into_iter()
             .enumerate()
             .map(|(index, (label, category, emoji, file))| Meme {
                 event_id: format!("$showcase-meme-{index}"),
                 mxc_url: format!("mxc://sion.test/showcase-meme-{index}"),
-                apercu_mxc: asset(file).or_else(|| template.apercu_mxc.clone()),
+                apercu_mxc: asset(&file).or_else(|| template.apercu_mxc.clone()),
                 label: label.into(),
                 category: category.into(),
                 emoji: Some(emoji.into()),
@@ -395,7 +454,8 @@ impl SionApp {
 
     /// Replaces the parity transcript texts with a meeting, and makes the
     /// session look active with every microphone transcribed.
-    fn showcase_transcript(&mut self) {
+    fn showcase_transcript(&mut self, english: bool) {
+        let l = |fr: &'static str, en: &'static str| if english { en } else { fr };
         let now = chrono::Utc::now().timestamp_millis();
         let segment = |id: &str, session: &str, sender: &str, t0: i64, text: &str| {
             sion_matrix::EvenementSion {
@@ -415,42 +475,66 @@ impl SionApp {
                 (
                     "@camille:sion.test",
                     330,
-                    "Bon, on commence ? L'idée, c'est de caler la soirée de vendredi.",
+                    l(
+                        "Bon, on commence ? L'idée, c'est de caler la soirée de vendredi.",
+                        "Shall we start? The idea is to plan Friday night.",
+                    ),
                 ),
                 (
                     "@alex:sion.test",
                     300,
-                    "Je propose 21 h, le serveur sera prêt une heure avant.",
+                    l(
+                        "Je propose 21 h, le serveur sera prêt une heure avant.",
+                        "I suggest 9 pm, the server will be ready an hour before.",
+                    ),
                 ),
                 (
                     "@lou:sion.test",
                     255,
-                    "Ça me va. Je poste l'annonce dans le salon Annonces ce soir.",
+                    l(
+                        "Ça me va. Je poste l'annonce dans le salon Annonces ce soir.",
+                        "Works for me. I will post it in Announcements tonight.",
+                    ),
                 ),
                 (
                     "@apercu:sion.test",
                     210,
-                    "Je teste le partage d'écran avec le son pour diffuser la finale.",
+                    l(
+                        "Je teste le partage d'écran avec le son pour diffuser la finale.",
+                        "I am testing screen sharing with sound to stream the final.",
+                    ),
                 ),
                 (
                     "@camille:sion.test",
                     160,
-                    "Parfait. Alex, tu peux préparer le tableau des scores ?",
+                    l(
+                        "Parfait. Alex, tu peux préparer le tableau des scores ?",
+                        "Perfect. Alex, can you prepare the scoreboard?",
+                    ),
                 ),
                 (
                     "@alex:sion.test",
                     115,
-                    "Oui, je le mets dans Captures et clips d'ici jeudi.",
+                    l(
+                        "Oui, je le mets dans Captures et clips d'ici jeudi.",
+                        "Sure, I will put it in Clips and screenshots by Thursday.",
+                    ),
                 ),
                 (
                     "@lou:sion.test",
                     70,
-                    "Et j'enregistre une fanfare pour la soundboard, pour les victoires.",
+                    l(
+                        "Et j'enregistre une fanfare pour la soundboard, pour les victoires.",
+                        "And I will record a fanfare for the soundboard, for the wins.",
+                    ),
                 ),
                 (
                     "@camille:sion.test",
                     25,
-                    "Super, je relirai le compte-rendu demain matin.",
+                    l(
+                        "Super, je relirai le compte-rendu demain matin.",
+                        "Great, I will read the minutes tomorrow morning.",
+                    ),
                 ),
             ]
             .into_iter()
@@ -469,21 +553,37 @@ impl SionApp {
             let start = now - 26 * 3600_000;
             events.retain(|event| !is_segment(event));
             for (index, (sender, minutes, text)) in [
-                ("@lou:sion.test", 1, "Premier point : la date du tournoi."),
+                (
+                    "@lou:sion.test",
+                    1,
+                    l(
+                        "Premier point : la date du tournoi.",
+                        "First point: the tournament date.",
+                    ),
+                ),
                 (
                     "@camille:sion.test",
                     3,
-                    "Le samedi 12 arrange tout le monde, on part là-dessus.",
+                    l(
+                        "Le samedi 12 arrange tout le monde, on part là-dessus.",
+                        "Saturday the 12th works for everyone, let's go with that.",
+                    ),
                 ),
                 (
                     "@alex:sion.test",
                     6,
-                    "Inscriptions ouvertes jusqu'au 10, équipes de deux.",
+                    l(
+                        "Inscriptions ouvertes jusqu'au 10, équipes de deux.",
+                        "Sign-ups open until the 10th, teams of two.",
+                    ),
                 ),
                 (
                     "@apercu:sion.test",
                     9,
-                    "Je m'occupe du serveur et de la diffusion.",
+                    l(
+                        "Je m'occupe du serveur et de la diffusion.",
+                        "I will take care of the server and the stream.",
+                    ),
                 ),
             ]
             .into_iter()
@@ -499,7 +599,7 @@ impl SionApp {
             }
             for event in events.iter_mut() {
                 if event.type_ == "com.sion.transcript.summary" {
-                    event.content["text"] = json!(
+                    event.content["text"] = json!(l(
                         "## Préparation du tournoi\n\n\
                          **Participants** : Lou, Camille, Alex, Noa\n\n\
                          ### Décisions\n\
@@ -508,8 +608,17 @@ impl SionApp {
                          ### Actions\n\
                          - **Lou** : annonce et affiche\n\
                          - **Alex** : tableau des équipes\n\
-                         - **Noa** : serveur et diffusion de la finale"
-                    );
+                         - **Noa** : serveur et diffusion de la finale",
+                        "## Tournament prep\n\n\
+                         **Participants**: Lou, Camille, Alex, Noa\n\n\
+                         ### Decisions\n\
+                         - Tournament on Saturday the 12th at 8 pm\n\
+                         - Sign-ups until the 10th, teams of two\n\n\
+                         ### Actions\n\
+                         - **Lou**: announcement and poster\n\
+                         - **Alex**: team board\n\
+                         - **Noa**: server and streaming the final"
+                    ));
                     event.content["complete"] = json!(true);
                 }
             }
@@ -520,8 +629,10 @@ impl SionApp {
         }
         for room in &mut self.rooms {
             match room.id.as_str() {
-                LIVE_SESSION => room.name = "Soirée de vendredi".into(),
-                YESTERDAY_SESSION => room.name = "Préparation du tournoi".into(),
+                LIVE_SESSION => room.name = l("Soirée de vendredi", "Friday night").into(),
+                YESTERDAY_SESSION => {
+                    room.name = l("Préparation du tournoi", "Tournament prep").into()
+                }
                 _ => {}
             }
         }

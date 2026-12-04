@@ -8,7 +8,10 @@ background), then runs each `showcase-*` scenario on a private Xvfb display
 with software Vulkan, like `run-gpui-headless.py`, but on a larger screen so
 the window can be rendered at a HiDPI scale.
 
-    python3 build-scripts/capture-readme-screenshots.py [--scale 1.5] [kind ...]
+    python3 build-scripts/capture-readme-screenshots.py [--lang en] [--scale 1.5] [kind ...]
+
+Each language goes to its own folder: docs/screenshots/en and
+docs/screenshots/fr. The README shows the English ones.
 
 Requires: a debug build (`build-scripts/run-gpui.sh --build-only`), Pillow,
 xdotool, ImageMagick `import`, and Xvfb + a software Vulkan ICD (from PATH,
@@ -81,7 +84,12 @@ def meme(char, caption, start, end, size=(480, 270)):
     face = emoji(char, 130)
     image.alpha_composite(face, ((size[0] - face.width) // 2, 34))
     draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype(str(TITLE_FONT), 40 if len(caption) <= 8 else 34)
+    # The memeboard crops thumbnails to a square: the caption must fit the
+    # middle 270 px, so long ones get a smaller size.
+    size_px = 40
+    while size_px > 22 and draw.textlength(caption, font=ImageFont.truetype(str(TITLE_FONT), size_px)) > 236:
+        size_px -= 2
+    font = ImageFont.truetype(str(TITLE_FONT), size_px)
     draw.text((size[0] // 2, size[1] - 46), caption, font=font, anchor="mm", fill="white",
               stroke_width=4, stroke_fill=(0, 0, 0))
     return image.convert("RGB")
@@ -124,15 +132,16 @@ def draw_assets(folder):
         "presentatrice": ("👩", "#fa709a", "#fee140"),
     }.items():
         portrait(char, start, end, ratio=.7, drop=.08).save(folder / f"voice-{name}.png")
-    for name, (char, caption, start, end) in {
-        "gg": ("🏆", "GG", "#f7971e", "#ffd200"),
-        "non": ("😱", "NOOON !", "#ff416c", "#ff4b2b"),
-        "cafe": ("☕", "PAUSE CAFÉ", "#8e5b3c", "#d9a066"),
-        "twist": ("🎬", "PLOT TWIST", "#434343", "#7b2ff7"),
-        "charge": ("⏳", "ÇA CHARGE…", "#1fa2ff", "#12d8fa"),
-        "danse": ("🕺", "VICTOIRE !", "#3ddc84", "#0d5c46"),
+    for name, (char, caption, caption_en, start, end) in {
+        "gg": ("🏆", "GG", "GG", "#f7971e", "#ffd200"),
+        "non": ("😱", "NOOON !", "NOOOO!", "#ff416c", "#ff4b2b"),
+        "cafe": ("☕", "PAUSE CAFÉ", "COFFEE BREAK", "#8e5b3c", "#d9a066"),
+        "twist": ("🎬", "PLOT TWIST", "PLOT TWIST", "#434343", "#7b2ff7"),
+        "charge": ("⏳", "ÇA CHARGE…", "LOADING…", "#1fa2ff", "#12d8fa"),
+        "danse": ("🕺", "VICTOIRE !", "VICTORY!", "#3ddc84", "#0d5c46"),
     }.items():
         meme(char, caption, start, end).save(folder / f"meme-{name}.png")
+        meme(char, caption_en, start, end).save(folder / f"meme-{name}-en.png")
     chat_background().save(folder / "background-chat.png")
 
 
@@ -201,12 +210,13 @@ class Window:
         subprocess.run(["import", "-window", self.window, str(path)], check=True, timeout=20, env=self.environment)
 
 
-def run(binary, kind, assets, work, environment, scale, output):
+def run(binary, kind, lang, assets, work, environment, scale, output):
     environment = dict(environment, SION_PREVIEW_SHOWCASE_ASSETS=str(assets),
                        GPUI_X11_SCALE_FACTOR=str(scale))
-    log_path = work / f"{kind}.log"
+    scenario = f"showcase-{kind}" + ("-en" if lang == "en" else "")
+    log_path = work / f"{scenario}.log"
     with log_path.open("w") as log:
-        process = subprocess.Popen([str(binary), f"--preview=showcase-{kind}"], env=environment, stdout=log,
+        process = subprocess.Popen([str(binary), f"--preview={scenario}"], env=environment, stdout=log,
                                    stderr=log, start_new_session=True)
     try:
         deadline = time.monotonic() + 60
@@ -219,7 +229,7 @@ def run(binary, kind, assets, work, environment, scale, output):
                 break
             time.sleep(.2)
         if not window:
-            raise RuntimeError(f"Fenêtre absente : {kind} ; voir {log_path}")
+            raise RuntimeError(f"Fenêtre absente : {scenario} ; voir {log_path}")
         profile = None
         while profile is None and time.monotonic() < deadline:
             for line in log_path.read_text().splitlines():
@@ -249,7 +259,7 @@ def run(binary, kind, assets, work, environment, scale, output):
         w.rest_pointer()
         time.sleep(2.5)
         w.capture(output / f"{kind}.png")
-        print(f"OK {kind} : {output / f'{kind}.png'}", flush=True)
+        print(f"OK {scenario} : {output / f'{kind}.png'}", flush=True)
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)
@@ -259,7 +269,7 @@ def run(binary, kind, assets, work, environment, scale, output):
                 os.killpg(process.pid, signal.SIGKILL)
         if "panicked at" in log_path.read_text(errors="replace"):
             print(log_path.read_text(errors="replace")[-3000:], file=sys.stderr)
-            raise RuntimeError(f"Panique : {kind}")
+            raise RuntimeError(f"Panique : {scenario}")
 
 
 def main():
@@ -268,9 +278,11 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / "src-tauri/target/debug/sion-gpui")
     parser.add_argument("--output", type=Path, default=ROOT / "docs/screenshots")
     parser.add_argument("--scale", type=float, default=1.5)
+    parser.add_argument("--lang", choices=("en", "fr"), action="append",
+                        help="language to capture (repeatable); default: both")
     parser.add_argument("--assets-only", action="store_true")
     args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
+    languages = args.lang or ["en", "fr"]
     with tempfile.TemporaryDirectory(prefix="sion-readme-") as temporary:
         work = Path(temporary)
         assets = work / "assets"
@@ -283,8 +295,11 @@ def main():
             return
         server, environment = private_display(work, round(1440 * args.scale) + 200, round(900 * args.scale) + 200)
         try:
-            for kind in args.kinds:
-                run(args.binary.resolve(), kind, assets, work, environment, args.scale, args.output)
+            for lang in languages:
+                output = args.output / lang
+                output.mkdir(parents=True, exist_ok=True)
+                for kind in args.kinds:
+                    run(args.binary.resolve(), kind, lang, assets, work, environment, args.scale, output)
         finally:
             os.killpg(server.pid, signal.SIGTERM)
             server.wait(timeout=5)
