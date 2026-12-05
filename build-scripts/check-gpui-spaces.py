@@ -123,6 +123,17 @@ def exercise(window, process, log, destination, suffixe=""):
     if has("space-dialog"):
         command("close")
         f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée")
+    # 0. Demande d'accès en attente : pastille sur l'espace dans le rail, qui
+    #    ouvre directement l'onglet Accès sur la demande.
+    pastille = f"space-knock-badge-{ADMIN}"
+    f.wait(lambda: has(pastille), "pastille des demandes d'accès absente du rail")
+    assert not has(f"space-knock-badge-{SANS_DROITS}"), "pastille sans demande"
+    capture("knock-badge")
+    f.click(pastille)
+    f.wait(lambda: has("space-knock-0") and has("space-join-knock"), "la pastille n'ouvre pas l'onglet Accès")
+    capture("knock-badge-access")
+    command("close")
+    f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée après la pastille")
     f.wait(lambda: has("compact-browse"), "bouton de parcours absent du rail")
     f.click("compact-browse")
     f.wait(lambda: has("choose-dialog"), "fenêtre « Choisir des salons » absente")

@@ -242,6 +242,21 @@ def exercise(window, process, log, destination, suffixe="", english=False):
             f"fenêtre absente pour {salon}",
         )
 
+    # 0. Demande d'accès en attente : pastille sur la ligne du salon, qui
+    #    ouvre l'onglet Accès sur la demande.
+    pastille = f"knock-badge-{ADMIN}"
+    f.wait(lambda: has(pastille), "pastille des demandes d'accès absente de la ligne")
+    assert not has("knock-badge-!preview-room-member:sion.test"), "pastille sans demande"
+    capture("knock-badge")
+    f.click(pastille)
+    f.wait(
+        lambda: has("roomdlg-dialog") and dialog_state()["room"] == ADMIN and has("roomdlg-knock-0"),
+        "la pastille n'ouvre pas l'onglet Accès",
+    )
+    capture("knock-badge-access")
+    command("close")
+    f.wait(lambda: not has("roomdlg-dialog"), "fenêtre du salon non refermée après la pastille")
+
     # 1. Menu du clic droit, rail large : les entrées et leur ancrage.
     geste = ouvrir_menu(ADMIN)
     print(f"menu du salon ouvert par {geste}", flush=True)

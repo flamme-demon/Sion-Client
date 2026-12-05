@@ -1840,6 +1840,9 @@ impl SionApp {
                 empty.created_at = 92;
                 self.rooms.push(dm);
                 self.rooms.push(empty);
+                // La demande de Paul (onglet Accès du salon administré) se voit
+                // aussi sur la ligne du salon.
+                self.rooms[0].knock_requests = 1;
                 if let Some(space) = self
                     .rooms
                     .iter_mut()
@@ -3784,6 +3787,10 @@ impl SionApp {
         invitation.space_children.clear();
         self.rooms.push(sans_droits);
         self.rooms.push(invitation);
+        // La demande de Paul (onglet Accès) se voit aussi dans le rail.
+        if let Some(space) = self.rooms.iter_mut().find(|room| room.id == admin.id) {
+            space.knock_requests = 1;
+        }
         self.preferences.active_space = Some(admin.id.clone());
         self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail;
         self.open_space_dialog(admin.id, spaces::SpaceTab::General, window, cx);
