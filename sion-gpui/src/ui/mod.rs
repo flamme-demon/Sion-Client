@@ -43,6 +43,7 @@ mod member_menu;
 mod message_menu;
 mod models;
 mod navigation;
+mod onboarding;
 mod panels;
 mod pins;
 mod poll;
@@ -1173,6 +1174,11 @@ pub struct SionApp {
     account_notice: Option<(bool, String)>,
     /// Mot de passe conservé le temps de la fenêtre QR pour régénérer un code.
     login_qr_password: Option<String>,
+    /// Assistant d'accueil après une inscription.
+    onboarding: Option<onboarding::Onboarding>,
+    /// Mot de passe d'une inscription en cours : il ouvre l'assistant dès
+    /// que la session est connectée, puis n'est plus gardé.
+    pending_onboarding: Option<onboarding::HeldPassword>,
     /// Appareils présents avant le QR : la sonde cherche le nouveau téléphone.
     login_qr_baseline: Option<Vec<String>>,
     /// Nom du téléphone détecté par la sonde (« “X” est connecté »).
@@ -1781,6 +1787,8 @@ impl SionApp {
             banner_uploading: false,
             account_notice: None,
             login_qr_password: None,
+            onboarding: None,
+            pending_onboarding: None,
             login_qr_baseline: None,
             login_qr_connected: None,
             verification_expanded: false,
@@ -1871,6 +1879,10 @@ impl SionApp {
         // filtre d'aperçu (le mode fixture doit voir la confirmation).
         if self.image_copied_event(&event, cx) {
             cx.notify();
+            return;
+        }
+        // Assistant d'accueil : clé de récupération et nom affiché.
+        if self.onboarding_event(&event, cx) {
             return;
         }
         // Annuaire et champ « Rejoindre » (Découvrir, assistant d'accueil).
@@ -2450,8 +2462,16 @@ impl SionApp {
                     // enregistrée (si elle existait) vient d'être effacée.
                     self.session_ouverte = false;
                 }
+                if matches!(state, EtatConnexion::Deconnecte) && !deconnecte_avant {
+                    self.onboarding = None;
+                    self.pending_onboarding = None;
+                }
                 if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
+                    if let Some(password) = self.pending_onboarding.take() {
+                        self.register = false;
+                        self.open_onboarding(password, window, cx);
+                    }
                     self.connected_at = chrono::Utc::now().timestamp_millis();
                     self.backend.dispatch(Action::LoadProfile);
                     self.password
@@ -3300,6 +3320,10 @@ impl SionApp {
             Event::Failed { id, message } => {
                 if id == Some(0) {
                     self.board_scope = None;
+                }
+                // Inscription refusée : pas d'assistant, mot de passe oublié.
+                if self.login_busy && !self.session_ouverte {
+                    self.pending_onboarding = None;
                 }
                 self.restoring = false;
                 self.login_busy = false;
@@ -5357,6 +5381,13 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
+                // L'assistant d'accueil ne se ferme que par « Terminer » :
+                // Échap ne doit pas non plus donner le focus au composeur
+                // caché derrière lui.
+                if self.onboarding.is_some() && self.overlay.is_none() {
+                    cx.notify();
+                    return;
+                }
                 if self.share_options.is_some() {
                     self.close_share_options();
                     cx.notify();
@@ -5515,6 +5546,12 @@ impl SionApp {
                     self.login_busy = true;
                     self.error = None;
                     let token = self.registration_token.read(cx).value().to_string();
+                    // Inscription : l'assistant d'accueil s'ouvrira avec ce mot
+                    // de passe (clé de récupération, téléphone) sans le
+                    // redemander.
+                    self.pending_onboarding = self
+                        .register
+                        .then(|| onboarding::HeldPassword::new(password.clone()));
                     self.backend.dispatch(Action::Login {
                         server,
                         username,
@@ -8027,6 +8064,7 @@ impl Render for SionApp {
                 .map(|directory| directory.status(cx))
                 .unwrap_or(Value::Null);
             interactions["knocked"] = json!(self.preferences.knocked);
+            interactions["onboarding"] = self.onboarding_status(cx);
             interactions["account"] = json!({
                 "avatar_uploading": self.avatar_uploading,
                 "name_saving": self.name_saving,
@@ -8224,6 +8262,11 @@ impl Render for SionApp {
         // Fenêtre « Gérer l'Espace » : six onglets, au niveau racine.
         if self.space_dialog.is_some() {
             root = root.child(gpui::deferred(self.render_space_dialog(cx)));
+        }
+        // Assistant d'accueil : sous « Ajouter un Espace » et le recadreur,
+        // qu'il ouvre lui-même (créer mon espace, photo de profil).
+        if self.onboarding.is_some() {
+            root = root.child(gpui::deferred(self.render_onboarding(window, cx)));
         }
         // Modale « Ajouter un Espace » : au-dessus du rail, sous le recadreur.
         if self.add_space.is_some() {

@@ -1,0 +1,1127 @@
+//! Assistant d'accueil, ouvert une fois juste après l'inscription.
+//!
+//! 1. Sécurité : la clé de récupération est créée tout de suite avec le mot
+//!    de passe de l'inscription (aucune nouvelle saisie), à copier ou
+//!    enregistrer ; le téléphone peut se connecter par QR code.
+//! 2. Profil : nom affiché et photo (éditeur de recadrage existant).
+//! 3. Rejoindre : lien d'invitation, annuaire (avec demande d'accès) ou
+//!    création d'un Espace.
+//!
+//! Le mot de passe n'est gardé en mémoire que pendant l'étape Sécurité, puis
+//! effacé. En aperçu, rien ne part au réseau : chaque geste est consigné dans
+//! `preview-onboarding-actions.jsonl`.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnboardingStep {
+    Security,
+    Profile,
+    Join,
+}
+
+impl OnboardingStep {
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Security => "security",
+            Self::Profile => "profile",
+            Self::Join => "join",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Security => 0,
+            Self::Profile => 1,
+            Self::Join => 2,
+        }
+    }
+}
+
+/// Mot de passe de l'inscription, écrasé dès qu'il ne sert plus.
+pub(super) struct HeldPassword(String);
+
+impl HeldPassword {
+    pub(super) fn new(password: String) -> Self {
+        Self(password)
+    }
+
+    fn get(&self) -> String {
+        self.0.clone()
+    }
+}
+
+impl Drop for HeldPassword {
+    fn drop(&mut self) {
+        // Au mieux : les copies déjà envoyées au backend ne sont pas
+        // concernées, mais celle-ci ne traîne pas dans la mémoire libérée.
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+pub(super) struct Onboarding {
+    pub step: OnboardingStep,
+    password: Option<HeldPassword>,
+    pub key: Option<String>,
+    pub key_request: Option<u64>,
+    pub key_error: Option<String>,
+    /// « J'ai mis ma clé en lieu sûr ».
+    pub key_confirmed: bool,
+    /// Dernier geste sur la clé : copiée, enregistrée (chemin) ou échec.
+    pub key_feedback: Option<Result<String, String>>,
+    /// Téléphone connecté pendant l'assistant.
+    pub phone: Option<String>,
+    pub name: Entity<InputState>,
+    pub name_request: Option<u64>,
+    pub name_error: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// La clé se lit par groupes de quatre, comme l'affichent les autres clients.
+pub(super) fn grouped_key(key: &str) -> String {
+    let compact: String = key.chars().filter(|c| !c.is_whitespace()).collect();
+    compact
+        .chars()
+        .collect::<Vec<_>>()
+        .chunks(4)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Contenu du fichier de clé : la clé, et ce qu'elle permet.
+pub(super) fn key_file(key: &str, user: &str) -> String {
+    format!(
+        "{}\n\n{}\n{}\n\n{}\n",
+        t("gpui.onboarding.keyFileTitle"),
+        t_args(
+            "gpui.onboarding.keyFileAccount",
+            &[("user", user.to_owned())]
+        ),
+        grouped_key(key),
+        t("gpui.onboarding.keyFileHelp"),
+    )
+}
+
+/// Le nom proposé : le nom affiché connu, sinon la partie locale de
+/// l'identifiant (`@lea:serveur` → `lea`).
+pub(super) fn suggested_name(profile: Option<&str>, user: &str) -> String {
+    profile
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && *name != user)
+        .map(str::to_owned)
+        .unwrap_or_else(|| sion_matrix::nom_demande(user, None))
+}
+
+impl SionApp {
+    /// Ouvre l'assistant juste après une inscription réussie.
+    pub(super) fn open_onboarding(
+        &mut self,
+        password: HeldPassword,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let suggested = suggested_name(self.profile_name.as_deref(), self.user_id());
+        let name = cx.new(|cx| InputState::new(window, cx).default_value(suggested));
+        let subscriptions =
+            vec![
+                cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: false,
+                            ..
+                        }
+                    ) {
+                        this.onboarding_next(window, cx);
+                    }
+                    cx.notify();
+                }),
+            ];
+        self.onboarding = Some(Onboarding {
+            step: OnboardingStep::Security,
+            password: Some(password),
+            key: None,
+            key_request: None,
+            key_error: None,
+            key_confirmed: false,
+            key_feedback: None,
+            phone: None,
+            name,
+            name_request: None,
+            name_error: None,
+            _subscriptions: subscriptions,
+        });
+        self.onboarding_create_key(cx);
+        cx.notify();
+    }
+
+    /// Crée la signature croisée et la sauvegarde chiffrée, qui rendent la
+    /// clé de récupération.
+    pub(super) fn onboarding_create_key(&mut self, cx: &mut Context<Self>) {
+        let Some(onboarding) = &mut self.onboarding else {
+            return;
+        };
+        let Some(password) = onboarding.password.as_ref().map(HeldPassword::get) else {
+            return;
+        };
+        onboarding.key_error = None;
+        #[cfg(debug_assertions)]
+        if self.preview_mode {
+            self.preview_onboarding_action(json!({ "action": "create-key" }));
+            let fail =
+                std::fs::remove_file(self.backend.directory.join("preview-onboarding-key-fail"))
+                    .is_ok();
+            if let Some(onboarding) = &mut self.onboarding {
+                if fail {
+                    onboarding.key_error = Some(t("gpui.onboarding.keyFailedPreview").to_owned());
+                } else {
+                    onboarding.key =
+                        Some("EsTc 6Lyj Vz5G w4dM qPrL 9xBn Hs2K eTu7 Jf3W aZ8m Rc4D yNp6".into());
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let id = self.next_request();
+        if let Some(onboarding) = &mut self.onboarding {
+            onboarding.key_request = Some(id);
+        }
+        self.backend.dispatch(Action::Mutate {
+            id,
+            kind: Mutation::InitializeEncryption,
+            room: String::new(),
+            target: String::new(),
+            fields: json!({ "password": password }),
+        });
+    }
+
+    /// Réponses destinées à l'assistant ; `true` si l'événement lui revenait.
+    pub(super) fn onboarding_event(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
+        let (id, result) = match event {
+            Event::Completed { id, data } => (*id, Ok(data.clone())),
+            Event::Failed {
+                id: Some(id),
+                message,
+            } => (*id, Err(message.clone())),
+            Event::PhoneConnected { name } => {
+                if let Some(onboarding) = &mut self.onboarding {
+                    onboarding.phone = Some(name.clone());
+                }
+                return false;
+            }
+            _ => return false,
+        };
+        let Some(onboarding) = &mut self.onboarding else {
+            return false;
+        };
+        if onboarding.key_request == Some(id) {
+            onboarding.key_request = None;
+            match result {
+                Ok(data) => match data["key"].as_str() {
+                    Some(key) => onboarding.key = Some(key.to_owned()),
+                    None => onboarding.key_error = Some(t("gpui.onboarding.keyMissing").to_owned()),
+                },
+                Err(message) => onboarding.key_error = Some(message),
+            }
+            cx.notify();
+            return true;
+        }
+        if onboarding.name_request == Some(id) {
+            onboarding.name_request = None;
+            match result {
+                Ok(_) => {
+                    let name = onboarding.name.read(cx).value().trim().to_owned();
+                    onboarding.step = OnboardingStep::Join;
+                    self.profile_name = Some(name);
+                }
+                Err(message) => onboarding.name_error = Some(message),
+            }
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn onboarding_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(onboarding) = &mut self.onboarding else {
+            return;
+        };
+        match onboarding.step {
+            OnboardingStep::Security => {
+                let ready = onboarding.key_confirmed
+                    || (onboarding.key.is_none() && onboarding.key_error.is_some());
+                if !ready || onboarding.key_request.is_some() {
+                    return;
+                }
+                // Le mot de passe ne sert plus : clé faite, téléphone proposé.
+                onboarding.password = None;
+                onboarding.step = OnboardingStep::Profile;
+                #[cfg(debug_assertions)]
+                self.preview_onboarding_action(json!({ "action": "step", "step": "profile" }));
+            }
+            OnboardingStep::Profile => {
+                if onboarding.name_request.is_some() {
+                    return;
+                }
+                let name = onboarding.name.read(cx).value().trim().to_owned();
+                onboarding.name_error = None;
+                let changed =
+                    !name.is_empty() && self.profile_name.as_deref() != Some(name.as_str());
+                if !changed {
+                    if let Some(onboarding) = &mut self.onboarding {
+                        onboarding.step = OnboardingStep::Join;
+                    }
+                } else {
+                    #[cfg(debug_assertions)]
+                    if self.preview_mode {
+                        self.preview_onboarding_action(json!({ "action": "name", "name": name }));
+                        self.profile_name = Some(name);
+                        if let Some(onboarding) = &mut self.onboarding {
+                            onboarding.step = OnboardingStep::Join;
+                        }
+                        self.directory_ensure(window, cx);
+                        cx.notify();
+                        return;
+                    }
+                    let id = self.next_request();
+                    if let Some(onboarding) = &mut self.onboarding {
+                        onboarding.name_request = Some(id);
+                    }
+                    self.backend.dispatch(Action::Mutate {
+                        id,
+                        kind: Mutation::ProfileName,
+                        room: String::new(),
+                        target: String::new(),
+                        fields: json!({ "name": name }),
+                    });
+                }
+                self.directory_ensure(window, cx);
+            }
+            OnboardingStep::Join => self.onboarding_finish(cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn onboarding_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(onboarding) = &mut self.onboarding {
+            // La sécurité est faite (le mot de passe est effacé) : on ne
+            // revient pas en arrière au-delà du profil.
+            if onboarding.step == OnboardingStep::Join && onboarding.name_request.is_none() {
+                onboarding.step = OnboardingStep::Profile;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn onboarding_finish(&mut self, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        self.preview_onboarding_action(json!({ "action": "finish" }));
+        self.onboarding = None;
+        self.notice = Some((t("gpui.onboarding.welcomeNotice").into(), Instant::now()));
+        cx.notify();
+    }
+
+    /// QR du téléphone avec le mot de passe de l'inscription : la fenêtre du
+    /// code s'ouvre directement, l'assistant revient quand elle se ferme.
+    fn onboarding_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(password) = self
+            .onboarding
+            .as_ref()
+            .and_then(|o| o.password.as_ref())
+            .map(HeldPassword::get)
+        else {
+            return;
+        };
+        self.open_form(FormKind::LoginQr, String::new(), window, cx);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.fields.clear();
+        }
+        // Sans champ de mot de passe, rien ne prend le focus : Échap doit
+        // pourtant refermer la fenêtre du code.
+        self.focus.focus(window, cx);
+        self.login_qr_password = Some(password.clone());
+        self.login_qr_connected = None;
+        #[cfg(debug_assertions)]
+        self.preview_onboarding_action(json!({ "action": "phone" }));
+        if self.preview_mode {
+            self.preview_login_qr(window, cx);
+            return;
+        }
+        let id = self.next_request();
+        if let Some(overlay) = &mut self.overlay {
+            overlay.request = Some(id);
+            overlay.error = None;
+        }
+        self.backend.dispatch(Action::LoginQr { id, password });
+    }
+
+    /// « Enregistrer dans un fichier » : dialogue natif sur le runtime du
+    /// backend (comme l'export des transcriptions), issue par canal.
+    fn onboarding_save_key(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.onboarding.as_ref().and_then(|o| o.key.clone()) else {
+            return;
+        };
+        let document = key_file(&key, self.user_id());
+        let forced_path =
+            std::env::var_os("SION_GPUI_TEST_EXPORT_PATH").map(std::path::PathBuf::from);
+        let name = t("gpui.onboarding.keyFileName").to_owned();
+        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
+        self.backend.runtime.spawn(async move {
+            let written: Option<Result<std::path::PathBuf, String>> =
+                if let Some(path) = forced_path {
+                    Some(
+                        std::fs::write(&path, document.as_bytes())
+                            .map(|()| path)
+                            .map_err(|e| e.to_string()),
+                    )
+                } else {
+                    rfd::AsyncFileDialog::new()
+                        .set_file_name(&name)
+                        .add_filter("Texte", &["txt"])
+                        .save_file()
+                        .await
+                        .map(|file| {
+                            let path = file.path().to_path_buf();
+                            std::fs::write(&path, document.as_bytes())
+                                .map(|()| path)
+                                .map_err(|e| e.to_string())
+                        })
+                };
+            let _ = written_tx.send(written);
+        });
+        cx.spawn(async move |view, cx| {
+            let Ok(Some(result)) = written_rx.await else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                if let Some(onboarding) = &mut this.onboarding {
+                    onboarding.key_feedback = Some(
+                        result
+                            .map(|path| path.display().to_string())
+                            .map_err(|error| error),
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(debug_assertions)]
+    fn preview_onboarding_action(&self, payload: Value) {
+        use std::io::Write;
+        if !self.preview_mode {
+            return;
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(
+            self.backend
+                .directory
+                .join("preview-onboarding-actions.jsonl"),
+        ) {
+            let _ = writeln!(file, "{payload}");
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn onboarding_status(&self, cx: &App) -> Value {
+        let Some(onboarding) = &self.onboarding else {
+            return Value::Null;
+        };
+        json!({
+            "step": onboarding.step.id(),
+            "password_held": onboarding.password.is_some(),
+            "key": onboarding.key.is_some(),
+            "key_busy": onboarding.key_request.is_some(),
+            "key_error": onboarding.key_error,
+            "key_confirmed": onboarding.key_confirmed,
+            "key_feedback": match &onboarding.key_feedback {
+                Some(Ok(path)) => json!({ "ok": path }),
+                Some(Err(error)) => json!({ "error": error }),
+                None => Value::Null,
+            },
+            "phone": onboarding.phone,
+            "name": onboarding.name.read(cx).value().to_string(),
+            "name_busy": onboarding.name_request.is_some(),
+            "name_error": onboarding.name_error,
+            "hidden": self.onboarding_hidden(),
+        })
+    }
+
+    /// Masqué tant que la fenêtre du QR téléphone est ouverte par-dessus.
+    pub(super) fn onboarding_hidden(&self) -> bool {
+        self.overlay
+            .as_ref()
+            .is_some_and(|overlay| matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr)))
+    }
+
+    fn onboarding_button(
+        &self,
+        id: &str,
+        label: impl Into<SharedString>,
+        primary: bool,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let filled = primary && enabled;
+        let hover = if !enabled {
+            if filled { p.accent } else { p.high }
+        } else if filled {
+            self.hover_fill(p.accent)
+        } else {
+            p.highest
+        };
+        self.bare_control(SharedString::from(id.to_owned()), UiAction::Noop, cx)
+            .relative()
+            .flex_shrink_0()
+            .px(px(16.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(if filled { p.accent } else { p.high })
+            .hover(move |style| style.bg(hover))
+            .text_color(if filled { p.on_accent } else { p.text })
+            .when(!filled, |d| d.border_1().border_color(p.outline_variant))
+            .when(!enabled, |d| d.opacity(0.55).cursor_default())
+            .child(label.into())
+            .child(self.record_bounds(id))
+    }
+
+    pub(super) fn render_onboarding(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.onboarding_hidden() {
+            return div().into_any_element();
+        }
+        let p = self.palette;
+        let Some(onboarding) = &self.onboarding else {
+            return div().into_any_element();
+        };
+        let step = onboarding.step;
+        let viewport = window.viewport_size();
+        let titles = [
+            t("gpui.onboarding.stepSecurity"),
+            t("gpui.onboarding.stepProfile"),
+            t("gpui.onboarding.stepJoin"),
+        ];
+        let mut steps = div().flex().items_center().gap(px(8.));
+        for (index, title) in titles.iter().enumerate() {
+            let done = index < step.index();
+            let current = index == step.index();
+            if index > 0 {
+                steps = steps.child(div().w(px(24.)).h(px(1.)).bg(p.outline_variant));
+            }
+            steps = steps.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .size(px(20.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .bg(if current || done { p.accent } else { p.high })
+                            .text_color(if current || done {
+                                p.on_accent
+                            } else {
+                                p.muted
+                            })
+                            .child(if done {
+                                "✓".to_owned()
+                            } else {
+                                (index + 1).to_string()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(if current { p.text } else { p.muted })
+                            .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(title.to_string()),
+                    ),
+            );
+        }
+        let (body, footer) = match step {
+            OnboardingStep::Security => self.render_onboarding_security(cx),
+            OnboardingStep::Profile => self.render_onboarding_profile(cx),
+            OnboardingStep::Join => self.render_onboarding_join(window, cx),
+        };
+        let card = div()
+            .id("onboarding-card")
+            .relative()
+            .w(px(600.))
+            .max_w(viewport.width - px(32.))
+            .max_h(viewport.height - px(48.))
+            .flex()
+            .flex_col()
+            .rounded(px(20.))
+            .border_1()
+            .border_color(p.outline_variant)
+            .bg(p.surface)
+            .shadow_lg()
+            .occlude()
+            .child(self.record_bounds("onboarding-card"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(24.))
+                    .pt(px(20.))
+                    .pb(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(p.outline_variant)
+                    .child(
+                        div()
+                            .font_family("Sion Heading")
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(t("gpui.onboarding.title")),
+                    )
+                    .child(steps),
+            )
+            .child(
+                // La sonde de la zone défilante est posée à côté d'elle, pas
+                // dedans : elle ne rallonge pas ce qui défile.
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("onboarding-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(24.))
+                            .py(px(16.))
+                            .child(div().relative().child(body).child(
+                                self.record_bounds(&format!("onboarding-step-{}", step.id())),
+                            )),
+                    )
+                    .child(self.record_bounds("onboarding-scroll")),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(24.))
+                    .py(px(14.))
+                    .border_t_1()
+                    .border_color(p.outline_variant)
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(footer),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0., 0., 0., 0.55))
+            .occlude()
+            .child(card)
+            .into_any_element()
+    }
+
+    fn render_onboarding_security(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let onboarding = self.onboarding.as_ref().expect("assistant ouvert");
+        let key = onboarding.key.clone();
+        let busy = onboarding.key_request.is_some();
+        let error = onboarding.key_error.clone();
+        let confirmed = onboarding.key_confirmed;
+        let feedback = onboarding.key_feedback.clone();
+        let phone = onboarding.phone.clone();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(self.heading(t("gpui.onboarding.securityTitle")))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(t("gpui.onboarding.securityHelp")),
+            );
+        let mut key_box = div()
+            .relative()
+            .p(px(14.))
+            .rounded(px(14.))
+            .bg(p.card)
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.record_bounds("onboarding-key-box"));
+        if busy {
+            key_box = key_box.child(self.caption(t("gpui.onboarding.keyCreating")));
+        } else if let Some(error) = &error {
+            key_box = key_box
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.error)
+                        .child(t_args(
+                            "gpui.onboarding.keyFailed",
+                            &[("error", error.clone())],
+                        ))
+                        .child(self.record_bounds("onboarding-key-error")),
+                )
+                .child(
+                    div().flex().gap(px(8.)).child(
+                        self.onboarding_button(
+                            "onboarding-key-retry",
+                            t("gpui.onboarding.retry"),
+                            false,
+                            true,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.onboarding_create_key(cx))),
+                    ),
+                )
+                .child(self.caption(t("gpui.onboarding.keyLater")));
+        } else if let Some(key) = &key {
+            let copy = key.clone();
+            key_box = key_box
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t("gpui.ui.keep_this_key_in_a_safe_place")),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .p(px(10.))
+                        .rounded(px(10.))
+                        .bg(p.high)
+                        .font_family("monospace")
+                        .text_size(px(14.))
+                        .line_height(relative(1.6))
+                        .child(grouped_key(key))
+                        .child(self.record_bounds("onboarding-key")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(
+                            self.onboarding_button(
+                                "onboarding-key-copy",
+                                t("auth.copyKey"),
+                                false,
+                                true,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.act(UiAction::Copy(copy.clone()), window, cx);
+                                    #[cfg(debug_assertions)]
+                                    this.preview_onboarding_action(json!({ "action": "copy-key" }));
+                                    if let Some(onboarding) = &mut this.onboarding {
+                                        onboarding.key_feedback =
+                                            Some(Ok(t("gpui.onboarding.keyCopied").to_owned()));
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            self.onboarding_button(
+                                "onboarding-key-save",
+                                t("gpui.onboarding.keySave"),
+                                false,
+                                true,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.onboarding_save_key(cx))),
+                        ),
+                );
+            match &feedback {
+                Some(Ok(text)) => {
+                    key_box = key_box.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.green)
+                            .child(if text == t("gpui.onboarding.keyCopied") {
+                                text.clone()
+                            } else {
+                                t_args("gpui.onboarding.keySaved", &[("path", text.clone())])
+                            })
+                            .child(self.record_bounds("onboarding-key-feedback")),
+                    );
+                }
+                Some(Err(error)) => {
+                    key_box = key_box.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.error)
+                            .child(error.clone())
+                            .child(self.record_bounds("onboarding-key-feedback")),
+                    );
+                }
+                None => {}
+            }
+            key_box = key_box.child(
+                self.bare_control("onboarding-key-confirm", UiAction::Noop, cx)
+                    .relative()
+                    .justify_start()
+                    .gap(px(8.))
+                    .py(px(2.))
+                    .text_size(px(12.))
+                    .text_color(p.text)
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if confirmed { p.accent } else { p.border })
+                            .bg(if confirmed { p.accent } else { p.surface })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(p.on_accent)
+                            .when(confirmed, |d| {
+                                d.child(Icon::new(IconName::Check).size(px(11.)))
+                            }),
+                    )
+                    .child(t("gpui.onboarding.keyConfirm"))
+                    .child(self.record_bounds("onboarding-key-confirm"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(onboarding) = &mut this.onboarding {
+                            onboarding.key_confirmed = !onboarding.key_confirmed;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        body = body.child(key_box);
+        // Téléphone : facultatif, sans retaper le mot de passe.
+        let mut phone_card = div()
+            .relative()
+            .p(px(14.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(p.accent.opacity(0.3))
+            .bg(p.accent.opacity(0.06))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .size(px(40.))
+                    .flex_shrink_0()
+                    .rounded(px(12.))
+                    .bg(p.accent.opacity(0.12))
+                    .text_color(p.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Smartphone).size(px(22.))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("gpui.onboarding.phoneTitle")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .line_height(relative(1.45))
+                            .child(t("gpui.onboarding.phoneHelp")),
+                    ),
+            );
+        phone_card = match &phone {
+            Some(name) => phone_card.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.green)
+                    .child(t_args(
+                        "gpui.onboarding.phoneConnected",
+                        &[("name", name.clone())],
+                    ))
+                    .child(self.record_bounds("onboarding-phone-done")),
+            ),
+            None => phone_card.child(
+                self.onboarding_button(
+                    "onboarding-phone",
+                    t("gpui.onboarding.phoneAction"),
+                    false,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.onboarding_phone(window, cx))),
+            ),
+        };
+        body = body.child(phone_card);
+        let ready = confirmed || (key.is_none() && error.is_some() && !busy);
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .when(!ready, |d| {
+                d.child(self.caption(t("gpui.onboarding.keyRequired")))
+            })
+            .child(
+                self.onboarding_button(
+                    "onboarding-next",
+                    if key.is_none() && error.is_some() {
+                        t("gpui.onboarding.continueWithoutKey")
+                    } else {
+                        t("gpui.onboarding.continue")
+                    },
+                    true,
+                    ready,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.onboarding_next(window, cx))),
+            );
+        (body.into_any_element(), footer.into_any_element())
+    }
+
+    fn render_onboarding_profile(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let onboarding = self.onboarding.as_ref().expect("assistant ouvert");
+        let input = onboarding.name.clone();
+        let busy = onboarding.name_request.is_some();
+        let error = onboarding.name_error.clone();
+        let name = input.read(cx).value().trim().to_owned();
+        let shown = if name.is_empty() {
+            self.user_id().to_owned()
+        } else {
+            name
+        };
+        let avatar_url = self.profile_avatar.clone();
+        let avatar_busy = self.avatar_uploading;
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.heading(t("gpui.onboarding.profileTitle")))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(t("gpui.onboarding.profileHelp")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(
+                        div()
+                            .relative()
+                            .when(avatar_busy, |d| d.opacity(0.5))
+                            .child(self.avatar_tile(avatar_url.as_deref(), &shown, 72., true))
+                            .child(self.record_bounds("onboarding-avatar-tile")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                self.onboarding_button(
+                                    "onboarding-avatar",
+                                    if avatar_url.is_some() {
+                                        t("gpui.onboarding.avatarChange")
+                                    } else {
+                                        t("gpui.onboarding.avatarPick")
+                                    },
+                                    false,
+                                    !avatar_busy,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        #[cfg(debug_assertions)]
+                                        this.preview_onboarding_action(
+                                            json!({ "action": "avatar" }),
+                                        );
+                                        this.act(UiAction::Avatar, window, cx);
+                                    },
+                                )),
+                            )
+                            .child(self.caption(t("gpui.onboarding.avatarHelp"))),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(self.caption(t("settings.displayName")))
+                    .child(Input::new(&input))
+                    .child(self.record_bounds("onboarding-name")),
+            );
+        if let Some(error) = error {
+            body = body.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.error)
+                    .child(error)
+                    .child(self.record_bounds("onboarding-name-error")),
+            );
+        }
+        let footer = div().flex().items_center().gap(px(8.)).child(
+            self.onboarding_button(
+                "onboarding-next",
+                if busy {
+                    t("gpui.onboarding.saving")
+                } else {
+                    t("gpui.onboarding.continue")
+                },
+                true,
+                !busy,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.onboarding_next(window, cx))),
+        );
+        (body.into_any_element(), footer.into_any_element())
+    }
+
+    fn render_onboarding_join(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let create = div()
+            .relative()
+            .p(px(14.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(p.outline_variant)
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("gpui.onboarding.createTitle")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(t("gpui.onboarding.createHelp")),
+                    ),
+            )
+            .child(
+                self.onboarding_button(
+                    "onboarding-create-space",
+                    t("gpui.onboarding.createAction"),
+                    false,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    #[cfg(debug_assertions)]
+                    this.preview_onboarding_action(json!({ "action": "create-space" }));
+                    this.open_add_space(window, cx);
+                    this.add_space_tab(true, window, cx);
+                })),
+            );
+        let directory = self.render_directory_block(
+            directory::DirectoryHost::Onboarding,
+            Some(create.into_any_element()),
+            window,
+            cx,
+        );
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(self.heading(t("gpui.onboarding.joinTitle")))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(t("gpui.onboarding.joinHelp")),
+            )
+            .child(directory);
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                self.onboarding_button(
+                    "onboarding-back",
+                    t("gpui.onboarding.back"),
+                    false,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx))),
+            )
+            .child(
+                self.onboarding_button(
+                    "onboarding-finish",
+                    t("gpui.onboarding.finish"),
+                    true,
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.onboarding_finish(cx))),
+            );
+        (body.into_any_element(), footer.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{grouped_key, suggested_name};
+
+    #[test]
+    fn la_cle_se_lit_par_groupes_de_quatre() {
+        assert_eq!(grouped_key("EsTc6LyjVz5G"), "EsTc 6Lyj Vz5G");
+        assert_eq!(grouped_key("EsTc 6Lyj  Vz5G w"), "EsTc 6Lyj Vz5G w");
+    }
+
+    #[test]
+    fn le_nom_propose_vient_du_profil_ou_de_l_identifiant() {
+        assert_eq!(suggested_name(Some("Léa"), "@lea:sion.test"), "Léa");
+        assert_eq!(suggested_name(None, "@lea:sion.test"), "lea");
+        assert_eq!(
+            suggested_name(Some("@lea:sion.test"), "@lea:sion.test"),
+            "lea"
+        );
+        assert_eq!(suggested_name(Some("  "), "@lea:sion.test"), "lea");
+    }
+}

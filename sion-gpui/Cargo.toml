@@ -10,6 +10,9 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
+# Mot de passe gardé le temps de l'assistant d'accueil, effacé ensuite
+# (déjà tiré par les dépendances de chiffrement).
+zeroize = "1"
 ab_glyph = "0.2"
 # Presse-papiers image (bouton « Copier l'image », menu contextuel) : GPUI ne
 # publie que du texte sous Linux, arboard sert de repli X11 après wl-clipboard-rs.

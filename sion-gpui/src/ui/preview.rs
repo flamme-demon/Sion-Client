@@ -332,7 +332,10 @@ impl SionApp {
             })
             .detach();
         }
-        if scenario == "parity-account" || scenario == "parity-account-en" {
+        if matches!(
+            scenario,
+            "parity-account" | "parity-account-en" | "parity-onboarding" | "parity-onboarding-en"
+        ) {
             let command = self.backend.directory.join("preview-account-command.json");
             cx.spawn_in(window, async move |view, cx| {
                 loop {
@@ -1774,6 +1777,23 @@ impl SionApp {
                 )
                 .unwrap();
                 self.open_page(Page::ChatSettings, window, cx);
+            }
+            "parity-onboarding" | "parity-onboarding-en" => {
+                // Juste après une inscription : profil vide, assistant ouvert
+                // avec le mot de passe de l'inscription.
+                if scenario.ends_with("-en") {
+                    self.preferences.language = "en".into();
+                    crate::i18n::apply("en");
+                }
+                self.preferences.panels.clear();
+                self.profile_name = None;
+                self.profile_avatar = None;
+                self.preferences.knocked.clear();
+                self.open_onboarding(
+                    super::onboarding::HeldPassword::new("apercu-mot-de-passe".into()),
+                    window,
+                    cx,
+                );
             }
             "parity-account" | "parity-account-en" => {
                 if scenario.ends_with("-en") {
@@ -4198,6 +4218,19 @@ impl SionApp {
             }
             "phone-scan" => {
                 self.login_qr_connected = Some("Sion sur Pixel 8".into());
+                // Comme `Event::PhoneConnected` : l'assistant le retient.
+                if let Some(onboarding) = &mut self.onboarding {
+                    onboarding.phone = Some("Sion sur Pixel 8".into());
+                }
+            }
+            "onboarding-key-fail" => {
+                let _ = std::fs::write(self.backend.directory.join("preview-onboarding-key-fail"), b"");
+                if let Some(onboarding) = &mut self.onboarding {
+                    onboarding.key = None;
+                    onboarding.key_confirmed = false;
+                    onboarding.key_feedback = None;
+                }
+                self.onboarding_create_key(cx);
             }
             "phone-verify" => {
                 self.login_qr_connected = Some("Sion sur Pixel 8".into());

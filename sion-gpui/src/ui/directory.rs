@@ -36,10 +36,11 @@ impl JoinState {
 }
 
 /// Surface qui affiche l'annuaire : « Ouvrir » n'a de sens que dans
-/// Découvrir.
+/// Découvrir, l'assistant se contente de « Rejoint ».
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DirectoryHost {
     Discover,
+    Onboarding,
 }
 
 /// Ce qu'une entrée propose.
