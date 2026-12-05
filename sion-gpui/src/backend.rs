@@ -100,6 +100,14 @@ pub enum Query {
 pub enum Mutation {
     DeleteAccount,
     Join,
+    /// Rejoindre « tout-en-un » : lien matrix.to, URI `matrix:`, alias ou
+    /// ID ; salon ou Espace ; entre directement ou demande l'accès selon la
+    /// règle du salon.
+    JoinAny,
+    /// Demander à rejoindre (`knock`) un salon ou un Espace.
+    Knock,
+    /// Lister le salon (ou l'Espace) dans l'annuaire public du serveur.
+    DirectoryVisibility,
     /// Rejoint plusieurs salons d'espace, un par un, avec leurs `via`.
     JoinSelection,
     Leave,
@@ -712,6 +720,46 @@ pub enum Event {
 
 /// Un salon est commun à un espace s'il est public ou réservé à ses membres
 /// (`salonCommun` du client Tauri).
+/// `serveur\nrecherche` de la page Découvrir : deux champs facultatifs. Le
+/// serveur accepte une URL collée (`https://matrix.org/`).
+pub(crate) fn discover_term(term: &str) -> (Option<&str>, Option<&str>) {
+    let (serveur, recherche) = term.split_once('\n').unwrap_or((term, ""));
+    let serveur = serveur.trim();
+    let serveur = serveur
+        .strip_prefix("https://")
+        .or_else(|| serveur.strip_prefix("http://"))
+        .unwrap_or(serveur)
+        .trim_end_matches('/');
+    let recherche = recherche.trim();
+    (
+        (!serveur.is_empty()).then_some(serveur),
+        (!recherche.is_empty()).then_some(recherche),
+    )
+}
+
+/// Adhésions `(state_key, contenu)` d'un salon, pour [`knock_requests`].
+fn adhesions_json(adhesions: &[sion_matrix::EtatSalon]) -> Vec<(String, Value)> {
+    adhesions
+        .iter()
+        .map(|etat| (etat.state_key.clone(), etat.content.clone()))
+        .collect()
+}
+
+/// Demandes d'accès (`knock`) parmi les adhésions, avec le message laissé.
+pub(crate) fn knock_requests(adhesions: &[(String, Value)]) -> Vec<Value> {
+    adhesions
+        .iter()
+        .filter(|(_, contenu)| contenu["membership"] == "knock")
+        .map(|(user, contenu)| {
+            json!({
+                "userId": user,
+                "displayName": sion_matrix::nom_demande(user, contenu["displayname"].as_str()),
+                "reason": contenu["reason"].as_str().unwrap_or_default().trim(),
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn space_common_rule(regle: Option<&Value>, espace: &str) -> bool {
     let Some(regle) = regle else {
         return false;
@@ -2455,13 +2503,9 @@ impl Backend {
                 serde_json::to_value(self.core.rechercher_utilisateurs(term).await?)?
             }
             Query::Discover => {
-                let client = self
-                    .core
-                    .client()
-                    .await
-                    .context(t("gpui.ui.no_active_session"))?;
-                let response = client.public_rooms_filtered(Default::default()).await?;
-                serde_json::to_value(response.chunk)?
+                // `serveur\nrecherche` : vide = l'annuaire de son serveur.
+                let (serveur, recherche) = discover_term(term);
+                self.core.annuaire_public(serveur, recherche).await?
             }
             Query::SpaceHierarchy => {
                 // La hiérarchie est paginée (`next_batch`) et Tauri en parcourt
@@ -2516,7 +2560,16 @@ impl Backend {
                     })
                     .collect();
                 let bibliotheque = self.space_board(room).await;
+                let demandes = knock_requests(
+                    &etats
+                        .iter()
+                        .map(|e| (e.state_key.clone(), e.content.clone()))
+                        .collect::<Vec<_>>(),
+                );
+                let annuaire = self.core.visible_annuaire(room).await.ok();
                 json!({
+                    "demandes": demandes,
+                    "annuaire": annuaire,
                     "space": room,
                     "moi": details.moi,
                     "niveau_etat": details.niveau_etat,
@@ -2590,6 +2643,56 @@ impl Backend {
         })
     }
 
+    /// Rejoindre « tout-en-un » : l'aperçu dit s'il s'agit d'un Espace et
+    /// s'il faut demander l'accès. Sans aperçu (serveur muet, salon privé),
+    /// on tente l'adhésion directe et le serveur tranche.
+    async fn join_any(&self, adresse: espaces::AdresseEspace, raison: &str) -> Result<Value> {
+        let apercu = self
+            .core
+            .apercu_acces(&adresse.adresse, adresse.via.clone())
+            .await
+            .ok();
+        let espace = apercu.as_ref().is_some_and(|a| a.espace);
+        let nom = apercu.as_ref().and_then(|a| a.nom.clone());
+        let regle = apercu.as_ref().map(|a| a.regle.clone()).unwrap_or_default();
+        let adhesion = apercu.as_ref().and_then(|a| a.adhesion.clone());
+        let reponse = |id: String, knocked: bool, already: bool| {
+            json!({ "room": id, "space": espace, "name": nom, "knocked": knocked, "already": already })
+        };
+        match (adhesion.as_deref(), &apercu) {
+            (Some("join"), Some(a)) => return Ok(reponse(a.id.clone(), false, true)),
+            (Some("knock"), Some(a)) => return Ok(reponse(a.id.clone(), true, true)),
+            _ => {}
+        }
+        let invite = adhesion.as_deref() == Some("invite");
+        let demander = || async {
+            self.core
+                .demander_acces(&adresse.adresse, adresse.via.clone(), Some(raison))
+                .await
+        };
+        if !invite && regle == "knock" {
+            return Ok(reponse(demander().await?, true, false));
+        }
+        let rejoint = if espace {
+            self.core
+                .rejoindre_espace(&adresse.adresse, adresse.via.clone())
+                .await
+        } else {
+            self.core
+                .rejoindre_avec_via(&adresse.adresse, adresse.via.clone())
+                .await
+        };
+        match rejoint {
+            Ok(id) => Ok(reponse(id, false, false)),
+            // Réservé aux membres d'un Espace dont je ne fais pas partie :
+            // la règle permet encore de demander.
+            Err(_) if !invite && regle == "knock_restricted" => {
+                Ok(reponse(demander().await?, true, false))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Tout ce que lit la fenêtre « Paramètres du salon » : une seule requête
     /// par ouverture, pour que l'écran ne mélange pas deux salons.
     async fn room_settings(&self, room: &str) -> Result<Value> {
@@ -2645,6 +2748,9 @@ impl Backend {
         settings["roomType"] = json!(create["type"].as_str().unwrap_or_default());
         settings["bannis"] = json!(banned);
         settings["invitations"] = json!(invited);
+        settings["demandes"] = json!(knock_requests(&adhesions_json(&adhesions)));
+        // `null` si le serveur refuse de répondre : l'interrupteur se cache.
+        settings["directory"] = json!(self.core.visible_annuaire(room).await.ok());
         settings["versions"] = serde_json::to_value(versions)?;
         Ok(settings)
     }
@@ -2853,6 +2959,24 @@ impl Backend {
             Mutation::PublishImport => result = self.publish_import(fields.clone()).await?,
             Mutation::Join => {
                 result = json!({ "room": self.core.rejoindre_avec_via(target, vec![]).await? });
+            }
+            Mutation::JoinAny => {
+                let adresse =
+                    espaces::adresse_espace(target).map_err(|cle| anyhow::anyhow!(t(cle)))?;
+                result = self.join_any(adresse, text("reason")).await?;
+            }
+            Mutation::Knock => {
+                let adresse =
+                    espaces::adresse_espace(target).map_err(|cle| anyhow::anyhow!(t(cle)))?;
+                let salon = self
+                    .core
+                    .demander_acces(&adresse.adresse, adresse.via, Some(text("reason")))
+                    .await?;
+                result = json!({ "room": salon, "knocked": true });
+            }
+            Mutation::DirectoryVisibility => {
+                self.core.publier_annuaire(room, flag("visible")).await?;
+                result = json!({ "visible": flag("visible") });
             }
             Mutation::JoinSelection => {
                 // Séquentiel comme `ParcourirSalonsEspace.tsx:69-73` : un salon
@@ -3301,6 +3425,38 @@ impl Backend {
                                 "m.room.join_rules",
                                 "",
                                 json!({ "join_rule": "restricted", "allow": allow }),
+                            )
+                            .await?;
+                    }
+                    // Sur demande : n'importe qui peut demander, un
+                    // modérateur accepte (invitation) ou refuse.
+                    "knock" => {
+                        self.core
+                            .envoyer_etat(
+                                room,
+                                "m.room.join_rules",
+                                "",
+                                json!({ "join_rule": "knock" }),
+                            )
+                            .await?;
+                    }
+                    // Membres de l'Espace directement, les autres sur demande.
+                    "knock_restricted" => {
+                        let allow: Vec<Value> = fields
+                            .get("allow")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|space| json!({ "type": "m.room_membership", "room_id": space }))
+                            .collect();
+                        anyhow::ensure!(!allow.is_empty(), t("gpui.ui.restricted_needs_a_space"));
+                        self.core
+                            .envoyer_etat(
+                                room,
+                                "m.room.join_rules",
+                                "",
+                                json!({ "join_rule": "knock_restricted", "allow": allow }),
                             )
                             .await?;
                     }

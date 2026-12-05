@@ -607,6 +607,7 @@ mod initial_tests {
             board_room_id: None,
             is_transcript: false,
             transcript_parent: None,
+            knock_requests: 0,
         }
     }
 

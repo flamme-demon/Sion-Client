@@ -347,9 +347,26 @@ def exercise(window, process, log, destination, suffixe=""):
     changes = action["fields"]["changes"][0]
     assert changes["roomId"] == ADMIN and changes["policy"] == {"mode": "days", "days": 14}, changes
 
-    # 9. Accès : copie et confirmation de départ.
+    # 9. Accès : qui peut rejoindre, annuaire et demandes (fixture : Paul),
+    # puis copie et confirmation de départ.
     f.click("space-tab-access")
     f.wait(lambda: has("space-copy"), "section de partage absente")
+    f.wait(
+        lambda: has("space-join-knock") and has("space-knock-0") and has("space-directory"),
+        "réglages d'accès de l'espace absents",
+    )
+    capture("access")
+    cliquer_action("space-join-knock", parent="space-content-access")
+    action = attendre_action("join-rule", "accès sur demande non enregistré")
+    assert action["fields"] == {"rule": "knock"}, action
+    cliquer_action("space-directory", parent="space-content-access")
+    action = attendre_action("directory", "publication de l'espace non enregistrée")
+    assert action["fields"] == {"visible": True}, action
+    cliquer_action("space-knock-decline-0", parent="space-content-access")
+    action = attendre_action("kick", "refus de la demande non enregistré")
+    assert action["target"] == "@paul:sion.test" and action["fields"]["knock"] is True, action
+    f.wait(lambda: has("space-knock-empty"), "la demande refusée reste listée")
+    capture("access-knock")
     f.click("space-copy", parent="space-content-access")
     f.wait(
         lambda: f.load("preview-space-action.json")["action"] == "copy",

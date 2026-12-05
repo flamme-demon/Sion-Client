@@ -268,6 +268,19 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         }
     }
     let enfants = salon.get_state_events(StateEventType::from("m.space.child")).await.unwrap_or_default();
+    // Demandes d'accès : lues dans le magasin local, et comptées seulement
+    // si je peux y répondre (droit d'inviter).
+    let demandes_acces = if salon.state() == matrix_sdk::RoomState::Joined {
+        let demandes = salon.client().state_store().get_user_ids(salon.room_id(), RoomMemberships::KNOCK).await?;
+        let peut_inviter = !demandes.is_empty()
+            && match UserId::parse(moi) {
+                Ok(id) => salon.power_levels().await.is_ok_and(|niveaux| niveaux.user_can_invite(&id)),
+                Err(_) => false,
+            };
+        if peut_inviter { demandes.len() as u32 } else { 0 }
+    } else {
+        0
+    };
     Ok(EntreesSalon {
         id: salon.room_id().to_string(),
         nom,
@@ -297,6 +310,7 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         membres_historiques,
         profils,
         transcript_parent,
+        demandes_acces,
     })
 }
 

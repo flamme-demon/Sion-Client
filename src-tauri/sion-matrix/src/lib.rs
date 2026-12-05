@@ -10,6 +10,7 @@
 // `CoeurMatrix` rendent des futurs en boîte, que l'appli attend sans rien
 // changer de son côté.
 #![recursion_limit = "256"]
+mod acces;
 mod administration;
 mod appels;
 mod coeur;
@@ -37,6 +38,7 @@ mod synchro;
 mod transcription;
 mod voix;
 
+pub use acces::{nom_demande, regle_accepte_demande, ApercuAcces, DemandeAcces};
 pub use appels::{AppareilVocal, DeclarationAppel, UtilisateurVocal, TYPE_TEMOIN_APPEL};
 pub use gestion::NavigationAdministration;
 pub use coeur::{CoeurMatrix, EtatConnexion};

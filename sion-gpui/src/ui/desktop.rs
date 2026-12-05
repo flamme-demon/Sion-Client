@@ -1142,6 +1142,50 @@ impl SionApp {
                         &format!("space-badge-{}", space.id),
                     ))
                 })
+                // Demandes d'accès à l'Espace (modérateurs) : pastille en bas à
+                // droite, qui ouvre l'onglet Accès.
+                .when(space.knock_requests > 0, |d| {
+                    let id = space.id.clone();
+                    let key = format!("space-knock-badge-{}", space.id);
+                    let count = space.knock_requests;
+                    d.child(
+                        div()
+                            .id(SharedString::from(key.clone()))
+                            .absolute()
+                            .bottom(px(-2.))
+                            .right(px(-2.))
+                            .min_w(px(16.))
+                            .h(px(16.))
+                            .px(px(3.))
+                            .rounded_full()
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .text_size(px(9.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(count.to_string())
+                            .child(self.record_bounds(&key))
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(t_args(
+                                    "gpui.access.requestsBadge",
+                                    &[("count", count.to_string())],
+                                ))
+                                .build(window, cx)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_space_dialog(
+                                    id.clone(),
+                                    spaces::SpaceTab::Access,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                })
                 // L'invitation passe après le compteur : un non-lu compte plus.
                 .when(space.membership == "invite" && pending == 0, |d| {
                     d.child(

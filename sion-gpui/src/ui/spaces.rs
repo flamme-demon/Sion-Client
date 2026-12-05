@@ -402,6 +402,9 @@ pub(super) fn space_action_name(kind: &Mutation) -> &'static str {
         Mutation::SpaceCreateRoom => "create-room",
         Mutation::SpaceRole => "role",
         Mutation::SpaceInvite => "invite",
+        Mutation::RoomJoinRule => "join-rule",
+        Mutation::DirectoryVisibility => "directory",
+        Mutation::Kick => "kick",
         Mutation::SpaceEdit => "edit",
         Mutation::SpaceLibraryCreate => "library-create",
         Mutation::SpaceLibraryInvite => "library-invite",
@@ -757,6 +760,21 @@ impl SionApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Accès : la fixture suit le geste comme le ferait la relecture.
+        if let Some(dialog) = &mut self.space_dialog {
+            if let Some((_, overview)) = dialog.overview.as_mut() {
+                match kind {
+                    Mutation::RoomJoinRule => overview["regle_acces"] = fields["rule"].clone(),
+                    Mutation::DirectoryVisibility => {
+                        overview["annuaire"] = fields["visible"].clone()
+                    }
+                    Mutation::SpaceInvite | Mutation::Kick if fields["knock"] == true => {
+                        access::drop_request(overview, "demandes", target);
+                    }
+                    _ => {}
+                }
+            }
+        }
         match kind {
             Mutation::SpaceLeave | Mutation::Leave => {
                 let space = self.space_dialog.as_ref().map(|d| d.space.clone());
@@ -2579,6 +2597,43 @@ impl SionApp {
         let confirmer = dialog.confirm_leave;
         let avec_salons = dialog.leave_with_rooms;
         let mut body = div().flex().flex_col().gap(px(12.));
+        // Qui peut entrer, visibilité dans Découvrir et demandes en attente.
+        let overview = dialog.overview.as_ref().filter(|(id, _)| id == space).map(|(_, v)| v.clone());
+        if let Some(overview) = overview {
+            let busy = dialog.busy;
+            let gestion = overview["gestion"].as_bool().unwrap_or(false);
+            let rule = overview["regle_acces"].as_str().unwrap_or("invite").to_owned();
+            let peut_inviter = overview["moi"].as_i64().unwrap_or_default()
+                >= overview["niveau_invitation"].as_i64().unwrap_or(50);
+            let requests = overview["demandes"].as_array().cloned().unwrap_or_default();
+            let mut entree = self
+                .space_section(t("gpui.access.spaceJoinTitle"), "join")
+                .child(self.space_caption(t("gpui.access.spaceJoinHelp")))
+                .child(self.render_space_join_rule(&rule, gestion, busy, cx));
+            if let Some(visible) = overview["annuaire"].as_bool() {
+                entree = entree.child(self.render_directory_switch(
+                    access::AccessHost::Space,
+                    visible,
+                    gestion,
+                    busy,
+                    cx,
+                ));
+            }
+            body = body.child(entree);
+            if sion_matrix::regle_accepte_demande(&rule) || !requests.is_empty() {
+                body = body.child(
+                    self.space_section(t("gpui.access.requestsSection"), "knock").child(
+                        self.render_access_requests(
+                            access::AccessHost::Space,
+                            &requests,
+                            peut_inviter,
+                            busy,
+                            cx,
+                        ),
+                    ),
+                );
+            }
+        }
         let lien = self.space_invite_link(space);
         body = body.child(
             self.space_section(t("spaces.share"), "share")
@@ -2902,6 +2957,13 @@ pub(super) fn space_fixture(espace: &str) -> Value {
         "niveau_invitation": 50,
         "gestion": gestion,
         "regle_acces": if role == "invite" { "invite" } else { "restricted" },
+        // Une demande d'accès à traiter et l'Espace hors de l'annuaire.
+        "demandes": if role == "admin" {
+            json!([{"userId": "@paul:sion.test", "displayName": "Paul", "reason": "C'est Léa qui m'envoie"}])
+        } else {
+            json!([])
+        },
+        "annuaire": false,
         "bibliotheque": bibliotheque,
         "membres": [
             {"userId": "@apercu:sion.test", "displayName": "Aperçu", "avatarUrl": Value::Null, "powerLevel": moi},
@@ -3056,6 +3118,7 @@ mod tests {
             board_room_id: None,
             is_transcript: false,
             transcript_parent: None,
+            knock_requests: 0,
         }
     }
 

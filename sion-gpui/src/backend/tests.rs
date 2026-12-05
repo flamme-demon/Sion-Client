@@ -568,3 +568,32 @@ async fn media_from_messages_never_reaches_the_local_network() {
     // L'adresse tapée par l'utilisateur lui-même (son de signal) passe.
     assert_eq!(download_http(&format!("http://127.0.0.1:{port}/secret"), true).await.unwrap(), b"secret");
 }
+
+#[test]
+fn decouvrir_separe_le_serveur_de_la_recherche() {
+    assert_eq!(discover_term(""), (None, None));
+    assert_eq!(discover_term("\njeux"), (None, Some("jeux")));
+    assert_eq!(discover_term("matrix.org\n"), (Some("matrix.org"), None));
+    assert_eq!(
+        discover_term(" https://matrix.org/ \n  Matrix HQ "),
+        (Some("matrix.org"), Some("Matrix HQ"))
+    );
+    assert_eq!(discover_term("http://exemple.fr"), (Some("exemple.fr"), None));
+}
+
+#[test]
+fn seules_les_adhesions_knock_sont_des_demandes() {
+    let adhesions = vec![
+        ("@lea:sion.test".to_owned(), json!({"membership": "knock", "displayname": "Léa", "reason": "  Salut  "})),
+        ("@paul:sion.test".to_owned(), json!({"membership": "knock"})),
+        ("@alex:sion.test".to_owned(), json!({"membership": "join", "displayname": "Alex"})),
+        ("@zoe:sion.test".to_owned(), json!({"membership": "invite"})),
+    ];
+    assert_eq!(
+        knock_requests(&adhesions),
+        vec![
+            json!({"userId": "@lea:sion.test", "displayName": "Léa", "reason": "Salut"}),
+            json!({"userId": "@paul:sion.test", "displayName": "paul", "reason": ""}),
+        ]
+    );
+}

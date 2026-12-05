@@ -1,3 +1,4 @@
+mod access;
 mod account;
 mod account_devices;
 mod add_space;
@@ -23,6 +24,7 @@ mod composer_files;
 mod connection_banner;
 mod desktop;
 mod dialogs;
+mod directory;
 mod emoji;
 mod error_banner;
 mod frame_trace;
@@ -905,6 +907,8 @@ pub struct SionApp {
     space_dialog: Option<spaces::SpaceDialog>,
     /// Modale « Ajouter un Espace » (bouton + du rail).
     add_space: Option<add_space::AddSpaceDialog>,
+    /// Annuaire et champ « Rejoindre » de Découvrir et de l'assistant.
+    directory: Option<directory::Directory>,
     /// Fenêtre d'options de partage d'écran (modal Tauri) : ouverte avant de
     /// démarrer, ou pendant un partage via ⚙ / le menu ⋯ avec « Appliquer ».
     share_options: Option<share_options::ShareOptions>,
@@ -1602,6 +1606,7 @@ impl SionApp {
             clean_dms_request: None,
             space_dialog: None,
             add_space: None,
+            directory: None,
             share_options: None,
             share_confirmed: 0,
             share_applied: 0,
@@ -1866,6 +1871,10 @@ impl SionApp {
         // filtre d'aperçu (le mode fixture doit voir la confirmation).
         if self.image_copied_event(&event, cx) {
             cx.notify();
+            return;
+        }
+        // Annuaire et champ « Rejoindre » (Découvrir, assistant d'accueil).
+        if self.directory_event(&event, cx) {
             return;
         }
         // Réponse de la hiérarchie d'espace demandée par « Choisir des salons ».
@@ -2568,6 +2577,9 @@ impl SionApp {
             }
             Event::Rooms(rooms) => {
                 self.rooms = rooms;
+                // Une invitation qui répond à ma demande d'accès s'accepte
+                // d'office (les Espaces attendraient sinon un clic).
+                self.accept_knock_invites();
                 // Reprise des suppressions persistées : une file interrompue
                 // repart à la première liste de salons du compte connecté.
                 self.transcript_delete_resume_all(cx);
@@ -3115,7 +3127,26 @@ impl SionApp {
                         return;
                     }
                 }
-                let created_room = data.get("room").and_then(Value::as_str).map(str::to_owned);
+                // Une demande d'accès n'ouvre rien (on n'est pas encore
+                // entré) ; un Espace rejoint se choisit dans le rail.
+                let knocked = data["knocked"] == true;
+                let joined_space = data["space"] == true && !knocked;
+                let created_room = data
+                    .get("room")
+                    .and_then(Value::as_str)
+                    .filter(|_| !knocked && !joined_space)
+                    .map(str::to_owned);
+                if joined_space {
+                    if let Some(space) = data["room"].as_str() {
+                        self.preferences.active_space = Some(space.into());
+                        self.persist();
+                    }
+                }
+                if knocked {
+                    if let Some(room) = data["room"].as_str() {
+                        self.remember_knock(room);
+                    }
+                }
                 if let Some(space) = data.get("space").and_then(Value::as_str) {
                     self.preferences.active_space = Some(space.into());
                     self.persist();
@@ -3169,9 +3200,21 @@ impl SionApp {
                             && data.get("import_cancelled").is_none()
                             && data.get("import_published").is_none()
                         {
-                            let room = data.get("room").and_then(Value::as_str).map(str::to_owned);
+                            let room = data
+                                .get("room")
+                                .and_then(Value::as_str)
+                                .filter(|_| !knocked && !joined_space)
+                                .map(str::to_owned);
                             self.overlay = self.previous_overlay.take();
-                            self.notice = Some((t("gpui.ui.changes_saved").into(), Instant::now()));
+                            self.notice = Some((
+                                if knocked {
+                                    t("gpui.access.requestSent")
+                                } else {
+                                    t("gpui.ui.changes_saved")
+                                }
+                                .into(),
+                                Instant::now(),
+                            ));
                             if let Some(room) = room {
                                 self.select_room(room, window, cx);
                             }
@@ -4579,7 +4622,7 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
-                let allow = if rule == "restricted" {
+                let allow = if matches!(rule, "restricted" | "knock_restricted") {
                     match self.room_parent_space(&room) {
                         Some(space) => vec![space],
                         None => {
@@ -7248,6 +7291,12 @@ impl Render for SionApp {
                     && !k.starts_with("device-remove-")
                     && !k.starts_with("verification-")
                     && !k.starts_with("login-qr-")
+                    // Annuaire, demandes d'accès d'Espace et assistant
+                    // d'accueil : montés avec leur surface, purgés ensuite.
+                    && !k.starts_with("directory-")
+                    && !k.starts_with("space-knock-")
+                    && k != "space-directory"
+                    && !k.starts_with("onboarding-")
                     // Invite de bannière vide / voile de survol : l'un
                     // remplace l'autre quand une bannière est posée.
                     && !k.starts_with("account-banner-")
@@ -7972,6 +8021,12 @@ impl Render for SionApp {
                 .as_ref()
                 .map(|dialog| dialog.status(cx))
                 .unwrap_or(Value::Null);
+            interactions["directory"] = self
+                .directory
+                .as_ref()
+                .map(|directory| directory.status(cx))
+                .unwrap_or(Value::Null);
+            interactions["knocked"] = json!(self.preferences.knocked);
             interactions["account"] = json!({
                 "avatar_uploading": self.avatar_uploading,
                 "name_saving": self.name_saving,

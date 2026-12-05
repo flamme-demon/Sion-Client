@@ -117,6 +117,10 @@ pub struct Preferences {
     pub panels: Vec<String>,
     pub panel_positions: BTreeMap<String, String>,
     pub drafts: BTreeMap<String, String>,
+    /// Salons et Espaces où j'ai demandé l'accès : l'invitation qui répond à
+    /// la demande est acceptée d'office (un Espace invité attend sinon un
+    /// clic dans le rail).
+    pub knocked: Vec<String>,
     pub draft_files: BTreeMap<String, Vec<crate::composer::DraftFile>>,
     pub input_device: String,
     pub output_device: String,
@@ -246,6 +250,7 @@ impl Default for Preferences {
             panels: vec![],
             panel_positions: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            knocked: Vec::new(),
             draft_files: BTreeMap::new(),
             input_device: String::new(),
             output_device: String::new(),

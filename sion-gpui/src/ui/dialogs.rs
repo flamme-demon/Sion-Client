@@ -294,7 +294,7 @@ impl SionApp {
             }
             FormKind::JoinRoom => add(
                 "target",
-                t("gpui.ui.matrix_id_or_alias_channel_server_or_channel_server"),
+                t("gpui.access.addressField"),
                 target.clone(),
                 true,
                 false,
@@ -791,11 +791,19 @@ impl SionApp {
         if page.account_panel() {
             self.account_notice = None;
         }
+        if page == Page::Discover {
+            // Liste relue à chaque ouverture ; saisies et demandes en cours
+            // sont conservées.
+            if self.directory.is_some() {
+                self.directory_browse(cx);
+            } else {
+                self.directory_ensure(window, cx);
+            }
+        }
         let query = match page {
             Page::Profile => Some(Query::Account),
             Page::Devices => Some(Query::Devices),
             Page::Security => Some(Query::Security),
-            Page::Discover => Some(Query::Discover),
             Page::Models | Page::About | Page::ChatSettings => Some(Query::Models),
             Page::Space => Some(Query::SpaceHierarchy),
             Page::Admin => Some(Query::Admin),
@@ -1160,7 +1168,8 @@ impl SionApp {
                 }
             }
             FormKind::CreateSpace => Mutation::CreateSpace,
-            FormKind::JoinRoom => Mutation::Join,
+            // Lien, alias ou ID ; salon ou Espace ; entre ou demande l'accès.
+            FormKind::JoinRoom => Mutation::JoinAny,
             FormKind::DirectMessage => Mutation::DirectMessage,
             FormKind::Password => Mutation::Password,
             FormKind::Recover => Mutation::Recover,
@@ -1889,12 +1898,17 @@ impl SionApp {
             Page::Notifications => self.render_settings(page, window, cx),
             // La page d'espace n'existe plus : `open_page` ouvre la fenêtre.
             Page::Space => div().into_any_element(),
-            Page::Discover | Page::People => self.render_directory(page == Page::People, cx),
+            Page::Discover | Page::People => self.render_directory(page == Page::People, window, cx),
             Page::Admin => self.render_admin_panel(window, cx),
         }
     }
 
-    fn render_directory(&mut self, people: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_directory(
+        &mut self,
+        people: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let data = self
             .overlay
             .as_ref()
@@ -1932,26 +1946,19 @@ impl SionApp {
                 cx,
             ));
         } else {
-            body = body.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(
-                        self.button(
-                            "join-by-id",
-                            t("gpui.ui.join_by_id"),
-                            UiAction::Form(FormKind::JoinRoom, String::new()),
-                            cx,
-                        )
-                        .primary(),
-                    )
-                    .child(self.button(
+            // Découvrir : champ unique, annuaire (le sien ou un autre
+            // serveur) et demandes d'accès, partagés avec l'assistant.
+            return body
+                .child(self.render_directory_block(directory::DirectoryHost::Discover, None, window, cx))
+                .child(
+                    div().flex().gap_3().pt(px(4.)).child(self.button(
                         "directory-create-room",
                         t("admin.actions.createRoom"),
                         UiAction::Form(FormKind::CreateRoom, String::new()),
                         cx,
                     )),
-            );
+                )
+                .into_any_element();
         }
         let entries = if people {
             data["utilisateurs"].as_array()

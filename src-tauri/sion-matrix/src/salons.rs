@@ -49,6 +49,14 @@ pub struct Salon {
     /// Salon vocal d'origine d'un salon de transcription.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_parent: Option<String>,
+    /// Demandes d'accès en attente (`knock`), comptées seulement si je peux
+    /// y répondre : 0 pour un simple membre.
+    #[serde(skip_serializing_if = "est_zero")]
+    pub knock_requests: u32,
+}
+
+fn est_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Ce que l'adaptateur a lu d'un salon.
@@ -90,6 +98,8 @@ pub(crate) struct EntreesSalon {
     /// Salon vocal parent d'un salon de transcription (vide si le serveur n'a
     /// conservé ni la clé de `m.room.create` ni l'état de repli).
     pub transcript_parent: Option<String>,
+    /// Demandes d'accès auxquelles je peux répondre (droit d'inviter).
+    pub demandes_acces: u32,
 }
 
 /// Lit le contenu de `m.room.create`. `None` = salon ordinaire ;
@@ -182,6 +192,7 @@ pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
         } else {
             None
         },
+        knock_requests: e.demandes_acces,
     }
 }
 

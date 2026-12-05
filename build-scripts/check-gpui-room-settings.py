@@ -117,7 +117,8 @@ def exercise(window, process, log, destination, suffixe="", english=False):
                         and borne[1] + borne[3] <= cadre[1] + cadre[3] - 2
                     ):
                         f.point(cadre[0] + cadre[2] / 2, cadre[1] + cadre[3] - 35)
-                        f.xdo("click", 5)
+                        # Au-dessus du cadre : on remonte ; en dessous : on descend.
+                        f.xdo("click", 4 if borne[1] < cadre[1] + 12 else 5)
                         time.sleep(0.06)
                         continue
                 f.point(borne[0] + borne[2] / 2, borne[1] + borne[3] / 2)
@@ -354,6 +355,9 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         lambda: has("roomdlg-join-restricted") and has("roomdlg-copy-link"),
         "choix d'accès ou copie du lien absents",
     )
+    # L'onglet défile (règles sur demande, annuaire, demandes) : le lien est
+    # amené dans la vue, puis doit tenir entier dans la fenêtre.
+    rendre_visible("roomdlg-copy-link", "roomdlg-content-access")
     dedans("roomdlg-copy-link")
     capture("access")
     viser("roomdlg-join-restricted", "roomdlg-content-access")
@@ -414,6 +418,44 @@ def exercise(window, process, log, destination, suffixe="", english=False):
     action = attendre_action("alias", "retrait de l'adresse non enregistrée")
     assert action["fields"] == {"alias": ""}, action
     f.wait(lambda: dialog_state()["alias"] == "", "l'adresse retirée reste affichée")
+
+    # 6quater. Sur demande : règles, annuaire et demandes d'accès. La
+    # fixture contient une demande de Paul, visible même en « invitation ».
+    f.wait(
+        lambda: has("roomdlg-join-knock") and has("roomdlg-join-knock_restricted"),
+        "choix « sur demande » absents",
+    )
+    f.wait(lambda: has("roomdlg-knock-0"), "la demande en attente n'est pas listée")
+    assert dialog_state()["requests"] == 1, dialog_state()
+    viser("roomdlg-join-knock", "roomdlg-content-access")
+    action = attendre_action("join-rule", "accès sur demande non enregistré")
+    assert action["fields"] == {"rule": "knock", "allow": []}, action
+    viser("roomdlg-join-knock_restricted", "roomdlg-content-access")
+    action = attendre_action("join-rule", "accès mixte non enregistré")
+    assert action["fields"] == {
+        "rule": "knock_restricted",
+        "allow": ["!preview-space:sion.test"],
+    }, action
+    f.wait(
+        lambda: dialog_state()["join_rule"] == "knock_restricted",
+        "la règle mixte n'est pas sélectionnée",
+    )
+    f.wait(lambda: dialog_state()["directory"] is False, "interrupteur d'annuaire absent")
+    viser("roomdlg-directory", "roomdlg-content-access")
+    action = attendre_action("directory", "publication dans l'annuaire non enregistrée")
+    assert action["fields"] == {"visible": True}, action
+    f.wait(lambda: dialog_state()["directory"] is True, "l'interrupteur ne suit pas l'envoi")
+    capture("access-knock")
+    viser("roomdlg-knock-accept-0", "roomdlg-content-access")
+    action = attendre_action("invite", "acceptation de la demande non enregistrée")
+    assert action["target"] == "@paul:sion.test" and action["fields"]["knock"] is True, action
+    f.wait(lambda: dialog_state()["requests"] == 0, "la demande acceptée reste listée")
+    f.wait(lambda: has("roomdlg-knock-empty"), "la liste vide n'est pas annoncée")
+    absent("roomdlg-knock-0", "la ligne de Paul reste peinte après acceptation")
+    capture("access-knock-accepted")
+    viser("roomdlg-join-invite", "roomdlg-content-access")
+    action = attendre_action("join-rule", "retour à l'invitation non enregistré")
+    assert action["fields"]["rule"] == "invite", action
 
     # 6ter. Pendant une opération : voile, contenu inerte, onglets et croix
     # utilisables.

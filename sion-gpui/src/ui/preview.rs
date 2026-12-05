@@ -476,6 +476,7 @@ impl SionApp {
                 board_room_id: None,
                 is_transcript: false,
                 transcript_parent: None,
+                knock_requests: 0,
             });
         }
         let room = rooms[0].id.clone();
@@ -499,6 +500,7 @@ impl SionApp {
             board_room_id: None,
             is_transcript: false,
             transcript_parent: None,
+            knock_requests: 0,
         };
         rooms.push(space);
         self.rooms = rooms;
@@ -4164,6 +4166,7 @@ impl SionApp {
                 self.avatar_uploading = false;
                 self.account_notice = Some((false, t("settings.errorProfile").to_owned()));
             }
+            "open-discover" => self.open_page(Page::Discover, window, cx),
             "banner-done" => {
                 // Bannière posée, transparente hors d'un disque central :
                 // l'invite ne doit pas transparaître à travers.

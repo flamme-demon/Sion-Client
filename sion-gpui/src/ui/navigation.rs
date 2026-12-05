@@ -1315,6 +1315,49 @@ impl SionApp {
                         .child(label),
                 );
             }
+            // Demandes d'accès à traiter (modérateurs seulement) : la
+            // pastille ouvre l'onglet Accès du salon.
+            if room.knock_requests > 0 {
+                let id = room.id.clone();
+                let key = format!("knock-badge-{}", room.id);
+                let count = room.knock_requests;
+                row = row.child(
+                    div()
+                        .id(SharedString::from(key.clone()))
+                        .relative()
+                        .h(px(18.))
+                        .px(px(5.))
+                        .gap(px(3.))
+                        .rounded_full()
+                        .bg(p.accent_container)
+                        .text_color(p.accent)
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .child(Icon::new(IconName::Users).size(px(10.)))
+                        .child(count.to_string())
+                        .child(self.record_bounds(&key))
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(t_args(
+                                "gpui.access.requestsBadge",
+                                &[("count", count.to_string())],
+                            ))
+                            .build(window, cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_room_dialog(
+                                id.clone(),
+                                room_settings::RoomTab::Access,
+                                window,
+                                cx,
+                            );
+                        })),
+                );
+            }
             if room.has_voice {
                 let id = room.id.clone();
                 row = row.on_mouse_down(
@@ -2129,6 +2172,7 @@ mod tests {
             board_room_id: None,
             is_transcript: transcript,
             transcript_parent: transcript.then(|| "!vocal:sion.test".into()),
+            knock_requests: 0,
         }
     }
 

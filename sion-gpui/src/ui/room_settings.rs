@@ -305,6 +305,8 @@ pub(super) fn room_action_name(kind: &Mutation) -> &'static str {
         Mutation::RoomEncryption => "encryption",
         Mutation::RoomAlias => "alias",
         Mutation::Invite => "invite",
+        Mutation::Kick => "kick",
+        Mutation::DirectoryVisibility => "directory",
         Mutation::Unban => "unban",
         Mutation::Leave => "leave",
         Mutation::ConservationPreview => "conservation-preview",
@@ -488,6 +490,7 @@ pub(super) fn room_overrides(
             (room_path(&["joinRule"]), fields["rule"].clone()),
             (room_path(&["allow"]), fields["allow"].clone()),
         ],
+        Mutation::DirectoryVisibility => vec![(room_path(&["directory"]), fields["visible"].clone())],
         Mutation::RoomHistory => vec![(room_path(&["historyVisibility"]), fields["value"].clone())],
         Mutation::RoomPowerLevels => {
             if let Some(key) = fields["key"].as_str() {
@@ -604,6 +607,11 @@ pub(super) fn room_optimistic(overview: &mut Value, kind: &Mutation, target: &st
             }
         }
         _ => {}
+    }
+    // Demande acceptée (invitation) ou refusée (expulsion) : elle quitte la
+    // liste sans attendre la synchro.
+    if matches!(kind, Mutation::Invite | Mutation::Kick) && fields["knock"] == true {
+        access::drop_request(overview, "demandes", target);
     }
 }
 
@@ -963,6 +971,14 @@ impl SionApp {
         }
         if let Some((_, overview)) = dialog.overview.as_mut() {
             room_optimistic(overview, kind, target, fields);
+            // Demande traitée : la liste filtrée tient jusqu'à ce que la
+            // relecture la confirme (la synchro peut avoir du retard).
+            if matches!(kind, Mutation::Invite | Mutation::Kick) && fields["knock"] == true {
+                let path = room_path(&["demandes"]);
+                let value = overview["demandes"].clone();
+                dialog.overrides.retain(|(known, _)| *known != path);
+                dialog.overrides.push((path, value));
+            }
         }
         if matches!(kind, Mutation::RoomEdit) {
             let name = fields["name"]
@@ -1379,6 +1395,15 @@ impl SionApp {
                     )
                 })
                 .unwrap_or_default();
+            let (directory, requests) = dialog
+                .cached(&dialog.overview)
+                .map(|overview| {
+                    (
+                        overview["directory"].clone(),
+                        overview["demandes"].as_array().map_or(0, Vec::len),
+                    )
+                })
+                .unwrap_or_default();
             let overview_reads = dialog.overview_reads;
             let save_enabled = room_save_enabled(
                 &dialog.name.read(cx).value(),
@@ -1399,6 +1424,8 @@ impl SionApp {
                     "history": history,
                     "join_rule": join_rule,
                     "alias": alias,
+                    "directory": directory,
+                    "requests": requests,
                     "save_enabled": save_enabled,
                     "overview_reads": overview_reads,
                 })
@@ -2092,8 +2119,13 @@ impl SionApp {
         let join_label = match rule.as_str() {
             "public" => t("channels.accessPublic"),
             "restricted" => t("gpui.roomAccessRestricted"),
+            "knock" => t("gpui.access.ruleKnock"),
+            "knock_restricted" => t("gpui.access.ruleKnockRestricted"),
             _ => t("channels.accessInvite"),
         };
+        let version = overview["roomVersion"].as_str().unwrap_or_default().to_owned();
+        let requests = overview["demandes"].as_array().cloned().unwrap_or_default();
+        let directory = overview["directory"].as_bool();
         let mut join_section = self
             .room_section(t("gpui.roomJoinRule"), "join")
             .child(self.room_caption(t("gpui.roomJoinHelp")));
@@ -2107,6 +2139,18 @@ impl SionApp {
                     parent_space.is_some(),
                 ),
                 ("invite", t("channels.accessInvite"), true),
+                // Sur demande : chacun peut demander, un modérateur accepte.
+                (
+                    "knock",
+                    t("gpui.access.ruleKnock"),
+                    access::room_version_allows(&version, "knock"),
+                ),
+                (
+                    "knock_restricted",
+                    t("gpui.access.ruleKnockRestricted"),
+                    parent_space.is_some()
+                        && access::room_version_allows(&version, "knock_restricted"),
+                ),
             ] {
                 let enabled = room_control_enabled(allowed, busy);
                 let control = format!("roomdlg-join-{id}");
@@ -2126,6 +2170,9 @@ impl SionApp {
             join_section = join_section.child(join);
             if parent_space.is_none() {
                 join_section = join_section.child(self.room_caption(t("gpui.roomNoSpace")));
+            }
+            if !access::room_version_allows(&version, "knock") {
+                join_section = join_section.child(self.room_caption(t("gpui.access.versionTooOld")));
             }
         } else {
             join_section = join_section
@@ -2173,7 +2220,31 @@ impl SionApp {
                 )
                 .child(self.room_caption(t("gpui.roomReadOnly")));
         }
+        if let Some(visible) = directory {
+            join_section = join_section.child(self.render_directory_switch(
+                access::AccessHost::Room,
+                visible,
+                rights.access,
+                busy,
+                cx,
+            ));
+        }
         let mut body = div().flex().flex_col().gap(px(12.)).child(join_section);
+        // Demandes d'accès : affichées dès que la règle les permet, ou s'il
+        // en reste d'une règle précédente.
+        if sion_matrix::regle_accepte_demande(&rule) || !requests.is_empty() {
+            body = body.child(
+                self.room_section(t("gpui.access.requestsSection"), "knock").child(
+                    self.render_access_requests(
+                        access::AccessHost::Room,
+                        &requests,
+                        rights.invite && rights.ban,
+                        busy,
+                        cx,
+                    ),
+                ),
+            );
+        }
         body = body.child(history_section);
         let link = self.room_invite_link(room);
         let adresse = if alias.is_empty() {
@@ -3643,6 +3714,13 @@ pub(super) fn room_settings_fixture(room: &str) -> Value {
         "membres": members,
         "bannis": banned,
         "invitations": invited,
+        // Une demande d'accès à traiter, visible des modérateurs seulement.
+        "demandes": if moi >= 50 {
+            json!([{"userId": "@paul:sion.test", "displayName": "Paul", "reason": "Salut, c'est Paul du Discord"}])
+        } else {
+            json!([])
+        },
+        "directory": false,
         "joinRule": join_rule,
         "allow": if join_rule == "restricted" {
             json!([{"type": "m.room_membership", "room_id": "!preview-space:sion.test"}])
