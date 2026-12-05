@@ -1187,17 +1187,26 @@ impl SionApp {
                     )
                 })
                 // L'invitation passe après le compteur : un non-lu compte plus.
+                // Même gabarit que le compteur (16 px, coin haut droit) : sans
+                // taille, le « ! » se réduisait à un trait.
                 .when(space.membership == "invite" && pending == 0, |d| {
+                    let key = format!("space-invite-badge-{}", space.id);
                     d.child(
                         div()
                             .absolute()
-                            .top_0()
-                            .right_0()
-                            .text_size(px(10.))
+                            .top(px(-4.))
+                            .right(px(-4.))
+                            .size(px(16.))
                             .rounded_full()
                             .bg(p.accent)
                             .text_color(p.on_accent)
-                            .child("!"),
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::BOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child("!")
+                            .child(self.record_bounds(&key)),
                     )
                 }),
             );

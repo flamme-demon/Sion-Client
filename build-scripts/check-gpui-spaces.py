@@ -416,10 +416,24 @@ def exercise(window, process, log, destination, suffixe=""):
     assert not has("space-field-invite-search"), "invitation visible sans droits"
     capture("sans-droits-members")
 
-    # 11. Invitation : Accepter / Refuser, sans onglets.
+    # 11. Invitation : carte compacte (logo, nom, auteur, description),
+    # Accepter / Refuser en pleine largeur, sans onglets.
     command("open", space=INVITATION, tab="general")
     f.wait(lambda: has("space-accept"), "vue d'invitation absente")
     assert not has("space-tab-general"), "onglets affichés pour une invitation"
+    assert has("space-invitation-topic"), "description de l'Espace absente"
+    # Le « ! » de l'invitation dans la barre des Espaces : une vraie pastille.
+    pastille = layout()[f"space-invite-badge-{INVITATION}"]
+    assert pastille[2] >= 14 and pastille[3] >= 14, f"pastille d'invitation écrasée : {pastille}"
+    # Boîtes [x, y, largeur, hauteur].
+    boites = layout()
+    carte = boites["space-dialog"]
+    assert carte[2] <= 420, f"carte d'invitation trop large : {carte}"
+    assert carte[3] <= 420, f"carte d'invitation trop haute : {carte}"
+    accepter, refuser = boites["space-accept"], boites["space-decline"]
+    assert accepter[2] >= carte[2] - 80, f"Accepter pas en pleine largeur : {accepter}"
+    assert refuser[1] > accepter[1], "Refuser n'est pas sous Accepter"
+    assert refuser[1] + refuser[3] <= carte[1] + carte[3], "Refuser déborde de la carte"
     capture("invitation")
     cliquer_action("space-accept")
     action = attendre_action("join", "acceptation non enregistrée")

@@ -8,6 +8,7 @@
 //! autre espace est ignorée au lieu d'être affichée.
 
 use super::*;
+use super::components::DialogButton;
 
 /// Onglets de la fenêtre, dans l'ordre du client Tauri.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -868,6 +869,9 @@ impl SionApp {
             .find(|room| room.id == space)
             .map(|room| room.membership == "invite")
             .unwrap_or(false);
+        if invitation {
+            return self.render_space_invitation(&space, cx);
+        }
         let nom = self
             .rooms
             .iter()
@@ -879,23 +883,20 @@ impl SionApp {
             .iter()
             .find(|room| room.id == space)
             .and_then(|room| room.icon.clone());
-        let mut corps = div().flex().flex_1().min_h_0();
-        if !invitation {
-            corps = corps.child(self.render_space_tabs(tab, invitations, cx));
-        }
-        let contenu = if invitation {
-            self.render_space_invitation(&space, cx)
-        } else {
-            match tab {
-                SpaceTab::General => self.render_space_general(&space, cx),
-                SpaceTab::Rooms => self.render_space_rooms(&space, cx),
-                SpaceTab::Library => self.render_space_library(&space, cx),
-                SpaceTab::Members => self.render_space_members(&space, cx),
-                SpaceTab::Conservation => self.render_space_conservation(&space, cx),
-                SpaceTab::Access => self.render_space_access(&space, cx),
-            }
+        let contenu = match tab {
+            SpaceTab::General => self.render_space_general(&space, cx),
+            SpaceTab::Rooms => self.render_space_rooms(&space, cx),
+            SpaceTab::Library => self.render_space_library(&space, cx),
+            SpaceTab::Members => self.render_space_members(&space, cx),
+            SpaceTab::Conservation => self.render_space_conservation(&space, cx),
+            SpaceTab::Access => self.render_space_access(&space, cx),
         };
-        corps = corps.child(contenu);
+        let corps = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.render_space_tabs(tab, invitations, cx))
+            .child(contenu);
         let mut pied = div()
             .id("space-status")
             .flex_shrink_0()
@@ -2853,65 +2854,239 @@ impl SionApp {
 
     // ── Vue invitation ───────────────────────────────────────────────────────
 
+    /// Invitation à un Espace : une carte compacte (logo, nom, auteur de
+    /// l'invitation, description) plutôt que la fenêtre de réglages de
+    /// 760 × 660, qui restait vide sous une ligne et deux boutons.
     fn render_space_invitation(&mut self, space: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let serveurs = space_servers(&self.user_id(), self.rooms.iter().find(|r| r.id == space));
-        let cible = space.to_owned();
-        let refus = space.to_owned();
-        let body = div()
-            .id("space-invitation")
+        let (nom, icone, sujet, auteur, serveurs) = {
+            let salon = self.rooms.iter().find(|room| room.id == space);
+            (
+                salon
+                    .map(|room| room.name.clone())
+                    .filter(|nom| !nom.is_empty())
+                    .unwrap_or_else(|| t("spaces.title").to_owned()),
+                salon.and_then(|room| room.icon.clone()),
+                salon
+                    .and_then(|room| room.topic.clone())
+                    .filter(|sujet| !sujet.trim().is_empty()),
+                salon.and_then(|room| room.invited_by.clone()),
+                space_servers(&self.user_id(), salon),
+            )
+        };
+        let (busy, status) = self
+            .space_dialog
+            .as_ref()
+            .map(|dialog| (dialog.busy, dialog.status.clone()))
+            .unwrap_or((false, None));
+        let message = match auteur {
+            Some(auteur) => t_args("gpui.spaceInvitedBy", &[("name", auteur)]),
+            None => t("spaces.invitation").to_owned(),
+        };
+
+        // Logo : l'image de l'Espace, sinon son initiale sur l'accent.
+        let mut teinte = p.accent_container;
+        teinte.a = 0.15;
+        let mut logo = div()
             .relative()
-            .flex_1()
-            .min_h_0()
+            .size(px(72.))
+            .flex_shrink_0()
+            .rounded(px(20.))
+            .overflow_hidden()
             .flex()
-            .flex_col()
-            .gap(px(12.))
-            .p(px(20.))
-            .child(self.record_bounds("space-invitation"))
+            .items_center()
+            .justify_center()
+            .bg(teinte)
+            .text_color(p.accent)
+            .text_size(px(28.))
+            .font_weight(FontWeight::SEMIBOLD);
+        let image = icone.as_deref().and_then(|url| self.images.get(url).cloned());
+        if let Some(url) = icone.as_deref() {
+            logo = logo.child(self.watch_image(url, 256));
+        }
+        logo = match image {
+            Some(image) => logo.child(
+                img(image)
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(20.)),
+            ),
+            None => logo.child(
+                nom.chars()
+                    .next()
+                    .map(|c| c.to_uppercase().collect::<String>())
+                    .unwrap_or_default(),
+            ),
+        };
+
+        let mut accepter = self.dialog_button(
+            "space-accept",
+            t("spaces.accept"),
+            UiAction::Noop,
+            DialogButton::Primary,
+            !busy,
+            cx,
+        );
+        let mut refuser = self.dialog_button(
+            "space-decline",
+            t("spaces.decline"),
+            UiAction::Noop,
+            DialogButton::Secondary,
+            !busy,
+            cx,
+        );
+        if !busy {
+            let cible = space.to_owned();
+            accepter = accepter.on_click(cx.listener(move |this, _, window, cx| {
+                this.space_mutate(
+                    Mutation::SpaceJoin,
+                    cible.clone(),
+                    json!({ "via": serveurs }),
+                    window,
+                    cx,
+                );
+            }));
+            // Refuser = quitter l'invitation, sans toucher aux salons.
+            refuser = refuser.on_click(cx.listener(|this, _, window, cx| {
+                this.space_mutate(
+                    Mutation::SpaceLeave,
+                    String::new(),
+                    json!({ "rooms": [] }),
+                    window,
+                    cx,
+                );
+            }));
+        }
+
+        let etat = if busy {
+            Some((t("spaces.working").to_owned(), p.muted))
+        } else {
+            status.map(|(message, erreur)| (message, if erreur { p.error } else { p.green }))
+        };
+
+        let carte = div()
+            .id("space-dialog")
+            .relative()
+            .w(px(400.))
+            .max_w(relative(0.94))
+            .max_h(relative(0.94))
+            .rounded(px(18.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.card)
+            .overflow_hidden()
+            // Le clic et le scroll dans la carte ne doivent pas atteindre la
+            // vue derrière.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(self.record_bounds("space-dialog"))
             .child(
                 div()
-                    .text_size(px(13.))
-                    .text_color(p.text)
-                    .child(t("spaces.invitation")),
+                    .id("space-invitation")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .px(px(28.))
+                    .pt(px(36.))
+                    .pb(px(24.))
+                    .child(self.record_bounds("space-invitation"))
+                    .child(logo)
+                    .child(
+                        div()
+                            .mt(px(16.))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .line_clamp(2)
+                            .child(nom),
+                    )
+                    .child(
+                        div()
+                            .mt(px(6.))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(message),
+                    )
+                    .when_some(sujet, |d, sujet| {
+                        d.child(
+                            div()
+                                .mt(px(16.))
+                                .w_full()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .rounded(px(12.))
+                                .bg(p.high)
+                                .text_center()
+                                .text_size(px(12.))
+                                .text_color(p.text)
+                                .line_clamp(4)
+                                .child(self.record_bounds("space-invitation-topic"))
+                                .child(sujet),
+                        )
+                    })
+                    .child(
+                        div()
+                            .mt(px(24.))
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(accepter.w_full())
+                            .child(refuser.w_full()),
+                    )
+                    .when_some(etat, |d, (message, couleur)| {
+                        d.child(
+                            div()
+                                .id("space-status")
+                                .mt(px(12.))
+                                .w_full()
+                                .text_center()
+                                .text_size(px(12.))
+                                .text_color(couleur)
+                                .child(self.record_bounds("space-status-line"))
+                                .child(message),
+                        )
+                    }),
             )
             .child(
                 div()
+                    .id("space-dialog-close")
+                    .absolute()
+                    .top(px(10.))
+                    .right(px(10.))
+                    .size(px(32.))
                     .flex()
-                    .gap(px(8.))
-                    .child(
-                        self.filled_button("space-accept", t("spaces.accept"), UiAction::Noop, cx)
-                            .child(self.record_bounds("space-accept"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.space_mutate(
-                                    Mutation::SpaceJoin,
-                                    cible.clone(),
-                                    json!({ "via": serveurs }),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        self.control("space-decline", UiAction::Noop, cx)
-                            .child(self.record_bounds("space-decline"))
-                            .px(px(12.))
-                            .py(px(8.))
-                            .rounded(px(10.))
-                            .text_size(px(12.))
-                            .child(t("spaces.decline"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.space_mutate(
-                                    Mutation::SpaceLeave,
-                                    String::new(),
-                                    json!({ "rooms": [] }),
-                                    window,
-                                    cx,
-                                );
-                                let _ = &refus;
-                            })),
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .text_color(p.muted)
+                    .hover(|d| d.bg(p.high).text_color(p.accent).cursor_pointer())
+                    .child(self.record_bounds("space-dialog-close"))
+                    .child(Icon::new(IconName::X).size(px(16.)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.close_space_dialog();
+                            cx.notify();
+                        }),
                     ),
             );
-        body.into_any_element()
+        self.modal_backdrop(
+            "space-dialog-scrim",
+            gpui::rgba(0x000000aa),
+            Some(|this, _, _| this.close_space_dialog()),
+            cx,
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(carte)
+        .into_any_element()
     }
 }
 
@@ -3119,6 +3294,7 @@ mod tests {
             is_transcript: false,
             transcript_parent: None,
             knock_requests: 0,
+            invited_by: None,
         }
     }
 

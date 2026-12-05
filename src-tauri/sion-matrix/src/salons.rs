@@ -53,6 +53,10 @@ pub struct Salon {
     /// y répondre : 0 pour un simple membre.
     #[serde(skip_serializing_if = "est_zero")]
     pub knock_requests: u32,
+    /// Auteur d'une invitation en attente (nom affiché, sinon identifiant),
+    /// pour « Camille t'invite à rejoindre… ». Absent hors invitation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<String>,
 }
 
 fn est_zero(n: &u32) -> bool {
@@ -100,6 +104,8 @@ pub(crate) struct EntreesSalon {
     pub transcript_parent: Option<String>,
     /// Demandes d'accès auxquelles je peux répondre (droit d'inviter).
     pub demandes_acces: u32,
+    /// Qui m'a invité, lu dans l'état de l'invitation.
+    pub invite_par: Option<String>,
 }
 
 /// Lit le contenu de `m.room.create`. `None` = salon ordinaire ;
@@ -193,6 +199,11 @@ pub(crate) fn classer(e: &EntreesSalon, maintenant_serveur: i64) -> Salon {
             None
         },
         knock_requests: e.demandes_acces,
+        invited_by: if e.adhesion == "invite" {
+            e.invite_par.clone().filter(|nom| !nom.is_empty())
+        } else {
+            None
+        },
     }
 }
 
@@ -236,6 +247,7 @@ mod tests {
         assert!(s.is_space); assert!(!s.is_dm); assert!(!s.has_voice);
         assert_eq!(s.board_room_id.as_deref(), Some("!board:hs"));
         assert_eq!(s.membership, "invite"); assert_eq!(s.common_room_ids, vec!["!commun:hs"]);
+        assert_eq!(s.invited_by, None);
         let b = classer(&EntreesSalon { type_personnalise: "com.sion.board".into(), ..Default::default() }, 0);
         assert!(b.is_soundboard); assert!(!b.is_dm);
     }
@@ -393,5 +405,16 @@ mod tests {
         let ordinaire = classer(&base(), 0);
         assert!(!ordinaire.is_transcript);
         assert_eq!(ordinaire.transcript_parent, None);
+    }
+
+    #[test]
+    fn l_auteur_d_une_invitation_n_est_garde_que_pour_une_invitation() {
+        let invite = EntreesSalon { adhesion: "invite".into(), invite_par: Some("Camille".into()), ..base() };
+        assert_eq!(classer(&invite, 0).invited_by.as_deref(), Some("Camille"));
+        // Rejoint depuis : l'ancien auteur ne s'affiche plus.
+        let rejoint = EntreesSalon { adhesion: "join".into(), ..invite.clone() };
+        assert_eq!(classer(&rejoint, 0).invited_by, None);
+        let vide = EntreesSalon { invite_par: Some(String::new()), ..invite };
+        assert_eq!(classer(&vide, 0).invited_by, None);
     }
 }

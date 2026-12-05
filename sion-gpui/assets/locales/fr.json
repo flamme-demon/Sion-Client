@@ -69,6 +69,7 @@
     "dispositionSpacesBar": "Barre des espaces",
     "spaceMemberBanned": "membre banni, invitation non envoyée",
     "spaceMembersUnreadable": "liste des membres illisible",
+    "spaceInvitedBy": "{{name}} t’invite à rejoindre cet Espace",
     "dispositionModuleHint": "Un module s’ouvre et se ferme depuis l’en-tête du salon ; ici tu règles sa zone et son ordre.",
     "dispositionPanelSizes": "Taille des panneaux",
     "dispositionPanelSizesHint": "Ces tailles sont celles des panneaux, pas de la navigation des espaces.",

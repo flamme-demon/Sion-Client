@@ -480,6 +480,7 @@ impl SionApp {
                 is_transcript: false,
                 transcript_parent: None,
                 knock_requests: 0,
+                invited_by: None,
             });
         }
         let room = rooms[0].id.clone();
@@ -504,6 +505,7 @@ impl SionApp {
             is_transcript: false,
             transcript_parent: None,
             knock_requests: 0,
+            invited_by: None,
         };
         rooms.push(space);
         self.rooms = rooms;
@@ -3782,7 +3784,11 @@ impl SionApp {
         sans_droits.space_children.clear();
         let mut invitation = admin.clone();
         invitation.id = "!preview-space-invite:sion.test".into();
-        invitation.name = "Invitation à rejoindre".into();
+        invitation.name = "Club photo".into();
+        invitation.topic =
+            Some("Sorties du week-end, retouches et critiques bienveillantes.".into());
+        invitation.icon = None;
+        invitation.invited_by = Some("Camille".into());
         invitation.membership = "invite".into();
         invitation.space_children.clear();
         self.rooms.push(sans_droits);

@@ -1450,6 +1450,7 @@ mod tests {
             is_transcript: false,
             transcript_parent: None,
             knock_requests: 0,
+            invited_by: None,
         }
     }
 

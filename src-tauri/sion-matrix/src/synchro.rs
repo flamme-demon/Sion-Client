@@ -281,6 +281,18 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
     } else {
         0
     };
+    // Invitation : son auteur (nom affiché s'il est connu dans l'état
+    // transmis avec l'invitation, sinon son identifiant).
+    let invite_par = if salon.state() == matrix_sdk::RoomState::Invited {
+        salon.invite_details().await.ok().map(|details| {
+            details
+                .inviter
+                .map(|membre| membre.name().to_owned())
+                .unwrap_or_else(|| details.inviter_id.to_string())
+        })
+    } else {
+        None
+    };
     Ok(EntreesSalon {
         id: salon.room_id().to_string(),
         nom,
@@ -311,6 +323,7 @@ async fn lire(salon: &Room, moi: &str, medias: &Medias, activite: i64, horloge: 
         profils,
         transcript_parent,
         demandes_acces,
+        invite_par,
     })
 }
 

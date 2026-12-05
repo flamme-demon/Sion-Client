@@ -2173,6 +2173,7 @@ mod tests {
             is_transcript: transcript,
             transcript_parent: transcript.then(|| "!vocal:sion.test".into()),
             knock_requests: 0,
+            invited_by: None,
         }
     }
 
