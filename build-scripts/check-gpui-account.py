@@ -156,6 +156,11 @@ class Fixture:
         assert path.stat().st_size > 4096, f"Capture vide : {path}"
         return path
 
+    def pixel(self, path, x, y):
+        from PIL import Image
+        with Image.open(path) as image:
+            return image.convert("RGB").getpixel((round(x), round(y)))
+
     def resize(self, width, height):
         """Fenêtre basse : le panneau Compte doit défiler sans rogner la
         dernière carte (le cas signalé en 650 px de haut)."""
@@ -229,6 +234,8 @@ def french(window, process, log, destination):
 
     # Bannière : l'éditeur s'ouvre en 3:1 sur l'image de l'aperçu (1800×1200),
     # le bandeau se déplace au glisser, puis part en 1500×500.
+    f.wait(lambda: "account-banner-hint" in f.layout(), "L’invite de bannière vide est absente")
+    f.absent(["account-banner-hover"], "Voile de survol sans bannière")
     f.click("account-banner")
     f.wait(lambda: "image-cropper-frame" in f.layout() and "crop-confirm" in f.layout(),
            "La bannière n’ouvre pas l’éditeur de recadrage")
@@ -264,6 +271,19 @@ def french(window, process, log, destination):
     f.capture("05-banner-busy")
     f.command("banner-done")
     f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
+
+    # Bannière transparente posée : l'invite ne transparaît plus, elle ne
+    # revient qu'au survol, sur un voile sombre.
+    f.wait(lambda: "account-banner-hover" in f.layout(), "Le voile de survol de la bannière est absent")
+    f.absent(["account-banner-hint"], "L’invite reste sous une bannière posée")
+    card = f.show("account-banner")
+    popover = f.bounds("account-popover")
+    f.point(popover[0] + 6, popover[1] + 6)
+    spot = (card[0] + 20, card[1] + 12)  # coin transparent, loin du texte
+    calm = f.pixel(f.capture("05-banner-set"), *spot)
+    f.point(card[0] + card[2] / 2, card[1] + card[3] / 2)
+    hovered = f.pixel(f.capture("05-banner-hover"), *spot)
+    assert sum(hovered) < sum(calm) - 40, f"Le survol n’assombrit pas la bannière : {calm} -> {hovered}"
 
     # Dézoom : la photo 3:2 entre entière dans le bandeau (50 %), avec des
     # bandes de la couleur moyenne de ses bords à gauche et à droite.

@@ -7248,6 +7248,9 @@ impl Render for SionApp {
                     && !k.starts_with("device-remove-")
                     && !k.starts_with("verification-")
                     && !k.starts_with("login-qr-")
+                    // Invite de bannière vide / voile de survol : l'un
+                    // remplace l'autre quand une bannière est posée.
+                    && !k.starts_with("account-banner-")
                     && k != "dialog"
                     // Lightbox image : toutes ses sondes sont volatiles et
                     // doivent disparaître dès que le voile se referme.

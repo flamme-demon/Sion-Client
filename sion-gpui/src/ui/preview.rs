@@ -2,6 +2,8 @@
 //! module is absent from release builds and never opens a Matrix session.
 use super::*;
 
+const PREVIEW_ACCOUNT_BANNER: &str = "mxc://sion.test/preview-account-banner";
+
 impl SionApp {
     pub fn preview(&mut self, scenario: &str, window: &mut Window, cx: &mut Context<Self>) {
         // README captures: a parity fixture for the structure, then the
@@ -4162,7 +4164,25 @@ impl SionApp {
                 self.avatar_uploading = false;
                 self.account_notice = Some((false, t("settings.errorProfile").to_owned()));
             }
-            "banner-done" => self.banner_uploading = false,
+            "banner-done" => {
+                // Bannière posée, transparente hors d'un disque central :
+                // l'invite ne doit pas transparaître à travers.
+                self.banner_uploading = false;
+                let bitmap = image::RgbaImage::from_fn(1500, 500, |x, y| {
+                    let (dx, dy) = (x as f32 - 750., y as f32 - 250.);
+                    let alpha = if dx * dx + dy * dy < 200. * 200. { 255 } else { 0 };
+                    image::Rgba([40, 200, 240, alpha]) // BGRA : jaune
+                });
+                self.images.insert(
+                    PREVIEW_ACCOUNT_BANNER.into(),
+                    Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])),
+                );
+                if let Some(overlay) = &mut self.overlay {
+                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                        overlay.data["banner"] = json!(PREVIEW_ACCOUNT_BANNER);
+                    }
+                }
+            }
             "name-done" => {
                 self.name_saving = false;
                 self.account_notice = Some((true, t("settings.profileSaved").to_owned()));

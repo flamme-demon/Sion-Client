@@ -369,12 +369,6 @@ impl SionApp {
             .text_size(px(11.))
             .text_color(p.muted)
             .when(self.banner_uploading, |banner| banner.opacity(0.5))
-            .child(
-                div()
-                    .p(px(8.))
-                    .text_center()
-                    .child(t("account.bannerChange")),
-            )
             .child(self.record_bounds("account-banner"));
         banner.style().aspect_ratio = Some(3.);
         if let Some(url) = data["banner"].as_str() {
@@ -388,6 +382,32 @@ impl SionApp {
                         .object_fit(ObjectFit::Cover),
                 );
             }
+            // Une bannière transparente laisserait voir le texte d'invite :
+            // il ne revient qu'au survol, sur un voile qui masque l'image.
+            banner = banner.group("account-banner").child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(8.))
+                    .text_center()
+                    .bg(hsla(0., 0., 0., 0.55))
+                    .text_color(rgb(0xffffff))
+                    .opacity(0.)
+                    .group_hover("account-banner", |style| style.opacity(1.))
+                    .child(t("account.bannerChange"))
+                    .child(self.record_bounds("account-banner-hover")),
+            );
+        } else {
+            banner = banner.child(
+                div()
+                    .p(px(8.))
+                    .text_center()
+                    .child(t("account.bannerChange"))
+                    .child(self.record_bounds("account-banner-hint")),
+            );
         }
         profile = profile.child(banner);
         if data["banner"].is_string() {
