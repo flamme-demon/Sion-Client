@@ -596,13 +596,18 @@ impl SionApp {
     }
 
     /// Contenu de la carte « Mises à jour » de Paramètres → Avancé.
+    /// Rubrique « Mises à jour » de la fenêtre Paramètres : la version, son
+    /// état et la vérification sur une carte, puis les versions
+    /// expérimentales.
     pub(super) fn render_update_card_body(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let beta = self.preferences.beta_updates;
-        let toggle_hover = if beta { self.hover_fill(p.accent) } else { p.highest };
-        let mut body = div()
-            .flex()
-            .flex_col()
+        let failed = matches!(self.update.phase, UpdatePhase::Failed(_));
+        let status = self.update_message().unwrap_or_else(|| {
+            t_args("update.current", &[("version", env!("CARGO_PKG_VERSION").into())])
+        });
+        let mut card = self
+            .kit_panel("advanced-update-card")
             .gap(px(10.))
             .child(
                 div()
@@ -611,62 +616,81 @@ impl SionApp {
                     .gap(px(12.))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_size(px(14.)).child(t("update.experimental").to_owned()))
-                            .child(
-                                div()
-                                    .pt(px(4.))
-                                    .text_size(px(12.))
-                                    .line_height(relative(1.5))
-                                    .text_color(p.muted)
-                                    .child(t("update.experimentalHint").to_owned()),
-                            ),
+                            .flex_shrink_0()
+                            .size(px(36.))
+                            .rounded(px(11.))
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .font_family("Sion Heading")
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::BOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child("S"),
                     )
                     .child(
-                        self.bare_control("update-beta", UiAction::UpdateBeta(!beta), cx)
-                            .relative()
-                            .w(px(44.))
-                            .h(px(24.))
-                            .rounded_full()
-                            .bg(if beta { p.accent } else { p.high })
-                            .hover(move |style| style.bg(toggle_hover))
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
                             .child(
                                 div()
-                                    .absolute()
-                                    .top(px(3.))
-                                    .left(px(if beta { 23. } else { 3. }))
-                                    .size(px(18.))
-                                    .rounded_full()
-                                    .bg(if beta { p.on_accent } else { p.muted }),
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t_args(
+                                        "gpui.settingsWindow.updateTitle",
+                                        &[("version", env!("CARGO_PKG_VERSION").into())],
+                                    )),
                             )
-                            .child(self.record_bounds("update-beta")),
-                    ),
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .line_height(relative(1.3))
+                                    .text_color(if failed { p.error } else { p.outline })
+                                    .child(status),
+                            ),
+                    )
+                    .when(!self.update.busy(), |d| {
+                        d.child(self.kit_icon_button(
+                            "update-check",
+                            IconName::RefreshCw,
+                            UiAction::UpdateCheck,
+                            Some("update.check"),
+                            cx,
+                        ))
+                    }),
             );
-        if let Some(message) = self.update_message() {
-            let failed = matches!(self.update.phase, UpdatePhase::Failed(_));
-            body = body.child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(if failed { p.error } else { p.text })
-                    .child(message),
-            );
-        }
         if let Some(progress) = self.update_progress() {
-            body = body.child(progress);
+            card = card.child(progress);
         }
         if self.update.info.is_some() && !self.update.installable {
-            body = body.child(self.caption(t("gpui.update.notPackaged").to_owned()));
+            card = card.child(self.caption(t("gpui.update.notPackaged").to_owned()));
         }
-        let mut buttons = self.update_buttons(false, cx);
-        if !self.update.busy() {
-            buttons = buttons.child(self.update_secondary(
-                "update-check",
-                t("update.check").to_owned(),
-                UiAction::UpdateCheck,
-                cx,
-            ));
+        if self.update.info.is_some() && !self.update.busy() {
+            card = card.child(self.update_buttons(false, cx));
         }
-        body.child(buttons)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(self.kit_section(None).child(card))
+            .child(self.kit_section(None).child(self.kit_group(
+                "settings-update-beta-card",
+                vec![self
+                    .kit_switch_row(
+                        "update-beta",
+                        UiAction::UpdateBeta(!beta),
+                        IconName::Zap,
+                        t("update.experimental"),
+                        Some(t("update.experimentalHint").into()),
+                        beta,
+                        true,
+                        cx,
+                    )
+                    .into_any_element()],
+            )))
     }
 }

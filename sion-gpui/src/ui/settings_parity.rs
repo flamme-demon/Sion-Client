@@ -1,6 +1,7 @@
 //! Sion's settings sections share the same labels, cards and destinations as
 //! SettingsPanel.tsx. Room administration remains a separate dialog.
 use super::*;
+use super::settings_kit::{KitButton, Segment};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 /// Les plafonds de résolution et de cadence ne s'affichent qu'en mode
@@ -40,17 +41,6 @@ impl SionApp {
             .bg(self.palette.high)
             .flex()
             .flex_col()
-    }
-    /// Carte de réglages identifiée dans la trace : le harnais vérifie que
-    /// chaque contrôle enregistré reste dans la carte qui le porte.
-    pub(super) fn settings_card_keyed(&self, key: &str) -> Div {
-        self.settings_card().child(self.record_bounds(key))
-    }
-    pub(super) fn settings_heading(&self, key: &'static str) -> Div {
-        div()
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(t(key).to_uppercase())
     }
     pub(super) fn settings_small_button(
         &self,
@@ -155,27 +145,6 @@ impl SionApp {
         )
         .child(self.record_bounds(&format!("setting-{key}")))
     }
-    pub(super) fn settings_select(
-        &self,
-        id: &str,
-        label: String,
-        choices: Vec<(String, UiAction)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // Le panneau fait 280 px : le libellé tient dans 172 px, le reste du
-        // champ est au chevron et à la marge. Même rendu que le select des
-        // options de partage (`components.rs::panel_select`).
-        const LABEL_WIDTH: f32 = 172.;
-        self.panel_select(
-            &format!("settings-{id}"),
-            label,
-            choices,
-            LABEL_WIDTH,
-            &format!("settings-{id}"),
-            &format!("settings-{id}-label"),
-            cx,
-        )
-    }
     /// Bouton segmenté des réglages de partage (résolution, cadence) : même
     /// rendu que les boutons du modal Tauri, avec le rectangle relevé pour le
     /// harnais.
@@ -212,64 +181,82 @@ impl SionApp {
             .child(label.to_owned())
             .child(self.record_bounds(id))
     }
-    /// Carte « Partage d'écran » de Paramètres → Canal : mêmes réglages, mêmes
-    /// libellés et même ordre que le modal Tauri ; résolution et cadence ne
-    /// s'affichent qu'en mode personnalisé.
+    /// Partage d'écran : mêmes réglages, mêmes libellés et même ordre que le
+    /// modal Tauri ; résolution et cadence ne s'affichent qu'en mode
+    /// personnalisé. Puis l'affichage du partage (conversation ou carte
+    /// flottante, hauteur), qui vivait sur l'ancienne page « Disposition ».
     pub(super) fn render_share_settings(&self, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
         let custom = partage_reglages_avances(&self.preferences.share_quality_mode);
-        let mut card = self
-            .settings_card()
-            .child(self.record_bounds("share-settings-card"))
-            .gap(px(14.))
-            .child(self.settings_heading("screenShare.title"))
-            .child(self.settings_switch(
+        let mut quality = vec![self
+            .kit_setting_row(
                 "share-auto-quality",
+                IconName::Screen,
                 t("screenShare.autoQuality"),
-                Some("screenShare.autoQualityDesc"),
+                Some(t("screenShare.autoQualityDesc").into()),
                 !custom,
                 cx,
-            ));
+            )
+            .into_any_element()];
         if custom {
             let resolutions = [("720", "720p"), ("1080", "1080p"), ("1440", "1440p")];
-            let mut row = div().flex().gap_2();
-            for (value, label) in resolutions {
-                row = row.child(self.share_choice(
-                    &format!("share-resolution-{value}"),
-                    label,
-                    UiAction::SettingValue("share-resolution", value.into()),
-                    self.preferences.share_resolution == value.parse::<u32>().unwrap_or(0),
-                    cx,
-                ));
-            }
-            card = card
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(p.muted)
-                        .child(t("screenShare.resolution")),
+            quality.push(
+                self.kit_row(
+                    IconName::Screen,
+                    t("screenShare.resolution"),
+                    None,
+                    Some(
+                        self.kit_segmented(
+                            "share-resolution",
+                            resolutions
+                                .into_iter()
+                                .map(|(value, label)| {
+                                    Segment::new(
+                                        format!("share-resolution-{value}"),
+                                        label,
+                                        UiAction::SettingValue("share-resolution", value.into()),
+                                        self.preferences.share_resolution
+                                            == value.parse::<u32>().unwrap_or(0),
+                                    )
+                                })
+                                .collect(),
+                            false,
+                            cx,
+                        )
+                        .into_any_element(),
+                    ),
                 )
-                .child(row);
-            let framerates = [5u32, 15, 30, 60];
-            let mut row = div().flex().gap_2();
-            for framerate in framerates {
-                row = row.child(self.share_choice(
-                    &format!("share-framerate-{framerate}"),
-                    &format!("{framerate} fps"),
-                    UiAction::SettingValue("share-framerate", framerate.to_string()),
-                    self.preferences.share_framerate == framerate,
-                    cx,
-                ));
-            }
-            card = card
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(p.muted)
-                        .child(t("screenShare.framerate")),
+                .into_any_element(),
+            );
+            quality.push(
+                self.kit_row(
+                    IconName::Zap,
+                    t("screenShare.framerate"),
+                    None,
+                    Some(
+                        self.kit_segmented(
+                            "share-framerate",
+                            [5u32, 15, 30, 60]
+                                .into_iter()
+                                .map(|framerate| {
+                                    Segment::new(
+                                        format!("share-framerate-{framerate}"),
+                                        format!("{framerate} fps"),
+                                        UiAction::SettingValue(
+                                            "share-framerate",
+                                            framerate.to_string(),
+                                        ),
+                                        self.preferences.share_framerate == framerate,
+                                    )
+                                })
+                                .collect(),
+                            false,
+                            cx,
+                        )
+                        .into_any_element(),
+                    ),
                 )
-                .child(row)
-                .child(self.caption(t("screenShare.advancedHint")));
+                .into_any_element(),
+            );
         }
         let codecs = [
             ("auto", "screenShare.codecAuto"),
@@ -305,142 +292,116 @@ impl SionApp {
             })
             .to_owned()
         };
-        card = card
-            .child(
-                div()
-                    .mt(px(2.))
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(p.outline_variant)
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .child(t("screenShare.codec")),
+        quality.push(
+            self.kit_row(
+                IconName::Package,
+                t("screenShare.codec"),
+                Some(hint.into()),
+                Some(self.kit_select("share-codec", selected, choices, 150., cx)),
             )
-            .child(self.settings_select("share-codec", selected, choices, cx))
-            .child(self.caption(hint))
-            .child(
-                div()
-                    .mt(px(2.))
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(p.outline_variant)
-                    .child(self.settings_switch(
+            .into_any_element(),
+        );
+        let mut quality_section = self
+            .kit_section(Some(t("gpui.settingsWindow.captions.quality")))
+            .child(self.kit_group("share-settings-card", quality));
+        if custom {
+            quality_section = quality_section.child(self.kit_note(t("screenShare.advancedHint")));
+        }
+        quality_section = quality_section.child(self.kit_note(t(if custom {
+            "screenShare.hint"
+        } else {
+            "screenShare.autoHint"
+        })));
+        let during = self
+            .kit_section(Some(t("gpui.settingsWindow.captions.duringShare")))
+            .child(self.kit_group(
+                "share-during-card",
+                vec![
+                    self.kit_setting_row(
                         "share-audio",
+                        IconName::Volume2,
                         t("screenShare.audio"),
                         None,
                         self.preferences.share_system_audio,
                         cx,
-                    )),
-            )
-            .child(self.settings_switch(
-                "share-cursor-overlay",
-                t("screenShare.cursorOverlay"),
-                Some("screenShare.cursorOverlayDesc"),
-                self.preferences.share_cursor_overlay,
-                cx,
-            ))
-            .child(self.caption(t(if custom {
-                "screenShare.hint"
-            } else {
-                "screenShare.autoHint"
-            })));
-        card
-    }
-    /// Mode d'affichage et hauteur du partage : ces deux contrôles vivaient
-    /// sur l'ancienne page « Disposition » ; Tauri les expose par la carte et
-    /// la poignée du partage, la carte « Partage d'écran » de Paramètres →
-    /// Canal est leur surface la plus proche.
-    pub(super) fn render_share_dock_settings(&self, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
-        let card = || self.settings_card().gap(px(12.));
-        card()
-            .child(self.record_bounds("share-dock-card"))
-            .child(self.settings_heading("gpui.dispositionShareDock"))
-            // À 280 px les deux libellés ne tiennent pas côte à côte : le
-            // second sortait de la carte. Empilés, chaque option occupe la
-            // largeur de la carte et l'active garde le marquage des autres
-            // segments du panneau.
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        self.instrumented(
-                            "share-dock-inline",
-                            self.button(
-                                "share-inline",
-                                t("gpui.shareInline"),
-                                UiAction::LayoutOption("share-dock", "inline".into()),
+                    )
+                    .into_any_element(),
+                    self.kit_setting_row(
+                        "share-cursor-overlay",
+                        IconName::Mouse,
+                        t("screenShare.cursorOverlay"),
+                        Some(t("screenShare.cursorOverlayDesc").into()),
+                        self.preferences.share_cursor_overlay,
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+            ));
+        let floating = self.preferences.layout.share_floating;
+        let height = self.preferences.layout.share_height_vh;
+        let display = self
+            .kit_section(Some(t("gpui.settingsWindow.captions.display")))
+            .child(self.kit_group(
+                "share-dock-card",
+                vec![
+                    self.kit_row(
+                        IconName::Layout,
+                        t("gpui.settingsWindow.shareWhere"),
+                        None,
+                        Some(
+                            self.kit_segmented(
+                                "share-dock",
+                                vec![
+                                    Segment::new(
+                                        "share-dock-inline",
+                                        t("gpui.shareInline"),
+                                        UiAction::LayoutOption("share-dock", "inline".into()),
+                                        !floating,
+                                    ),
+                                    Segment::new(
+                                        "share-dock-floating",
+                                        t("gpui.shareFloat"),
+                                        UiAction::LayoutOption("share-dock", "floating".into()),
+                                        floating,
+                                    ),
+                                ],
+                                false,
                                 cx,
                             )
-                            .w_full()
-                            .selected(!self.preferences.layout.share_floating)
-                            .when(!self.preferences.layout.share_floating, |b| {
-                                b.text_color(p.accent)
-                            }),
-                        )
-                        .w_full()
-                        .child(self.record_bounds("share-display-inline")),
+                            .into_any_element(),
+                        ),
                     )
-                    .child(
-                        self.instrumented(
-                            "share-dock-floating",
-                            self.button(
-                                "share-floating",
-                                t("gpui.shareFloat"),
-                                UiAction::LayoutOption("share-dock", "floating".into()),
+                    .into_any_element(),
+                    self.kit_row(
+                        IconName::Layout,
+                        t("gpui.settingsWindow.shareHeight"),
+                        Some(t("gpui.settingsWindow.shareHeightHint").into()),
+                        Some(
+                            self.kit_stepper(
+                                (
+                                    "share-height-minus",
+                                    UiAction::LayoutOption("share-height", (height - 5.).to_string()),
+                                ),
+                                format!("{} %", height as u32),
+                                (
+                                    "share-height-plus",
+                                    UiAction::LayoutOption("share-height", (height + 5.).to_string()),
+                                ),
                                 cx,
                             )
-                            .w_full()
-                            .selected(self.preferences.layout.share_floating)
-                            .when(self.preferences.layout.share_floating, |b| {
-                                b.text_color(p.accent)
-                            }),
-                        )
-                        .w_full()
-                        .child(self.record_bounds("share-display-floating")),
-                    ),
-            )
-            .child(self.caption(t_args(
-                "gpui.shareMaxHeight",
-                &[(
-                    "height",
-                    (self.preferences.layout.share_height_vh as u32).to_string(),
-                )],
-            )))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t("layout.resizeShareView")),
+                            .into_any_element(),
+                        ),
                     )
-                    .child(self.step_button(
-                        "share-height-minus".into(),
-                        "−",
-                        UiAction::LayoutOption(
-                            "share-height",
-                            (self.preferences.layout.share_height_vh - 5.).to_string(),
-                        ),
-                        cx,
-                    ))
-                    .child(self.step_button(
-                        "share-height-plus".into(),
-                        "+",
-                        UiAction::LayoutOption(
-                            "share-height",
-                            (self.preferences.layout.share_height_vh + 5.).to_string(),
-                        ),
-                        cx,
-                    )),
-            )
+                    .into_any_element(),
+                ],
+            ));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(quality_section)
+            .child(during)
+            .child(display)
     }
     pub(super) fn select_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(theme) = self
@@ -595,18 +556,18 @@ impl SionApp {
     }
     pub(super) fn render_audio_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let mut devices = self
-            .settings_card_keyed("settings-audio-devices-card")
-            .gap(px(14.));
-        for (key, label, selected) in [
+        let mut devices = Vec::new();
+        for (key, label, icon, selected) in [
             (
                 "input",
                 "settings.audioInput",
+                IconName::Mic,
                 self.preferences.input_device.clone(),
             ),
             (
                 "output",
                 "settings.audioOutput",
+                IconName::Volume2,
                 self.preferences.output_device.clone(),
             ),
         ] {
@@ -629,156 +590,158 @@ impl SionApp {
             if !selected.is_empty() && name == t("settings.defaultDevice") {
                 name = t("settings.nativeAudioDeviceMissing").into();
             }
-            devices = devices.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_size(px(14.)).child(t(label)))
-                    .child(self.settings_select(&format!("audio-{key}"), name, choices, cx)),
+            devices.push(
+                self.kit_row(
+                    icon,
+                    t(label),
+                    None,
+                    Some(self.kit_select(&format!("audio-{key}"), name, choices, 200., cx)),
+                )
+                .into_any_element(),
             );
         }
+        devices.push(
+            self.kit_row(
+                IconName::Play,
+                t("settings.speakerTestStart"),
+                None,
+                Some(
+                    self.kit_button(
+                        "audio-test-speaker",
+                        t("gpui.settingsWindow.test"),
+                        UiAction::AudioTestSpeaker,
+                        KitButton::Ghost,
+                        true,
+                        cx,
+                    )
+                    .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        // Seuil : la barre suit le niveau du micro, le curseur règle le seuil.
         let level = self.audio_level;
-        devices = devices
+        let threshold = self
+            .kit_panel("settings-audio-threshold-card")
+            .gap(px(8.))
             .child(
                 div()
-                    .border_t_1()
-                    .border_color(p.outline_variant)
-                    .pt(px(14.))
                     .flex()
-                    .flex_col()
-                    .gap(px(6.))
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(13.))
+                    .child(t("settings.micThreshold"))
                     .child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .text_size(px(14.))
-                            .child(t("settings.micThreshold"))
-                            .child(self.caption(format!(
-                                "{}",
-                                (self.preferences.mic_threshold * 1000.).round()
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .h(px(28.))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .top(px(10.))
-                                    .h(px(8.))
-                                    .rounded(px(4.))
-                                    .bg(p.highest)
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative((level * 10.).clamp(0., 1.)))
-                                            .rounded(px(4.))
-                                            .bg(if level > self.preferences.mic_threshold {
-                                                p.accent
-                                            } else {
-                                                p.muted
-                                            }),
-                                    ),
-                            )
-                            .child(Slider::new(&self.audio_sliders[0]))
-                            .child(self.record_bounds("audio-threshold")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t("settings.sensitive"))
-                            .child(t("settings.aggressive")),
+                            .text_size(px(12.))
+                            .text_color(p.outline)
+                            .child(format!("{}", (self.preferences.mic_threshold * 1000.).round())),
                     ),
             )
             .child(
-                self.settings_small_button(
-                    "audio-test-speaker",
-                    t("settings.speakerTestStart"),
-                    UiAction::AudioTestSpeaker,
-                    cx,
-                )
-                .bg(p.accent_container)
-                .text_color(p.on_accent_container)
-                .child(self.record_bounds("audio-test-speaker")),
-            );
-        let mut processing = self
-            .settings_card_keyed("settings-audio-processing-card")
-            .gap(px(14.))
-            .child(self.settings_heading("settings.audioProcessing"));
-        processing = processing.child(self.settings_switch(
-            "noise",
-            format!("{} (RNNoise)", t("settings.noiseSuppression")),
-            Some("settings.noiseSuppressionDesc"),
-            self.preferences.noise_suppression,
-            cx,
-        ));
-        if self.preferences.noise_suppression {
-            processing = processing.child(
                 div()
-                    .pl(px(12.))
-                    .border_l_2()
-                    .border_color(p.outline_variant)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
+                    .h(px(6.))
+                    .w_full()
+                    .rounded(px(3.))
+                    .bg(p.card)
+                    .overflow_hidden()
                     .child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .text_size(px(13.))
-                            .child(t("settings.aiNoiseSuppressionMix"))
-                            .child(self.caption(format!(
-                                "{}%",
-                                (self.preferences.noise_mix * 100.).round()
-                            ))),
-                    )
-                    .child(Slider::new(&self.audio_sliders[1]))
-                    .child(self.caption(t("settings.aiNoiseSuppressionMixDesc"))),
+                            .h_full()
+                            .w(relative((level * 10.).clamp(0., 1.)))
+                            .rounded(px(3.))
+                            .bg(if level > self.preferences.mic_threshold {
+                                p.green
+                            } else {
+                                p.outline
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(Slider::new(&self.audio_sliders[0]))
+                    .child(self.record_bounds("audio-threshold")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(px(11.))
+                    .text_color(p.outline)
+                    .child(t("settings.sensitive"))
+                    .child(t("settings.aggressive")),
+            );
+        let mut processing = vec![self
+            .kit_setting_row(
+                "noise",
+                IconName::Zap,
+                t("settings.noiseSuppression"),
+                Some(t("settings.noiseSuppressionDesc").into()),
+                self.preferences.noise_suppression,
+                cx,
+            )
+            .into_any_element()];
+        if self.preferences.noise_suppression {
+            processing.push(
+                self.kit_row(
+                    IconName::Sliders,
+                    t("settings.aiNoiseSuppressionMix"),
+                    Some(t("settings.aiNoiseSuppressionMixDesc").into()),
+                    Some(
+                        self.kit_slider(
+                            "audio-noise-mix",
+                            &self.audio_sliders[1],
+                            format!("{} %", (self.preferences.noise_mix * 100.).round()),
+                        )
+                        .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
             );
         }
-        processing = processing
-            .child(self.settings_switch(
+        processing.push(
+            self.kit_setting_row(
                 "echo",
+                IconName::Volume2,
                 t("settings.echoCancellation"),
-                Some("settings.echoCancellationDesc"),
+                Some(t("settings.echoCancellationDesc").into()),
                 self.preferences.echo_cancellation,
                 cx,
-            ))
-            .child(self.settings_switch(
+            )
+            .into_any_element(),
+        );
+        processing.push(
+            self.kit_setting_row(
                 "gain",
+                IconName::Sliders,
                 t("settings.autoGainControl"),
-                Some("settings.autoGainControlDesc"),
+                Some(t("settings.autoGainControlDesc").into()),
                 self.preferences.auto_gain_control,
                 cx,
-            ));
-        let choices = [
+            )
+            .into_any_element(),
+        );
+        let qualities = [
             ("voice", "settings.audioQualityVoice"),
             ("voiceHD", "settings.audioQualityVoiceHD"),
             ("musicStereo", "settings.audioQualityMusicStereo"),
         ];
-        let selected = choices
+        let quality = qualities
             .iter()
             .find(|(id, _)| *id == self.preferences.audio_quality)
             .map(|(_, key)| t(key))
             .unwrap_or("");
-        processing = processing.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(div().text_size(px(14.)).child(t("settings.audioQuality")))
-                .child(
-                    self.settings_select(
+        processing.push(
+            self.kit_row(
+                IconName::Music,
+                t("settings.audioQuality"),
+                None,
+                Some(
+                    self.kit_select(
                         "audio-quality",
-                        selected.into(),
-                        choices
+                        quality.into(),
+                        qualities
                             .into_iter()
                             .map(|(id, label)| {
                                 (
@@ -787,42 +750,67 @@ impl SionApp {
                                 )
                             })
                             .collect(),
+                        200.,
                         cx,
                     ),
                 ),
+            )
+            .into_any_element(),
         );
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(devices)
-            .child(processing)
             .child(
-                self.settings_card_keyed("settings-audio-voice-card")
-                    .gap(px(14.))
-                    .child(self.settings_switch(
-                        "muted-alert",
-                        t("settings.mutedSpeakAlert"),
-                        Some("settings.mutedSpeakAlertDesc"),
-                        self.preferences.muted_speak_alert,
-                        cx,
-                    ))
-                    .child(self.settings_switch(
-                        "join-muted",
-                        t("settings.joinMuted"),
-                        Some("settings.joinMutedDesc"),
-                        self.preferences.join_muted,
-                        cx,
-                    )),
+                self.kit_section(Some(t("gpui.settingsWindow.captions.devices")))
+                    .child(self.kit_group("settings-audio-devices-card", devices)),
+            )
+            .child(
+                self.kit_section(Some(t("gpui.settingsWindow.captions.mic")))
+                    .child(threshold)
+                    .child(self.kit_note(t("gpui.settingsWindow.micHint"))),
+            )
+            .child(
+                self.kit_section(Some(t("settings.audioProcessing")))
+                    .child(self.kit_group("settings-audio-processing-card", processing)),
+            )
+            .child(
+                self.kit_section(Some(t("gpui.settingsWindow.captions.inVoice"))).child(
+                    self.kit_group(
+                        "settings-audio-voice-card",
+                        vec![
+                            self.kit_setting_row(
+                                "join-muted",
+                                IconName::Mic,
+                                t("settings.joinMuted"),
+                                Some(t("settings.joinMutedDesc").into()),
+                                self.preferences.join_muted,
+                                cx,
+                            )
+                            .into_any_element(),
+                            self.kit_setting_row(
+                                "muted-alert",
+                                IconName::Bell,
+                                t("settings.mutedSpeakAlert"),
+                                Some(t("settings.mutedSpeakAlertDesc").into()),
+                                self.preferences.muted_speak_alert,
+                                cx,
+                            )
+                            .into_any_element(),
+                        ],
+                    ),
+                ),
             )
             .into_any_element()
     }
+    /// Un son : nom et fichier, écouter, changer (fichier ou lien),
+    /// revenir au son par défaut.
     fn settings_cue_row(
         &self,
         key: &'static str,
         label: &'static str,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let p = self.palette;
         let configured = self.preferences.voice_sounds.get(key);
         let name = configured
@@ -830,13 +818,15 @@ impl SionApp {
             .unwrap_or_else(|| t("settings.cueDefault").into());
         let view = cx.entity().downgrade();
         let source = Button::new(SharedString::from(format!("cue-source-{key}")))
-            .icon(IconName::Paperclip)
+            .icon(Icon::new(IconName::Folder).size(px(14.)).text_color(p.muted))
             .ghost()
             .xsmall()
-            .h(px(30.))
-            .w(px(30.))
+            .h(px(28.))
+            .w(px(28.))
             .rounded(px(8.))
-            .bg(p.high)
+            .border_1()
+            .border_color(p.outline_variant)
+            .tooltip(t("gpui.settingsWindow.cueChange"))
             .dropdown_menu(move |menu, _, _| {
                 let file_view = view.clone();
                 let url_view = view.clone();
@@ -855,39 +845,18 @@ impl SionApp {
                     }),
                 )
             });
-        div()
+        let controls = div()
             .flex()
             .items_center()
             .gap(px(6.))
-            .pt(px(10.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_size(px(13.)).child(t(label)))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(p.outline)
-                            .text_ellipsis()
-                            .child(name),
-                    ),
-            )
-            .child(
-                self.control(
-                    SharedString::from(format!("cue-preview-{key}")),
-                    UiAction::CuePreview(key),
-                    cx,
-                )
-                .relative()
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(8.))
-                .bg(p.high)
-                .text_color(p.text)
-                .child("▶")
-                .child(self.record_bounds(&format!("cue-preview-{key}"))),
-            )
+            .flex_shrink_0()
+            .child(self.kit_icon_button(
+                format!("cue-preview-{key}"),
+                IconName::Play,
+                UiAction::CuePreview(key),
+                Some("gpui.settingsWindow.cueListen"),
+                cx,
+            ))
             .child(
                 div()
                     .relative()
@@ -895,399 +864,105 @@ impl SionApp {
                     .child(self.record_bounds(&format!("cue-source-{key}"))),
             )
             .when(configured.is_some(), |d| {
-                d.child(
-                    self.icon_control(
-                        SharedString::from(format!("cue-reset-{key}")),
-                        IconName::X,
-                        UiAction::CueReset(key),
-                        cx,
-                    )
-                    .size(px(28.))
-                    .rounded(px(8.))
-                    .bg(p.high),
-                )
-            })
+                d.child(self.kit_icon_button(
+                    format!("cue-reset-{key}"),
+                    IconName::X,
+                    UiAction::CueReset(key),
+                    Some("gpui.settingsWindow.cueReset"),
+                    cx,
+                ))
+            });
+        self.kit_row(
+            IconName::Music,
+            t(label),
+            Some(name.into()),
+            Some(controls.into_any_element()),
+        )
+        .into_any_element()
     }
     /// Une rubrique tirée de l'ancien onglet Canal : notifications et sons,
     /// liens et GIF, partage d'écran, ou transcription et résumé.
     pub(super) fn render_chat_settings(&self, part: ChatPart, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
+        let body = div().flex().flex_col().gap(px(16.));
+        match part {
+            ChatPart::Share => body.child(self.render_share_settings(cx)),
+            ChatPart::Links => body.child(self.render_link_settings(cx)),
+            ChatPart::Transcription => body.child(self.render_transcription_settings(cx)),
+            ChatPart::Notifications => self.render_notification_settings(body, cx),
+        }
+        .into_any_element()
+    }
+
+    fn render_notification_settings(&self, mut body: Div, cx: &mut Context<Self>) -> Div {
         let modes = [
-            ("minimal", "settings.notifyMinimal"),
-            ("mentions", "settings.notifyMentions"),
-            ("all", "settings.notifyAll"),
+            ("minimal", "gpui.settingsWindow.notifyMinimalShort", "settings.notifyMinimal"),
+            ("mentions", "gpui.settingsWindow.notifyMentionsShort", "settings.notifyMentions"),
+            ("all", "settings.notificationAll", "settings.notifyAll"),
         ];
         let selected = modes
             .iter()
-            .position(|(id, _)| *id == self.preferences.notification_mode)
+            .position(|(id, _, _)| *id == self.preferences.notification_mode)
             .unwrap_or(1);
-        let mut choices = div()
-            .relative()
-            .h(px(32.))
-            .mx(px(6.))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(14.))
-                    .h(px(4.))
-                    .rounded(px(2.))
-                    .bg(p.highest),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(14.))
-                    .h(px(4.))
-                    .w(relative(selected as f32 * 0.5))
-                    .rounded(px(2.))
-                    .bg(p.accent),
-            );
-        for (i, (id, _)) in modes.iter().enumerate() {
-            let size = if i == selected { 20. } else { 10. };
-            choices = choices.child(
-                self.control(
-                    SharedString::from(format!("notification-mode-{id}")),
-                    UiAction::NotificationMode((*id).into()),
-                    cx,
-                )
-                .absolute()
-                .left(relative(i as f32 * 0.5))
-                .ml(px(-16.))
-                .top_0()
-                .size(px(32.))
-                .child(div().size(px(size)).rounded_full().bg(if i <= selected {
-                    p.accent
-                } else {
-                    p.highest
-                }))
-                .child(self.record_bounds(&format!("notification-mode-{id}"))),
-            );
-        }
-        let mut body = div().flex().flex_col().gap(px(16.));
-        if part == ChatPart::Share {
-            // Réglages de partage : mêmes options que le modal Tauri, puis
-            // le mode d'affichage et la hauteur du partage.
-            return body
-                .child(self.render_share_settings(cx))
-                .child(self.render_share_dock_settings(cx))
-                .into_any_element();
-        }
-        let notifications = self.settings_card_keyed("settings-notification-card")
-                    .gap(px(14.))
-                    .child(self.settings_heading("settings.notifications"))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_size(px(14.))
-                            .child(t("settings.notificationMode"))
-                            .child(self.caption(if selected == 0 {
-                                "Minimal"
-                            } else if selected == 1 {
-                                "Mentions"
-                            } else {
-                                t("settings.notificationAll")
-                            })),
-                    )
-                    .child(choices)
-                    .child(self.caption(t(modes[selected].1)))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.outline)
-                            .child(t("settings.notifyPokeAlways")),
-                    );
-        if part == ChatPart::Links {
-            return body.child(
-                self.settings_card_keyed("settings-link-previews-card")
-                    .gap(px(14.))
-                    .child(self.settings_switch(
-                        "link-previews",
-                        t("settings.linkPreviews"),
-                        Some("settings.linkPreviewsDesc"),
-                        self.preferences.link_previews,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .child(t("settings.linkPreviewsSource")),
-                            )
-                            .child(
-                                self.settings_select(
-                                    "link-previews-source",
-                                    match self.preferences.preview_source {
-                                        crate::links::PreviewSourceSetting::ServerThenClient => {
-                                            t("settings.linkPreviewsSourceServerThenClient")
-                                        }
-                                        crate::links::PreviewSourceSetting::Server => {
-                                            t("settings.linkPreviewsSourceServer")
-                                        }
-                                        crate::links::PreviewSourceSetting::Client => {
-                                            t("settings.linkPreviewsSourceClient")
-                                        }
-                                    }
-                                    .to_owned(),
-                                    vec![
-                                        (
-                                            t("settings.linkPreviewsSourceServerThenClient")
-                                                .to_owned(),
-                                            UiAction::SettingValue(
-                                                "link-previews-source",
-                                                "server_then_client".into(),
-                                            ),
-                                        ),
-                                        (
-                                            t("settings.linkPreviewsSourceServer").to_owned(),
-                                            UiAction::SettingValue(
-                                                "link-previews-source",
-                                                "server".into(),
-                                            ),
-                                        ),
-                                        (
-                                            t("settings.linkPreviewsSourceClient").to_owned(),
-                                            UiAction::SettingValue(
-                                                "link-previews-source",
-                                                "client".into(),
-                                            ),
-                                        ),
-                                    ],
-                                    cx,
-                                ),
-                            )
-                            .child(self.caption(t("settings.linkPreviewsSourceHelp"))),
-                    )
-                    .child(self.settings_switch(
-                        "link-previews-encrypted",
-                        t("settings.linkPreviewsEncrypted"),
-                        Some("settings.linkPreviewsEncryptedDesc"),
-                        self.preferences.previews_in_encrypted_rooms,
-                        cx,
-                    ))
-                    .child(self.settings_switch(
-                        "gifs",
-                        t("settings.enableGifs"),
-                        Some("settings.enableGifsDesc"),
-                        self.preferences.enable_gifs,
-                        cx,
-                    )),
-            )
-            .into_any_element();
-        }
-        if part == ChatPart::Notifications {
-            body = body.child(notifications);
-        }
-        let presets = [
-            (
-                "whisper-base",
-                "settings.transcribeModelBase",
-                "settings.transcribeModelBaseHint",
-            ),
-            (
-                "whisper-small",
-                "settings.transcribeModelSmall",
-                "settings.transcribeModelSmallHint",
-            ),
-            (
-                "whisper-medium",
-                "settings.transcribeModelMedium",
-                "settings.transcribeModelMediumHint",
-            ),
-            (
-                "parakeet-v3",
-                "settings.transcribeModelParakeet",
-                "settings.transcribeModelParakeetHint",
-            ),
-        ];
-        let preset = self.preferences.transcription_preset.as_str();
-        let selected = presets
-            .iter()
-            .find(|(id, _, _)| *id == preset)
-            .unwrap_or(&presets[3]);
-        let data = self
-            .overlay
-            .as_ref()
-            .map(|o| o.data.clone())
-            .unwrap_or_default();
-        let installed = data["asr"].as_array().is_some_and(|models| {
-            models
-                .iter()
-                .any(|m| m["id"].as_str() == Some(preset) && m["path"].is_string())
-        });
-        let mut transcription = self
-            .settings_card_keyed("settings-transcription-card")
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .child(t("settings.transcribeTitle")),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .mb(px(6.))
-                    .child(t("settings.transcribeDesc")),
-            )
-            .child(self.caption(t("settings.transcribeModel")))
-            .child(
-                self.settings_select(
-                    "transcription-model",
-                    t(selected.1).into(),
-                    presets
-                        .into_iter()
-                        .map(|(id, label, _)| {
-                            (
-                                t(label).into(),
-                                UiAction::SettingValue("transcription-model", id.into()),
-                            )
-                        })
-                        .collect(),
-                    cx,
-                ),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(p.outline)
-                    .child(t(selected.2)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.))
-                            .text_color(if installed { p.green } else { p.muted })
-                            .child(t(if !Self::model_inventory_ready(&data) {
-                                "gpui.models.checking"
-                            } else if installed {
-                                "settings.assetDownloaded"
-                            } else {
-                                "settings.assetMissing"
-                            })),
-                    )
-                    .child(
-                        self.asset_control("settings-asr-download", "asr", preset, cx)
-                            .flex_none(),
-                    ),
-            );
-        if preset.starts_with("whisper") {
-            let languages = [
-                ("auto", "settings.transcribeLangAuto"),
-                ("fr", "settings.languageFr"),
-                ("en", "settings.languageEn"),
-            ];
-            let label = languages
-                .iter()
-                .find(|(id, _)| *id == self.preferences.transcription_language)
-                .map(|(_, label)| t(label))
-                .unwrap_or(t("settings.transcribeLangAuto"));
-            transcription = transcription
+        body = body.child(
+            self.kit_section(Some(t("settings.notifications")))
                 .child(
-                    div()
-                        .mt(px(4.))
-                        .child(self.caption(t("settings.transcribeLang"))),
-                )
-                .child(
-                    self.settings_select(
-                        "transcription-language",
-                        label.into(),
-                        languages
-                            .into_iter()
-                            .map(|(id, key)| {
-                                (
-                                    t(key).into(),
-                                    UiAction::SettingValue("transcription-language", id.into()),
+                    self.kit_segmented(
+                        "settings-notification-card",
+                        modes
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (id, label, _))| {
+                                Segment::new(
+                                    format!("notification-mode-{id}"),
+                                    t(label),
+                                    UiAction::NotificationMode((*id).into()),
+                                    i == selected,
                                 )
                             })
                             .collect(),
+                        true,
                         cx,
                     ),
-                );
-        }
-        transcription = transcription.child(
-            div()
-                .mt(px(4.))
-                .pt(px(10.))
-                .border_t_1()
-                .border_color(p.outline_variant)
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(self.caption(t("settings.assetSummary")))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(p.outline)
-                        .child(t("settings.assetSummaryHint")),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(self.asset_control(
-                            "settings-summary-engine",
-                            "summary-engine",
-                            "",
-                            cx,
-                        ))
-                        .child(self.asset_control(
-                            "settings-summary-download",
-                            "summary-model",
-                            "",
-                            cx,
-                        )),
-                ),
+                .child(self.kit_note({
+                    let mode = t(modes[selected].2).trim_end_matches('.');
+                    format!("{mode}. {}", t("settings.notifyPokeAlways"))
+                })),
         );
-        if part == ChatPart::Transcription {
-            return body.child(transcription).into_any_element();
-        }
-        let mut voice = self
-            .settings_card_keyed("settings-voice-card")
-            .child(self.settings_switch(
+        let mut voice = vec![self
+            .kit_setting_row(
                 "voice-cues",
+                IconName::Headphone,
                 t("settings.voiceChannelSounds"),
-                Some("settings.voiceChannelSoundsDesc"),
+                Some(t("settings.voiceChannelSoundsDesc").into()),
                 self.preferences.voice_channel_sounds,
                 cx,
-            ))
-            .child(
-                div()
-                    .mt(px(8.))
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(p.highest)
-                    .child(self.settings_switch(
-                        "quiet-cues",
-                        t("settings.muteSoundsWhenDeafened"),
-                        Some("settings.muteSoundsWhenDeafenedDesc"),
-                        self.preferences.mute_sounds_when_deafened,
-                        cx,
-                    )),
-            );
+            )
+            .into_any_element()];
         if self.preferences.voice_channel_sounds {
             for (key, label) in [
                 ("join", "settings.cueJoin"),
                 ("leave", "settings.cueLeave"),
                 ("timeout", "settings.cueTimeout"),
             ] {
-                voice = voice.child(self.settings_cue_row(key, label, cx));
+                voice.push(self.settings_cue_row(key, label, cx));
             }
         }
-        body = body.child(voice);
+        voice.push(
+            self.kit_setting_row(
+                "quiet-cues",
+                IconName::Volume2,
+                t("settings.muteSoundsWhenDeafened"),
+                Some(t("settings.muteSoundsWhenDeafenedDesc").into()),
+                self.preferences.mute_sounds_when_deafened,
+                cx,
+            )
+            .into_any_element(),
+        );
+        body = body.child(
+            self.kit_section(Some(t("gpui.settingsWindow.captions.voiceRoom")))
+                .child(self.kit_group("settings-voice-card", voice)),
+        );
         for (section, description, cues) in [
             (
                 "settings.eventSoundsSection",
@@ -1309,130 +984,371 @@ impl SionApp {
                 ],
             ),
         ] {
-            let mut card = self
-                .settings_card_keyed(&format!("settings-cues-card-{section}"))
-                .child(self.caption(t(description)));
-            for (key, label) in cues {
-                card = card.child(self.settings_cue_row(key, label, cx));
-            }
-            body = body.child(self.settings_heading(section)).child(card);
+            let rows = cues
+                .into_iter()
+                .map(|(key, label)| self.settings_cue_row(key, label, cx))
+                .collect();
+            body = body.child(
+                self.kit_section(Some(t(section)))
+                    .child(self.kit_group(&format!("settings-cues-card-{section}"), rows))
+                    .child(self.kit_note(t(description))),
+            );
         }
-        body.into_any_element()
+        body
     }
-    pub(super) fn render_shortcut_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+
+    fn render_link_settings(&self, cx: &mut Context<Self>) -> Div {
+        let source = |setting| match setting {
+            crate::links::PreviewSourceSetting::ServerThenClient => {
+                t("settings.linkPreviewsSourceServerThenClient")
+            }
+            crate::links::PreviewSourceSetting::Server => t("settings.linkPreviewsSourceServer"),
+            crate::links::PreviewSourceSetting::Client => t("settings.linkPreviewsSourceClient"),
+        };
+        let choices = [
+            ("server_then_client", crate::links::PreviewSourceSetting::ServerThenClient),
+            ("server", crate::links::PreviewSourceSetting::Server),
+            ("client", crate::links::PreviewSourceSetting::Client),
+        ]
+        .into_iter()
+        .map(|(id, setting)| {
+            (
+                source(setting).to_owned(),
+                UiAction::SettingValue("link-previews-source", id.into()),
+            )
+        })
+        .collect();
+        self.kit_section(None)
+            .child(self.kit_group(
+                "settings-link-previews-card",
+                vec![
+                    self.kit_setting_row(
+                        "link-previews",
+                        IconName::Link,
+                        t("settings.linkPreviews"),
+                        Some(t("settings.linkPreviewsDesc").into()),
+                        self.preferences.link_previews,
+                        cx,
+                    )
+                    .into_any_element(),
+                    self.kit_row(
+                        IconName::Globe,
+                        t("settings.linkPreviewsSource"),
+                        None,
+                        Some(self.kit_select(
+                            "link-previews-source",
+                            source(self.preferences.preview_source).to_owned(),
+                            choices,
+                            180.,
+                            cx,
+                        )),
+                    )
+                    .into_any_element(),
+                    self.kit_setting_row(
+                        "link-previews-encrypted",
+                        IconName::Lock,
+                        t("settings.linkPreviewsEncrypted"),
+                        Some(t("settings.linkPreviewsEncryptedDesc").into()),
+                        self.preferences.previews_in_encrypted_rooms,
+                        cx,
+                    )
+                    .into_any_element(),
+                    self.kit_setting_row(
+                        "gifs",
+                        IconName::Gif,
+                        t("settings.enableGifs"),
+                        Some(t("settings.enableGifsDesc").into()),
+                        self.preferences.enable_gifs,
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(self.kit_note(t("settings.linkPreviewsSourceHelp")))
+    }
+
+    /// Transcription de réunion (un modèle par ligne, choisi comme un bouton
+    /// radio), langue parlée pour Whisper, puis le résumé IA.
+    fn render_transcription_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
-        let mut card = self
-            .settings_card_keyed("settings-shortcuts-card")
-            .gap(px(12.));
-        for (key, label, value) in [
+        let presets = [
+            (
+                "parakeet-v3",
+                "settings.transcribeModelParakeet",
+                "settings.transcribeModelParakeetHint",
+            ),
+            (
+                "whisper-base",
+                "settings.transcribeModelBase",
+                "settings.transcribeModelBaseHint",
+            ),
+            (
+                "whisper-small",
+                "settings.transcribeModelSmall",
+                "settings.transcribeModelSmallHint",
+            ),
+            (
+                "whisper-medium",
+                "settings.transcribeModelMedium",
+                "settings.transcribeModelMediumHint",
+            ),
+        ];
+        let preset = self.preferences.transcription_preset.as_str();
+        let preset = if presets.iter().any(|(id, _, _)| *id == preset) {
+            preset
+        } else {
+            "parakeet-v3"
+        };
+        let data = self
+            .overlay
+            .as_ref()
+            .map(|o| o.data.clone())
+            .unwrap_or_default();
+        let ready = Self::model_inventory_ready(&data);
+        let mut models = Vec::new();
+        for (id, label, hint) in presets {
+            let on = id == preset;
+            let installed = data["asr"].as_array().is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|m| m["id"].as_str() == Some(id) && m["path"].is_string())
+            });
+            let status = if on {
+                self.asset_control("settings-asr-download", "asr", id, cx)
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.))
+                    .text_color(if installed { p.green } else { p.outline })
+                    .child(t(if !ready {
+                        "gpui.models.checking"
+                    } else if installed {
+                        "settings.assetDownloaded"
+                    } else {
+                        "settings.assetMissing"
+                    }))
+                    .into_any_element()
+            };
+            let key = format!("transcription-model-{id}");
+            models.push(
+                self.bare_control(
+                    SharedString::from(key.clone()),
+                    UiAction::SettingValue("transcription-model", id.into()),
+                    cx,
+                )
+                .relative()
+                .w_full()
+                .min_w_0()
+                .min_h(px(42.))
+                .px(px(12.))
+                .py(px(7.))
+                .gap(px(12.))
+                .justify_start()
+                .rounded(px(0.))
+                .text_size(px(13.))
+                .text_color(p.text)
+                .hover(move |style| style.bg(p.highest))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(16.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if on { p.accent } else { p.outline })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(p.accent))),
+                )
+                .child(self.kit_label(t(label), Some(t(hint).into())))
+                .child(status)
+                .child(self.record_bounds(&key))
+                .into_any_element(),
+            );
+        }
+        let mut body = div().flex().flex_col().gap(px(16.)).child(
+            self.kit_section(Some(t("settings.transcribeTitle")))
+                .child(self.kit_group("settings-transcription-card", models))
+                .child(self.kit_note(t("settings.transcribeDesc"))),
+        );
+        if preset.starts_with("whisper") {
+            let languages = [
+                ("auto", "settings.transcribeLangAuto"),
+                ("fr", "settings.languageFr"),
+                ("en", "settings.languageEn"),
+            ];
+            let label = languages
+                .iter()
+                .find(|(id, _)| *id == self.preferences.transcription_language)
+                .map(|(_, label)| t(label))
+                .unwrap_or(t("settings.transcribeLangAuto"));
+            body = body.child(self.kit_section(None).child(self.kit_group(
+                "settings-transcription-language-card",
+                vec![self
+                    .kit_row(
+                        IconName::Globe,
+                        t("settings.transcribeLang"),
+                        None,
+                        Some(self.kit_select(
+                            "transcription-language",
+                            label.into(),
+                            languages
+                                .into_iter()
+                                .map(|(id, key)| {
+                                    (
+                                        t(key).into(),
+                                        UiAction::SettingValue("transcription-language", id.into()),
+                                    )
+                                })
+                                .collect(),
+                            180.,
+                            cx,
+                        )),
+                    )
+                    .into_any_element()],
+            )));
+        }
+        body.child(
+            self.kit_section(Some(t("settings.assetSummary")))
+                .child(self.kit_group(
+                    "settings-summary-card",
+                    vec![
+                        self.kit_row(
+                            IconName::Package,
+                            t("gpui.settingsWindow.summaryEngine"),
+                            None,
+                            Some(
+                                self.asset_button(
+                                    "settings-summary-engine",
+                                    "summary-engine",
+                                    "",
+                                    false,
+                                    cx,
+                                )
+                                .into_any_element(),
+                            ),
+                        )
+                        .into_any_element(),
+                        self.kit_row(
+                            IconName::Package,
+                            t("gpui.settingsWindow.summaryModel"),
+                            None,
+                            Some(
+                                self.asset_button(
+                                    "settings-summary-download",
+                                    "summary-model",
+                                    "",
+                                    false,
+                                    cx,
+                                )
+                                .into_any_element(),
+                            ),
+                        )
+                        .into_any_element(),
+                    ],
+                ))
+                .child(self.kit_note(t("settings.assetSummaryHint"))),
+        )
+    }
+
+    pub(super) fn render_shortcut_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let key_label = |key: &'static str, value: &str, empty: bool| {
+            if self.recording_shortcut == Some(key) {
+                t("settings.pressKey").to_owned()
+            } else if empty && value.is_empty() {
+                t("settings.none").to_owned()
+            } else {
+                value.to_uppercase()
+            }
+        };
+        let mut main = Vec::new();
+        for (key, label, icon, value) in [
             (
                 "mute",
                 "settings.muteShortcut",
+                IconName::Mic,
                 &self.preferences.mute_shortcut,
             ),
             (
                 "deafen",
                 "settings.deafenShortcut",
+                IconName::Headphone,
                 &self.preferences.deafen_shortcut,
             ),
         ] {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(div().text_size(px(14.)).child(t(label)))
-                    .child(
-                        self.control(
-                            SharedString::from(format!("record-shortcut-{key}")),
+            main.push(
+                self.kit_row(
+                    icon,
+                    t(label),
+                    None,
+                    Some(
+                        self.kit_key(
+                            &format!("record-shortcut-{key}"),
+                            key_label(key, value, true),
+                            self.recording_shortcut == Some(key),
                             UiAction::RecordShortcut(key),
                             cx,
                         )
-                        .relative()
-                        .min_w(px(80.))
-                        .px(px(14.))
-                        .py(px(8.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(if self.recording_shortcut == Some(key) {
-                            p.accent
-                        } else {
-                            p.outline_variant
-                        })
-                        .bg(if self.recording_shortcut == Some(key) {
-                            p.accent_container
-                        } else {
-                            p.card
-                        })
-                        .text_size(px(12.))
-                        .text_color(p.text)
-                        .child(if self.recording_shortcut == Some(key) {
-                            t("settings.pressKey").to_owned()
-                        } else if value.is_empty() {
-                            t("settings.none").into()
-                        } else {
-                            value.to_uppercase()
-                        })
-                        .child(self.record_bounds(&format!("record-shortcut-{key}"))),
+                        .into_any_element(),
                     ),
+                )
+                .into_any_element(),
             );
         }
-        // Extensions du port : raccourcis globaux et maintien pour parler. Tauri
-        // n'a que les deux champs ci-dessus ; ces réglages vivaient sur
-        // l'ancienne page « Disposition » et rejoignent l'onglet des raccourcis.
-        card = card
-            .child(
-                div()
-                    .mt(px(2.))
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(p.outline_variant)
-                    .child(self.settings_switch(
-                        "global-shortcuts",
-                        t("gpui.ui.enable_shortcuts_in_the_background"),
-                        None,
-                        self.preferences.global_shortcuts,
-                        cx,
-                    )),
+        // Extensions du port : raccourcis globaux et maintien pour parler.
+        // Tauri n'a que les deux champs ci-dessus.
+        main.push(
+            self.kit_setting_row(
+                "global-shortcuts",
+                IconName::Keyboard,
+                t("gpui.ui.enable_shortcuts_in_the_background"),
+                Some(t("gpui.settingsWindow.globalShortcutsHint").into()),
+                self.preferences.global_shortcuts,
+                cx,
             )
-            .child(self.settings_switch(
+            .into_any_element(),
+        );
+        let talk = vec![
+            self.kit_setting_row(
                 "push-to-talk",
+                IconName::Mic,
                 t("gpui.ui.push_to_talk"),
                 None,
                 self.preferences.push_to_talk,
                 cx,
-            ))
-            // Le champ portait « CTRL-ALT-SPACE » sans légende.
-            .child(self.caption(t("gpui.dispositionPushShortcut")))
+            )
+            .into_any_element(),
+            self.kit_row(
+                IconName::Keyboard,
+                t("gpui.dispositionPushShortcut"),
+                None,
+                Some(
+                    self.kit_key(
+                        "record-shortcut-push",
+                        key_label("push", &self.preferences.push_shortcut, false),
+                        self.recording_shortcut == Some("push"),
+                        UiAction::RecordShortcut("push"),
+                        cx,
+                    )
+                    .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
             .child(
-                self.control("record-shortcut-push", UiAction::RecordShortcut("push"), cx)
-                    .relative()
-                    .min_w(px(80.))
-                    .px(px(14.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(if self.recording_shortcut == Some("push") {
-                        p.accent
-                    } else {
-                        p.outline_variant
-                    })
-                    .bg(if self.recording_shortcut == Some("push") {
-                        p.accent_container
-                    } else {
-                        p.card
-                    })
-                    .text_size(px(12.))
-                    .text_color(p.text)
-                    .child(self.record_bounds("record-shortcut-push"))
-                    .child(if self.recording_shortcut == Some("push") {
-                        t("settings.pressKey").to_owned()
-                    } else {
-                        self.preferences.push_shortcut.to_uppercase()
-                    }),
-            );
-        card.child(self.caption(t("settings.shortcutHint")))
+                self.kit_section(None)
+                    .child(self.kit_group("settings-shortcuts-card", main)),
+            )
+            .child(
+                self.kit_section(Some(t("gpui.settingsWindow.captions.talk")))
+                    .child(self.kit_group("settings-push-card", talk))
+                    .child(self.kit_note(t("settings.shortcutHint"))),
+            )
             .into_any_element()
     }
 }

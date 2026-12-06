@@ -219,6 +219,11 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     c.accent_foreground = p.accent;
     c.slider_bar = p.accent;
     c.slider_thumb = p.accent;
+    // GPUI Kit 0.12 peint le curseur avec `tokens`, que `global_mut` ne
+    // réaligne pas sur `colors` : sans ces deux lignes, piste et pastille
+    // gardaient les teintes par défaut de la bibliothèque (blanc et noir).
+    theme.tokens.slider_bar = p.accent.into();
+    theme.tokens.slider_thumb = p.accent.into();
 }
 
 #[cfg(test)]

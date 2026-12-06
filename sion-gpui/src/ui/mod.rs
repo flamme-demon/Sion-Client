@@ -59,6 +59,7 @@ mod room_settings;
 mod scroll;
 mod settings;
 mod settings_parity;
+mod settings_kit;
 mod settings_window;
 mod share_options;
 #[cfg(all(debug_assertions, feature = "native-voice"))]
@@ -386,6 +387,8 @@ enum UiAction {
     ShareOptionsAdvanced,
     /// Ouvrir une rubrique de la fenêtre Paramètres.
     SettingsSection(settings_window::SettingsSection),
+    /// Fond de panneau dont la fenêtre Paramètres montre le détail.
+    BackgroundScope(&'static str),
     /// Ouvrir la liste des salons du « Canal au démarrage ».
     DefaultChannelPicker,
     /// Fermer la fenêtre d'options (Annuler, clic dehors, Échap).
@@ -1030,6 +1033,8 @@ pub struct SionApp {
     gif_search: Entity<InputState>,
     /// Rubrique affichée dans la fenêtre Paramètres, gardée pour la session.
     settings_section: settings_window::SettingsSection,
+    /// Fond de panneau détaillé sous les vignettes (Apparence).
+    settings_background_scope: &'static str,
     /// Recherche de la navigation des Paramètres.
     settings_search: Entity<InputState>,
     /// Liste des salons du « Canal au démarrage », ouverte par le champ.
@@ -1692,6 +1697,7 @@ impl SionApp {
             emoji_search,
             gif_search,
             settings_section: settings_window::SettingsSection::Appearance,
+            settings_background_scope: "chat",
             settings_search,
             default_channel_open: false,
             default_channel_search,
@@ -5350,6 +5356,10 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::SettingsSection(section) => self.open_settings_section(section, window, cx),
+            UiAction::BackgroundScope(scope) => {
+                self.settings_background_scope = scope;
+                cx.notify();
+            }
             UiAction::DefaultChannelPicker => {
                 self.default_channel_open = true;
                 self.default_channel_search

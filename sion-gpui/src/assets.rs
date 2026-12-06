@@ -87,6 +87,15 @@ impl AssetSource for Assets {
             "sion/package.svg" => "<path d='M12 3l8 4.5v9L12 21l-8-4.5v-9z'/><path d='M4 7.5l8 4.5 8-4.5M12 12v9'/>",
             "sion/activity.svg" => "<path d='M3 12h4l3-7 4 14 3-7h4'/>",
             "sion/hard-drive.svg" => "<rect x='3' y='13' width='18' height='7' rx='2'/><path d='M5 13l2.5-8h9L19 13M7 16.5h.01'/>",
+            "sion/chevron-up.svg" => "<path d='M6 15l6-6 6 6'/>",
+            "sion/chevron-down-thin.svg" => "<path d='M6 9l6 6 6-6'/>",
+            "sion/sliders.svg" => "<path d='M4 7h10M18 7h2M4 17h4M12 17h8'/><circle cx='16' cy='7' r='2'/><circle cx='10' cy='17' r='2'/>",
+            "sion/zap.svg" => "<path d='M13 3L5 14h6l-1 7 8-11h-6z'/>",
+            "sion/music.svg" => "<path d='M9 18V5l11-2v13'/><circle cx='6.5' cy='18' r='2.5'/><circle cx='17.5' cy='16' r='2.5'/>",
+            "sion/upload.svg" => "<path d='M12 15V4M7 9l5-5 5 5M5 20h14'/>",
+            "sion/folder.svg" => "<path d='M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z'/>",
+            "sion/type.svg" => "<path d='M4 18L9 6l5 12M5.8 14h6.4M15 18l3-7 3 7M15.9 16h4.2'/>",
+            "sion/gif.svg" => "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M10 10H8v4h2v-1.5M13 10v4M16.5 14v-4H18M16.5 12h1.2'/>",
             "sion/house.svg" => "<path d='m3 10 9-7 9 7v11h-6v-7H9v7H3z'/>",
             "sion/message.svg" => {
                 "<path d='M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 2-5a9 9 0 1 1 16-5z'/>"

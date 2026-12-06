@@ -1,84 +1,24 @@
 use super::*;
+use super::settings_kit::{KitButton, Segment};
 use crate::layout::SidebarMode;
 
 impl SionApp {
-    /// Contrôle instrumenté : `record_bounds` enveloppe le bouton pour que le
-    /// harnais clique un rectangle mesuré, jamais une distance devinée.
-    pub(super) fn instrumented(&self, key: &str, control: impl IntoElement) -> Div {
-        div()
-            .relative()
-            .flex_shrink_0()
-            .child(self.record_bounds(key))
-            .child(control)
-    }
-
-    /// Pastille de valeur d'une taille (menu, panneau), alignée à droite.
-    pub(super) fn size_value(&self, text: String) -> Div {
-        div()
-            .flex_1()
-            .min_w_0()
-            .text_size(px(11.))
-            .text_color(self.palette.muted)
-            .child(text)
-    }
-
-    /// Un bouton de pas (− / +) ou de retour à la taille par défaut. Les trois
-    /// boutons d'une ligne font exactement 26 px : les colonnes restent
-    /// alignées malgré des libellés de largeurs différentes.
-    pub(super) fn step_button(
-        &self,
-        key: String,
-        label: &'static str,
-        action: UiAction,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let button = self
-            .button(SharedString::from(key.clone()), label, action, cx)
-            .w(px(26.))
-            .h(px(26.))
-            .p(px(0.));
-        self.instrumented(&key, button)
-    }
-
-    /// Libellé court d'un bord du bureau, pour une ligne de module à 280 px.
-    fn short_zone_label(zone: &str) -> &'static str {
+    /// « Zone droite », « Zone basse »… : le bord d'un module ou d'un
+    /// panneau, dans les lignes de la rubrique.
+    fn zone_area(zone: &str) -> &'static str {
         match zone {
-            "left" => t("gpui.edgeLeft"),
-            "right" => t("gpui.edgeRight"),
-            "top" => t("gpui.edgeTop"),
-            _ => t("gpui.edgeBottom"),
+            "left" => t("gpui.settingsWindow.zones.left"),
+            "right" => t("gpui.settingsWindow.zones.right"),
+            "top" => t("gpui.settingsWindow.zones.top"),
+            _ => t("gpui.settingsWindow.zones.bottom"),
         }
     }
 
-    /// Sélecteur déroulant d'une option de disposition : même champ que
-    /// « Langue » (`settings_select`), avec son libellé au-dessus.
-    fn layout_select(
-        &self,
-        id: &str,
-        label: &'static str,
-        selected: String,
-        choices: Vec<(String, UiAction)>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .min_w_0()
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(self.palette.muted)
-                    .child(t(label)),
-            )
-            .child(self.settings_select(id, selected, choices, cx))
-    }
-
-    /// Les trois cartes de disposition : menu des salons, modules, tailles et
-    /// reset global. Tauri n'a pas cette page ; ses poignées de glisser
-    /// restent la référence pour les gestes, ces contrôles-ci les doublent
-    /// dans les réglages (l'entrée du menu Compte a été retirée).
+    /// Disposition : menu des salons, modules, tailles et reset global.
+    /// Tauri n'a pas cette page ; ses poignées de glisser restent la
+    /// référence pour les gestes, ces contrôles-ci les doublent.
     pub(super) fn layout_controls(&self, cx: &mut Context<Self>) -> Div {
+        let layout = &self.preferences.layout;
         let mut body = div()
             .relative()
             .flex()
@@ -92,81 +32,90 @@ impl SionApp {
             ("rail", t("gpui.sidebarRail"), SidebarMode::Rail),
             ("hidden", t("gpui.sidebarHidden"), SidebarMode::Hidden),
         ];
-        let mode_label = modes
-            .iter()
-            .find(|(_, _, mode)| *mode == self.preferences.layout.sidebar_mode)
-            .map(|(_, label, _)| (*label).to_owned())
-            .unwrap_or_else(|| t("gpui.sidebarFull").to_owned());
-        let mut disposition = self
-            .settings_card_keyed("settings-disposition-card")
-            .gap(px(10.))
-            .child(self.heading(t("profile.section.disposition")))
-            .child(self.caption(t("gpui.sidebarModeHint")))
-            .child(self.layout_select(
-                "disposition-sidebar-mode",
-                "gpui.dispositionMenuState",
-                mode_label,
-                modes
-                    .iter()
-                    .map(|(value, label, _)| {
-                        (
-                            (*label).to_owned(),
-                            UiAction::LayoutOption("sidebar-mode", (*value).into()),
-                        )
-                    })
-                    .collect(),
-                cx,
-            ));
-        let side_label = if self.preferences.layout.sidebar_side == "right" {
-            t("gpui.sidebarRight")
-        } else {
-            t("gpui.sidebarLeft")
-        };
-        disposition = disposition.child(self.layout_select(
-            "disposition-sidebar-side",
-            "gpui.dispositionMenuSide",
-            side_label.to_owned(),
+        let mode = self.kit_segmented(
+            "settings-disposition-sidebar-mode",
+            modes
+                .iter()
+                .map(|(value, label, mode)| {
+                    Segment::new(
+                        format!("settings-disposition-sidebar-mode-{value}"),
+                        *label,
+                        UiAction::LayoutOption("sidebar-mode", (*value).into()),
+                        *mode == layout.sidebar_mode,
+                    )
+                })
+                .collect(),
+            false,
+            cx,
+        );
+        let right = layout.sidebar_side == "right";
+        let side = self.kit_segmented(
+            "settings-disposition-sidebar-side",
             vec![
-                (
-                    t("gpui.sidebarLeft").to_owned(),
+                Segment::new(
+                    "settings-disposition-sidebar-side-left",
+                    t("gpui.edgeLeft"),
                     UiAction::LayoutOption("sidebar-side", "left".into()),
+                    !right,
                 ),
-                (
-                    t("gpui.sidebarRight").to_owned(),
+                Segment::new(
+                    "settings-disposition-sidebar-side-right",
+                    t("gpui.edgeRight"),
                     UiAction::LayoutOption("sidebar-side", "right".into()),
+                    right,
                 ),
             ],
+            false,
             cx,
-        ));
-        let spaces_label = crate::ui::desktop::zone_label(
-            self.preferences.layout.navigation_position.as_str(),
         );
-        disposition = disposition
-            .child(self.layout_select(
-                "disposition-navigation",
-                "gpui.dispositionSpacesBar",
-                spaces_label.to_owned(),
-                crate::layout::ZONES
-                    .iter()
-                    .map(|zone| {
-                        (
-                            crate::ui::desktop::zone_label(zone).to_owned(),
-                            UiAction::LayoutOption("navigation", (*zone).into()),
+        let spaces = self.kit_select(
+            "disposition-navigation",
+            crate::ui::desktop::zone_label(layout.navigation_position.as_str()).to_owned(),
+            crate::layout::ZONES
+                .iter()
+                .map(|zone| {
+                    (
+                        crate::ui::desktop::zone_label(zone).to_owned(),
+                        UiAction::LayoutOption("navigation", (*zone).into()),
+                    )
+                })
+                .collect(),
+            160.,
+            cx,
+        );
+        body = body.child(
+            self.kit_section(Some(t("gpui.settingsWindow.captions.sidebar"))).child(
+                self.kit_group(
+                    "settings-disposition-card",
+                    vec![
+                        self.kit_row(
+                            IconName::Layout,
+                            t("gpui.dispositionMenuState"),
+                            Some(t("gpui.settingsWindow.sidebarModeHint").into()),
+                            Some(mode.into_any_element()),
                         )
-                    })
-                    .collect(),
-                cx,
-            ))
-            .child(self.caption(t("gpui.dragHint")));
-        body = body.child(disposition);
+                        .into_any_element(),
+                        self.kit_row(
+                            IconName::Layout,
+                            t("gpui.dispositionMenuSide"),
+                            None,
+                            Some(side.into_any_element()),
+                        )
+                        .into_any_element(),
+                        self.kit_row(
+                            IconName::Layout,
+                            t("gpui.dispositionSpacesBar"),
+                            None,
+                            Some(spaces),
+                        )
+                        .into_any_element(),
+                    ],
+                ),
+            ),
+        );
 
         // ── Modules : nom, zone courante, ordre, interrupteur ──────────────
-        let p = self.palette;
-        let mut modules = self
-            .settings_card_keyed("settings-modules-card")
-            .gap(px(8.))
-            .child(self.heading(t("gpui.dispositionModules")))
-            .child(self.caption(t("gpui.dispositionModuleHint")));
+        let mut modules = Vec::new();
         for key in crate::layout::PANELS {
             let open = self.preferences.panels.iter().any(|panel| panel == key);
             let zone = self
@@ -175,214 +124,184 @@ impl SionApp {
                 .get(key)
                 .map(String::as_str)
                 .unwrap_or("right");
-            let earlier = self
-                .button(
-                    SharedString::from(format!("module-{key}-earlier")),
-                    "↑",
+            let mut hint = Self::zone_area(zone).to_owned();
+            if !open {
+                hint = format!("{hint} · {}", t("gpui.settingsWindow.hidden"));
+            }
+            let controls = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .flex_shrink_0()
+                .child(self.kit_icon_button(
+                    format!("module-{key}-earlier"),
+                    IconName::ChevronUp,
                     UiAction::MovePanel(key.into(), "before".into()),
+                    Some("gpui.dispositionMoveEarlier"),
                     cx,
-                )
-                .w(px(18.))
-                .h(px(18.))
-                .p(px(0.))
-                .text_size(px(12.))
-                .tooltip(t("gpui.dispositionMoveEarlier"));
-            let later = self
-                .button(
-                    SharedString::from(format!("module-{key}-later")),
-                    "↓",
+                ))
+                .child(self.kit_icon_button(
+                    format!("module-{key}-later"),
+                    IconName::ChevronDownThin,
                     UiAction::MovePanel(key.into(), "after".into()),
-                    cx,
-                )
-                .w(px(18.))
-                .h(px(18.))
-                .p(px(0.))
-                .text_size(px(12.))
-                .tooltip(t("gpui.dispositionMoveLater"));
-            let hover = if open {
-                self.hover_fill(p.accent)
-            } else {
-                p.highest
-            };
-            let toggle = self
-                .bare_control(
-                    SharedString::from(format!("module-{key}-toggle")),
-                    UiAction::Panel(key),
-                    cx,
-                )
-                .relative()
-                .w(px(34.))
-                .h(px(18.))
-                .rounded_full()
-                .bg(if open { p.accent } else { p.high })
-                .hover(move |style| style.bg(hover))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t(if open {
-                        "gpui.dispositionHide"
-                    } else {
-                        "gpui.dispositionShow"
-                    }))
-                    .build(window, cx)
-                })
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .left(px(if open { 18. } else { 2. }))
-                        .size(px(14.))
-                        .rounded_full()
-                        .bg(if open { p.on_accent } else { p.muted }),
-                );
-            // Une seule ligne : nom, zone actuelle, ↑ ↓, interrupteur. Le nom
-            // garde l'ellipse quand il est long, les commandes restent fixes.
-            let row = div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .min_w_0()
-                .py(px(3.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(super::panels::panel_title(key)),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(9.))
-                        .text_color(p.muted)
-                        .child(Self::short_zone_label(zone)),
-                )
-                .child(self.instrumented(&format!("module-{key}-earlier"), earlier))
-                .child(self.instrumented(&format!("module-{key}-later"), later))
-                .child(self.instrumented(&format!("module-{key}-toggle"), toggle));
-            modules = modules.child(row.child(self.record_bounds(&format!("module-{key}"))));
-        }
-        body = body.child(modules);
-
-        // ── Tailles des panneaux ───────────────────────────────────────────
-        let mut sizes = self
-            .settings_card_keyed("settings-sizes-card")
-            .gap(px(10.))
-            .child(self.heading(t("gpui.dispositionPanelSizes")))
-            .child(self.caption(t("gpui.dispositionPanelSizesHint")));
-        for zone in crate::layout::ZONES {
-            let size = self.preferences.layout.size(zone);
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .min_w_0()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(px(11.))
-                        .text_color(p.muted)
-                        .child(t_args(
-                            "gpui.zoneSize",
-                            &[
-                                ("edge", crate::ui::desktop::zone_label(zone).to_string()),
-                                ("size", (size as u32).to_string()),
-                            ],
-                        )),
-                )
-                .child(self.step_button(
-                    format!("size-{zone}-minus"),
-                    "−",
-                    UiAction::LayoutOption(
-                        match zone {
-                            "left" => "size-left",
-                            "right" => "size-right",
-                            "top" => "size-top",
-                            _ => "size-bottom",
-                        },
-                        (size - 20.).to_string(),
-                    ),
+                    Some("gpui.dispositionMoveLater"),
                     cx,
                 ))
-                .child(self.step_button(
-                    format!("size-{zone}-plus"),
-                    "+",
-                    UiAction::LayoutOption(
-                        match zone {
-                            "left" => "size-left",
-                            "right" => "size-right",
-                            "top" => "size-top",
-                            _ => "size-bottom",
-                        },
-                        (size + 20.).to_string(),
-                    ),
-                    cx,
-                ))
-                .child(self.step_button(
-                    format!("size-{zone}-reset"),
-                    "↺",
-                    UiAction::LayoutOption("reset-zone", zone.into()),
-                    cx,
-                ));
-            row = row.child(self.record_bounds(&format!("size-{zone}")));
-            sizes = sizes.child(row);
-        }
-        let width = self.preferences.layout.sidebar_width;
-        sizes = sizes
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .min_w_0()
-                    .child(self.size_value(t_args(
-                        "gpui.dispositionSidebarWidth",
-                        &[("size", (width as u32).to_string())],
-                    )))
-                    .child(self.step_button(
-                        "sidebar-width-minus".into(),
-                        "−",
-                        UiAction::LayoutOption("sidebar-width", (width - 20.).to_string()),
-                        cx,
-                    ))
-                    .child(self.step_button(
-                        "sidebar-width-plus".into(),
-                        "+",
-                        UiAction::LayoutOption("sidebar-width", (width + 20.).to_string()),
-                        cx,
-                    ))
-                    .child(self.step_button(
-                        "sidebar-width-reset".into(),
-                        "↺",
-                        UiAction::LayoutOption("reset-sidebar-width", String::new()),
-                        cx,
-                    ))
-                    .child(self.record_bounds("sidebar-width")),
-            )
-            .child(
-                self.instrumented(
-                    "layout-reset",
-                    self.button(
-                        "layout-reset",
-                        t("gpui.layoutReset"),
-                        UiAction::LayoutOption("reset-layout", String::new()),
+                .child(
+                    self.bare_control(
+                        SharedString::from(format!("module-{key}-toggle")),
+                        UiAction::Panel(key),
                         cx,
                     )
-                    .ghost()
-                    .w_full(),
+                    .relative()
+                    .ml(px(4.))
+                    .rounded_full()
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t(if open {
+                            "gpui.dispositionHide"
+                        } else {
+                            "gpui.dispositionShow"
+                        }))
+                        .build(window, cx)
+                    })
+                    .child(self.kit_switch(open))
+                    .child(self.record_bounds(&format!("module-{key}-toggle"))),
+                );
+            modules.push(
+                self.kit_row(
+                    IconName::Layout,
+                    super::panels::panel_title(key),
+                    Some(hint.into()),
+                    Some(controls.into_any_element()),
+                )
+                .child(self.record_bounds(&format!("module-{key}")))
+                .into_any_element(),
+            );
+        }
+        body = body.child(
+            self.kit_section(Some(t("gpui.dispositionModules")))
+                .child(self.kit_group("settings-modules-card", modules))
+                .child(self.kit_note(t("gpui.dispositionModuleHint"))),
+        );
+
+        // ── Tailles des panneaux ───────────────────────────────────────────
+        let mut sizes = Vec::new();
+        let width = layout.sidebar_width;
+        sizes.push(
+            self.kit_row(
+                IconName::Layout,
+                t("gpui.settingsWindow.sidebarWidth"),
+                None,
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(self.kit_stepper(
+                            (
+                                "sidebar-width-minus",
+                                UiAction::LayoutOption("sidebar-width", (width - 20.).to_string()),
+                            ),
+                            format!("{} px", width as u32),
+                            (
+                                "sidebar-width-plus",
+                                UiAction::LayoutOption("sidebar-width", (width + 20.).to_string()),
+                            ),
+                            cx,
+                        ))
+                        .child(self.kit_icon_button(
+                            "sidebar-width-reset",
+                            IconName::RefreshCw,
+                            UiAction::LayoutOption("reset-sidebar-width", String::new()),
+                            Some("gpui.settingsWindow.resetSize"),
+                            cx,
+                        ))
+                        .into_any_element(),
                 ),
             )
-            // Portée du reset, écrite dans l'interface : Tauri n'a que le
-            // double-clic par poignée et `resetSidebar`.
-            .child(self.caption(t("gpui.dispositionResetScope")));
-        body = body.child(sizes);
+            .child(self.record_bounds("sidebar-width"))
+            .into_any_element(),
+        );
+        for zone in crate::layout::ZONES {
+            let size = layout.size(zone);
+            let option = match zone {
+                "left" => "size-left",
+                "right" => "size-right",
+                "top" => "size-top",
+                _ => "size-bottom",
+            };
+            sizes.push(
+                self.kit_row(
+                    IconName::Layout,
+                    Self::zone_area(zone),
+                    None,
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(self.kit_stepper(
+                                (
+                                    &format!("size-{zone}-minus"),
+                                    UiAction::LayoutOption(option, (size - 20.).to_string()),
+                                ),
+                                format!("{} px", size as u32),
+                                (
+                                    &format!("size-{zone}-plus"),
+                                    UiAction::LayoutOption(option, (size + 20.).to_string()),
+                                ),
+                                cx,
+                            ))
+                            .child(self.kit_icon_button(
+                                format!("size-{zone}-reset"),
+                                IconName::RefreshCw,
+                                UiAction::LayoutOption("reset-zone", zone.into()),
+                                Some("gpui.settingsWindow.resetSize"),
+                                cx,
+                            ))
+                            .into_any_element(),
+                    ),
+                )
+                .child(self.record_bounds(&format!("size-{zone}")))
+                .into_any_element(),
+            );
+        }
+        body = body.child(
+            self.kit_section(Some(t("gpui.dispositionPanelSizes")))
+                .child(self.kit_group("settings-sizes-card", sizes))
+                .child(self.kit_note(t("gpui.dispositionPanelSizesHint"))),
+        );
 
-        body
+        // ── Reset global ───────────────────────────────────────────────────
+        body.child(
+            self.kit_section(None)
+                .child(self.kit_group(
+                    "settings-layout-reset-card",
+                    vec![self
+                        .kit_row(
+                            IconName::RefreshCw,
+                            t("gpui.layoutReset"),
+                            Some(t("gpui.dispositionResetScope").into()),
+                            Some(
+                                self.kit_button(
+                                    "layout-reset",
+                                    t("gpui.settingsWindow.reset"),
+                                    UiAction::LayoutOption("reset-layout", String::new()),
+                                    KitButton::Ghost,
+                                    true,
+                                    cx,
+                                )
+                                .into_any_element(),
+                            ),
+                        )
+                        .into_any_element()],
+                ))
+                .child(
+                    self.kit_note(t("gpui.dispositionAdvancedHint"))
+                        .relative()
+                        .child(self.record_bounds("settings-disposition-advanced-hint")),
+                ),
+        )
     }
 }
 

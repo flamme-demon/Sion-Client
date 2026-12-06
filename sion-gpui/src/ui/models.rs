@@ -77,6 +77,18 @@ impl SionApp {
         model: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.asset_button(id, kind, model, true, cx)
+    }
+    /// `asset_control` ; sans `prefixed`, le libellé ne répète pas
+    /// « Moteur » ou « Modèle » quand la ligne qui le porte les nomme déjà.
+    pub(super) fn asset_button(
+        &self,
+        id: impl Into<SharedString>,
+        kind: &'static str,
+        model: &str,
+        prefixed: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = id.into();
         let data = self
             .overlay
@@ -116,8 +128,10 @@ impl SionApp {
             )
         };
         let label = match kind {
-            "summary-engine" | "tts-engine" => format!("{} · {label}", t("gpui.models.engine")),
-            "summary-model" => format!("{} · {label}", t("gpui.models.model")),
+            "summary-engine" | "tts-engine" if prefixed => {
+                format!("{} · {label}", t("gpui.models.engine"))
+            }
+            "summary-model" if prefixed => format!("{} · {label}", t("gpui.models.model")),
             _ => label.to_owned(),
         };
         let state = if unsupported {
@@ -131,7 +145,7 @@ impl SionApp {
         } else {
             "missing"
         };
-        self.settings_small_button(id.clone(), label, action, cx)
+        self.kit_button(id.clone(), label, action, super::settings_kit::KitButton::Ghost, true, cx)
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("model-{id}-{state}")))
             })

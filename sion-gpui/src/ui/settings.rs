@@ -19,112 +19,7 @@ impl SionApp {
             }
             Page::Models => return self.render_models(cx),
             Page::Camera => {
-                let settings = self.camera_effects.editing.clone();
-                let background = settings["background"].as_str().unwrap_or("none").to_owned();
-                let filter = settings["filter"].as_str().unwrap_or("none").to_owned();
-                let accessory = settings["accessory"].as_str().unwrap_or("none").to_owned();
-                let blur = settings["blur"].as_u64().unwrap_or(12).clamp(4, 24) as u8;
-                // Même panneau que la modale (tuiles et tonalité partagées),
-                // avec trois colonnes dans les 280 px du panneau Paramètres :
-                // les libellés FR/EN restent lisibles au lieu d'être rognés
-                // sur cinq colonnes.
-                let mut pane = div()
-                    .id("camera-settings-pane")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .w_full()
-                    .min_w_0()
-                    .child(self.record_bounds("camera-settings-pane"))
-                    .child(self.heading(t("camera.device")))
-                    .child(self.caption(t(
-                        "gpui.ui.your_camera_choice_takes_effect_the_next_time_it_is_enabled",
-                    )))
-                    .child(
-                        self.button(
-                            "camera-default",
-                            t("gpui.ui.default_camera"),
-                            UiAction::CameraOption("device", json!("")),
-                            cx,
-                        )
-                        .selected(self.preferences.camera_device.is_empty()),
-                    );
-                #[cfg(feature = "native-voice")]
-                if let Some(devices) = self.audio_devices["camera"].as_array() {
-                    for (index, device) in devices.iter().enumerate() {
-                        pane = pane.child(
-                            self.button(
-                                SharedString::from(format!("camera-device-{index}")),
-                                device["label"]
-                                    .as_str()
-                                    .unwrap_or(t("camera.device"))
-                                    .to_owned(),
-                                UiAction::CameraOption("device", device["id"].clone()),
-                                cx,
-                            )
-                            .selected(
-                                device["id"].as_str() == Some(&self.preferences.camera_device),
-                            ),
-                        );
-                    }
-                }
-                pane = pane
-                    .child(self.heading(t("camera.effects.background")))
-                    .child(self.camera_effect_tiles(
-                        "background",
-                        "camera-settings-background",
-                        3,
-                        &background,
-                        cx,
-                    ));
-                if background == "blur" {
-                    pane = pane.child(self.camera_blur_row("camera-settings-blur", blur, cx));
-                }
-                pane = pane.child(self.camera_effect_import("camera-settings-import", cx));
-                let name = settings["backgroundName"].as_str().unwrap_or("");
-                if background == "image" && !name.is_empty() {
-                    pane = pane.child(self.caption(name.to_owned()));
-                }
-                pane = pane
-                    .child(self.heading(t("camera.effects.filter")))
-                    .child(self.camera_effect_tiles(
-                        "filter",
-                        "camera-settings-filter",
-                        3,
-                        &filter,
-                        cx,
-                    ))
-                    .child(self.heading(t("camera.effects.adjustments")));
-                for (key, label) in [
-                    ("light", t("camera.effects.light")),
-                    ("autoFrame", t("camera.effects.autoFrame")),
-                    ("outline", t("camera.effects.outline")),
-                ] {
-                    let enabled = settings[key].as_bool().unwrap_or(false);
-                    pane = pane.child(self.camera_effect_toggle(
-                        &format!("camera-settings-toggle-{key}"),
-                        key,
-                        label,
-                        enabled,
-                        cx,
-                    ));
-                }
-                pane = pane
-                    .child(self.heading(t("camera.effects.accessory")))
-                    .child(self.camera_effect_tiles(
-                        "accessory",
-                        "camera-settings-accessory",
-                        2,
-                        &accessory,
-                        cx,
-                    ))
-                    .child(
-                        self.camera_effect_reset("camera-settings-reset", cx)
-                            .w_full()
-                            .justify_start(),
-                    );
-                body = body.child(pane);
+                body = body.child(self.render_camera_settings(cx));
             }
             Page::Security => {
                 let data = self
@@ -555,5 +450,141 @@ impl SionApp {
                 let _ = tx.send(event).await;
             }
         });
+    }
+}
+
+impl SionApp {
+    /// Rubrique Caméra : l'appareil, puis les effets en sections (mêmes
+    /// tuiles que la modale caméra, cinq par rangée), les réglages en lignes
+    /// à interrupteur et la remise à zéro.
+    fn render_camera_settings(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        use super::settings_kit::KitButton;
+        let settings = self.camera_effects.editing.clone();
+        let background = settings["background"].as_str().unwrap_or("none").to_owned();
+        let filter = settings["filter"].as_str().unwrap_or("none").to_owned();
+        let accessory = settings["accessory"].as_str().unwrap_or("none").to_owned();
+        let blur = settings["blur"].as_u64().unwrap_or(12).clamp(4, 24) as u8;
+        let mut name = t("gpui.ui.default_camera").to_owned();
+        #[allow(unused_mut)]
+        let mut choices = vec![(name.clone(), UiAction::CameraOption("device", json!("")))];
+        #[cfg(feature = "native-voice")]
+        if let Some(devices) = self.audio_devices["camera"].as_array() {
+            for device in devices {
+                let label = device["label"]
+                    .as_str()
+                    .unwrap_or(t("camera.device"))
+                    .to_owned();
+                if device["id"].as_str() == Some(&self.preferences.camera_device) {
+                    name = label.clone();
+                }
+                choices.push((label, UiAction::CameraOption("device", device["id"].clone())));
+            }
+        }
+        let device = self
+            .kit_section(None)
+            .child(self.kit_group(
+                "camera-settings-device-card",
+                vec![self
+                    .kit_row(
+                        IconName::Video,
+                        t("camera.device"),
+                        None,
+                        Some(self.kit_select("camera-device", name, choices, 200., cx)),
+                    )
+                    .into_any_element()],
+            ))
+            .child(self.kit_note(t(
+                "gpui.ui.your_camera_choice_takes_effect_the_next_time_it_is_enabled",
+            )));
+        let mut backgrounds = self
+            .kit_section(Some(t("camera.effects.background")))
+            .child(self.camera_effect_tiles(
+                "background",
+                "camera-settings-background",
+                5,
+                &background,
+                cx,
+            ));
+        if background == "blur" {
+            backgrounds = backgrounds.child(self.camera_blur_row("camera-settings-blur", blur, cx));
+        }
+        backgrounds = backgrounds.child(self.camera_effect_import("camera-settings-import", cx));
+        let image = settings["backgroundName"].as_str().unwrap_or("");
+        if background == "image" && !image.is_empty() {
+            backgrounds = backgrounds.child(self.kit_note(image.to_owned()));
+        }
+        let toggles = [
+            ("light", IconName::Zap, t("camera.effects.light")),
+            ("autoFrame", IconName::Video, t("camera.effects.autoFrame")),
+            ("outline", IconName::Palette, t("camera.effects.outline")),
+        ]
+        .into_iter()
+        .map(|(key, icon, label)| {
+            let enabled = settings[key].as_bool().unwrap_or(false);
+            self.kit_switch_row(
+                format!("camera-settings-toggle-{key}"),
+                UiAction::CameraOption(key, json!(!enabled)),
+                icon,
+                label,
+                None,
+                enabled,
+                true,
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect();
+        div()
+            .id("camera-settings-pane")
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .min_w_0()
+            .child(self.record_bounds("camera-settings-pane"))
+            .child(device)
+            .child(backgrounds)
+            .child(
+                self.kit_section(Some(t("camera.effects.filter"))).child(
+                    self.camera_effect_tiles("filter", "camera-settings-filter", 5, &filter, cx),
+                ),
+            )
+            .child(
+                self.kit_section(Some(t("camera.effects.adjustments")))
+                    .child(self.kit_group("camera-settings-adjustments", toggles)),
+            )
+            .child(
+                self.kit_section(Some(t("camera.effects.accessory"))).child(
+                    self.camera_effect_tiles(
+                        "accessory",
+                        "camera-settings-accessory",
+                        5,
+                        &accessory,
+                        cx,
+                    ),
+                ),
+            )
+            .child(self.kit_section(None).child(self.kit_group(
+                "camera-settings-reset-card",
+                vec![self
+                    .kit_row(
+                        IconName::RefreshCw,
+                        t("camera.effects.reset"),
+                        None,
+                        Some(
+                            self.kit_button(
+                                "camera-settings-reset",
+                                t("gpui.settingsWindow.reset"),
+                                UiAction::CameraEffectsReset,
+                                KitButton::Ghost,
+                                true,
+                                cx,
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                    .into_any_element()],
+            )))
     }
 }

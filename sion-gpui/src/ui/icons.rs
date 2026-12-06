@@ -76,6 +76,15 @@ pub(super) enum IconName {
     Package,
     Activity,
     HardDrive,
+    ChevronUp,
+    ChevronDownThin,
+    Sliders,
+    Zap,
+    Music,
+    Upload,
+    Folder,
+    Type,
+    Gif,
 }
 
 impl IconName {
@@ -179,6 +188,15 @@ impl From<IconName> for Icon {
             IconName::Package => "sion/package.svg",
             IconName::Activity => "sion/activity.svg",
             IconName::HardDrive => "sion/hard-drive.svg",
+            IconName::ChevronUp => "sion/chevron-up.svg",
+            IconName::ChevronDownThin => "sion/chevron-down-thin.svg",
+            IconName::Sliders => "sion/sliders.svg",
+            IconName::Zap => "sion/zap.svg",
+            IconName::Music => "sion/music.svg",
+            IconName::Upload => "sion/upload.svg",
+            IconName::Folder => "sion/folder.svg",
+            IconName::Type => "sion/type.svg",
+            IconName::Gif => "sion/gif.svg",
         };
         Icon::empty().path(path)
     }
