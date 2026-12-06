@@ -4241,7 +4241,8 @@ impl SionApp {
                 if let Some(onboarding) = &mut self.onboarding {
                     onboarding.key = None;
                     onboarding.key_confirmed = false;
-                    onboarding.key_feedback = None;
+                    onboarding.key_copied = false;
+                    onboarding.key_saved = None;
                 }
                 self.onboarding_create_key(cx);
             }

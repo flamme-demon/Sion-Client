@@ -92,6 +92,17 @@ def francais(window, process, log, destination):
     attendre(ONB, "create-key", "création de la clé non demandée")
     f.wait(lambda: has("onboarding-key") and has("onboarding-card"), "clé non affichée")
     capture("01-security")
+    # Une seule carte pour la clé (deux lignes et ses deux gestes), la case
+    # dessous, puis le téléphone en une ligne avec son lien à droite.
+    boites = f.load("preview-layout.json")
+    cle, case, ligne, lien, carte = (
+        boites[n]
+        for n in ("onboarding-key-box", "onboarding-key-confirm", "onboarding-phone-row", "onboarding-phone", "onboarding-card")
+    )
+    assert cle[3] <= 150, f"bloc de clé trop haut : {cle}"
+    assert cle[1] + cle[3] <= case[1] < ligne[1], (cle, case, ligne)
+    assert lien[0] > ligne[0] + ligne[2] / 2 and lien[0] + lien[2] <= ligne[0] + ligne[2] + 1, (ligne, lien)
+    assert carte[3] <= 560, f"étape Sécurité trop haute : {carte}"
     # Continuer est verrouillé tant que la clé n'est pas mise de côté.
     f.click("onboarding-next")
     time.sleep(0.3)
@@ -107,9 +118,9 @@ def francais(window, process, log, destination):
     # Copier, enregistrer dans un fichier.
     f.click("onboarding-key-copy", parent="onboarding-scroll")
     attendre(ONB, "copy-key", "copie de la clé non enregistrée")
-    f.wait(lambda: has("onboarding-key-feedback"), "retour de copie absent")
+    f.wait(lambda: etat().get("key_copied") is True, "copie de la clé non retenue")
     f.click("onboarding-key-save", parent="onboarding-scroll")
-    f.wait(lambda: (etat().get("key_feedback") or {}).get("ok") == str(KEY_FILE), "fichier de clé non écrit")
+    f.wait(lambda: (etat().get("key_saved") or {}).get("ok") == str(KEY_FILE), "fichier de clé non écrit")
     contenu = KEY_FILE.read_text()
     assert "EsTc 6Lyj Vz5G w4dM" in contenu and "@apercu:sion.test" in contenu, contenu
 

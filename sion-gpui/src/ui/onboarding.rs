@@ -86,8 +86,10 @@ pub(super) struct Onboarding {
     pub key_error: Option<String>,
     /// « J'ai mis ma clé en lieu sûr ».
     pub key_confirmed: bool,
-    /// Dernier geste sur la clé : copiée, enregistrée (chemin) ou échec.
-    pub key_feedback: Option<Result<String, String>>,
+    /// « Copier » a servi : le bouton le dit jusqu'à la fin de l'étape.
+    pub key_copied: bool,
+    /// Fichier de clé : chemin écrit, ou l'échec à afficher.
+    pub key_saved: Option<Result<String, String>>,
     /// Téléphone connecté pendant l'assistant.
     pub phone: Option<String>,
     pub name: Entity<InputState>,
@@ -107,6 +109,15 @@ pub(super) fn grouped_key(key: &str) -> String {
         .map(|chunk| chunk.iter().collect::<String>())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Le dossier où la clé a été écrite, pour le bouton : « Enregistrée dans
+/// Téléchargements ».
+pub(super) fn saved_folder(path: &str) -> Option<String> {
+    std::path::Path::new(path)
+        .parent()?
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
 }
 
 /// Contenu du fichier de clé : la clé, et ce qu'elle permet.
@@ -165,7 +176,8 @@ impl SionApp {
             key_request: None,
             key_error: None,
             key_confirmed: false,
-            key_feedback: None,
+            key_copied: false,
+            key_saved: None,
             phone: None,
             name,
             name_request: None,
@@ -436,7 +448,7 @@ impl SionApp {
             };
             let _ = view.update(cx, |this, cx| {
                 if let Some(onboarding) = &mut this.onboarding {
-                    onboarding.key_feedback = Some(
+                    onboarding.key_saved = Some(
                         result
                             .map(|path| path.display().to_string())
                             .map_err(|error| error),
@@ -475,7 +487,8 @@ impl SionApp {
             "key_busy": onboarding.key_request.is_some(),
             "key_error": onboarding.key_error,
             "key_confirmed": onboarding.key_confirmed,
-            "key_feedback": match &onboarding.key_feedback {
+            "key_copied": onboarding.key_copied,
+            "key_saved": match &onboarding.key_saved {
                 Some(Ok(path)) => json!({ "ok": path }),
                 Some(Err(error)) => json!({ "error": error }),
                 None => Value::Null,
@@ -679,6 +692,55 @@ impl SionApp {
             .into_any_element()
     }
 
+    /// Titre d'une étape, comme la question de Rejoindre.
+    fn onboarding_title(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .font_family("Sion Heading")
+            .text_size(px(17.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.palette.text)
+            .child(text.into())
+    }
+
+    /// Petit bouton cerclé de la clé (Copier, Enregistrer) : l'icône devient
+    /// une coche verte une fois le geste fait.
+    fn onboarding_key_action(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        done: bool,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        self.bare_control(id, UiAction::Noop, cx)
+            .relative()
+            .h(px(34.))
+            .px(px(12.))
+            .gap(px(6.))
+            .border_1()
+            .border_color(p.outline_variant)
+            .hover(move |style| style.bg(p.high))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .child(
+                div()
+                    .flex()
+                    .text_color(if done { p.green } else { p.muted })
+                    .child(Icon::new(if done { IconName::Check } else { icon }).size(px(15.))),
+            )
+            .child(
+                div()
+                    .max_w(px(280.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label),
+            )
+            .child(self.record_bounds(id))
+    }
+
     fn render_onboarding_security(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
         let onboarding = self.onboarding.as_ref().expect("assistant ouvert");
@@ -686,35 +748,41 @@ impl SionApp {
         let busy = onboarding.key_request.is_some();
         let error = onboarding.key_error.clone();
         let confirmed = onboarding.key_confirmed;
-        let feedback = onboarding.key_feedback.clone();
+        let copied = onboarding.key_copied;
+        let saved = onboarding.key_saved.clone();
         let phone = onboarding.phone.clone();
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(self.heading(t("gpui.onboarding.securityTitle")))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(relative(1.5))
-                    .text_color(p.muted)
-                    .child(t("gpui.onboarding.securityHelp")),
-            );
+        let mut body = div().flex().flex_col().gap(px(16.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(self.onboarding_title(t("gpui.onboarding.securityTitle")))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(relative(1.5))
+                        .text_color(p.muted)
+                        .child(t("gpui.onboarding.securityHelp")),
+                ),
+        );
+        // Un seul bloc : la clé, puis ce qu'on en fait.
         let mut key_box = div()
             .relative()
-            .p(px(14.))
+            .p(px(16.))
             .rounded(px(14.))
             .bg(p.card)
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(14.))
             .child(self.record_bounds("onboarding-key-box"));
+        let key_shown = !busy && error.is_none() && key.is_some();
         if busy {
             key_box = key_box.child(self.caption(t("gpui.onboarding.keyCreating")));
         } else if let Some(error) = &error {
             key_box = key_box
                 .child(
                     div()
+                        .relative()
                         .text_size(px(12.))
                         .text_color(p.error)
                         .child(t_args(
@@ -738,101 +806,100 @@ impl SionApp {
                 .child(self.caption(t("gpui.onboarding.keyLater")));
         } else if let Some(key) = &key {
             let copy = key.clone();
-            key_box = key_box
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t("gpui.ui.keep_this_key_in_a_safe_place")),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .p(px(10.))
-                        .rounded(px(10.))
-                        .bg(p.high)
-                        .font_family("monospace")
-                        .text_size(px(14.))
-                        .line_height(relative(1.6))
-                        .child(grouped_key(key))
-                        .child(self.record_bounds("onboarding-key")),
-                )
-                .child(
+            // Deux lignes de six groupes : la clé se lit d'un coup d'œil.
+            let grouped = grouped_key(key);
+            let groups: Vec<&str> = grouped.split(' ').collect();
+            let mut lines = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .font_family("Sion Mono")
+                .text_size(px(15.))
+                .line_height(px(24.))
+                .text_color(p.text);
+            for row in groups.chunks(6) {
+                lines = lines.child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(
-                            self.onboarding_button(
-                                "onboarding-key-copy",
-                                t("auth.copyKey"),
-                                false,
-                                true,
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.act(UiAction::Copy(copy.clone()), window, cx);
-                                    #[cfg(debug_assertions)]
-                                    this.preview_onboarding_action(json!({ "action": "copy-key" }));
-                                    if let Some(onboarding) = &mut this.onboarding {
-                                        onboarding.key_feedback =
-                                            Some(Ok(t("gpui.onboarding.keyCopied").to_owned()));
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(
-                            self.onboarding_button(
-                                "onboarding-key-save",
-                                t("gpui.onboarding.keySave"),
-                                false,
-                                true,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.onboarding_save_key(cx))),
-                        ),
+                        .gap(px(18.))
+                        .children(row.iter().map(|group| div().child(group.to_string()))),
                 );
-            match &feedback {
-                Some(Ok(text)) => {
-                    key_box = key_box.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.green)
-                            .child(if text == t("gpui.onboarding.keyCopied") {
-                                text.clone()
-                            } else {
-                                t_args("gpui.onboarding.keySaved", &[("path", text.clone())])
-                            })
-                            .child(self.record_bounds("onboarding-key-feedback")),
-                    );
-                }
-                Some(Err(error)) => {
-                    key_box = key_box.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.error)
-                            .child(error.clone())
-                            .child(self.record_bounds("onboarding-key-feedback")),
-                    );
-                }
-                None => {}
             }
-            key_box = key_box.child(
+            lines = lines.child(self.record_bounds("onboarding-key"));
+            let file_saved = matches!(saved, Some(Ok(_)));
+            let save_label = match &saved {
+                Some(Ok(path)) => match saved_folder(path) {
+                    Some(folder) => t_args("gpui.onboarding.keySavedIn", &[("folder", folder)]),
+                    None => t("gpui.onboarding.keySavedDone").to_owned(),
+                },
+                _ => t("gpui.onboarding.keySave").to_owned(),
+            };
+            key_box = key_box.child(lines).child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        self.onboarding_key_action(
+                            "onboarding-key-copy",
+                            IconName::Copy,
+                            copied,
+                            if copied {
+                                t("gpui.onboarding.keyCopied")
+                            } else {
+                                t("gpui.onboarding.keyCopy")
+                            }
+                            .to_owned(),
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.act(UiAction::Copy(copy.clone()), window, cx);
+                            #[cfg(debug_assertions)]
+                            this.preview_onboarding_action(json!({ "action": "copy-key" }));
+                            if let Some(onboarding) = &mut this.onboarding {
+                                onboarding.key_copied = true;
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        self.onboarding_key_action(
+                            "onboarding-key-save",
+                            IconName::Download,
+                            file_saved,
+                            save_label,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.onboarding_save_key(cx))),
+                    ),
+            );
+            if let Some(Err(error)) = &saved {
+                key_box = key_box.child(
+                    div()
+                        .relative()
+                        .text_size(px(12.))
+                        .text_color(p.error)
+                        .child(error.clone())
+                        .child(self.record_bounds("onboarding-key-feedback")),
+                );
+            }
+        }
+        body = body.child(key_box);
+        if key_shown {
+            body = body.child(
                 self.bare_control("onboarding-key-confirm", UiAction::Noop, cx)
                     .relative()
                     .justify_start()
-                    .gap(px(8.))
-                    .py(px(2.))
-                    .text_size(px(12.))
+                    .gap(px(10.))
+                    .text_size(px(13.))
                     .text_color(p.text)
                     .child(
                         div()
                             .size(px(16.))
                             .rounded(px(4.))
                             .border_1()
-                            .border_color(if confirmed { p.accent } else { p.border })
+                            .border_color(if confirmed { p.accent } else { p.outline })
                             .bg(if confirmed { p.accent } else { p.surface })
                             .flex()
                             .items_center()
@@ -852,54 +919,23 @@ impl SionApp {
                     })),
             );
         }
-        body = body.child(key_box);
-        // Téléphone : facultatif, sans retaper le mot de passe.
-        let mut phone_card = div()
-            .relative()
-            .p(px(14.))
-            .rounded(px(14.))
-            .border_1()
-            .border_color(p.accent.opacity(0.3))
-            .bg(p.accent.opacity(0.06))
+        // Téléphone : facultatif, une ligne sous un filet plutôt qu'une carte.
+        let mut phone_text = div()
+            .flex_1()
+            .min_w_0()
             .flex()
-            .items_center()
-            .gap(px(12.))
+            .flex_col()
+            .gap(px(2.))
             .child(
                 div()
-                    .size(px(40.))
-                    .flex_shrink_0()
-                    .rounded(px(12.))
-                    .bg(p.accent.opacity(0.12))
-                    .text_color(p.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(IconName::Smartphone).size(px(22.))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("gpui.onboarding.phoneTitle")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .line_height(relative(1.45))
-                            .child(t("gpui.onboarding.phoneHelp")),
-                    ),
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("gpui.onboarding.phoneTitle")),
             );
-        phone_card = match &phone {
-            Some(name) => phone_card.child(
+        phone_text = match &phone {
+            Some(name) => phone_text.child(
                 div()
+                    .relative()
                     .text_size(px(12.))
                     .text_color(p.green)
                     .child(t_args(
@@ -908,18 +944,52 @@ impl SionApp {
                     ))
                     .child(self.record_bounds("onboarding-phone-done")),
             ),
-            None => phone_card.child(
-                self.onboarding_button(
-                    "onboarding-phone",
-                    t("gpui.onboarding.phoneAction"),
-                    false,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.onboarding_phone(window, cx))),
+            None => phone_text.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(t("gpui.onboarding.phoneHelp")),
             ),
         };
-        body = body.child(phone_card);
+        let mut phone_row = div()
+            .relative()
+            .mt(px(4.))
+            .pt(px(16.))
+            .border_t_1()
+            .border_color(p.outline_variant.opacity(0.6))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(self.record_bounds("onboarding-phone-row"))
+            .child(
+                div()
+                    .size(px(36.))
+                    .flex_shrink_0()
+                    .rounded(px(11.))
+                    .bg(p.high)
+                    .text_color(p.muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Smartphone).size(px(18.))),
+            )
+            .child(phone_text);
+        if phone.is_none() {
+            phone_row = phone_row.child(
+                self.bare_control("onboarding-phone", UiAction::Noop, cx)
+                    .relative()
+                    .h(px(32.))
+                    .px(px(12.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.accent)
+                    .hover(move |style| style.bg(p.accent.opacity(0.12)))
+                    .child(t("gpui.onboarding.phoneAction"))
+                    .child(self.record_bounds("onboarding-phone"))
+                    .on_click(cx.listener(|this, _, window, cx| this.onboarding_phone(window, cx))),
+            );
+        }
+        body = body.child(phone_row);
         let ready = confirmed || (key.is_none() && error.is_some() && !busy);
         let footer = div()
             .flex()
@@ -1122,14 +1192,7 @@ impl SionApp {
             .as_ref()
             .map(|onboarding| onboarding.join_view)
             .unwrap_or(JoinView::Menu);
-        let title = |text: &str| {
-            div()
-                .font_family("Sion Heading")
-                .text_size(px(17.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(text.to_owned())
-        };
+        let title = |text: &str| self.onboarding_title(text.to_owned());
         let body = if view == JoinView::Menu {
             let own = directory::server_of(self.user_id()).to_owned();
             div()
@@ -1262,12 +1325,22 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped_key, suggested_name};
+    use super::{grouped_key, saved_folder, suggested_name};
 
     #[test]
     fn la_cle_se_lit_par_groupes_de_quatre() {
         assert_eq!(grouped_key("EsTc6LyjVz5G"), "EsTc 6Lyj Vz5G");
         assert_eq!(grouped_key("EsTc 6Lyj  Vz5G w"), "EsTc 6Lyj Vz5G w");
+    }
+
+    #[test]
+    fn le_bouton_nomme_le_dossier_de_la_cle() {
+        assert_eq!(
+            saved_folder("/home/lea/Téléchargements/sion-cle.txt").as_deref(),
+            Some("Téléchargements")
+        );
+        assert_eq!(saved_folder("sion-cle.txt"), None);
+        assert_eq!(saved_folder("/sion-cle.txt"), None);
     }
 
     #[test]
