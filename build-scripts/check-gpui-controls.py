@@ -167,7 +167,7 @@ def exercise(window, process, log, destination):
         print("OK rail: survol, menu du bon participant sans traversée, volume local, droits ; F8/F9",flush=True)
         return
     assert scenario=="parity-shortcuts"
-    assert abs(bounds("settings-panel")[2]-280)<2
+    assert load("preview-interactions.json")["settings"]["section"]=="shortcuts","Raccourcis n’ouvre pas sa rubrique"
     click("record-shortcut-mute");key("ctrl+alt+m")
     wait(lambda:load("preferences.json")["mute_shortcut"]=="ctrl-alt-m","La combinaison du micro n’est pas enregistrée")
     # Les extensions du port (maintien pour parler, raccourcis en arrière-plan)

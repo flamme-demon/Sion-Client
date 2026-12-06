@@ -242,7 +242,7 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Géométrie instable : {list(names)}")
 
     def scroll_to(name):
-        """Défile le panneau Paramètres jusqu'à ce que le contrôle soit
+        """Défile la rubrique des Paramètres jusqu'à ce que le contrôle soit
         entièrement visible dans son viewport, sans dormir pour maquiller.
 
         La position n'est acceptée que si elle est identique sur deux lectures
@@ -252,24 +252,25 @@ def exercise(window, process, log, destination):
         previous = None
         for _ in range(24):
             try:
-                data = snapshot(name, "settings-panel",
+                data = snapshot(name, "settings-scroll-area",
                                 message=f"Contrôle inatteignable dans Paramètres : {name}")
             except AssertionError:
                 data = None
+            area = data["settings-scroll-area"] if data is not None else f.bounds("settings-scroll-area")
             if data is not None:
                 value = data[name]
-                if (panel[1] + 105 <= value[1]
-                        and value[1] + value[3] <= panel[1] + panel[3] - 6):
+                if (area[1] + 4 <= value[1]
+                        and value[1] + value[3] <= area[1] + area[3] - 4):
                     if previous == value:
                         return data
                     previous = value
                     time.sleep(.12)
                     continue
             previous = None
-            f.point(panel[0] + panel[2] / 2, panel[1] + panel[3] - 30)
+            f.point(area[0] + area[2] / 2, area[1] + area[3] - 30)
             # Une cible au-dessus du viewport (page ouverte en conservant le
             # défilement de la page précédente) exige la molette vers le haut.
-            above = data is not None and data[name][1] < panel[1] + 105
+            above = data is not None and data[name][1] < area[1] + 4
             f.xdo("click", "--repeat", 5, "--delay", 8, 4 if above else 5)
             time.sleep(.2)
         raise AssertionError(f"Contrôle inatteignable dans Paramètres : {name}")
@@ -588,49 +589,44 @@ def exercise(window, process, log, destination):
     f.wait(lambda: not camera()["open"], "Échap ne ferme pas la modale")
     f.wait(lambda: camera()["stops"] == 3, "Échap n'arrête pas la capture")
 
-    # ── Paramètres → Caméra : même panneau, 3 colonnes dans 280 px ────────
+    # ── Paramètres → Caméra : sa rubrique, 3 colonnes ─────────────────────
     f.click("profile-settings")
     data = snapshot("settings-panel", message="Les Paramètres ne s'ouvrent pas")
-    panel = data["settings-panel"]
-    f.click("settings-tab-audio")
-    # L'entrée Caméra est en bas de la page Audio : sans défilement, son
-    # rectangle est hors du viewport et le clic tombe sur un autre contrôle.
-    data = scroll_to("audio-camera")
-    target = data["audio-camera"]
-    f.point(target[0] + target[2] / 2, target[1] + target[3] / 2)
-    f.xdo("click", 1)
-    time.sleep(.18)
-    data = snapshot("settings-panel", "camera-settings-pane", "settings-tab-audio",
-                    message="La page Paramètres → Caméra est vide")
-    panel = data["settings-panel"]
-    assert abs(panel[2] - 280) <= 1, f"Panneau Paramètres inattendu : {panel}"
-    # La page Caméra a son propre handle de défilement (`settings-camera`,
-    # settings.rs::render_settings_panel) : le clic sur l'entrée Caméra, située
-    # en bas de la page Audio déjà défilée, doit ouvrir l'en-tête visible, pas
-    # avec l'offset Audio. Le haut du contenu se mesure sous la rangée
-    # d'onglets, dans la même lecture complète.
-    tab = data["settings-tab-audio"]
-    assert tab[1] + tab[3] <= data["camera-settings-pane"][1] <= tab[1] + tab[3] + 40, (
-        "La page Caméra hérite du défilement de la page Audio : "
-        f"panneau {data['camera-settings-pane']} sous les onglets {tab}")
+    # L'entrée Audio → Caméra a disparu : Caméra est une rubrique.
+    f.click("settings-nav-audio")
+    f.wait(lambda: (f.status()["settings"] or {}).get("section") == "audio", "Rubrique Audio non ouverte")
+    absent(("settings-nav-audio",), ("audio-camera",), "Le lien Audio → Caméra fait doublon avec la rubrique")
+    # Défiler Audio avant d'ouvrir Caméra : la rubrique a son propre handle de
+    # défilement (`settings-camera`) et doit s'ouvrir en haut.
+    area = f.bounds("settings-scroll-area")
+    f.point(area[0] + area[2] / 2, area[1] + area[3] / 2)
+    f.xdo("click", "--repeat", 10, "--delay", 8, 5)
+    time.sleep(.3)
+    f.click("settings-nav-camera")
+    f.wait(lambda: (f.status()["settings"] or {}).get("section") == "camera", "Rubrique Caméra non ouverte")
+    data = settled("settings-scroll-area", "camera-settings-pane")
+    area = data["settings-scroll-area"]
+    assert area[1] <= data["camera-settings-pane"][1] <= area[1] + 40, (
+        "La rubrique Caméra hérite du défilement de la rubrique Audio : "
+        f"contenu {data['camera-settings-pane']} sous la zone {area}")
     background_ids = ["none", "blur", "aurora", "sion", "image"]
     settings_background_keys = tile_keys("camera-settings-background", background_ids)
     # La première rangée est déjà visible après le clic (handle propre à la
     # page Caméra) ; scroll_to reste l'oracle d'atteignabilité et les appels
     # suivants (filtres, réglages, reset) prouvent que la page défile encore.
     scroll_to("camera-settings-background-none")
-    data = snapshot("settings-panel", "camera-settings-pane",
+    data = snapshot("settings-content", "camera-settings-pane",
                     *settings_background_keys, "camera-settings-import",
                     message="Grille Fond des Paramètres incomplète")
-    panel = data["settings-panel"]
+    panel = data["settings-content"]
     tile_geometry("camera-settings-background", background_ids, panel, 3,
-                  "Paramètres/Fond", padding=16, data=data)
+                  "Paramètres/Fond", padding=0, data=data)
     # Le libellé d'import n'est plus l'ancien « image ou un GIF ».
     source = (ROOT / "sion-gpui/src/ui/settings.rs").read_text()
     assert "choose_an_image_or_gif" not in source, (
         "Libellé d'import obsolète (images/GIF) encore utilisé")
     assert "camera-settings-import" in data, "Bouton d'import absent des Paramètres"
-    # Le fond Flou garde son réglage complet dans la page étroite.
+    # Le fond Flou garde son réglage complet dans la rubrique.
     click_snapshot("camera-settings-background-blur",
                    "settings-panel", "camera-settings-pane",
                    *settings_background_keys)
@@ -641,16 +637,16 @@ def exercise(window, process, log, destination):
                     message="Réglage de flou absent des Paramètres")
 
     # Filtres : mêmes cartes et même grille à trois colonnes, atteintes en
-    # défilant le panneau (pas de capture d'un onglet hors viewport).
+    # défilant la rubrique (pas de capture d'une rangée hors viewport).
     filter_ids = ["none", "mono", "cinema", "vhs", "pixel"]
     settings_filter_keys = tile_keys("camera-settings-filter", filter_ids)
     data = scroll_to("camera-settings-filter-mono")
-    data = snapshot("settings-panel", "camera-settings-pane",
+    data = snapshot("settings-content", "camera-settings-pane",
                     *settings_filter_keys,
                     message="Grille Filtres des Paramètres incomplète")
-    panel = data["settings-panel"]
+    panel = data["settings-content"]
     tile_geometry("camera-settings-filter", filter_ids,
-                  panel, 3, "Paramètres/Filtres", padding=16, data=data)
+                  panel, 3, "Paramètres/Filtres", padding=0, data=data)
     click_snapshot("camera-settings-filter-mono",
                    "settings-panel", *settings_filter_keys)
     f.wait(lambda: camera()["cameraSettings"].get("filter") == "mono",
@@ -742,7 +738,7 @@ def exercise(window, process, log, destination):
           "sur ACK (une publication, zéro arrêt), second clic = couper, "
           "Annuler/Échap, 460 px et 760x620 ; "
           "grilles d'effets égales (5/4 colonnes), Aurore/Sion et filtres "
-          "distincts, Paramètres → Caméra à 3 colonnes ; FR/EN", flush=True)
+          "distincts, Paramètres → Caméra (rubrique) à 3 colonnes ; FR/EN", flush=True)
 
 
 def exercise_strip(window, process, log, destination):

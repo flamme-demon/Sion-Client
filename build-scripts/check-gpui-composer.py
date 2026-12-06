@@ -218,36 +218,27 @@ def exercise(window, process, log, destination):
     command(op="readonly",enabled=True)
     command(op="drop",keys=["image"]);assert not files()
     command(op="readonly",enabled=False)
-    # Panneaux latéraux non modaux (Paramètres, Compte) : Tauri laisse le chat
-    # utilisable, donc le dépôt et le collage d'image joignent le fichier au
-    # lieu de laisser le presse-papiers retomber sur le collage texte
-    # `file:///` du gestionnaire de fichiers. Le composeur est focalisé avant
-    # d'ouvrir le panneau : un clic dans le chat refermerait le popover Compte.
+    # La fenêtre Paramètres est une modale : son fond intercepte le dépôt, et
+    # un collage reste dans sa recherche, jamais dans le composeur.
     f.click("composer-input")
     f.key("ctrl+comma")
-    f.wait(lambda:"settings-panel" in f.load("preview-layout.json"),"Panneau Paramètres absent")
-    command(op="drop",keys=["image"],at="center");ready(1)
-    assert files()[0]["path"]==manifest["image"],"Dépôt ignoré panneau Paramètres ouvert"
-    clear()
-    f.click("composer-input")
-    clipboard_paste("image/png",Path(manifest["image"]).read_bytes(),count=1,composer="")
-    assert files()[0]["owned"],"Image collée refusée panneau Paramètres ouvert"
-    clear()
-    f.click("composer-input")
-    clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=1,composer="")
-    pasted=files()[0]
-    assert pasted["path"]==manifest["image"],"URI non jointe panneau Paramètres ouvert"
-    # Attendre la carte de *ce* fichier : une clé de pièce jointe effacée reste
-    # dans la trace jusqu'à la purge de la frame suivante.
-    f.wait(lambda:"pending-file-"+pasted["id"] in f.load("preview-layout.json"),"Pièce jointe non peinte")
-    time.sleep(.6)
-    f.capture("settings-panel-attachment")
-    clear()
+    f.wait(lambda:f.status()["settings"] is not None,"Fenêtre Paramètres absente")
+    f.wait(lambda:"settings-search" in f.load("preview-layout.json"),"Recherche des Paramètres absente")
+    command(op="drop",keys=["image"],at="center")
+    time.sleep(.4);assert not files(),"Dépôt accepté sous la fenêtre Paramètres"
+    composer_before=f.status()["composer"]
+    f.click("settings-search")
+    clipboard_paste("text/uri-list",Path(manifest["image"]).as_uri().encode(),count=0,click_composer=False)
+    assert not files(),"Fichier joint sous la fenêtre Paramètres"
+    assert f.status()["composer"]==composer_before,"Collage détourné vers le composeur sous la fenêtre Paramètres"
+    f.capture("settings-window-blocks")
     command(op="page",page="close")
-    # `settings-panel` n'est pas purgée du fichier de rectangles : la largeur
-    # du chat, elle, est peinte à chaque frame (1136 fermé, 844 panneau ouvert).
-    f.wait(lambda:f.load("preview-layout.json")["chat"][2]>1000,"Panneau Paramètres toujours affiché")
+    f.wait(lambda:f.status()["settings"] is None,"Fenêtre Paramètres toujours affichée")
 
+    # Panneau latéral non modal (Compte) : Tauri laisse le chat utilisable,
+    # donc le dépôt et le collage d'image joignent le fichier au lieu de
+    # laisser le presse-papiers retomber sur le collage texte `file:///` du
+    # gestionnaire de fichiers.
     # Compte : un clic dans le chat referme le popover, donc le composeur est
     # focalisé avant l'ouverture et le lot de pièces jointes s'accumule pour ne
     # rien cliquer entre l'ouverture et les collages.
@@ -319,7 +310,7 @@ def exercise(window, process, log, destination):
     result={"prepare_before_send":True,"bounded_thumbnails":True,"partial_retry":True,"new_draft_preserved":True,
             "stale_ack_ignored":True,"clipboard_image":True,"native_file_mimes":3,"plain_text_preserved":True,
             "native_drop":True,"room_scope":True,"owner_scope":True,"restored":True,"max_files":20,"video_metadata_and_poster":True,
-            "settings_side_panel_gestures":True,"account_side_panel_gestures":True,"modal_blocks_gestures":True}
+            "settings_window_blocks_gestures":True,"account_side_panel_gestures":True,"modal_blocks_gestures":True}
     (destination/"report.json").write_text(json.dumps(result,indent=2)+"\n")
     print("OK composition : "+json.dumps(result,ensure_ascii=False),flush=True)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the five settings tabs through actual gestures in an isolated profile.
+"""Check the settings window (14 sections) through actual gestures in an isolated profile.
 
 Speaker/cue previews, file choosers, downloads and diagnostics are recorded as
 intents. No microphone, output device, Matrix account or live profile is used.
@@ -19,62 +19,83 @@ ui=importlib.util.module_from_spec(spec);spec.loader.exec_module(ui)
 feedback_spec=importlib.util.spec_from_file_location("feedback",ROOT/"build-scripts/check-gpui-feedback.py")
 feedback=importlib.util.module_from_spec(feedback_spec);feedback_spec.loader.exec_module(feedback)
 
-# Cartes du panneau et contrôles qu'elles portent : le contrôle doit rester
-# dans le rect de sa carte ET dans la colonne du panneau. Un suffixe « * »
-# désigne un préfixe (thèmes, pastilles d'accent, modules, tailles).
+# Cartes de chaque rubrique et contrôles qu'elles portent : le contrôle doit
+# rester dans le rect de sa carte ET dans la colonne de contenu de la fenêtre.
+# Un suffixe « * » désigne un préfixe (thèmes, pastilles d'accent, modules).
 CARD_CONTROLS={
-    "general":{
+    "appearance":{
         "settings-appearance-card":["theme-*","accent-*","theme-import","theme-import-label","theme-export","theme-export-label"],
         "settings-background-card":["settings-background-row-*","settings-background-grid-*","bg-mode-*","bg-chat-*"],
-        "settings-profile-card":["export-preferences","export-preferences-label","import-preferences","import-preferences-label"],
         "settings-text-card":["font-minus","font-plus"],
+    },
+    "language":{
         "settings-locale-card":["settings-language","settings-language-label","language-selector","settings-default-channel","settings-default-channel-label","settings-default-channel-icon"],
     },
     "audio":{
         "settings-audio-devices-card":["settings-audio-input","settings-audio-input-label","settings-audio-output","settings-audio-output-label","audio-threshold","audio-test-speaker","audio-test-speaker-label"],
         "settings-audio-processing-card":["setting-noise","setting-echo","setting-gain","settings-audio-quality","settings-audio-quality-label"],
         "settings-audio-voice-card":["setting-muted-alert","setting-join-muted"],
-        # Bouton de navigation vers la page Caméra : posé sous la carte, sans
-        # carte à lui (comme chez Tauri) ; sa surface de containment est le panneau.
-        "settings-panel":["audio-camera","audio-camera-label"],
     },
-    "channel":{
+    "notifications":{
         "settings-notification-card":["notification-mode-*"],
-        "settings-link-previews-card":["setting-link-previews","settings-link-previews-source","settings-link-previews-source-label","setting-link-previews-encrypted","setting-gifs"],
-        "share-settings-card":["setting-share-auto-quality","settings-share-codec","settings-share-codec-label","share-resolution-*","share-framerate-*","setting-share-audio","setting-share-cursor-overlay"],
-        "share-dock-card":["share-dock-inline","share-dock-floating","share-display-inline","share-display-floating","share-height-minus","share-height-plus"],
-        "settings-transcription-card":["settings-transcription-model","settings-transcription-model-label","settings-transcription-language","settings-transcription-language-label","settings-asr-download","settings-asr-download-label","settings-summary-engine","settings-summary-engine-label","settings-summary-download","settings-summary-download-label"],
         "settings-voice-card":["setting-voice-cues","setting-quiet-cues","cue-preview-join","cue-preview-leave","cue-preview-timeout","cue-source-join","cue-source-leave","cue-source-timeout"],
         "settings-cues-card-settings.eventSoundsSection":["cue-preview-poke","cue-preview-kick","cue-preview-memberKicked","cue-source-poke","cue-source-kick","cue-source-memberKicked"],
         "settings-cues-card-settings.actionSoundsSection":["cue-preview-mute","cue-preview-unmute","cue-preview-deafen","cue-preview-undeafen","cue-source-mute","cue-source-unmute","cue-source-deafen","cue-source-undeafen"],
     },
+    "links":{
+        "settings-link-previews-card":["setting-link-previews","settings-link-previews-source","settings-link-previews-source-label","setting-link-previews-encrypted","setting-gifs"],
+    },
+    "share":{
+        "share-settings-card":["setting-share-auto-quality","settings-share-codec","settings-share-codec-label","share-resolution-*","share-framerate-*","setting-share-audio","setting-share-cursor-overlay"],
+        "share-dock-card":["share-dock-inline","share-dock-floating","share-display-inline","share-display-floating","share-height-minus","share-height-plus"],
+    },
+    "transcription":{
+        "settings-transcription-card":["settings-transcription-model","settings-transcription-model-label","settings-transcription-language","settings-transcription-language-label","settings-asr-download","settings-asr-download-label","settings-summary-engine","settings-summary-engine-label","settings-summary-download","settings-summary-download-label"],
+    },
     "shortcuts":{
         "settings-shortcuts-card":["record-shortcut-mute","record-shortcut-deafen","record-shortcut-push","setting-global-shortcuts","setting-push-to-talk"],
     },
-    "advanced":{
+    "updates":{
         "advanced-update-card":[],
-        "advanced-diagnostic-card":["advanced-diagnostic-mode","advanced-diagnostic-reports","advanced-diagnostic","advanced-diagnostic-label","advanced-diagnostic-folder","advanced-diagnostic-folder-label","advanced-feedback-diagnostic"],
+    },
+    "tools":{
         "advanced-tts-card":["advanced-tts-pick","advanced-tts-pick-label","advanced-tts-engine","advanced-tts-engine-label"],
         # Chemin personnalisé replié par défaut : état, vérification et repli.
         "advanced-yt-dlp-card":["advanced-ytdlp-state","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-custom","advanced-feedback-yt-dlp"],
         "advanced-models-card":["advanced-models","advanced-models-label"],
+    },
+    "diagnostic":{
+        "advanced-diagnostic-card":["advanced-diagnostic-mode","advanced-diagnostic-reports","advanced-diagnostic","advanced-diagnostic-label","advanced-diagnostic-folder","advanced-diagnostic-folder-label","advanced-feedback-diagnostic"],
+    },
+    "storage":{
+        "settings-profile-card":["export-preferences","export-preferences-label","import-preferences","import-preferences-label"],
         "advanced-purge-card":["advanced-purge","advanced-purge-label","advanced-feedback-purge"],
-        # « Disposition avancée », section repliée en bas de l'onglet : une fois
-        # dépliée, ses trois cartes vivent dans la colonne de 280 px.
+    },
+    "layout":{
         "settings-disposition-card":["settings-disposition-sidebar-mode","settings-disposition-sidebar-mode-label","settings-disposition-sidebar-side","settings-disposition-sidebar-side-label","settings-disposition-navigation","settings-disposition-navigation-label"],
         "settings-modules-card":["module-*"],
         "settings-sizes-card":["size-*","sidebar-width","sidebar-width-minus","sidebar-width-plus","sidebar-width-reset","layout-reset"],
     },
 }
 # Présence exigée pendant le défilement : ces contrôles ont déjà fui (select
-# codec et segments du partage) ou servent de témoins par onglet.
+# codec et segments du partage) ou servent de témoins par rubrique.
 REQUIRED={
-    "general":["theme-sion-dark","font-minus","settings-language","settings-default-channel"],
+    "appearance":["theme-sion-dark","font-minus"],
+    "language":["settings-language","settings-default-channel"],
     "audio":["settings-audio-input","settings-audio-output","settings-audio-quality"],
-    "channel":["settings-share-codec","settings-share-codec-label","share-dock-inline","share-dock-floating","settings-transcription-model","setting-link-previews"],
+    "notifications":["notification-mode-all","setting-voice-cues","cue-preview-undeafen"],
+    "links":["setting-link-previews","setting-gifs"],
+    "share":["settings-share-codec","settings-share-codec-label","share-dock-inline","share-dock-floating"],
+    "transcription":["settings-transcription-model"],
     "shortcuts":["record-shortcut-mute","setting-global-shortcuts","setting-push-to-talk"],
-    "advanced":["advanced-ytdlp-state","advanced-models","advanced-diagnostic","advanced-purge","settings-disposition-sidebar-mode","module-members","size-right"],
+    "updates":[],
+    "tools":["advanced-ytdlp-state","advanced-models"],
+    "diagnostic":["advanced-diagnostic"],
+    "storage":["export-preferences","advanced-purge"],
+    "layout":["settings-disposition-sidebar-mode","module-members","size-right"],
 }
+SECTIONS=("appearance","layout","language","audio","camera","share","shortcuts",
+          "notifications","links","transcription","updates","tools","diagnostic","storage")
 
 def contains(outer,inner):
     return (outer[0]-1<=inner[0] and outer[1]-1<=inner[1]
@@ -95,46 +116,49 @@ def stable_layout(f,tries=40):
         previous=data;time.sleep(.06)
     return data
 
-def audit_tab(f,tab,destination):
-    """Défile l'onglet de haut en bas et vérifie chaque contrôle enregistré.
+def audit_section(f,section):
+    """Défile la rubrique de haut en bas et vérifie chaque contrôle enregistré.
 
-    Le panneau fait 280 px : tout rect de contrôle doit rester dans le rect de
-    sa carte et dans la bande [panneau.x+16, panneau.droite-16]. Les clés d'un
-    autre onglet traînent dans la trace (record_bounds ne les purge pas) : la
-    table ci-dessus ne cite que celles de l'onglet courant.
+    Tout rect de contrôle doit rester dans le rect de sa carte et dans la
+    colonne de contenu de la fenêtre. Les clés d'une autre rubrique traînent
+    dans la trace (record_bounds ne les purge pas) : la table ci-dessus ne cite
+    que celles de la rubrique courante.
     """
-    f.click("settings-tab-"+tab)
+    f.click("settings-nav-"+section)
     time.sleep(.35)
-    p=f.bounds("settings-panel")
-    f.point(p[0]+p[2]/2,p[1]+170)
+    area=f.bounds("settings-scroll-area")
+    f.point(area[0]+area[2]/2,area[1]+area[3]/2)
     f.xdo("click","--repeat",40,"--delay",8,4)
-    # La trace peut garder les rects de la visite précédente de l'onglet tant
-    # que la nouvelle image n'est pas peinte : laisser le rendu logiciel finir.
+    # La trace peut garder les rects de la visite précédente tant que la
+    # nouvelle image n'est pas peinte : laisser le rendu logiciel finir.
     time.sleep(.8)
     seen=set(); captured=set(); previous=None
-    for _ in range(16):
+    for _ in range(24):
         data=stable_layout(f)
-        panel=data.get("settings-panel")
-        assert panel and abs(panel[2]-280)<1,"Panneau Paramètres absent ou mal dimensionné"
-        column=(panel[0]+16,panel[0]+panel[2]-16)
-        viewport=(panel[1]+115,panel[1]+panel[3]-2)
-        for card_key,specs in CARD_CONTROLS[tab].items():
+        window=data.get("settings-panel")
+        area=data.get("settings-scroll-area")
+        content=data.get("settings-content")
+        assert window and area and content,"Fenêtre Paramètres absente"
+        column=(content[0],content[0]+content[2])
+        viewport=(area[1],area[1]+area[3])
+        for card_key,specs in CARD_CONTROLS[section].items():
             card=data.get(card_key)
             if card is None:
                 continue
             for name,b in data.items():
                 if not any(name==s or (s.endswith("*") and name.startswith(s[:-1])) for s in specs):
                     continue
-                if name==card_key or name.startswith("settings-label-"):
+                if name==card_key:
                     continue
-                seen.add(name)
-                # La carte et le contrôle doivent être tous deux entièrement
-                # visibles : une carte hors du viewport ne repeint plus et garde
-                # son rect d'une autre position de défilement, alors que son
-                # enfant visible, lui, est à jour.
+                # Carte et contrôle entièrement visibles : une carte hors du
+                # viewport ne repeint plus et garde son rect d'une autre
+                # position de défilement, alors que son enfant visible est à jour.
                 visible=(b[1]>=viewport[0]-1 and b[1]+b[3]<=viewport[1]+1
                          and card[1]>=viewport[0]-1 and card[1]+card[3]<=viewport[1]+1)
-                if visible and not contains(card,b):
+                if not visible:
+                    continue
+                seen.add(name)
+                if not contains(card,b):
                     # preview-layout.json est réécrit à chaque record_bounds :
                     # une lecture peut mélanger deux images. Rejouer sur une
                     # image posée ; un vrai débordement persiste, un mélange non.
@@ -142,34 +166,29 @@ def audit_tab(f,tab,destination):
                         time.sleep(.45)
                         retry=stable_layout(f)
                         b=retry.get(name,b); card=retry.get(card_key,card)
-                        panel=retry.get("settings-panel",panel)
                         if contains(card,b):break
-                if visible:
-                    assert contains(card,b),f"{tab}: {name} {b} hors de {card_key} {card}"
-                assert b[0]>=panel[0]-1 and b[0]+b[2]<=panel[0]+panel[2]+1,\
-                    f"{tab}: {name} {b} hors du panneau {panel}"
+                assert contains(card,b),f"{section}: {name} {b} hors de {card_key} {card}"
                 assert b[0]>=column[0]-1 and b[0]+b[2]<=column[1]+1,\
-                    f"{tab}: {name} {b} hors de la colonne de cartes {column}"
-        # Captures du défaut signalé, aux deux positions qui le montrent.
-        for key,shot in (("share-settings-card","audit-channel-share"),("share-dock-card","audit-channel-dock")):
-            if tab=="channel" and shot not in captured and key in data:
+                    f"{section}: {name} {b} hors de la colonne de contenu {column}"
+        # Captures des cartes de partage, entièrement visibles.
+        for key,shot in (("share-settings-card","audit-share"),("share-dock-card","audit-share-dock")):
+            if section=="share" and shot not in captured and key in data:
                 b=data[key]
-                if p[1]+120<b[1] and b[1]+b[3]<p[1]+p[3]-12:
+                if viewport[0]<b[1] and b[1]+b[3]<viewport[1]:
                     f.capture(shot);captured.add(shot)
-        offset=data["scroll-offset-settings"][3]
+        offset=data.get("scroll-offset-settings-"+section,[0,0,0,0])[3]
         if previous is not None and offset==previous:
             break
         previous=offset
-        f.point(p[0]+p[2]/2,p[1]+p[3]-80)
+        f.point(area[0]+area[2]/2,area[1]+area[3]-40)
         f.xdo("click","--repeat",6,"--delay",8,5);time.sleep(.35)
-    missing=[name for name in REQUIRED[tab] if name not in seen]
-    assert not missing,f"{tab}: contrôles absents pendant le défilement : {missing}"
+    missing=[name for name in REQUIRED[section] if name not in seen]
+    assert not missing,f"{section}: contrôles absents pendant le défilement : {missing}"
 
-def audit_tabs(f,destination):
-    assert abs(f.bounds("settings-panel")[2]-280)<1
-    for tab in ("general","audio","channel","shortcuts","advanced"):
-        audit_tab(f,tab,destination)
-    print("OK audit : tous les contrôles des cinq onglets tiennent dans leur carte",flush=True)
+def audit_sections(f,destination):
+    for section in CARD_CONTROLS:
+        audit_section(f,section)
+    print("OK audit : tous les contrôles des rubriques tiennent dans leur carte",flush=True)
 
 
 def exercise(window,process,log,destination):
@@ -195,10 +214,10 @@ def exercise(window,process,log,destination):
         wait(lambda:name in read("preview-layout.json"),f"Contrôle absent : {name}")
         for _ in range(60):
             try:
-                b=bounds(name);p=bounds("settings-panel")
+                b=bounds(name);p=bounds("settings-scroll-area")
             except (FileNotFoundError,KeyError,json.JSONDecodeError):
                 time.sleep(.05);continue
-            if b[1]>p[1]+115 and b[1]+b[3]<p[1]+p[3]-12:
+            if b[1]>p[1]+4 and b[1]+b[3]<p[1]+p[3]-4:
                 # La trace est publiée à la peinture : après le dernier cran de
                 # molette il faut une image de plus pour que le rect se pose.
                 # Rendu sans ce délai, le clic partait 63 px trop bas et le menu
@@ -208,8 +227,8 @@ def exercise(window,process,log,destination):
                     if bounds(name)==b:return b
                 except (FileNotFoundError,KeyError,json.JSONDecodeError):pass
                 continue
-            point(p[0]+p[2]/2,p[1]+p[3]-80)
-            xdo("click",5 if b[1]>p[1]+115 else 4);time.sleep(.08)
+            point(p[0]+p[2]/2,p[1]+p[3]-40)
+            xdo("click",5 if b[1]>p[1]+4 else 4);time.sleep(.08)
         raise AssertionError(f"Contrôle hors du défilement : {name} {bounds(name)}")
     def click(name,scroll=True):
         b=show(name) if scroll else bounds(name)
@@ -239,13 +258,13 @@ def exercise(window,process,log,destination):
         time.sleep(.2);path=destination/f"settings-{name}.png"
         subprocess.run(["import","-window",window,str(path)],check=True,timeout=8)
         return path
-    def ensure(name,predicate,message,attempts=3):
+    def ensure(name,predicate,message,attempts=3,scroll=True):
         """Clique jusqu'à ce que l'état attendu soit mémorisé (3 essais bornés).
 
         Sous Lavapipe, un clic synthétique peut partir pendant une image lente
         et ne rien toucher ; l'échec final reste nommé."""
         for _ in range(attempts):
-            click(name)
+            click(name,scroll)
             deadline=time.monotonic()+2.5
             while time.monotonic()<deadline:
                 try:
@@ -254,7 +273,7 @@ def exercise(window,process,log,destination):
                 time.sleep(.05)
         raise AssertionError(message)
     def top():
-        p=bounds("settings-panel");point(p[0]+150,p[1]+180)
+        p=bounds("settings-scroll-area");point(p[0]+p[2]/2,p[1]+p[3]/2)
         xdo("click","--repeat",30,"--delay",8,4);time.sleep(.2)
     def ensure_key(name,keys,predicate,message):
         for _ in range(3):
@@ -272,7 +291,18 @@ def exercise(window,process,log,destination):
                 except (FileNotFoundError,KeyError,json.JSONDecodeError):pass
                 time.sleep(.05)
         raise AssertionError(message)
-    def tab(name):click("settings-tab-"+name,False);top()
+    def section(name):
+        """Ouvre une rubrique par sa navigation, puis remonte en haut."""
+        for _ in range(3):
+            click("settings-nav-"+name,False)
+            try:
+                wait(lambda:read("preview-interactions.json")["settings"]["section"]==name,"")
+                break
+            except AssertionError:
+                pass
+        else:
+            raise AssertionError(f"Rubrique non ouverte : {name}")
+        time.sleep(.3);top()
     def contains(outer,inner):
         return (outer[0]-1<=inner[0] and outer[1]-1<=inner[1]
                 and inner[0]+inner[2]<=outer[0]+outer[2]+1
@@ -305,29 +335,32 @@ def exercise(window,process,log,destination):
         time.sleep(.35)
         return layout()
     xdo("windowactivate","--sync",window)
-    assert abs(bounds("settings-panel")[2]-280)<1
-    for name in ("general","audio","channel","shortcuts","advanced"):
-        assert contains(bounds("settings-tab-"+name),bounds("settings-label-"+name)),f"Libellé hors de son onglet : {name}"
-    card=bounds("settings-background-card")
-    for scope in ("chat","channels","members","soundboard","memeboard","transcription","pins"):
-        assert contains(card,bounds("settings-background-row-"+scope)),f"Réglage hors de sa carte : {scope}"
-    capture("general-top")
-    # Ordre Tauri de Général (`SettingsPanel.tsx:439-611`) : Apparence,
-    # Taille du texte (ajout GPUI, sous Apparence), fonds, profil, puis la
-    # carte Langue → Canal au démarrage → Rejoindre en vocal.
-    sections=("settings-appearance-card","settings-text-card","settings-background-card","settings-profile-card","settings-locale-card")
+    wait(lambda:read("preview-interactions.json")["settings"]["section"]=="appearance",
+         "La fenêtre Paramètres ne s'ouvre pas sur Apparence")
     initial=layout()
+    panel=initial["settings-panel"]
+    assert 840<=panel[2]<=882,f"Fenêtre Paramètres mal dimensionnée : {panel}"
+    assert read("preview-interactions.json")["blocking_overlay"],"La fenêtre Paramètres doit être modale"
+    for name in SECTIONS:
+        item=initial["settings-nav-"+name]
+        assert contains(panel,item),f"Rubrique hors de la fenêtre : {name}"
+        assert contains(item,initial["settings-nav-label-"+name]),f"Libellé hors de sa rubrique : {name}"
+    tops=[initial["settings-nav-"+name][1] for name in SECTIONS]
+    assert tops==sorted(tops),"Ordre de la navigation inattendu"
+    content=initial["settings-content"]
+    assert initial["settings-nav-appearance"][0]+initial["settings-nav-appearance"][2]<content[0], \
+        "Le contenu chevauche la navigation"
+    card=initial["settings-background-card"]
+    for scope in ("chat","channels","members","soundboard","memeboard","transcription","pins"):
+        assert contains(card,initial["settings-background-row-"+scope]),f"Réglage hors de sa carte : {scope}"
+    capture("appearance-top")
+    # Apparence : thème, taille du texte puis fonds ; la langue et la sauvegarde
+    # du profil ont leur propre rubrique.
+    sections=("settings-appearance-card","settings-text-card","settings-background-card")
     tops=[initial[key][1] for key in sections]
-    assert tops==sorted(tops),f"Ordre des sections de Général différent de Tauri : {dict(zip(sections,tops))}"
-    locale=initial["settings-locale-card"]
-    assert contains(locale,initial["settings-language"]),"Langue hors de sa carte"
-    assert contains(locale,initial["settings-default-channel"]),"Canal au démarrage hors de sa carte"
-    assert initial["settings-language"][1] < initial["settings-default-channel"][1], \
-        "Canal au démarrage doit suivre Langue"
-    # Les trois blocs de disposition ne vivent plus dans Général.
-    assert "page-disposition" not in initial,"La disposition est encore rendue dans Général"
-    assert "settings-disposition-card" not in initial,"La carte Disposition est encore dans Général"
-    assert "settings-disposition-advanced" not in initial,"« Disposition avancée » n'appartient pas à Général"
+    assert tops==sorted(tops),f"Ordre des cartes d'Apparence : {dict(zip(sections,tops))}"
+    for name in ("settings-locale-card","settings-profile-card","page-disposition","settings-disposition-card"):
+        assert name not in initial,f"{name} ne doit plus être rendu dans Apparence"
     # Survol de la couleur personnalisée : la roue reste entière. Le bouton du
     # sélecteur, plus petit et calé en haut à gauche, y peignait un carré
     # sombre au survol tant que la roue était dessous.
@@ -339,9 +372,34 @@ def exercise(window,process,log,destination):
     assert not dark,f"Zone sombre dans la roue au survol : {len(dark)} pixels"
     click("accent-custom");capture("custom-accent");key("Escape")
     ensure("theme-sion-light",lambda:prefs()["theme_id"]=="sion-light","Le thème clair n’est pas mémorisé")
+    capture("appearance-light")
     ensure("theme-sion-dark",lambda:prefs()["theme_id"]=="sion-dark","Le thème sombre n’est pas mémorisé")
-    # Canal au démarrage : liste peinte avec le logo de chaque salon. Un
-    # textual d'abord : « Rejoindre en vocal » ne doit pas apparaître.
+
+    # Recherche : insensible aux accents, la navigation ne garde que ce qui
+    # correspond. Les rects d'une rubrique masquée restent dans la trace, d'où
+    # la vérification par position (la rubrique trouvée remonte sous la recherche).
+    search=initial["settings-search"]
+    point(search[0]+search[2]/2,search[1]+search[3]/2);xdo("click",1);time.sleep(.2)
+    xdo("type","--window",window,"--delay",30,"camera")
+    wait(lambda:bounds("settings-nav-camera")[1]<bounds("settings-search")[1]+80,
+         "La recherche « camera » ne trouve pas Caméra")
+    capture("search-camera")
+    key("ctrl+a");key("BackSpace")
+    xdo("type","--window",window,"--delay",30,"gif")
+    wait(lambda:bounds("settings-nav-links")[1]<bounds("settings-search")[1]+80,
+         "La recherche « gif » ne trouve pas Liens et GIF")
+    key("ctrl+a");key("BackSpace")
+    wait(lambda:abs(bounds("settings-nav-links")[1]-initial["settings-nav-links"][1])<1,
+         "La navigation ne revient pas après la recherche")
+
+    # Langue et démarrage : Langue → Canal au démarrage → Rejoindre en vocal.
+    section("language")
+    current=layout()
+    locale=current["settings-locale-card"]
+    assert contains(locale,current["settings-language"]),"Langue hors de sa carte"
+    assert contains(locale,current["settings-default-channel"]),"Canal au démarrage hors de sa carte"
+    assert current["settings-language"][1] < current["settings-default-channel"][1], \
+        "Canal au démarrage doit suivre Langue"
     menu_layout=open_channel_menu()
     capture("channel-menu")
     menu=menu_layout["default-channel-menu"]
@@ -381,14 +439,17 @@ def exercise(window,process,log,destination):
             wait(lambda:"setting-auto-join-voice" in read("preview-layout.json"),
                  "« Rejoindre en vocal » absent pour un salon vocal")
     ensure("setting-auto-join-voice",lambda:prefs()["auto_join_voice"],"Connexion automatique non mémorisée")
-    capture("general-bottom")
+    capture("language")
     after=layout()
     assert contains(after["settings-default-channel"],after["settings-default-channel-icon"]), \
         "Le logo du canal choisi sort du champ"
-    painted(destination/"settings-general-bottom.png",after["settings-default-channel-icon"],3,
+    painted(destination/"settings-language.png",after["settings-default-channel-icon"],3,
             "Le logo du canal choisi n'est pas peint dans le champ")
-    tab("audio");wait(lambda:read("preview-interactions.json")["audio_settings_active"],"Cycle de vie Audio absent")
+
+    # Audio : cycle de vie des périphériques, puis réglages mémorisés.
+    section("audio");wait(lambda:read("preview-interactions.json")["audio_settings_active"],"Cycle de vie Audio absent")
     capture("audio-top")
+    assert "audio-camera" not in read("preview-layout.json"),"Le lien vers Caméra fait doublon avec sa rubrique"
     ensure("audio-test-speaker",lambda:read("preview-settings-action.json")["action"]=="speaker","Test haut-parleur non raccordé")
     b=show("audio-threshold");point(b[0]+b[2]*.65,b[1]+b[3]/2);xdo("click",1)
     wait(lambda:prefs()["mic_threshold"]>.04,"Le seuil micro ne suit pas le curseur")
@@ -396,8 +457,15 @@ def exercise(window,process,log,destination):
     ensure("setting-join-muted",lambda:prefs()["join_muted"],"Arrivée micro coupé non mémorisée")
     ensure("setting-muted-alert",lambda:not prefs()["muted_speak_alert"],"Alerte micro coupé non mémorisée")
     capture("audio-bottom")
-    tab("channel");wait(lambda:not read("preview-interactions.json")["audio_settings_active"],"Audio reste actif après changement d’onglet")
-    capture("channel-top")
+
+    # Caméra : même cycle de vie que l'audio (énumération des périphériques).
+    section("camera")
+    wait(lambda:read("preview-interactions.json")["settings"]["page"]=="Camera","Caméra ne charge pas sa page")
+    capture("camera")
+
+    # Transcription et IA.
+    section("transcription");wait(lambda:not read("preview-interactions.json")["audio_settings_active"],"Audio reste actif après changement de rubrique")
+    capture("transcription")
     choose("settings-transcription-model",1,lambda:prefs()["transcription_preset"]=="whisper-base")
     wait(lambda:prefs()["transcription_preset"]=="whisper-base","Modèle non mémorisé")
     choose("settings-transcription-language",3,lambda:prefs()["transcription_language"]=="en")
@@ -409,16 +477,19 @@ def exercise(window,process,log,destination):
     choose("settings-transcription-model",4,lambda:prefs()["transcription_preset"]=="parakeet-v3")
     wait(lambda:prefs()["transcription_preset"]=="parakeet-v3","Parakeet non mémorisé")
     # Revenir à Whisper : le sélecteur de langue reste alors rendu, et l'audit
-    # de containment qui visite l'onglet plus tard vérifie un contrôle réel au
-    # lieu d'un rectangle laissé par une frame précédente.
+    # de containment qui visite la rubrique plus tard vérifie un contrôle réel
+    # au lieu d'un rectangle laissé par une frame précédente.
     choose("settings-transcription-model",1,lambda:prefs()["transcription_preset"]=="whisper-base")
     wait(lambda:prefs()["transcription_preset"]=="whisper-base","Retour à Whisper non mémorisé")
-    # Aperçus de liens : défauts GPUI (serveur puis appareil, chiffrés coupés)
+
+    # Liens et GIF : défauts GPUI (serveur puis appareil, chiffrés coupés)
     # puis les trois contrôles.
+    section("links")
     assert prefs()["link_previews"] is True,"Aperçus désactivés par défaut"
     assert prefs()["preview_source"]=="server_then_client","Source par défaut inattendue"
     assert prefs()["previews_in_encrypted_rooms"] is False,"Aperçus chiffrés activés par défaut"
     show("settings-link-previews-source");show("setting-link-previews-encrypted")
+    capture("links")
     choose("settings-link-previews-source",2,lambda:prefs()["preview_source"]=="server")
     wait(lambda:prefs()["preview_source"]=="server","Source « serveur » non mémorisée")
     choose("settings-link-previews-source",3,lambda:prefs()["preview_source"]=="client")
@@ -427,16 +498,30 @@ def exercise(window,process,log,destination):
     ensure("setting-link-previews-encrypted",lambda:not prefs()["previews_in_encrypted_rooms"],"Aperçus chiffrés non désactivés")
     ensure("setting-link-previews",lambda:not prefs()["link_previews"],"Aperçus non désactivés")
     ensure("setting-gifs",lambda:prefs()["enable_gifs"],"GIF non activés")
+
+    # Notifications et sons.
+    section("notifications");capture("notifications-top")
     ensure("notification-mode-all",lambda:prefs()["notification_mode"]=="all","Notifications non mémorisées")
     ensure("cue-preview-join",lambda:read("preview-settings-action.json")=={"action":"cue-preview","key":"join"},"Préécoute mal ciblée")
     ensure_key("cue-source-join",["Down","Down","Return"],
                lambda:"url" in read("preview-interactions.json")["fields"],"Import URL non ouvert")
     key("Escape");wait(lambda:not read("preview-interactions.json")["fields"],"Le formulaire URL ne rend pas les paramètres")
-    show("cue-preview-undeafen");capture("channel-bottom")
-    tab("shortcuts")
+    wait(lambda:read("preview-interactions.json")["settings"]["section"]=="notifications",
+         "Après le formulaire URL, la fenêtre ne revient pas sur Notifications")
+    show("cue-preview-undeafen");capture("notifications-bottom")
+
+    # Partage d'écran.
+    section("share");capture("share")
+
+    # Raccourcis.
+    section("shortcuts")
     ensure_key("record-shortcut-mute",["F7"],lambda:prefs()["mute_shortcut"]=="f7","Raccourci non mémorisé")
     capture("shortcuts")
-    tab("advanced");capture("advanced-top")
+
+    # Mises à jour, outils, diagnostic, sauvegarde : la page Avancé de Tauri,
+    # découpée ; ses données ne sont chargées qu'une fois.
+    section("updates");capture("updates")
+    section("tools");capture("tools")
     data=read("preview-interactions.json")["advanced"]["data"]
     assert set(data["tools"])=={"yt-dlp"},"Outil non supprimé des réglages"
     assert data["video_module"]["ok"],"Module vidéo intégré absent"
@@ -445,71 +530,72 @@ def exercise(window,process,log,destination):
     assert "advanced-video-module-card" not in read("preview-layout.json"),"Carte du module affichée sans panne"
     card=bounds("advanced-yt-dlp-card")
     assert contains(card,bounds("advanced-ytdlp-state")),"État de yt-dlp hors de sa carte"
-    show("advanced-ytdlp-state");capture("advanced-ytdlp")
+    # Gérer les modèles : la page Modèles s'ouvre dans la fenêtre, avec un retour.
+    ensure("advanced-models",lambda:read("preview-interactions.json")["settings"]["page"]=="Models",
+           "« Gérer les modèles » n'ouvre pas la page Modèles")
+    wait(lambda:read("preview-interactions.json")["settings"]["section"]=="tools",
+         "La page Modèles doit rester sous « Modèles et outils »")
+    capture("models")
+    ensure("settings-back",lambda:read("preview-interactions.json")["settings"]["page"]=="About",
+           "Le retour ne ramène pas à Modèles et outils",scroll=False)
+    section("diagnostic")
     ensure("advanced-diagnostic",lambda:read("preview-settings-action.json")["action"]=="settings-diagnostic-export","Diagnostic non raccordé")
-    capture("advanced-bottom")
-    # « Disposition avancée » : repliée par défaut, tout en bas de l'onglet,
-    # puis dépliée — les trois cartes doivent réapparaître dans la colonne.
-    show("settings-disposition-advanced")
-    collapsed=layout()
-    assert "page-disposition" not in collapsed,"La disposition doit être repliée par défaut"
-    assert "settings-disposition-card" not in collapsed,"Les cartes de disposition sont déjà dépliées"
-    assert collapsed["settings-disposition-advanced"][1] > collapsed["advanced-purge-card"][1], \
-        "« Disposition avancée » doit être en bas de l'onglet Avancé"
-    capture("advanced-disposition-collapsed")
-    ensure("settings-disposition-advanced",lambda:"page-disposition" in read("preview-layout.json"),
-           "« Disposition avancée » ne se déplie pas")
+    capture("diagnostic")
+    section("storage")
+    current=layout()
+    assert current["settings-profile-card"][1] < current["advanced-purge-card"][1], \
+        "La sauvegarde du profil doit précéder la purge du cache"
+    capture("storage")
+
+    # Disposition : les trois cartes sont rendues d'emblée, sans section repliée.
+    section("layout")
     wait(lambda:all(name in read("preview-layout.json") for name in
-                    ("settings-disposition-card","settings-modules-card","settings-sizes-card")),
-         "Les trois cartes de disposition ne sont pas rendues")
-    wait(lambda:"settings-disposition-advanced-hint" in read("preview-layout.json"),
-         "La phrase d'aide de « Disposition avancée » est absente")
-    expanded=layout()
-    assert expanded["advanced-purge-card"][1] < expanded["settings-disposition-advanced"][1], \
-        "« Disposition avancée » n'est plus la dernière carte de l'onglet"
-    for name in ("settings-disposition-card","settings-modules-card","settings-sizes-card"):
-        b=expanded[name]
-        assert b[0]>=expanded["settings-panel"][0]-1 and b[0]+b[2]<=expanded["settings-panel"][0]+281, \
-            f"{name} déborde la colonne de 280 px"
-    capture("advanced-disposition")
-    # Preuves visuelles des trois cartes, une par écran à 280 px.
-    show("settings-disposition-card");capture("advanced-disposition-menu")
-    show("settings-modules-card");capture("advanced-disposition-modules")
-    show("settings-sizes-card");capture("advanced-disposition-sizes")
-    # Audit générique de largeur : chaque onglet est défilé en entier et chaque
-    # contrôle enregistré doit rester dans sa carte et dans le panneau 280 px.
-    audit_tabs(feedback.Fixture(window,process,log,destination),destination)
+                    ("settings-disposition-card","settings-modules-card","settings-sizes-card","settings-disposition-advanced-hint")),
+         "Les cartes de disposition ne sont pas rendues")
+    assert "settings-disposition-advanced" not in read("preview-layout.json"),"Le dépliant « Disposition avancée » est encore rendu"
+    capture("layout")
+    show("settings-modules-card");capture("layout-modules")
+    show("settings-sizes-card");capture("layout-sizes")
+
+    # Audit générique de largeur : chaque rubrique est défilée en entier et
+    # chaque contrôle enregistré doit rester dans sa carte et dans la colonne.
+    audit_sections(feedback.Fixture(window,process,log,destination),destination)
+
+    # Fermer par le fond, puis rouvrir par la roue dentée : Apparence.
+    xdo("mousemove","--window",window,40,450);time.sleep(.15);xdo("click",1)
+    wait(lambda:read("preview-interactions.json")["settings"] is None,"Un clic hors de la fenêtre ne la ferme pas")
+    wait(lambda:not read("preview-interactions.json")["blocking_overlay"],"Le chat reste bloqué après fermeture")
+    capture("closed")
+    b=bounds("profile-settings");point(b[0]+b[2]/2,b[1]+b[3]/2);xdo("click",1)
+    wait(lambda:read("preview-interactions.json")["settings"] is not None,"La roue dentée ne rouvre pas les Paramètres")
+    key("Escape")
+    wait(lambda:read("preview-interactions.json")["settings"] is None,"Échap ne ferme pas les Paramètres")
     assert "could not find asset" not in log.read_text(),"Icône absente dans les paramètres"
-    print("OK paramètres : thèmes, défaut vocal, audio, notifications, GIF, sons/URL, raccourcis, outils et diagnostic",flush=True)
+    print("OK paramètres : fenêtre, recherche, thèmes, langue et canal, audio, caméra, transcription, liens, sons, raccourcis, outils, diagnostic, sauvegarde, disposition",flush=True)
 
 def exercise_english(window,process,log,destination):
-    """Audit des cinq onglets, puis les deux surfaces neuves, en anglais : les
-    libellés sont plus longs, c'est le cas limite de la colonne de 280 px."""
+    """Audit des rubriques en anglais : libellés plus longs, cas limite de la
+    navigation (228 px) et de la colonne de contenu."""
     f=feedback.Fixture(window,process,log,destination)
     f.xdo("windowactivate","--sync",window)
+    f.wait(lambda:"settings-panel" in f.load("preview-layout.json"),"Fenêtre Paramètres absente (EN)")
+    time.sleep(.5)
+    initial=f.load("preview-layout.json")
+    for name in SECTIONS:
+        assert contains(initial["settings-nav-"+name],initial["settings-nav-label-"+name]), \
+            f"Libellé anglais hors de sa rubrique : {name}"
+    f.capture("appearance-en")
 
     def show(name):
         f.wait(lambda:name in f.load("preview-layout.json"),f"Contrôle absent : {name}")
         for _ in range(200):
-            b,p=f.bounds(name),f.bounds("settings-panel")
-            if p[1]+115<b[1] and b[1]+b[3]<p[1]+p[3]-12:return b
-            f.point(p[0]+p[2]/2,p[1]+p[3]-80)
-            f.xdo("click",5 if b[1]>p[1]+115 else 4);time.sleep(.08)
+            b,p=f.bounds(name),f.bounds("settings-scroll-area")
+            if p[1]+4<b[1] and b[1]+b[3]<p[1]+p[3]-4:return b
+            f.point(p[0]+p[2]/2,p[1]+p[3]-40)
+            f.xdo("click",5 if b[1]>p[1]+4 else 4);time.sleep(.08)
         raise AssertionError(f"Contrôle inaccessible en anglais : {name}")
 
-    def inside(inner,outer):
-        return (outer[0]-1<=inner[0] and outer[1]-1<=inner[1]
-                and inner[0]+inner[2]<=outer[0]+outer[2]+1
-                and inner[1]+inner[3]<=outer[1]+outer[3]+1)
-
-    # Ordre Tauri de Général, libellés anglais.
-    f.click("settings-tab-general");time.sleep(.45)
-    order_keys=("settings-appearance-card","settings-text-card","settings-background-card","settings-profile-card","settings-locale-card")
-    f.wait(lambda:all(name in f.load("preview-layout.json") for name in order_keys),"Sections de Général absentes (EN)")
-    general=f.load("preview-layout.json")
-    tops=[general[name][1] for name in order_keys]
-    assert tops==sorted(tops),f"Ordre des sections de Général EN : {dict(zip(order_keys,tops))}"
-    assert "page-disposition" not in general,"Disposition encore rendue dans Général (EN)"
+    f.click("settings-nav-language");time.sleep(.45)
     show("settings-default-channel")
     f.click("settings-default-channel")
     f.wait(lambda:"default-channel-menu" in f.load("preview-layout.json"),"Liste des canaux absente (EN)")
@@ -521,48 +607,23 @@ def exercise_english(window,process,log,destination):
            "Canal au démarrage non mémorisé (EN)")
     f.wait(lambda:"setting-auto-join-voice" in f.load("preview-layout.json"),
            "« Rejoindre en vocal » absent pour un vocal (EN)")
-    f.capture("general-channel-en")
+    f.capture("language-en")
 
-    # « Disposition avancée » repliée en bas d'Avancé, dépliée à la demande.
-    f.click("settings-tab-advanced")
-    show("settings-disposition-advanced")
-    advanced=f.load("preview-layout.json")
-    assert "page-disposition" not in advanced,"Disposition dépliée par défaut (EN)"
-    assert advanced["settings-disposition-advanced"][1] > advanced["advanced-purge-card"][1], \
-        "« Disposition avancée » n'est pas en bas de l'onglet (EN)"
-    f.click("settings-disposition-advanced")
-    f.wait(lambda:"page-disposition" in f.load("preview-layout.json"),"Section non dépliée (EN)")
+    f.click("settings-nav-layout")
     f.wait(lambda:all(name in f.load("preview-layout.json") for name in
                       ("settings-disposition-card","settings-modules-card","settings-sizes-card")),
            "Cartes de disposition absentes (EN)")
-    expanded=f.load("preview-layout.json")
-    for name in ("settings-disposition-card","settings-modules-card","settings-sizes-card"):
-        b=expanded[name]
-        assert b[0]>=expanded["settings-panel"][0]-1 and b[0]+b[2]<=expanded["settings-panel"][0]+281, \
-            f"{name} déborde la colonne de 280 px (EN)"
-    f.capture("disposition-advanced-en")
+    f.capture("layout-en")
     show("settings-modules-card")
-    f.capture("disposition-advanced-modules-en")
+    f.capture("layout-modules-en")
 
-    # Audit des cinq onglets, section dépliée : ses trois cartes doivent tenir
-    # dans la colonne de 280 px, libellés anglais plus longs compris.
-    audit_tabs(f,destination)
+    audit_sections(f,destination)
 
-    # Carte yt-dlp : même contenu qu'en français, libellés plus longs.
-    f.click("settings-tab-advanced")
-    p=f.bounds("settings-panel")
-    for _ in range(120):
-        try:
-            b=f.bounds("advanced-ytdlp-state")
-        except (FileNotFoundError,KeyError,json.JSONDecodeError):
-            time.sleep(.1);continue
-        if p[1]+115<b[1] and b[1]+b[3]<p[1]+p[3]-12:break
-        f.point(p[0]+p[2]/2,p[1]+p[3]-80)
-        f.xdo("click",5 if b[1]>p[1]+115 else 4);time.sleep(.08)
-    else:raise AssertionError("Carte yt-dlp inaccessible en anglais")
-    f.capture("advanced-ytdlp-en")
+    f.click("settings-nav-tools");time.sleep(.45)
+    show("advanced-ytdlp-state")
+    f.capture("tools-en")
     assert "could not find asset" not in log.read_text(),"Icône absente dans les paramètres EN"
-    print("OK paramètres EN : ordre de Général, liste des canaux avec logos, « Disposition avancée » repliée/dépliée",flush=True)
+    print("OK paramètres EN : navigation, liste des canaux avec logos, disposition et audit des rubriques",flush=True)
 
 if __name__=="__main__":
     if os.environ.get("SION_GPUI_HEADLESS") != "1":

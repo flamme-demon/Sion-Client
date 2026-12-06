@@ -102,7 +102,9 @@ def exercise(window, process, log, destination):
                        check=True, timeout=10)
 
     def panel():
-        return bounds("settings-panel")
+        # Zone défilante de la rubrique (la fenêtre Paramètres entière porte
+        # aussi la navigation et l'en-tête).
+        return bounds("settings-scroll-area")
 
     def inside(rect, frame):
         return (frame[0] - 1 <= rect[0] and rect[0] + rect[2] <= frame[0] + frame[2] + 1
@@ -111,12 +113,12 @@ def exercise(window, process, log, destination):
     def wheel(down):
         p = panel()
         xdo("mousemove", "--window", window, round(p[0] + p[2] / 2),
-            round(p[1] + p[3] - 60 if down else p[1] + 150))
+            round(p[1] + p[3] - 40 if down else p[1] + 40))
         xdo("click", 5 if down else 4)
         time.sleep(.09)
 
     def show(name):
-        """Amène le contrôle dans la zone visible du panneau Réglages."""
+        """Amène le contrôle dans la zone visible de la rubrique."""
         wait_for(lambda: name in load("preview-layout.json"), f"Contrôle absent : {name}")
         for _ in range(320):
             try:
@@ -124,7 +126,7 @@ def exercise(window, process, log, destination):
             except (FileNotFoundError, KeyError, json.JSONDecodeError):
                 time.sleep(.05)
                 continue
-            top, bottom = p[1] + 120, p[1] + p[3] - 14
+            top, bottom = p[1] + 4, p[1] + p[3] - 4
             if b[1] > top and b[1] + b[3] < bottom:
                 time.sleep(.22)
                 if bounds(name) == b:
@@ -194,33 +196,21 @@ def exercise(window, process, log, destination):
     assert subprocess.check_output(["xdotool", "getwindowfocus"], text=True).strip() == window, \
         "La fenêtre de test n'a pas le focus"
     wait_for(lambda: (profile / "preview-layout.json").is_file(), "Trace de rectangles absente")
-    wait_for(lambda: "settings-panel" in load("preview-layout.json"), "Le panneau Réglages n'est pas ouvert")
-    assert abs(panel()[2] - 280) < 1, panel()
+    wait_for(lambda: "settings-panel" in load("preview-layout.json"), "La fenêtre Paramètres n'est pas ouverte")
 
-    # La section a quitté Général : l'onglet ne garde que l'apparence, la
-    # langue et le canal au démarrage.
-    wait_for(lambda: "settings-appearance-card" in load("preview-layout.json"), "Général absent")
+    # La disposition a sa rubrique : Apparence ne la rend pas.
+    wait_for(lambda: "settings-appearance-card" in load("preview-layout.json"), "Apparence absente")
     assert "page-disposition" not in load("preview-layout.json"), \
-        "La disposition ne doit plus être rendue dans Général"
-    # L'onglet Avancé porte la section repliée, tout en bas.
-    tab = bounds("settings-tab-advanced")
-    point(tab)
+        "La disposition ne doit pas être rendue dans Apparence"
+    nav = bounds("settings-nav-layout")
+    point(nav)
     xdo("click", 1)
     time.sleep(.8)
-    wait_for(lambda: "settings-disposition-advanced" in load("preview-layout.json"),
-             "En-tête « Disposition avancée » absent")
-    assert "page-disposition" not in load("preview-layout.json"), \
-        "« Disposition avancée » doit être repliée par défaut"
-    show("settings-disposition-advanced")
-    collapsed = load("preview-layout.json")
-    assert collapsed["settings-disposition-advanced"][1] > collapsed["advanced-purge-card"][1], \
-        "« Disposition avancée » doit être en bas de l'onglet Avancé"
-    click_visible("settings-disposition-advanced")
-    wait_for(lambda: "page-disposition" in load("preview-layout.json"),
-             "La section repliée ne se déplie pas")
     wait_for(lambda: all(name in load("preview-layout.json") for name in
-                         ("settings-disposition-card", "settings-modules-card", "settings-sizes-card")),
+                         ("page-disposition", "settings-disposition-card", "settings-modules-card", "settings-sizes-card")),
              "Les trois cartes de disposition ne sont pas rendues")
+    assert "settings-disposition-advanced" not in load("preview-layout.json"), \
+        "Le dépliant « Disposition avancée » ne doit plus exister"
     # Les trois sélecteurs tiennent dans leur carte, libellés compris.
     disposition = bounds("settings-disposition-card")
     for name in ("settings-disposition-sidebar-mode", "settings-disposition-sidebar-side",
@@ -231,29 +221,28 @@ def exercise(window, process, log, destination):
     # Passe anglaise courte (audit §5 F1) : la séquence de gestes ci-dessous ne
     # contient aucune assertion dépendante de la langue, elle reste donc dans la
     # seule passe FR. L'anglais garde ce que la longueur de ses libellés peut
-    # casser : section repliée par défaut, en bas de l'onglet, trois cartes au
-    # dépliage, et containment des trois sélecteurs + libellés à 280 px.
+    # casser : trois cartes dans la rubrique Disposition, et containment des
+    # trois sélecteurs + libellés.
     if language == "en":
         show("settings-disposition-sidebar-mode")
         capture("haut")
         checks = [
-            "advanced tab keeps Disposition avancée collapsed by default",
-            "Disposition avancée sits below advanced-purge-card",
-            "expanding renders the three disposition cards",
-            "the three selectors and labels stay inside settings-disposition-card at 280 px",
+            "the Layout section renders the three disposition cards",
+            "Appearance no longer renders the disposition",
+            "the three selectors and labels stay inside settings-disposition-card",
         ]
         (destination / f"disposition-{scenario}.json").write_text(json.dumps({
             "scenario": scenario,
             "language": language,
             "mode": "english-short",
-            "page": "settings-advanced-disposition",
+            "page": "settings-layout",
             "checks": checks,
             "captures": [str(destination / f"disposition-{language}-haut.png")],
             "layout": state()["layout"],
             "panels": state()["panels"],
         }, indent=2) + "\n")
-        print("OK disposition EN court : replié en bas de l'onglet Avancé, déplié, "
-              "trois cartes, trois sélecteurs et libellés dans 280 px", flush=True)
+        print("OK disposition EN court : rubrique Disposition, trois cartes, "
+              "trois sélecteurs et libellés dans leur carte", flush=True)
         return
 
     show("settings-disposition-sidebar-mode")
@@ -337,13 +326,13 @@ def exercise(window, process, log, destination):
         "scenario": scenario,
         "language": language,
         "mode": "french-exhaustive",
-        "page": "settings-advanced-disposition",
+        "page": "settings-layout",
         "checks": checks,
         "captures": [str(destination / f"disposition-{language}-{name}.png") for name in ("haut", "bas")],
         "layout": state()["layout"],
         "panels": state()["panels"],
     }, indent=2) + "\n")
-    print(f"OK disposition FR exhaustif ({scenario}) : Paramètres → Avancé → Disposition avancée dépliée, sélecteurs, tailles, reset, largeur, modules, Échap",
+    print(f"OK disposition FR exhaustif ({scenario}) : Paramètres → Disposition, sélecteurs, tailles, reset, largeur, modules, Échap",
           flush=True)
 
 

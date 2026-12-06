@@ -26,11 +26,11 @@ def contains(outer, inner):
 def show(f, name):
     f.wait(lambda: name in f.load("preview-layout.json"), f"Contrôle absent : {name}")
     for _ in range(100):
-        bounds, panel = f.bounds(name), f.bounds("settings-panel")
-        if panel[1]+135 <= bounds[1] and bounds[1]+bounds[3] <= panel[1]+panel[3]-16:
+        bounds, panel = f.bounds(name), f.bounds("settings-scroll-area")
+        if panel[1]+4 <= bounds[1] and bounds[1]+bounds[3] <= panel[1]+panel[3]-4:
             return
-        f.point(panel[0]+panel[2]/2, panel[1]+panel[3]-70)
-        f.xdo("click", 5 if bounds[1] >= panel[1]+135 else 4)
+        f.point(panel[0]+panel[2]/2, panel[1]+panel[3]-40)
+        f.xdo("click", 5 if bounds[1] >= panel[1]+4 else 4)
         time.sleep(.07)
     raise AssertionError(f"Contrôle inaccessible : {name}, {f.bounds(name)}")
 
@@ -122,7 +122,8 @@ def models(loaded):
         action = f.load("preview-model-action.json")
         assert action["command"] == "asr-delete" and action["fields"]["confirmed_external"]
         f.wait(lambda:f"model-{button}-missing" in f.load("preview-layout.json"), "Statut non actualisé")
-        f.click("settings-tab-advanced")
+        f.click("settings-nav-tools")
+        f.wait(lambda: (f.status()["settings"] or {}).get("section") == "tools", "Rubrique Modèles et outils non ouverte")
         show(f,"advanced-tts-chatterbox")
         assert "model-advanced-tts-chatterbox-installed" in f.load("preview-layout.json")
         f.click("advanced-tts-chatterbox")
@@ -136,7 +137,7 @@ def models(loaded):
         f.wait(lambda:f.load("preview-model-action.json")["command"]=="asr-delete" and f.load("preview-model-action.json")["fields"]["model"]=="whisper-base", "Suppression du modèle privé absente")
         f.wait(lambda:"model-asr-install-whisper-base-missing" in f.load("preview-layout.json"), "Modèle privé toujours affiché installé")
         f.capture("models-manager")
-        print("OK modèles : états cohérents Canal/Avancé/Modèles, confirmation partagée, annulation et suppression simulée", flush=True)
+        print("OK modèles : états cohérents Transcription/Outils/Modèles, confirmation partagée, annulation et suppression simulée", flush=True)
     return exercise
 
 

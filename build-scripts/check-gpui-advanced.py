@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise Advanced settings on the private display and a disposable profile.
+"""Exercise the Updates, Tools, Diagnostics and Backup sections of the settings
+window (Tauri's Advanced page) on the private display and a disposable profile.
 
 Installer/network/export dialogs are simulated. Cache purge uses the production
 backend, only inside this fixture's temporary profile. No account or audio.
@@ -24,16 +25,35 @@ def exercise(window, process, log, destination):
     def show(name):
         f.wait(lambda: name in f.load("preview-layout.json"), f"Contrôle absent : {name}")
         for _ in range(140):
-            b, p = f.bounds(name), f.bounds("settings-panel")
-            if p[1]+130 <= b[1] and b[1]+b[3] <= p[1]+p[3]-12:
+            b, p = f.bounds(name), f.bounds("settings-scroll-area")
+            if p[1]+4 <= b[1] and b[1]+b[3] <= p[1]+p[3]-4:
                 return b
-            # La molette doit être envoyée au milieu du panneau : le bas est
-            # occupé par la barre d'actions fixe, qui absorbe le clic 5 et
-            # laissait la carte yt-dlp hors de vue (d'où un champ vide).
             f.point(p[0]+p[2]/2, p[1]+p[3]/2)
-            f.xdo("click", 5 if b[1] > p[1]+130 else 4)
+            f.xdo("click", 5 if b[1] > p[1]+4 else 4)
             time.sleep(.07)
         raise AssertionError(f"Contrôle inaccessible : {name}")
+
+    def go(section):
+        """Ouvre une rubrique de la fenêtre Paramètres par sa navigation (que
+        la molette fait défiler dans une petite fenêtre)."""
+        name = "settings-nav-"+section
+        for _ in range(40):
+            b, area = f.bounds(name), f.bounds("settings-nav-area")
+            if area[1] <= b[1] and b[1]+b[3] <= area[1]+area[3]:
+                break
+            f.point(area[0]+area[2]/2, area[1]+area[3]/2)
+            f.xdo("click", 5 if b[1] > area[1] else 4)
+            time.sleep(.1)
+        time.sleep(.2)
+        for _ in range(3):
+            f.click(name)
+            try:
+                f.wait(lambda: (f.status()["settings"] or {}).get("section") == section, "")
+                time.sleep(.3)
+                return
+            except AssertionError:
+                pass
+        raise AssertionError(f"Rubrique non ouverte : {section}")
 
     def click(name):
         response = f.profile/"preview-advanced-action.json"
@@ -85,20 +105,27 @@ def exercise(window, process, log, destination):
                 time.sleep(.15)
         raise AssertionError("Saisie yt-dlp impossible après quatre essais")
 
-    f.click("settings-tab-advanced")
-    f.wait(lambda: advanced() is not None and not advanced()["busy"], "Avancé ne s’ouvre pas")
-    # Le module vidéo n'a de carte qu'en panne, la reprise 2.0 que si un profil
-    # 2.0 reste à reprendre, et les comptes-rendus vivent sur la page Modèles.
-    cards = ["update", "diagnostic", "tts", "yt-dlp", "models", "purge"]
-    f.wait(lambda: all(f"advanced-{card}-card" in f.load("preview-layout.json") for card in cards),
-           "La géométrie des cartes Avancé n’est pas encore disponible")
-    geometry = f.load("preview-layout.json")
-    tops = [geometry[f"advanced-{card}-card"][1] for card in cards]
-    assert tops == sorted(tops), "Ordre des cartes différent de Tauri"
-    for name in cards:
-        b = geometry[f"advanced-{name}-card"]
-        assert b[2] <= 250 and b[3] > 40, f"Carte écrasée ou débordante : {name} {b}"
-    f.capture("advanced-top")
+    # La page Avancé de Tauri est découpée en quatre rubriques. Le module vidéo
+    # n'a de carte qu'en panne, la reprise 2.0 que si un profil 2.0 reste à
+    # reprendre, et les comptes-rendus vivent sur la page Modèles.
+    content = None
+    for section, cards in (("updates", ["update"]), ("tools", ["tts", "yt-dlp", "models"]),
+                           ("diagnostic", ["diagnostic"]), ("storage", ["purge"])):
+        go(section)
+        f.wait(lambda: advanced() is not None and not advanced()["busy"], f"{section} ne charge pas ses données")
+        f.wait(lambda: all(f"advanced-{card}-card" in f.load("preview-layout.json") for card in cards),
+               f"Cartes absentes de la rubrique {section}")
+        time.sleep(.3)
+        geometry = f.load("preview-layout.json")
+        content = geometry["settings-content"]
+        tops = [geometry[f"advanced-{card}-card"][1] for card in cards]
+        assert tops == sorted(tops), f"Ordre des cartes différent de Tauri : {section}"
+        for name in cards:
+            b = geometry[f"advanced-{name}-card"]
+            assert b[2] <= content[2]+1 and b[3] > 40, f"Carte écrasée ou débordante : {name} {b}"
+        f.capture(f"advanced-{section}")
+
+    go("diagnostic")
 
     click("advanced-diagnostic-mode")
     completed()
@@ -114,6 +141,7 @@ def exercise(window, process, log, destination):
     completed()
     assert not advanced()["data"]["diagnostic"]["actif"], "Diagnostic non désactivé"
     # Module vidéo en état de marche : aucune carte, ni champ ffmpeg.
+    go("tools")
     layout = f.load("preview-layout.json")
     assert "advanced-video-module-card" not in layout, "Carte du module vidéo affichée alors qu’il fonctionne"
     assert "advanced-tauri-import-card" not in layout, "Reprise 2.0 proposée sans profil 2.0 à reprendre"
@@ -186,6 +214,7 @@ def exercise(window, process, log, destination):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fixture")
     original_preferences = (f.profile/"preferences.json").read_bytes()
+    go("storage")
 
     def open_purge():
         # `preview-layout.json` conserve les clés des contrôles déjà rendus :
@@ -237,36 +266,30 @@ def exercise(window, process, log, destination):
     assert not advanced()["flags"]["purge-confirm"], "Confirmation restée ouverte"
     show("advanced-feedback-purge")
     f.capture("advanced-purged")
-    # « Disposition avancée » : repliée par défaut tout en bas, dépliée pour
-    # vérifier que les trois cartes de l'ancienne page Disposition restent
-    # dans la colonne de 280 px.
-    show("settings-disposition-advanced")
-    closed = f.load("preview-layout.json")
-    assert closed["settings-disposition-advanced"][1] > closed["advanced-purge-card"][1], \
-        "« Disposition avancée » n'est pas en bas de l'onglet"
-    assert "page-disposition" not in closed, "« Disposition avancée » est dépliée par défaut"
-    f.capture("advanced-disposition-closed")
-    f.click("settings-disposition-advanced")
-    f.wait(lambda: "page-disposition" in f.load("preview-layout.json"),
-           "« Disposition avancée » ne se déplie pas")
-    f.wait(lambda: all(f"settings-{card}-card" in f.load("preview-layout.json")
-                       for card in ("disposition", "modules", "sizes")),
-           "Cartes de disposition absentes")
-    open_layout = f.load("preview-layout.json")
-    for card in ("disposition", "modules", "sizes"):
-        b = open_layout[f"settings-{card}-card"]
-        assert b[2] <= 250 and b[3] > 40, f"Carte écrasée ou débordante : {card} {b}"
-    f.capture("advanced-disposition")
+    # Fenêtre étroite : chaque contrôle reste dans la colonne de contenu.
     f.xdo("windowsize", window, 950, 650)
     f.wait(lambda: f.bounds("settings-panel")[3] < 650, "La fenêtre étroite n’a pas été rendue")
-    for name in ["advanced-diagnostic-mode", "advanced-diagnostic", "advanced-ytdlp-state", "advanced-models", "advanced-purge",
-                 "settings-disposition-sidebar-mode", "module-members-toggle", "size-right-plus"]:
-        show(name)
-        b, p = f.bounds(name), f.bounds("settings-panel")
-        assert p[0] <= b[0] and b[0]+b[2] <= p[0]+p[2]+1, f"Contrôle débordant en fenêtre étroite : {name}"
+    # La navigation doit avoir repris sa place dans la fenêtre redimensionnée
+    # avant de viser une rubrique : un clic sur l'ancienne position tomberait
+    # sur le fond et fermerait la fenêtre.
+    def settled():
+        layout = f.load("preview-layout.json")
+        panel, nav = layout["settings-panel"], layout["settings-nav-area"]
+        return panel[0] <= nav[0] and nav[1]+nav[3] <= panel[1]+panel[3]
+    f.wait(settled, "Navigation non recalée après redimensionnement")
+    time.sleep(.5)
+    for section, names in (("diagnostic", ["advanced-diagnostic-mode", "advanced-diagnostic"]),
+                           ("tools", ["advanced-ytdlp-state", "advanced-models"]),
+                           ("storage", ["advanced-purge"]),
+                           ("layout", ["settings-disposition-sidebar-mode", "module-members-toggle", "size-right-plus"])):
+        go(section)
+        for name in names:
+            show(name)
+            b, p = f.bounds(name), f.bounds("settings-content")
+            assert p[0]-1 <= b[0] and b[0]+b[2] <= p[0]+p[2]+1, f"Contrôle débordant en fenêtre étroite : {name}"
     f.capture("advanced-narrow")
     assert "could not find asset" not in log.read_text(), "Asset manquant"
-    print("OK Avancé : ordre Sion, diagnostic/rapports, chemins saisis/bouton/Entrée et remise à zéro, versions, erreur et nouvel essai simulés ; purge réelle isolée, données préservées, « Disposition avancée » repliée/dépliée et fenêtre étroite", flush=True)
+    print("OK Avancé : quatre rubriques, diagnostic/rapports, chemins saisis/bouton/Entrée et remise à zéro, versions, erreur et nouvel essai simulés ; purge réelle isolée, données préservées et fenêtre étroite", flush=True)
 
 
 if __name__ == "__main__":

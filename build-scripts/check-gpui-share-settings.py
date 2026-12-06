@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Contrôle les réglages de partage d'écran dans Paramètres → Canal.
+"""Contrôle les réglages de partage d'écran dans Paramètres → Partage d'écran
+(et les aperçus de liens dans Paramètres → Liens et GIF).
 
 Reproduit l'ordre, les libellés partagés et la visibilité conditionnelle du
 modal Tauri (`ScreenShareOptionsModal.tsx`) : qualité automatique, codec,
@@ -82,18 +83,18 @@ def exercise(window, process, log, destination):
 
     def show(name):
         for _ in range(60):
-            data = snapshot(name, "settings-panel")
-            b, p = data[name], data["settings-panel"]
-            if b[1] > p[1] + 115 and b[1] + b[3] < p[1] + p[3] - 12:
+            data = snapshot(name, "settings-scroll-area")
+            b, p = data[name], data["settings-scroll-area"]
+            if b[1] >= p[1] + 4 and b[1] + b[3] <= p[1] + p[3] - 4:
                 # La trace est publiée à la peinture : après le dernier cran de
                 # molette, il faut une image de plus pour que le rect se pose,
                 # sinon le clic part à côté (mesuré : 63 px trop bas).
                 time.sleep(.25)
-                if snapshot(name, "settings-panel")[name] == b:
+                if snapshot(name, "settings-scroll-area")[name] == b:
                     return b
                 continue
-            f.point(p[0] + p[2] / 2, p[1] + p[3] - 80)
-            f.xdo("click", 5 if b[1] > p[1] + 115 else 4)
+            f.point(p[0] + p[2] / 2, p[1] + p[3] - 40)
+            f.xdo("click", 5 if b[1] > p[1] + 4 else 4)
             time.sleep(.08)
         raise AssertionError(f"Contrôle hors du défilement : {name} {layout().get(name)}")
 
@@ -150,14 +151,25 @@ def exercise(window, process, log, destination):
         return path
 
     def top():
-        p = f.bounds("settings-panel")
-        f.point(p[0] + 150, p[1] + 180)
+        p = f.bounds("settings-scroll-area")
+        f.point(p[0] + p[2] / 2, p[1] + p[3] / 2)
         f.xdo("click", "--repeat", 30, "--delay", 8, 4)
         time.sleep(.2)
 
+    def go(section):
+        for _ in range(3):
+            f.click("settings-nav-" + section)
+            try:
+                f.wait(lambda: (f.status()["settings"] or {}).get("section") == section, "")
+                time.sleep(.3)
+                top()
+                return
+            except AssertionError:
+                pass
+        raise AssertionError(f"Rubrique non ouverte : {section}")
+
     f.xdo("windowactivate", "--sync", window)
-    f.click("settings-tab-channel")
-    top()
+    go("links")
     # Aperçus de liens : mêmes contrôles et mêmes défauts en FR et EN.
     assert prefs()["link_previews"] is True, "Aperçus désactivés par défaut"
     assert prefs()["preview_source"] == "server_then_client", "Source d'aperçu par défaut inattendue"
@@ -166,7 +178,7 @@ def exercise(window, process, log, destination):
     show("settings-link-previews-source")
     show("setting-link-previews-encrypted")
     capture("link-previews")
-    top()
+    go("share")
     show("share-settings-card")
     data = snapshot("share-settings-card", *SHARE_KEYS)
     card = data["share-settings-card"]
@@ -211,8 +223,8 @@ def exercise(window, process, log, destination):
            "Retour en automatique impossible")
     assert_absent(ADVANCED_KEYS, "Les plafonds restent affichés en automatique", duration=3)
 
-    # Mode d'affichage et hauteur du partage (ex-page Disposition) : la carte
-    # « Partage d'écran » de Canal les porte désormais.
+    # Mode d'affichage et hauteur du partage (ex-page Disposition) : la
+    # rubrique « Partage d'écran » les porte.
     show("share-dock-floating")
     ensure("share-dock-floating", lambda: prefs()["layout"]["share_floating"] is True,
            "Carte flottante non choisie")
@@ -222,21 +234,22 @@ def exercise(window, process, log, destination):
     ensure("share-height-plus", lambda: prefs()["layout"]["share_height_vh"] == height + 5,
            "Hauteur du partage non modifiée")
     assert "share-dock-floating" in layout() and "share-dock-inline" in layout(), \
-        "Contrôles du mode de partage absents de Canal"
-    # Les deux options tiennent dans la carte : empilées, même largeur, et rien
-    # ne dépasse du panneau de 280 px. La carte est amenée entièrement dans le
-    # viewport avant de comparer (une carte à cheval sur le bas reste normale).
+        "Contrôles du mode de partage absents de la rubrique"
+    # Les deux options tiennent dans la carte, même largeur, sans se
+    # chevaucher, et rien ne dépasse de la colonne de contenu. La carte est
+    # amenée entièrement dans le viewport avant de comparer.
     show("share-dock-card")
-    data = snapshot("share-dock-card", "settings-panel", *DOCK_KEYS)
-    dock, panel = data["share-dock-card"], data["settings-panel"]
-    assert contains(panel, dock), f"Carte Affichage du partage hors du panneau : {dock}"
+    data = snapshot("share-dock-card", "settings-content", *DOCK_KEYS)
+    dock, panel = data["share-dock-card"], data["settings-content"]
+    assert contains(panel, dock), f"Carte Affichage du partage hors de la colonne : {dock}"
     for key in DOCK_KEYS:
         assert contains(dock, data[key]), f"{key} hors de la carte Affichage du partage : {data[key]} vs {dock}"
     inline, floating = data["share-dock-inline"], data["share-dock-floating"]
     assert abs(inline[2] - floating[2]) <= 1, \
         f"Options du partage de largeurs inégales : {inline} vs {floating}"
-    assert inline[1] + inline[3] <= floating[1] or floating[1] + floating[3] <= inline[1], \
-        f"Les options du partage ne sont pas empilées à 280 px : {inline} / {floating}"
+    assert (inline[1] + inline[3] <= floating[1] or floating[1] + floating[3] <= inline[1]
+            or inline[0] + inline[2] <= floating[0] or floating[0] + floating[2] <= inline[0]), \
+        f"Les options du partage se chevauchent : {inline} / {floating}"
     capture("dock")
     top()
     capture("auto-retour")
