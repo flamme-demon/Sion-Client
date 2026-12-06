@@ -1,155 +1,6 @@
 use super::*;
 
 impl SionApp {
-    pub(super) fn render_settings_panel(
-        &mut self,
-        page: Page,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette;
-        let mut tabs = div()
-            .flex()
-            .gap(px(2.))
-            .px(px(12.))
-            .pb(px(8.))
-            .flex_shrink_0();
-        for (id, label, icon, target) in [
-            (
-                "general",
-                "settings.tabGeneral",
-                IconName::Settings,
-                Page::Appearance,
-            ),
-            (
-                "audio",
-                "settings.tabAudio",
-                IconName::Headphone,
-                Page::Audio,
-            ),
-            (
-                "channel",
-                "settings.tabChannel",
-                IconName::Hash,
-                Page::ChatSettings,
-            ),
-            (
-                "shortcuts",
-                "settings.tabShortcuts",
-                IconName::Keyboard,
-                Page::Shortcuts,
-            ),
-            (
-                "advanced",
-                "settings.tabAdvanced",
-                IconName::Wrench,
-                Page::About,
-            ),
-        ] {
-            let selected = page == target
-                || (target == Page::Audio && page == Page::Camera)
-                || (target == Page::About
-                    && !matches!(
-                        page,
-                        Page::Appearance
-                            | Page::Audio
-                            | Page::Camera
-                            | Page::ChatSettings
-                            | Page::Shortcuts
-                    ));
-            tabs = tabs.child(
-                self.control(
-                    SharedString::from(format!("settings-tab-{id}")),
-                    UiAction::Page(target),
-                    cx,
-                )
-                .relative()
-                .flex_grow_1()
-                .flex_shrink_0()
-                .px(px(4.))
-                .h(px(48.))
-                .flex_col()
-                .gap(px(2.))
-                .rounded(px(12.))
-                .text_size(px(11.))
-                .line_height(relative(1.2))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(selected, |d| d.bg(p.secondary_container).text_color(p.text))
-                .child(Icon::new(icon).size(px(16.)))
-                .child(
-                    div()
-                        .relative()
-                        .whitespace_nowrap()
-                        .child(t(label))
-                        .child(self.record_bounds(&format!("settings-label-{id}"))),
-                )
-                .child(self.record_bounds(&SharedString::from(format!("settings-tab-{id}")))),
-            );
-        }
-        // `with_scrollbar` garde un handle persistant par clé
-        // (components.rs::scroll_handle) : Audio et Caméra partageaient
-        // « settings », et l'entrée Caméra est en bas de la page Audio. Le clic
-        // ouvrait donc la page Caméra avec l'offset de l'Audio, en-tête
-        // au-dessus du clip. Un handle et un id propres à Caméra gardent
-        // l'ancrage pendant le défilement de cette page sans hériter de
-        // l'autre ; les autres pages conservent le handle « settings ».
-        let (scroll_key, scroll_id) = if page == Page::Camera {
-            ("settings-camera", "settings-camera-scroll")
-        } else {
-            ("settings", "settings-scroll")
-        };
-        let content = self.render_settings(page, window, cx);
-        div()
-            .relative()
-            .w(px(280.))
-            .min_w(px(280.))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .bg(p.surface)
-            .child(self.record_bounds("settings-panel"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .pt(px(20.))
-                    .px(px(20.))
-                    .pb(px(12.))
-                    .child(Icon::new(IconName::Settings).size(px(16.)))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .flex_1()
-                            .child(t("settings.title")),
-                    )
-                    .child(
-                        self.icon_control("close-settings", IconName::X, UiAction::Close, cx)
-                            .relative()
-                            .child(self.record_bounds("close-settings"))
-                            .size(px(20.)),
-                    ),
-            )
-            .child(tabs)
-            .child(self.model_delete_confirmation(cx))
-            .child(
-                self.with_scrollbar(
-                    scroll_key,
-                    ScrollbarAxis::Vertical,
-                    div()
-                        .id(scroll_id)
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(px(16.))
-                        .pb(px(16.))
-                        .child(content),
-                ),
-            )
-            .into_any_element()
-    }
     pub(super) fn render_settings(
         &mut self,
         page: Page,
@@ -160,10 +11,12 @@ impl SionApp {
         match page {
             Page::Profile => return self.render_account_profile(window, cx),
             Page::Appearance => {
-                body = self.appearance_controls(cx);
+                body = self.appearance_controls(super::appearance::AppearancePart::Look, cx);
             }
             Page::Audio => return self.render_audio_settings(cx),
-            Page::ChatSettings => return self.render_chat_settings(cx),
+            Page::ChatSettings => {
+                return self.render_chat_settings(super::settings_parity::ChatPart::Notifications, cx)
+            }
             Page::Models => return self.render_models(cx),
             Page::Camera => {
                 let settings = self.camera_effects.editing.clone();
@@ -487,7 +340,9 @@ impl SionApp {
                     .child(self.caption(t("gpui.ui.notifications_are_silent_while_you_use_the_sion_window_your_desktop_ca")));
             }
             Page::Shortcuts => return self.render_shortcut_settings(cx),
-            Page::About => return self.render_advanced_settings(cx),
+            Page::About => {
+                return self.render_advanced_settings(super::advanced_settings::AdvancedPart::Updates, cx)
+            }
             _ => {}
         }
         body.into_any_element()

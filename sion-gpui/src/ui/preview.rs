@@ -1778,7 +1778,8 @@ impl SionApp {
                     inventory.to_string(),
                 )
                 .unwrap();
-                self.open_page(Page::ChatSettings, window, cx);
+                // Les états de modèle se lisent dans « Transcription et IA ».
+                self.open_settings_section(settings_window::SettingsSection::Transcription, window, cx);
             }
             "parity-onboarding" | "parity-onboarding-en" => {
                 // Juste après une inscription : profil vide, assistant ouvert

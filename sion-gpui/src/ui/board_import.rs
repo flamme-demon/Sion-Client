@@ -3624,7 +3624,7 @@ impl SionApp {
         // L'écran du découpeur montre déjà la vidéo : la vignette du clip
         // préparé ne reste que pour le mème sans découpeur (durée inconnue).
         if has_source && prepared && meme && self.import_trim.is_none() {
-            let mut preview = self.settings_card().gap(px(8.));
+            let mut preview = self.settings_card().bg(self.palette.card).gap(px(8.));
             if let Some(thumbnail) = info["thumbnail"].as_str() {
                 preview = preview.child(self.watch_image(thumbnail, 512));
                 if let Some(image) = self.images.get(thumbnail) {

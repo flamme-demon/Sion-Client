@@ -1,5 +1,15 @@
 use super::*;
 
+/// Morceaux de l'ancien onglet Avancé, répartis entre cinq rubriques.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AdvancedPart {
+    Updates,
+    Tools,
+    Diagnostic,
+    Storage,
+    Layout,
+}
+
 impl SionApp {
     pub(super) fn advanced_section(command: &str, fields: &Value) -> &'static str {
         if command.starts_with("settings-diagnostic-") {
@@ -163,7 +173,8 @@ impl SionApp {
         #[cfg(not(debug_assertions))]
         let _ = (command, fields);
     }
-    pub(super) fn render_advanced_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Une rubrique tirée de l'ancien onglet Avancé.
+    pub(super) fn render_advanced_settings(&self, part: AdvancedPart, cx: &mut Context<Self>) -> AnyElement {
         let data = self
             .overlay
             .as_ref()
@@ -171,11 +182,30 @@ impl SionApp {
             .unwrap_or_default();
         let p = self.palette;
         let busy = self.overlay.as_ref().is_some_and(|o| o.request.is_some());
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(
+        let body = div().flex().flex_col().gap(px(16.));
+        if part == AdvancedPart::Layout {
+            // Les trois cartes de l'ancienne page Disposition, toujours
+            // ouvertes : la rubrique a maintenant sa place dans la navigation.
+            return body
+                .child(
+                    div()
+                        .relative()
+                        .px(px(4.))
+                        .text_size(px(11.))
+                        .line_height(relative(1.45))
+                        .text_color(p.muted)
+                        .child(t("gpui.dispositionAdvancedHint"))
+                        .child(self.record_bounds("settings-disposition-advanced-hint")),
+                )
+                .child(self.layout_controls(cx))
+                .into_any_element();
+        }
+        if part == AdvancedPart::Diagnostic {
+            return body.child(self.render_diagnostic_card(&data, busy, cx)).into_any_element();
+        }
+        if part == AdvancedPart::Updates {
+            return body
+                .child(
                 self.settings_card()
                     .gap(px(14.))
                     .child(
@@ -191,14 +221,25 @@ impl SionApp {
                     )))
                     .child(self.render_update_card_body(cx))
                     .child(self.record_bounds("advanced-update-card")),
-            )
-            .child(self.render_diagnostic_card(&data, busy, cx))
-            // Le module vidéo ne se montre que en panne : quand tout marche,
-            // ses versions de bibliothèques n'apprennent rien à personne.
-            .when(
-                !data["video_module"].is_null() && data["video_module"]["ok"] != true,
-                |body| body.child(self.render_video_module_card(&data)),
-            );
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.outline)
+                        .text_center()
+                        .child(t_args(
+                            "gpui.gpuiVersion",
+                            &[("version", env!("CARGO_PKG_VERSION").into())],
+                        )),
+                )
+                .into_any_element();
+        }
+        // Le module vidéo ne se montre que en panne : quand tout marche,
+        // ses versions de bibliothèques n'apprennent rien à personne.
+        let mut tools = body.when(
+            !data["video_module"].is_null() && data["video_module"]["ok"] != true,
+            |body| body.child(self.render_video_module_card(&data)),
+        );
         let mut tts = self
             .settings_card()
             .gap(px(8.))
@@ -258,7 +299,7 @@ impl SionApp {
                 );
             }
         }
-        body = body.child(tts.child(self.record_bounds("advanced-tts-card")).child(self.advanced_feedback_for("tts")))
+        tools = tools.child(tts.child(self.record_bounds("advanced-tts-card")).child(self.advanced_feedback_for("tts")))
             .child(self.render_tool_card("yt-dlp", &data, busy, cx)).child(
             // Les modèles s'installent, se mettent à jour et se suppriment sur
             // leur page : ici, seulement le chemin pour y aller.
@@ -318,26 +359,18 @@ impl SionApp {
                 .text_color(p.error),
             );
         }
-        if data["tauri_import_offered"] == true {
-            body = body.child(self.render_tauri_import_card(busy, cx));
+        if part == AdvancedPart::Tools {
+            return tools.into_any_element();
         }
-        body = body
+        // Sauvegarde et cache : reprise de Sion 2.0 si elle est proposée,
+        // puis la purge du cache.
+        let mut storage = div().flex().flex_col().gap(px(16.));
+        if data["tauri_import_offered"] == true {
+            storage = storage.child(self.render_tauri_import_card(busy, cx));
+        }
+        storage
             .child(purge.child(self.advanced_feedback_for("purge")))
-            // « Disposition avancée » : les trois cartes de l'ancienne page
-            // Disposition, repliées en bas de l'onglet, état gardé pour la
-            // session.
-            .child(self.layout_advanced_section(self.disposition_advanced_open, cx));
-        body.child(
-            div()
-                .text_size(px(11.))
-                .text_color(p.outline)
-                .text_center()
-                .child(t_args(
-                    "gpui.gpuiVersion",
-                    &[("version", env!("CARGO_PKG_VERSION").into())],
-                )),
-        )
-        .into_any_element()
+            .into_any_element()
     }
     fn advanced_title(&self, key: &'static str) -> Div {
         div()

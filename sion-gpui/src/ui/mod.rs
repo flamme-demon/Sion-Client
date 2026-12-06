@@ -59,6 +59,7 @@ mod room_settings;
 mod scroll;
 mod settings;
 mod settings_parity;
+mod settings_window;
 mod share_options;
 #[cfg(all(debug_assertions, feature = "native-voice"))]
 mod share_preview;
@@ -240,16 +241,15 @@ enum OverlayKind {
 impl OverlayKind {
     /// Vrai si cette surface recouvre le chat et doit donc couper ses gestes.
     ///
-    /// Les panneaux Paramètres (`desktop.rs:539`) et Compte
-    /// (`dialogs.rs:18`) sont des colonnes latérales rendues **à côté** du
-    /// chat, pas des modales : Tauri laisse le chat utilisable panneau ouvert
-    /// (dépôt de fichier, collage d'image, menu contextuel des messages). Toute
-    /// autre variante (`Form`, `Image`, `Player`, aperçus, page modale) est une
-    /// vraie modale et bloque le chat. Match exhaustif volontaire : une
+    /// Le panneau Compte (`dialogs.rs:18`) est une colonne rendue **à côté**
+    /// du chat, pas une modale : le chat reste utilisable panneau ouvert (dépôt
+    /// de fichier, collage d'image, menu contextuel des messages). Toute autre
+    /// variante (`Form`, `Image`, `Player`, aperçus, fenêtre Paramètres, page
+    /// modale) est une vraie modale et bloque le chat. Match exhaustif volontaire : une
     /// nouvelle variante d'overlay doit décider explicitement de son camp.
     fn blocks_chat(&self) -> bool {
         match self {
-            Self::Page(page) => !(page.settings_panel() || page.account_panel()),
+            Self::Page(page) => !page.account_panel(),
             Self::ChatVideo
             | Self::MessagePreview(_)
             | Self::Form(_)
@@ -384,8 +384,8 @@ enum UiAction {
     ShareOptions(bool),
     /// Replier / déplier « Réglages avancés » dans la fenêtre d'options.
     ShareOptionsAdvanced,
-    /// Replier / déplier « Disposition avancée » en bas de Paramètres → Avancé.
-    DispositionAdvanced,
+    /// Ouvrir une rubrique de la fenêtre Paramètres.
+    SettingsSection(settings_window::SettingsSection),
     /// Ouvrir la liste des salons du « Canal au démarrage ».
     DefaultChannelPicker,
     /// Fermer la fenêtre d'options (Annuler, clic dehors, Échap).
@@ -1028,9 +1028,10 @@ pub struct SionApp {
     board_layout_keys: [u64; 2],
     emoji_search: Entity<InputState>,
     gif_search: Entity<InputState>,
-    /// État de session de « Disposition avancée » (Paramètres → Avancé) :
-    /// replié par défaut, gardé quand on change d'onglet.
-    disposition_advanced_open: bool,
+    /// Rubrique affichée dans la fenêtre Paramètres, gardée pour la session.
+    settings_section: settings_window::SettingsSection,
+    /// Recherche de la navigation des Paramètres.
+    settings_search: Entity<InputState>,
     /// Liste des salons du « Canal au démarrage », ouverte par le champ.
     default_channel_open: bool,
     /// Recherche de cette liste, affichée au-delà de quinze salons.
@@ -1282,6 +1283,9 @@ impl SionApp {
         });
         let default_channel_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_channels")));
+        let settings_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("gpui.settingsWindow.search"))
+        });
         let accent_picker = cx.new(|cx| {
             gpui_component::color_picker::ColorPickerState::new(window, cx)
                 .default_value(rgb(preferences.accent_custom.unwrap_or(preferences.accent)))
@@ -1481,6 +1485,7 @@ impl SionApp {
             cx.subscribe(&board_search[1], |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&emoji_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&default_channel_search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&settings_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&gif_search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.request_gifs(cx);
@@ -1686,7 +1691,8 @@ impl SionApp {
             board_layout_keys: [0; 2],
             emoji_search,
             gif_search,
-            disposition_advanced_open: false,
+            settings_section: settings_window::SettingsSection::Appearance,
+            settings_search,
             default_channel_open: false,
             default_channel_search,
             emoji_picker: None,
@@ -5343,10 +5349,7 @@ impl SionApp {
                 }
                 cx.notify();
             }
-            UiAction::DispositionAdvanced => {
-                self.disposition_advanced_open = !self.disposition_advanced_open;
-                cx.notify();
-            }
+            UiAction::SettingsSection(section) => self.open_settings_section(section, window, cx),
             UiAction::DefaultChannelPicker => {
                 self.default_channel_open = true;
                 self.default_channel_search
@@ -7868,11 +7871,7 @@ impl Render for SionApp {
             }
         }) {
             root = root.child(self.render_account_popup(page, window, cx));
-        } else if self.image_gallery.is_some()
-            || self.overlay.as_ref().is_some_and(
-                |overlay| !matches!(&overlay.kind, OverlayKind::Page(page) if page.settings_panel()),
-            )
-        {
+        } else if self.image_gallery.is_some() || self.overlay.is_some() {
             root = root.child(self.render_overlay(window, cx));
         }
         // Bandeau d'état : au-dessus de tout le contenu, jamais cliquable.
@@ -8023,6 +8022,15 @@ impl Render for SionApp {
             // Champ ajouté hors du macro : un champ de plus dans le `json!`
             // géant dépassait la limite de récursion du crate.
             interactions["blocking_overlay"] = json!(blocking_overlay);
+            // Fenêtre Paramètres : rubrique affichée et page chargée (null
+            // fenêtre fermée), pour les harnais.
+            interactions["settings"] = json!(self.overlay.as_ref().and_then(|o| match &o.kind {
+                OverlayKind::Page(page) if page.settings_panel() => Some(json!({
+                    "section": self.settings_section.id(),
+                    "page": format!("{page:?}"),
+                })),
+                _ => None,
+            }));
             // Champ de formulaire qui a le focus : le harnais vérifie qu'un
             // geste amène bien la saisie au bon endroit.
             interactions["focused_field"] = json!(self.overlay.as_ref().and_then(|o| {
@@ -8521,23 +8529,23 @@ mod overlay_blocking_tests {
     fn pages() -> Vec<(Page, bool)> {
         let mut pages = vec![
             (Page::Profile, true),
-            (Page::Appearance, true),
-            (Page::ChatSettings, true),
-            (Page::Audio, true),
-            (Page::Camera, true),
-            (Page::Models, true),
+            (Page::Appearance, false),
+            (Page::ChatSettings, false),
+            (Page::Audio, false),
+            (Page::Camera, false),
+            (Page::Models, false),
             (Page::Security, true),
             (Page::Devices, true),
             (Page::Ignored, true),
-            (Page::Shortcuts, true),
-            (Page::About, true),
+            (Page::Shortcuts, false),
+            (Page::About, false),
             (Page::Discover, false),
             (Page::People, false),
             (Page::Space, false),
             (Page::Admin, false),
         ];
         #[cfg(debug_assertions)]
-        pages.push((Page::Notifications, true));
+        pages.push((Page::Notifications, false));
         pages
     }
 

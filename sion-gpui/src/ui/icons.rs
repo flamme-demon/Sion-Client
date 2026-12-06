@@ -68,6 +68,14 @@ pub(super) enum IconName {
     History,
     Link,
     LogOut,
+    Palette,
+    Layout,
+    Globe,
+    Bell,
+    Captions,
+    Package,
+    Activity,
+    HardDrive,
 }
 
 impl IconName {
@@ -163,6 +171,14 @@ impl From<IconName> for Icon {
             IconName::History => "sion/history.svg",
             IconName::Link => "sion/link.svg",
             IconName::LogOut => "sion-real/LogOut.svg",
+            IconName::Palette => "sion/palette.svg",
+            IconName::Layout => "sion/layout.svg",
+            IconName::Globe => "sion/globe.svg",
+            IconName::Bell => "sion/bell.svg",
+            IconName::Captions => "sion/captions.svg",
+            IconName::Package => "sion/package.svg",
+            IconName::Activity => "sion/activity.svg",
+            IconName::HardDrive => "sion/hard-drive.svg",
         };
         Icon::empty().path(path)
     }

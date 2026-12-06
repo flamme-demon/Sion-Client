@@ -673,6 +673,12 @@ impl SionApp {
     }
 
     pub(super) fn open_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        // Une page de réglages ouverte de l'extérieur (roue dentée, menu du
+        // micro…) montre sa rubrique ; une rubrique déjà choisie qui affiche
+        // cette page reste en place.
+        if page.settings_panel() && !self.settings_section.shows(&page) {
+            self.settings_section = settings_window::SettingsSection::from_page(&page);
+        }
         // La page « Gérer l'Espace » est remplacée par la fenêtre à onglets ;
         // tous ses points d'entrée passent par ici.
         if page == Page::Space {
@@ -1246,6 +1252,12 @@ impl SionApp {
             return self.render_image_lightbox(window, cx);
         }
         if self.overlay.as_ref().is_some_and(|o| matches!(o.kind, OverlayKind::ChatVideo)) { return self.render_chat_video(window, cx); }
+        if let Some(page) = self.overlay.as_ref().and_then(|o| match &o.kind {
+            OverlayKind::Page(page) if page.settings_panel() => Some(page.clone()),
+            _ => None,
+        }) {
+            return self.render_settings_window(page, window, cx);
+        }
         if self
             .overlay
             .as_ref()

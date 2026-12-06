@@ -1,8 +1,18 @@
 use super::*;
 use gpui_component::color_picker::ColorPicker;
 
+/// Morceaux de l'ancien onglet Général, répartis entre trois rubriques.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AppearancePart {
+    Look,
+    Locale,
+    Backup,
+}
+
 impl SionApp {
-    pub(super) fn appearance_controls(&mut self, cx: &mut Context<Self>) -> Div {
+    /// Une rubrique de la fenêtre Paramètres : `Look` (thème, accent, texte,
+    /// fonds), `Locale` (langue et démarrage) ou `Backup` (export du profil).
+    pub(super) fn appearance_controls(&mut self, part: AppearancePart, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let mut themes = div().flex().flex_col().gap(px(6.));
         let mut choices: Vec<(String, String, Option<String>)> = [
@@ -553,7 +563,7 @@ impl SionApp {
         let text = self
             .settings_card_keyed("settings-text-card")
             .gap(px(12.))
-            .child(self.heading(t("gpui.textProfile")))
+            .child(self.heading(t("gpui.textCard")))
             .child(
                 div()
                     .flex()
@@ -572,19 +582,16 @@ impl SionApp {
                         self.button("font-plus", "+", UiAction::Font(1.), cx),
                     )),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(appearance)
+        let body = div().flex().flex_col().gap(px(16.));
+        match part {
             // Taille du texte : sous Apparence, sa place logique (le réglage
-            // n'existe pas chez Tauri, il reste dans Général).
-            .child(text)
-            .child(backgrounds)
-            .child(profile)
-            // Ordre Tauri de Général (`SettingsPanel.tsx:580-611`) : Langue,
-            // puis Canal au démarrage, puis « Rejoindre en vocal » (vocal seul).
-            .child(locale)
+            // n'existe pas chez Tauri).
+            AppearancePart::Look => body.child(appearance).child(text).child(backgrounds),
+            // Ordre Tauri (`SettingsPanel.tsx:580-611`) : Langue, puis Canal
+            // au démarrage, puis « Rejoindre en vocal » (vocal seul).
+            AppearancePart::Locale => body.child(locale),
+            AppearancePart::Backup => body.child(profile),
+        }
     }
 
     /// Salons proposés comme canal au démarrage : les salons rejoints, hors

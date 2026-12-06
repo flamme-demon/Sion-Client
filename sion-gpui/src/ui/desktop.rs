@@ -565,16 +565,6 @@ impl SionApp {
                 self.render_navigation("right", cx)
             });
         }
-        if let Some(page) = self
-            .overlay
-            .as_ref()
-            .and_then(|overlay| match &overlay.kind {
-                OverlayKind::Page(page) if page.settings_panel() => Some(page.clone()),
-                _ => None,
-            })
-        {
-            row = row.child(self.render_settings_panel(page, window, cx));
-        }
         if self.admin.open && width >= 700. {
             row = row.child(self.render_admin_panel(window, cx));
         }

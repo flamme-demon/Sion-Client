@@ -74,69 +74,6 @@ impl SionApp {
             .child(self.settings_select(id, selected, choices, cx))
     }
 
-    /// Section « Disposition avancée » : repliée par défaut, en bas de
-    /// Paramètres → Avancé. Un en-tête cliquable avec chevron ouvre les trois
-    /// cartes de l'ancienne page Disposition ; Tauri n'a pas cette page, ses
-    /// poignées de glisser restent la référence pour les gestes.
-    pub(super) fn layout_advanced_section(
-        &self,
-        open: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let p = self.palette;
-        let mut section = div().flex().flex_col().gap(px(12.)).flex_shrink_0();
-        let header = self
-            .control(
-                "settings-disposition-advanced",
-                UiAction::DispositionAdvanced,
-                cx,
-            )
-            .relative()
-            .w_full()
-            .justify_start()
-            .gap(px(8.))
-            .px(px(16.))
-            .py(px(12.))
-            .rounded(px(16.))
-            .bg(p.card)
-            .child(
-                div()
-                    .relative()
-                    .w(px(12.))
-                    .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(if open { "▾" } else { "▸" })
-                    .child(self.record_bounds("settings-disposition-advanced-chevron")),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_ellipsis()
-                    .child(t("gpui.dispositionAdvanced")),
-            )
-            .child(self.record_bounds("settings-disposition-advanced"));
-        section = section.child(header);
-        if open {
-            section = section
-                .child(
-                    div()
-                        .relative()
-                        .px(px(4.))
-                        .text_size(px(11.))
-                        .line_height(relative(1.45))
-                        .text_color(p.muted)
-                        .child(t("gpui.dispositionAdvancedHint"))
-                        .child(self.record_bounds("settings-disposition-advanced-hint")),
-                )
-                .child(self.layout_controls(cx));
-        }
-        section
-    }
-
     /// Les trois cartes de disposition : menu des salons, modules, tailles et
     /// reset global. Tauri n'a pas cette page ; ses poignées de glisser
     /// restent la référence pour les gestes, ces contrôles-ci les doublent

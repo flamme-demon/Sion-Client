@@ -9,6 +9,15 @@ pub(super) fn partage_reglages_avances(mode: &str) -> bool {
     mode == "custom"
 }
 
+/// Morceaux de l'ancien onglet Canal, répartis entre quatre rubriques.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChatPart {
+    Notifications,
+    Links,
+    Share,
+    Transcription,
+}
+
 impl SionApp {
     pub(super) fn preview_settings_action(&self, action: &str, key: &str) {
         #[cfg(debug_assertions)]
@@ -27,7 +36,8 @@ impl SionApp {
             .flex_shrink_0()
             .p(px(16.))
             .rounded(px(16.))
-            .bg(self.palette.card)
+            // Sur le fond `card` de la fenêtre Paramètres, un cran plus clair.
+            .bg(self.palette.high)
             .flex()
             .flex_col()
     }
@@ -805,12 +815,6 @@ impl SionApp {
                         cx,
                     )),
             )
-            .child(self.settings_small_button(
-                "audio-camera",
-                t("camera.device"),
-                UiAction::Page(Page::Camera),
-                cx,
-            ))
             .into_any_element()
     }
     fn settings_cue_row(
@@ -904,7 +908,9 @@ impl SionApp {
                 )
             })
     }
-    pub(super) fn render_chat_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Une rubrique tirée de l'ancien onglet Canal : notifications et sons,
+    /// liens et GIF, partage d'écran, ou transcription et résumé.
+    pub(super) fn render_chat_settings(&self, part: ChatPart, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let modes = [
             ("minimal", "settings.notifyMinimal"),
@@ -960,13 +966,16 @@ impl SionApp {
                 .child(self.record_bounds(&format!("notification-mode-{id}"))),
             );
         }
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(self.settings_heading("settings.channelTextSection"))
-            .child(
-                self.settings_card_keyed("settings-notification-card")
+        let mut body = div().flex().flex_col().gap(px(16.));
+        if part == ChatPart::Share {
+            // Réglages de partage : mêmes options que le modal Tauri, puis
+            // le mode d'affichage et la hauteur du partage.
+            return body
+                .child(self.render_share_settings(cx))
+                .child(self.render_share_dock_settings(cx))
+                .into_any_element();
+        }
+        let notifications = self.settings_card_keyed("settings-notification-card")
                     .gap(px(14.))
                     .child(self.settings_heading("settings.notifications"))
                     .child(
@@ -990,9 +999,9 @@ impl SionApp {
                             .text_size(px(11.))
                             .text_color(p.outline)
                             .child(t("settings.notifyPokeAlways")),
-                    ),
-            )
-            .child(
+                    );
+        if part == ChatPart::Links {
+            return body.child(
                 self.settings_card_keyed("settings-link-previews-card")
                     .gap(px(14.))
                     .child(self.settings_switch(
@@ -1070,13 +1079,12 @@ impl SionApp {
                         self.preferences.enable_gifs,
                         cx,
                     )),
-            );
-        // Réglages de partage : mêmes options que le modal Tauri, juste avant
-        // la section vocale du canal.
-        body = body.child(self.render_share_settings(cx));
-        // Mode d'affichage et hauteur du partage (ex-page Disposition).
-        body = body.child(self.render_share_dock_settings(cx));
-        body = body.child(self.settings_heading("settings.channelVoiceSection"));
+            )
+            .into_any_element();
+        }
+        if part == ChatPart::Notifications {
+            body = body.child(notifications);
+        }
         let presets = [
             (
                 "whisper-base",
@@ -1244,7 +1252,9 @@ impl SionApp {
                         )),
                 ),
         );
-        body = body.child(transcription);
+        if part == ChatPart::Transcription {
+            return body.child(transcription).into_any_element();
+        }
         let mut voice = self
             .settings_card_keyed("settings-voice-card")
             .child(self.settings_switch(

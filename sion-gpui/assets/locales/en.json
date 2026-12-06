@@ -62,7 +62,6 @@
     "edgeBottom": "Bottom",
     "layoutReset": "Reset layout",
     "dispositionModules": "Modules",
-    "dispositionAdvanced": "Advanced layout",
     "dispositionAdvancedHint": "These settings can also be changed directly with the mouse: Ctrl+B, the ⠠⠿ handle, panel edges, double-click to restore.",
     "dispositionMenuState": "Menu state",
     "dispositionMenuSide": "Menu side",
@@ -87,7 +86,7 @@
     "shareFloat": "Floating card",
     "shareMaxHeight": "Maximum height: {{height}}% of the window",
     "fontSize": "Text size: {{size}} px",
-    "textProfile": "Text and profile",
+    "textCard": "Text",
     "chooseBackground": "Choose…",
     "opacity": "Opacity: {{opacity}}%",
     "ui": {
@@ -934,6 +933,33 @@
       "copyId": "Copy the ID",
       "save": "Save",
       "deleteAccount": "Delete my account…"
+    },
+    "settingsWindow": {
+      "groups": {
+        "display": "Display",
+        "voice": "Voice and video",
+        "messages": "Messages",
+        "app": "Application"
+      },
+      "sections": {
+        "appearance": "Appearance",
+        "layout": "Layout",
+        "language": "Language and startup",
+        "audio": "Audio",
+        "camera": "Camera",
+        "share": "Screen sharing",
+        "shortcuts": "Shortcuts",
+        "notifications": "Notifications and sounds",
+        "links": "Links and GIFs",
+        "transcription": "Transcription and AI",
+        "updates": "Updates",
+        "tools": "Models and tools",
+        "diagnostic": "Diagnostics",
+        "storage": "Backup and cache"
+      },
+      "search": "Search settings",
+      "noResult": "No matching setting",
+      "manageModels": "Manage models"
     },
     "loginQr": {
       "title": "Connect your phone",

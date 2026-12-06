@@ -62,7 +62,6 @@
     "edgeBottom": "Bas",
     "layoutReset": "Réinitialiser la disposition",
     "dispositionModules": "Modules",
-    "dispositionAdvanced": "Disposition avancée",
     "dispositionAdvancedHint": "Ces réglages se font aussi directement à la souris : Ctrl+B, poignée ⠠⠿, bords des panneaux, double-clic pour rétablir.",
     "dispositionMenuState": "État du menu",
     "dispositionMenuSide": "Côté du menu",
@@ -87,7 +86,7 @@
     "shareFloat": "Carte flottante",
     "shareMaxHeight": "Hauteur maximale : {{height}} % de la fenêtre",
     "fontSize": "Taille du texte : {{size}} px",
-    "textProfile": "Texte et profil",
+    "textCard": "Texte",
     "chooseBackground": "Choisir…",
     "opacity": "Opacité : {{opacity}} %",
     "ui": {
@@ -934,6 +933,33 @@
       "copyId": "Copier l'identifiant",
       "save": "Enregistrer",
       "deleteAccount": "Supprimer mon compte…"
+    },
+    "settingsWindow": {
+      "groups": {
+        "display": "Affichage",
+        "voice": "Voix et vidéo",
+        "messages": "Messages",
+        "app": "Application"
+      },
+      "sections": {
+        "appearance": "Apparence",
+        "layout": "Disposition",
+        "language": "Langue et démarrage",
+        "audio": "Audio",
+        "camera": "Caméra",
+        "share": "Partage d’écran",
+        "shortcuts": "Raccourcis",
+        "notifications": "Notifications et sons",
+        "links": "Liens et GIF",
+        "transcription": "Transcription et IA",
+        "updates": "Mises à jour",
+        "tools": "Modèles et outils",
+        "diagnostic": "Diagnostic",
+        "storage": "Sauvegarde et cache"
+      },
+      "search": "Rechercher un réglage",
+      "noResult": "Aucun réglage trouvé",
+      "manageModels": "Gérer les modèles"
     },
     "loginQr": {
       "title": "Connecter ton téléphone",

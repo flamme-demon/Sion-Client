@@ -79,6 +79,14 @@ impl AssetSource for Assets {
             "sion/camera.svg" => {
                 "<path d='M4 8h3l2-3h6l2 3h3v11H4z'/><circle cx='12' cy='13' r='3.5'/>"
             }
+            "sion/palette.svg" => "<circle cx='12' cy='12' r='9'/><circle cx='8' cy='10.5' r='1.2'/><circle cx='12' cy='7.5' r='1.2'/><circle cx='16' cy='10.5' r='1.2'/><path d='M12 21a2.5 2.5 0 0 1 0-5h3'/>",
+            "sion/layout.svg" => "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16M9 11h12'/>",
+            "sion/globe.svg" => "<circle cx='12' cy='12' r='9'/><path d='M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18'/>",
+            "sion/bell.svg" => "<path d='M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z'/><path d='M10 20a2 2 0 0 0 4 0'/>",
+            "sion/captions.svg" => "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M7 11h4M13 11h4M7 15h7'/>",
+            "sion/package.svg" => "<path d='M12 3l8 4.5v9L12 21l-8-4.5v-9z'/><path d='M4 7.5l8 4.5 8-4.5M12 12v9'/>",
+            "sion/activity.svg" => "<path d='M3 12h4l3-7 4 14 3-7h4'/>",
+            "sion/hard-drive.svg" => "<rect x='3' y='13' width='18' height='7' rx='2'/><path d='M5 13l2.5-8h9L19 13M7 16.5h.01'/>",
             "sion/house.svg" => "<path d='m3 10 9-7 9 7v11h-6v-7H9v7H3z'/>",
             "sion/message.svg" => {
                 "<path d='M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-1l-5 2 2-5a9 9 0 1 1 16-5z'/>"
