@@ -1,42 +1,85 @@
 use super::*;
 
 impl SionApp {
-    /// Ligne de liste du panneau Compte : texte à gauche, 13 px, graisse
-    /// normale, rayon 12 et contour 1 px comme AccountPopover.tsx — les
-    /// pastilles centrées de `settings_small_button` restent aux réglages.
-    pub(super) fn account_line_button(
+    /// Ligne de liste du panneau Compte : icône, libellé (et sa phrase
+    /// d'aide), valeur éventuelle, chevron. L'appelant arrondit la première
+    /// et la dernière ligne de la carte : le découpage de GPUI est
+    /// rectangulaire, le survol déborderait des coins de la carte.
+    #[allow(clippy::too_many_arguments)]
+    fn account_row(
         &self,
-        id: impl Into<SharedString>,
+        id: &'static str,
+        icon: IconName,
         label: impl Into<SharedString>,
+        hint: Option<&'static str>,
+        value: Option<String>,
+        chevron: bool,
         action: UiAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = id.into();
         let p = self.palette;
-        self.bare_control(id.clone(), action, cx)
+        let mut text = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(13.)).text_color(p.text).child(label.into()));
+        if let Some(hint) = hint {
+            text = text.child(div().text_size(px(11.)).text_color(p.outline).child(t(hint)));
+        }
+        let mut row = self
+            .bare_control(id, action, cx)
             .relative()
             .w_full()
-            .min_w_0()
-            .justify_start()
+            .min_h(px(44.))
             .px(px(12.))
             .py(px(8.))
-            .min_h(px(34.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(p.outline_variant)
-            .bg(p.high)
-            .text_color(p.text)
-            .text_size(px(13.))
-            .font_weight(FontWeight::NORMAL)
-            .child(
+            .justify_start()
+            .gap(px(12.))
+            .rounded(px(0.))
+            .line_height(relative(1.3))
+            .hover(move |style| style.bg(p.highest))
+            .child(div().flex().text_color(p.muted).child(Icon::new(icon).size(px(16.))))
+            .child(text);
+        if let Some(value) = value {
+            row = row.child(div().text_size(px(12.)).text_color(p.outline).child(value));
+        }
+        if chevron {
+            row = row.child(
                 div()
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .line_height(relative(1.3))
-                    .child(label.into()),
-            )
-            .child(self.record_bounds(&id))
+                    .flex()
+                    .text_color(p.outline)
+                    .child(Icon::new(IconName::ChevronRight).size(px(14.))),
+            );
+        }
+        row.child(self.record_bounds(id))
+    }
+
+    /// Pastille du voile de la bannière (Changer, Retirer). Le clic s'arrête
+    /// là : il ne doit pas aussi ouvrir le sélecteur de la bannière dessous.
+    fn account_banner_pill(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        // Largeur fixe et égale : le centre de la bannière tombe entre les
+        // deux pastilles, sur la bannière elle-même (changer).
+        self.bare_control(id, action, cx)
+            .relative()
+            .w(px(84.))
+            .h(px(28.))
+            .rounded(px(14.))
+            .bg(hsla(0., 0., 1., 0.16))
+            .hover(|style| style.bg(hsla(0., 0., 1., 0.28)))
+            .text_color(rgb(0xffffff))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(t(label))
+            .child(self.record_bounds(id))
     }
 
     pub(super) fn render_account_popup(
@@ -105,7 +148,7 @@ impl SionApp {
             );
         }
         content = content.child(if page == Page::Profile {
-            self.render_account_profile(cx)
+            self.render_account_profile(window, cx)
         } else {
             self.render_settings(page, window, cx)
         });
@@ -159,7 +202,15 @@ impl SionApp {
             .into_any_element()
     }
 
-    pub(super) fn render_account_profile(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Panneau Compte : la carte de profil telle que les autres la voient
+    /// (bannière, avatar qui la chevauche, nom modifiable sur place,
+    /// identifiant), le téléphone en une ligne, la liste Sécurité, puis la
+    /// déconnexion et, discrète, la suppression du compte.
+    pub(super) fn render_account_profile(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
         let data = self
             .overlay
@@ -175,199 +226,20 @@ impl SionApp {
             .profile_name
             .clone()
             .unwrap_or_else(|| self.user_id().into());
+        let user_id = self.user_id().to_owned();
         let avatar_url = self.profile_avatar.clone();
-        let avatar = self.avatar_tile(avatar_url.as_deref(), &name, 36., true);
-        let section = |key: &'static str| {
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .border_t_1()
-                .border_color(p.outline_variant)
-                .pt(px(14.))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t(key)),
-                )
-        };
-        let phone = self
-            .bare_control(
-                "account-phone",
-                UiAction::Form(FormKind::LoginQr, String::new()),
-                cx,
-            )
-            .relative()
-            .w_full()
-            .flex_shrink_0()
-            .justify_start()
-            .gap(px(12.))
-            .p(px(14.))
-            .rounded(px(16.))
-            .border_1()
-            .border_color(p.accent.opacity(0.3))
-            .bg(p.accent.opacity(0.08))
-            .hover(|style| style.bg(p.accent.opacity(0.14)))
-            .child(
-                div()
-                    .w(px(42.))
-                    .h(px(48.))
-                    .flex_shrink_0()
-                    .rounded(px(12.))
-                    .bg(p.accent.opacity(0.12))
-                    .text_color(p.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(IconName::Smartphone).size(px(26.))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("qr.phoneCardTitle")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .line_height(relative(1.45))
-                            .child(t("qr.phoneCardHint")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent)
-                            .child(t("qr.phoneCardAction")),
-                    ),
-            )
-            .child(Icon::new(IconName::ChevronRight).size(px(14.)))
-            .child(self.record_bounds("account-phone"));
-        let mut profile = section("account.profileSection").border_t_0().pt_0();
         let avatar_busy = self.avatar_uploading;
-        let avatar = div().relative().child(
-            self.control("account-avatar", UiAction::Avatar, cx)
-                .relative()
-                .size(px(36.))
-                .when(avatar_busy, |control| control.opacity(0.5))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("settings.changeAvatar"))
-                        .build(window, cx)
-                })
-                .child(avatar)
-                // Badge crayon de AccountPopover.tsx : rien n'indiquait que
-                // l'avatar s'édite.
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(-2.))
-                        .bottom(px(-2.))
-                        .size(px(16.))
-                        .rounded_full()
-                        .bg(p.accent)
-                        .text_color(p.on_accent)
-                        .text_size(px(9.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(if avatar_busy { "…" } else { "✎" }),
-                )
-                .child(self.record_bounds("account-avatar")),
-        );
-        let mut row = div().flex().items_center().gap(px(12.)).child(avatar);
-        if let Some(input) = field {
-            let changed = input.read(cx).value().as_ref() != name;
-            row = row.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(self.caption(t("settings.displayName")))
-                    .child(
-                        div()
-                            .relative()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(10.))
-                            .border_1()
-                            .border_color(p.outline_variant)
-                            .bg(p.high)
-                            .child(
-                                Input::new(&input)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .text_size(px(13.)),
-                            )
-                            .child(self.record_bounds("account-name")),
-                    ),
-            );
-            profile = profile.child(row);
-            if avatar_busy {
-                profile = profile.child(self.caption(t("settings.saving")));
-            }
-            if changed {
-                profile = profile.child(
-                    self.settings_small_button(
-                        "account-save-name",
-                        if self.name_saving {
-                            t("settings.saving")
-                        } else {
-                            t("settings.saveProfile")
-                        },
-                        UiAction::SaveAccountName,
-                        cx,
-                    )
-                    .opacity(if self.name_saving { 0.6 } else { 1. }),
-                );
-            }
-        } else {
-            profile = profile.child(row);
-        }
-        if let Some((success, message)) = self.account_notice.clone() {
-            profile = profile.child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(if success { p.green } else { p.error })
-                    .child(message)
-                    .child(self.record_bounds("account-notice")),
-            );
-        }
-        profile = profile
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(self.caption(t("account.matrixId")))
-                    .child(div().text_size(px(12.)).child(self.user_id().to_owned())),
-            )
-            .child(self.caption(t("account.banner")));
+
+        // Bannière 3:1 en tête de carte. Posée : un voile au survol propose
+        // Changer et Retirer ; un clic ailleurs sur la bannière la change.
+        // Vide : un emplacement « Ajouter une bannière ».
         let mut banner = self
-            .control("account-banner", UiAction::ProfileBanner(false), cx)
+            .bare_control("account-banner", UiAction::ProfileBanner(false), cx)
             .relative()
             .w_full()
-            .flex_shrink_0()
-            .rounded(px(10.))
             .overflow_hidden()
-            .border_1()
-            .border_color(p.outline_variant)
-            .bg(p.high)
-            .text_size(px(11.))
-            .text_color(p.muted)
+            .rounded(px(0.))
+            .rounded_t(px(14.))
             .when(self.banner_uploading, |banner| banner.opacity(0.5))
             .child(self.record_bounds("account-banner"));
         banner.style().aspect_ratio = Some(3.);
@@ -379,118 +251,407 @@ impl SionApp {
                         .absolute()
                         .inset_0()
                         .size_full()
+                        .rounded_t(px(14.))
                         .object_fit(ObjectFit::Cover),
                 );
             }
-            // Une bannière transparente laisserait voir le texte d'invite :
-            // il ne revient qu'au survol, sur un voile qui masque l'image.
+            let change = self.account_banner_pill(
+                "account-change-banner",
+                "gpui.account.bannerChange",
+                UiAction::ProfileBanner(false),
+                cx,
+            );
+            let remove = self.account_banner_pill(
+                "account-remove-banner",
+                "gpui.account.bannerRemove",
+                UiAction::ProfileBanner(true),
+                cx,
+            );
             banner = banner.group("account-banner").child(
                 div()
                     .absolute()
                     .inset_0()
+                    .rounded_t(px(14.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .p(px(8.))
-                    .text_center()
-                    .bg(hsla(0., 0., 0., 0.55))
-                    .text_color(rgb(0xffffff))
+                    .gap(px(8.))
+                    .bg(hsla(0., 0., 0., 0.5))
                     .opacity(0.)
                     .group_hover("account-banner", |style| style.opacity(1.))
-                    .child(t("account.bannerChange"))
+                    .child(change)
+                    .child(remove)
                     .child(self.record_bounds("account-banner-hover")),
             );
         } else {
-            banner = banner.child(
-                div()
-                    .p(px(8.))
-                    .text_center()
-                    .child(t("account.bannerChange"))
-                    .child(self.record_bounds("account-banner-hint")),
-            );
+            // Le texte remonte un peu : l'avatar occupe le bas de l'emplacement.
+            banner = banner
+                .gap(px(6.))
+                .pb(px(20.))
+                .bg(p.card.opacity(0.6))
+                .border_b_1()
+                .border_dashed()
+                .border_color(p.outline_variant)
+                .text_size(px(12.))
+                .text_color(p.outline)
+                .hover(move |style| style.bg(p.card).text_color(p.text))
+                .child(Icon::new(IconName::Plus).size(px(14.)))
+                .child(
+                    div()
+                        .relative()
+                        .child(t("gpui.account.bannerAdd"))
+                        .child(self.record_bounds("account-banner-hint")),
+                );
         }
-        profile = profile.child(banner);
-        if data["banner"].is_string() {
-            profile = profile.child(self.settings_small_button(
-                "account-remove-banner",
-                t("account.bannerRemove"),
-                UiAction::ProfileBanner(true),
-                cx,
-            ));
-        }
-        let security = section("account.securitySection")
-            .child(self.account_line_button(
-                "account-password",
-                t("settings.changePassword"),
-                UiAction::Form(FormKind::Password, String::new()),
-                cx,
-            ))
+
+        // Avatar 60 dans un anneau de la couleur de la carte, qui chevauche
+        // le bas de la bannière, avec son badge crayon.
+        let avatar = self
+            .bare_control("account-avatar", UiAction::Avatar, cx)
+            .absolute()
+            .left(px(10.))
+            .top(px(-34.))
+            .size(px(68.))
+            .rounded_full()
+            .bg(p.high)
+            .when(avatar_busy, |control| control.opacity(0.5))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(t("settings.changeAvatar")).build(window, cx)
+            })
+            .child(self.avatar_tile(avatar_url.as_deref(), &name, 60., true))
             .child(
                 div()
-                    .text_size(px(11.))
-                    .line_height(relative(1.5))
-                    .text_color(p.muted)
-                    .child(t("account.recoveryHint")),
+                    .absolute()
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .size(px(22.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(p.high)
+                    .bg(p.accent)
+                    .text_color(p.on_accent)
+                    .text_size(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(if avatar_busy {
+                        div().child("…").into_any_element()
+                    } else {
+                        Icon::new(IconName::Pencil).size(px(11.)).into_any_element()
+                    }),
             )
-            .child(self.account_line_button(
-                "account-security",
-                t("gpui.ui.renew_my_recovery_key"),
-                UiAction::Page(Page::Security),
-                cx,
-            ))
-            .child(self.account_line_button(
-                "account-devices",
-                t("account.devices"),
-                UiAction::Page(Page::Devices),
-                cx,
-            ))
-            .child(self.account_line_button(
-                "account-ignored",
-                t_args(
-                    "account.ignoredUsers",
-                    &[(
-                        "count",
-                        data["ignored_count"].as_u64().unwrap_or(0).to_string(),
-                    )],
+            .child(self.record_bounds("account-avatar"));
+        let mut identity = div()
+            .relative()
+            .px(px(14.))
+            .pb(px(14.))
+            .flex()
+            .flex_col()
+            .child(avatar)
+            .child(div().h(px(40.)));
+        if let Some(input) = field {
+            let changed = input.read(cx).value().as_ref() != name;
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            let mut row = div().flex().items_center().gap(px(6.)).child(
+                // Le nom se lit comme un titre et s'édite sur place : un fond
+                // au survol, un contour d'accent une fois le champ actif.
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(-7.))
+                    .px(px(6.))
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(if focused { p.accent } else { hsla(0., 0., 0., 0.) })
+                    .when(focused, |field| field.bg(p.highest))
+                    .hover(move |style| style.bg(p.highest))
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Input::new(&input)
+                            .appearance(false)
+                            .bordered(false)
+                            .p_0()
+                            .text_size(px(16.)),
+                    )
+                    .child(self.record_bounds("account-name")),
+            );
+            row = if changed {
+                row.child(
+                    self.bare_control("account-save-name", UiAction::SaveAccountName, cx)
+                        .relative()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(p.accent)
+                        .hover(|style| style.bg(self.hover_fill(p.accent)))
+                        .text_color(p.on_accent)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(self.name_saving, |button| button.opacity(0.6))
+                        .child(if self.name_saving {
+                            t("settings.saving")
+                        } else {
+                            t("gpui.account.save")
+                        })
+                        .child(self.record_bounds("account-save-name")),
+                )
+            } else {
+                row.child(
+                    div()
+                        .flex()
+                        .text_color(p.outline)
+                        .child(Icon::new(IconName::Pencil).size(px(14.))),
+                )
+            };
+            identity = identity.child(row);
+        } else {
+            identity = identity.child(
+                div()
+                    .font_family("Sion Heading")
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.clone()),
+            );
+        }
+        identity = identity.child(
+            div()
+                .mt(px(2.))
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(12.))
+                        .text_color(p.outline)
+                        .child(user_id.clone()),
+                )
+                .child(
+                    self.bare_control("account-copy-id", UiAction::Copy(user_id), cx)
+                        .relative()
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .text_color(p.outline)
+                        .hover(move |style| style.bg(p.highest).text_color(p.text))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(t("gpui.account.copyId"))
+                                .build(window, cx)
+                        })
+                        .child(Icon::new(IconName::Copy).size(px(13.)))
+                        .child(self.record_bounds("account-copy-id")),
                 ),
-                UiAction::Page(Page::Ignored),
-                cx,
-            ));
-        let deletion = section("account.deleteSection").child(
-            self.account_line_button(
-                "account-delete",
-                t("account.deleteAccount"),
-                UiAction::Form(FormKind::DeleteAccount, String::new()),
+        );
+        if avatar_busy {
+            identity = identity.child(self.caption(t("settings.saving")));
+        }
+        if let Some((success, message)) = self.account_notice.clone() {
+            identity = identity.child(
+                div()
+                    .relative()
+                    .mt(px(4.))
+                    .text_size(px(11.))
+                    .text_color(if success { p.green } else { p.error })
+                    .child(message)
+                    .child(self.record_bounds("account-notice")),
+            );
+        }
+        let profile = div()
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .rounded(px(14.))
+            .bg(p.high)
+            .child(banner)
+            .child(identity)
+            .child(self.record_bounds("account-profile-card"));
+
+        // Téléphone : une ligne, l'action est la ligne elle-même.
+        let phone = self
+            .bare_control(
+                "account-phone",
+                UiAction::Form(FormKind::LoginQr, String::new()),
                 cx,
             )
-            .text_color(p.error),
-        );
-        let extra = div()
-            .border_t_1()
-            .border_color(p.outline_variant)
-            .pt(px(14.))
+            .relative()
+            .w_full()
+            .min_h(px(54.))
+            .py(px(8.))
+            .px(px(10.))
+            .justify_start()
+            .gap(px(10.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(p.accent.opacity(0.3))
+            .bg(p.accent.opacity(0.08))
+            .hover(move |style| style.bg(p.accent.opacity(0.14)))
+            .child(
+                div()
+                    .size(px(30.))
+                    .flex_shrink_0()
+                    .rounded(px(10.))
+                    .bg(p.accent.opacity(0.14))
+                    .text_color(p.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Smartphone).size(px(18.))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .line_height(relative(1.3))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(t("qr.phoneCardTitle")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(t("gpui.account.phoneHint")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .text_color(p.outline)
+                    .child(Icon::new(IconName::ChevronRight).size(px(14.))),
+            )
+            .child(self.record_bounds("account-phone"));
+
+        // Sécurité : une carte, des lignes séparées par un filet décalé
+        // sous le texte.
+        let divider = || div().h(px(1.)).ml(px(40.)).bg(p.highest);
+        let ignored = data["ignored_count"].as_u64().unwrap_or(0).to_string();
+        let security = div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            // Ni « Administration » (le serveur a son bouton dédié dans
-            // l'en-tête, visible seulement pour un administrateur) ni
-            // « Disposition » (Tauri ne l'a pas dans le compte) : les réglages
-            // de disposition vivent dans Paramètres → Général.
-            .child(self.account_line_button(
+            .child(
+                div()
+                    .pl(px(4.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.outline)
+                    .child(t("gpui.account.security").to_uppercase()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(14.))
+                    .bg(p.high)
+                    .child(
+                        self.account_row(
+                            "account-password",
+                            IconName::Lock,
+                            t("gpui.account.password"),
+                            None,
+                            None,
+                            true,
+                            UiAction::Form(FormKind::Password, String::new()),
+                            cx,
+                        )
+                        .rounded_t(px(14.)),
+                    )
+                    .child(divider())
+                    .child(self.account_row(
+                        "account-security",
+                        IconName::Key,
+                        t("gpui.account.recoveryKey"),
+                        Some("gpui.account.recoveryHint"),
+                        None,
+                        true,
+                        UiAction::Page(Page::Security),
+                        cx,
+                    ))
+                    .child(divider())
+                    .child(self.account_row(
+                        "account-devices",
+                        IconName::Monitor,
+                        t("gpui.account.devices"),
+                        None,
+                        None,
+                        true,
+                        UiAction::Page(Page::Devices),
+                        cx,
+                    ))
+                    .child(divider())
+                    .child(
+                        self.account_row(
+                            "account-ignored",
+                            IconName::Ban,
+                            t("gpui.account.ignored"),
+                            None,
+                            Some(ignored),
+                            true,
+                            UiAction::Page(Page::Ignored),
+                            cx,
+                        )
+                        .rounded_b(px(14.)),
+                    ),
+            );
+
+        // Ni « Administration » (le serveur a son bouton dédié dans
+        // l'en-tête, visible seulement pour un administrateur) ni
+        // « Disposition » (Tauri ne l'a pas dans le compte) : les réglages
+        // de disposition vivent dans Paramètres → Général.
+        let logout = self
+            .account_row(
                 "account-logout",
+                IconName::LogOut,
                 t("gpui.ui.sign_out_of_this_client"),
+                None,
+                None,
+                false,
                 UiAction::Logout,
                 cx,
-            ));
+            )
+            .rounded(px(14.))
+            .bg(p.high);
+        // Supprimer le compte reste accessible mais discret : un lien rouge
+        // sous la déconnexion, qui ouvre la confirmation.
+        let delete = self
+            .bare_control(
+                "account-delete",
+                UiAction::Form(FormKind::DeleteAccount, String::new()),
+                cx,
+            )
+            .relative()
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .text_color(p.error)
+            .hover(move |style| style.bg(p.error.opacity(0.1)))
+            .child(t("gpui.account.deleteAccount"))
+            .child(self.record_bounds("account-delete"));
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(phone)
             .child(profile)
+            .child(phone)
             .child(security)
-            .child(deletion)
-            .child(extra)
+            .child(logout)
+            .child(div().mt(px(-6.)).flex().child(delete))
             .into_any_element()
     }
 }

@@ -920,6 +920,21 @@
       "keyFileHelp": "Cette clé te rend tes messages chiffrés sur un nouvel appareil. Ne la partage avec personne.",
       "keyFileName": "sion-cle-de-recuperation.txt"
     },
+    "account": {
+      "phoneHint": "Connecte-le avec un QR code",
+      "security": "Sécurité",
+      "password": "Mot de passe",
+      "recoveryKey": "Clé de récupération",
+      "recoveryHint": "Pour retrouver tes messages chiffrés",
+      "devices": "Appareils et sessions",
+      "ignored": "Utilisateurs ignorés",
+      "bannerAdd": "Ajouter une bannière",
+      "bannerChange": "Changer",
+      "bannerRemove": "Retirer",
+      "copyId": "Copier l'identifiant",
+      "save": "Enregistrer",
+      "deleteAccount": "Supprimer mon compte…"
+    },
     "loginQr": {
       "title": "Connecter ton téléphone",
       "step1": "Ouvre Sion sur ton téléphone.",

@@ -209,6 +209,14 @@ def french(window, process, log, destination):
     # ni « Disposition » (réglages dans Paramètres → Général).
     f.absent(("account-admin", "profile-layout"), "Entrée retirée encore peinte dans le menu Compte")
     f.capture("01-profile")
+    # Carte de profil : l'avatar chevauche le bas de la bannière, les deux
+    # dans la carte ; la suppression est un lien discret sous la déconnexion.
+    banniere, avatar, carte = (f.bounds(n) for n in ("account-banner", "account-avatar", "account-profile-card"))
+    assert avatar[1] < banniere[1] + banniere[3] < avatar[1] + avatar[3], (banniere, avatar)
+    assert f.contains(carte, banniere) and f.contains(carte, avatar), (carte, banniere, avatar)
+    sortie, suppression = f.bounds("account-logout"), f.bounds("account-delete")
+    assert suppression[1] >= sortie[1] + sortie[3] and suppression[3] <= 32, (sortie, suppression)
+    assert suppression[2] < sortie[2] * .85, f"La suppression n'est pas un simple lien : {suppression}"
 
     # Avatar : ouvre l'éditeur de recadrage (le vrai parcours de Tauri).
     f.click("account-avatar")
@@ -315,6 +323,21 @@ def french(window, process, log, destination):
     f.wait(lambda: f.account()["banner_uploading"] is True, "La bannière dézoomée ne part pas")
     f.command("banner-done")
     f.wait(lambda: f.account()["banner_uploading"] is False, "La bannière reste occupée")
+
+    # Retirer, dans le voile : la bannière part sans rouvrir l'éditeur, et
+    # l'emplacement « Ajouter une bannière » revient.
+    card = f.show("account-banner")
+    f.point(card[0] + card[2] / 2, card[1] + card[3] / 2)
+    f.click("account-remove-banner")
+    f.wait(lambda: f.load("preview-settings-action.json") == {"action": "account-banner", "key": "remove"},
+           "Retrait de la bannière non demandé")
+    time.sleep(.3)
+    assert "image-cropper" not in f.layout(), "Retirer ouvre aussi l’éditeur de bannière"
+    f.wait(lambda: f.account()["banner_uploading"] is True, "Le retrait de la bannière ne part pas")
+    f.command("banner-removed")
+    f.wait(lambda: "account-banner-hint" in f.layout() and f.account()["banner_uploading"] is False,
+           "L’emplacement vide ne revient pas après le retrait")
+    f.capture("05-banner-removed")
 
     # Appareils : cinq lignes, badge courant, corbeille seulement ailleurs.
     f.click("account-devices")

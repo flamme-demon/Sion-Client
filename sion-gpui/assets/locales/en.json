@@ -920,6 +920,21 @@
       "keyFileHelp": "This key restores your encrypted messages on a new device. Never share it.",
       "keyFileName": "sion-recovery-key.txt"
     },
+    "account": {
+      "phoneHint": "Connect it with a QR code",
+      "security": "Security",
+      "password": "Password",
+      "recoveryKey": "Recovery key",
+      "recoveryHint": "To get your encrypted messages back",
+      "devices": "Devices and sessions",
+      "ignored": "Ignored users",
+      "bannerAdd": "Add a banner",
+      "bannerChange": "Change",
+      "bannerRemove": "Remove",
+      "copyId": "Copy the ID",
+      "save": "Save",
+      "deleteAccount": "Delete my account…"
+    },
     "loginQr": {
       "title": "Connect your phone",
       "step1": "Open Sion on your phone.",

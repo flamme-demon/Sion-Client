@@ -153,12 +153,12 @@ impl SionApp {
     pub(super) fn render_settings(
         &mut self,
         page: Page,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut body = div().flex().flex_col().gap_5();
         match page {
-            Page::Profile => return self.render_account_profile(cx),
+            Page::Profile => return self.render_account_profile(window, cx),
             Page::Appearance => {
                 body = self.appearance_controls(cx);
             }

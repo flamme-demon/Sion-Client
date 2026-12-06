@@ -68,6 +68,14 @@ impl AssetSource for Assets {
             "sion/image.svg" => {
                 "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/>"
             }
+            "sion/lock.svg" => {
+                "<rect x='3' y='11' width='18' height='11' rx='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/>"
+            }
+            "sion/key.svg" => {
+                "<circle cx='7.5' cy='15.5' r='5.5'/><path d='m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3'/>"
+            }
+            "sion/monitor.svg" => "<rect x='2' y='3' width='20' height='14' rx='2'/><path d='M8 21h8M12 17v4'/>",
+            "sion/ban.svg" => "<circle cx='12' cy='12' r='9'/><path d='m5.6 5.6 12.8 12.8'/>",
             "sion/camera.svg" => {
                 "<path d='M4 8h3l2-3h6l2 3h3v11H4z'/><circle cx='12' cy='13' r='3.5'/>"
             }
