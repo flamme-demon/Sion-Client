@@ -540,9 +540,9 @@ def case_account(m):
     m.molette_bloquee(
         (panneau[0] + panneau[2] / 2, panneau[1] + 40), "qr-panneau"
     )
-    zone = m.instantane("scroll-max-overlay-content")["scroll-max-overlay-content"]
-    if zone[3] > 1:
-        m.contenu_defile("overlay-content", m.bounds("overlay-content"), "qr")
+    # Le QR est à la hauteur de son contenu (code et étapes côte à côte) :
+    # il n'a plus de zone défilante interne.
+    assert not m.has("overlay-content"), "Le QR téléphone a retrouvé une zone défilante"
     m.survol_bloque(temoin, panneau, "qr", point_fil)
     mp = m.bounds("direct-messages")
     m.clic_bloque(

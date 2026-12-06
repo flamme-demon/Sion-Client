@@ -141,6 +141,11 @@ def account_and_rail(window, process, log, destination):
     banner = f.bounds("account-banner")
     assert abs(banner[2]/banner[3]-3.) < .12, "La bannière n’utilise pas le ratio 3:1"
     f.wait(lambda: f.load("preview-settings-action.json") == {"action":"account-banner", "key":"pick"}, "Choix de bannière absent")
+    # L'aperçu ouvre l'éditeur 3:1 sur une image fixe : Échap le referme,
+    # sinon le clic suivant ne sert qu'à fermer son voile.
+    f.wait(lambda: "image-cropper" in f.load("preview-layout.json"), "Éditeur de bannière absent")
+    f.key("Escape")
+    f.wait(lambda: "image-cropper" not in f.load("preview-layout.json"), "Échap ne ferme pas l’éditeur de bannière")
     f.click("account-password", "account-popover")
     f.wait(lambda: "old" in f.status()["fields"], "Formulaire de mot de passe absent")
     f.key("Escape")
