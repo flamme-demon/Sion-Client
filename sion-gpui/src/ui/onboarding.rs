@@ -92,6 +92,8 @@ pub(super) struct Onboarding {
     pub key_saved: Option<Result<String, String>>,
     /// Téléphone connecté pendant l'assistant.
     pub phone: Option<String>,
+    /// Bannière posée pendant l'assistant (adresse mxc), pour l'aperçu.
+    pub banner: Option<String>,
     pub name: Entity<InputState>,
     pub name_request: Option<u64>,
     pub name_error: Option<String>,
@@ -179,6 +181,7 @@ impl SionApp {
             key_copied: false,
             key_saved: None,
             phone: None,
+            banner: None,
             name,
             name_request: None,
             name_error: None,
@@ -494,6 +497,8 @@ impl SionApp {
                 None => Value::Null,
             },
             "phone": onboarding.phone,
+            "banner": onboarding.banner,
+            "banner_busy": self.banner_uploading,
             "name": onboarding.name.read(cx).value().to_string(),
             "name_busy": onboarding.name_request.is_some(),
             "name_error": onboarding.name_error,
@@ -702,9 +707,9 @@ impl SionApp {
             .child(text.into())
     }
 
-    /// Petit bouton cerclé de la clé (Copier, Enregistrer) : l'icône devient
-    /// une coche verte une fois le geste fait.
-    fn onboarding_key_action(
+    /// Petit bouton cerclé (Copier, Enregistrer, photo, bannière) : l'icône
+    /// devient une coche verte une fois le geste fait.
+    fn onboarding_outlined(
         &self,
         id: &'static str,
         icon: IconName,
@@ -841,7 +846,7 @@ impl SionApp {
                     .flex_wrap()
                     .gap(px(8.))
                     .child(
-                        self.onboarding_key_action(
+                        self.onboarding_outlined(
                             "onboarding-key-copy",
                             IconName::Copy,
                             copied,
@@ -864,7 +869,7 @@ impl SionApp {
                         })),
                     )
                     .child(
-                        self.onboarding_key_action(
+                        self.onboarding_outlined(
                             "onboarding-key-save",
                             IconName::Download,
                             file_saved,
@@ -1015,12 +1020,16 @@ impl SionApp {
         (body.into_any_element(), footer.into_any_element())
     }
 
+    /// Profil : photo, bannière et nom à gauche ; à droite, l'aperçu de ce
+    /// que les autres verront (la carte qui s'ouvre sur ton nom, puis un
+    /// message), qui suit chaque changement.
     fn render_onboarding_profile(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
         let onboarding = self.onboarding.as_ref().expect("assistant ouvert");
         let input = onboarding.name.clone();
         let busy = onboarding.name_request.is_some();
         let error = onboarding.name_error.clone();
+        let banner = onboarding.banner.clone();
         let name = input.read(cx).value().trim().to_owned();
         let shown = if name.is_empty() {
             self.user_id().to_owned()
@@ -1029,60 +1038,88 @@ impl SionApp {
         };
         let avatar_url = self.profile_avatar.clone();
         let avatar_busy = self.avatar_uploading;
-        let mut body = div()
+        let banner_busy = self.banner_uploading;
+
+        // Colonne de gauche : ce qu'on règle.
+        let photo = div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                self.bare_control("onboarding-avatar-tile", UiAction::Avatar, cx)
+                    .relative()
+                    .rounded_full()
+                    .when(avatar_busy, |d| d.opacity(0.5))
+                    .hover(|style| style.opacity(0.85))
+                    .child(self.avatar_tile(avatar_url.as_deref(), &shown, 64., true))
+                    .child(self.record_bounds("onboarding-avatar-tile")),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(4.))
+                    .child(
+                        self.onboarding_outlined(
+                            "onboarding-avatar",
+                            IconName::Camera,
+                            false,
+                            if avatar_url.is_some() {
+                                t("gpui.onboarding.avatarChange")
+                            } else {
+                                t("gpui.onboarding.avatarPick")
+                            }
+                            .to_owned(),
+                            cx,
+                        )
+                        .when(avatar_busy, |d| d.opacity(0.5))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            #[cfg(debug_assertions)]
+                            this.preview_onboarding_action(json!({ "action": "avatar" }));
+                            this.act(UiAction::Avatar, window, cx);
+                        })),
+                    )
+                    .child(self.caption(t("gpui.onboarding.avatarHelp"))),
+            );
+        let remove = banner.is_some();
+        let banner_action = div()
             .flex()
             .flex_col()
-            .gap(px(16.))
-            .child(self.heading(t("gpui.onboarding.profileTitle")))
+            .items_start()
+            .gap(px(4.))
             .child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(relative(1.5))
-                    .text_color(p.muted)
-                    .child(t("gpui.onboarding.profileHelp")),
+                self.onboarding_outlined(
+                    "onboarding-banner",
+                    IconName::Image,
+                    false,
+                    if remove {
+                        t("gpui.onboarding.bannerRemove")
+                    } else {
+                        t("gpui.onboarding.bannerPick")
+                    }
+                    .to_owned(),
+                    cx,
+                )
+                .when(banner_busy, |d| d.opacity(0.5))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    #[cfg(debug_assertions)]
+                    this.preview_onboarding_action(json!({
+                        "action": if remove { "banner-remove" } else { "banner" }
+                    }));
+                    this.act(UiAction::ProfileBanner(remove), window, cx);
+                })),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(
-                        div()
-                            .relative()
-                            .when(avatar_busy, |d| d.opacity(0.5))
-                            .child(self.avatar_tile(avatar_url.as_deref(), &shown, 72., true))
-                            .child(self.record_bounds("onboarding-avatar-tile")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                self.onboarding_button(
-                                    "onboarding-avatar",
-                                    if avatar_url.is_some() {
-                                        t("gpui.onboarding.avatarChange")
-                                    } else {
-                                        t("gpui.onboarding.avatarPick")
-                                    },
-                                    false,
-                                    !avatar_busy,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        #[cfg(debug_assertions)]
-                                        this.preview_onboarding_action(
-                                            json!({ "action": "avatar" }),
-                                        );
-                                        this.act(UiAction::Avatar, window, cx);
-                                    },
-                                )),
-                            )
-                            .child(self.caption(t("gpui.onboarding.avatarHelp"))),
-                    ),
-            )
+            .child(self.caption(t("gpui.onboarding.bannerHelp")));
+        let mut settings = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(photo)
+            .child(banner_action)
             .child(
                 div()
                     .relative()
@@ -1094,14 +1131,161 @@ impl SionApp {
                     .child(self.record_bounds("onboarding-name")),
             );
         if let Some(error) = error {
-            body = body.child(
+            settings = settings.child(
                 div()
+                    .relative()
                     .text_size(px(12.))
                     .text_color(p.error)
                     .child(error)
                     .child(self.record_bounds("onboarding-name-error")),
             );
         }
+
+        // Colonne de droite : l'aperçu. Le bandeau garde le 3:1 exact de la
+        // carte membre ; vide, c'est un emplacement qui ouvre le sélecteur.
+        let mut slot = self
+            .bare_control("onboarding-banner-slot", UiAction::ProfileBanner(false), cx)
+            .relative()
+            .w_full()
+            .rounded(px(8.))
+            .overflow_hidden()
+            .when(banner_busy, |d| d.opacity(0.5))
+            .child(self.record_bounds("onboarding-banner-slot"));
+        slot.style().aspect_ratio = Some(3.);
+        if let Some(url) = banner.as_deref() {
+            slot = slot.child(self.watch_image(url, 512));
+            if let Some(image) = self.images.get(url).cloned() {
+                slot = slot.child(
+                    img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                );
+            }
+            slot = slot.child(self.record_bounds("onboarding-banner-image"));
+        } else {
+            slot = slot
+                .gap(px(6.))
+                .border_1()
+                .border_dashed()
+                .border_color(p.outline)
+                .text_size(px(11.))
+                .hover(move |style| style.border_color(p.muted).text_color(p.text))
+                .child(Icon::new(IconName::Plus).size(px(14.)))
+                .child(t("gpui.onboarding.bannerSlot"));
+        }
+        let name_line = |size: f32| {
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(size))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(shown.clone())
+        };
+        let preview = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .p(px(14.))
+            .rounded(px(14.))
+            .bg(p.card)
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(self.record_bounds("onboarding-preview"))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .child(t("gpui.onboarding.previewTitle").to_uppercase()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(slot)
+                    .child(
+                        div()
+                            .px(px(2.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(self.avatar_tile(avatar_url.as_deref(), &shown, 24., true))
+                            .child(name_line(12.).flex_1()),
+                    ),
+            )
+            .child(div().h(px(1.)).bg(p.outline_variant.opacity(0.6)))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .child(self.avatar_tile(avatar_url.as_deref(), &shown, 32., true))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(name_line(13.))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .child(
+                                                chrono::Local::now().format("%H:%M").to_string(),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(p.muted)
+                                    .child(t("gpui.onboarding.previewMessage")),
+                            ),
+                    ),
+            );
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(self.onboarding_title(t("gpui.onboarding.profileTitle")))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(relative(1.5))
+                            .text_color(p.muted)
+                            .child(t("gpui.onboarding.profileHelp")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(20.))
+                    .child(settings)
+                    .child(preview),
+            );
         let footer = div().flex().items_center().gap(px(8.)).child(
             self.onboarding_button(
                 "onboarding-next",

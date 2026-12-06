@@ -2165,9 +2165,15 @@ impl SionApp {
                 if let Some(error) = error {
                     self.account_notice = Some((false, t("account.bannerError").to_owned()));
                     self.set_error(error);
-                } else if let Some(overlay) = &mut self.overlay {
-                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
-                        overlay.data["banner"] = json!(banner);
+                } else {
+                    // L'aperçu de l'assistant montre la bannière posée.
+                    if let Some(onboarding) = &mut self.onboarding {
+                        onboarding.banner = banner.clone();
+                    }
+                    if let Some(overlay) = &mut self.overlay {
+                        if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                            overlay.data["banner"] = json!(banner);
+                        }
                     }
                 }
             }

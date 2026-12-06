@@ -145,10 +145,51 @@ def francais(window, process, log, destination):
     f.wait(lambda: etat().get("step") == "profile", "étape Profil absente")
     assert etat()["password_held"] is False, "mot de passe gardé après la sécurité"
 
-    # 2. Profil : nom proposé depuis l'identifiant, photo, enregistrement.
+    # 2. Profil : nom proposé depuis l'identifiant, photo, bannière,
+    # enregistrement.
     assert etat()["name"] == "apercu", etat()
     f.wait(lambda: has("onboarding-name") and has("onboarding-avatar"), "profil incomplet")
     capture("05-profile")
+    # Réglages à gauche, aperçu à droite ; l'emplacement de bannière vide est
+    # en 3:1 exact, comme le bandeau de la carte membre.
+    boites = f.load("preview-layout.json")
+    nom, apercu, vide, carte = (
+        boites[n] for n in ("onboarding-name", "onboarding-preview", "onboarding-banner-slot", "onboarding-card")
+    )
+    assert nom[0] + nom[2] < apercu[0], (nom, apercu)
+    assert apercu[0] <= vide[0] and vide[0] + vide[2] <= apercu[0] + apercu[2] + 1, (apercu, vide)
+    # La sonde est sous la bordure pointillée (1 px de chaque côté).
+    assert abs((vide[2] + 2) / (vide[3] + 2) - 3) < 0.05, f"emplacement de bannière non 3:1 : {vide}"
+    assert carte[3] <= 560, f"étape Profil trop haute : {carte}"
+    assert etat()["banner"] is None, etat()
+
+    # L'emplacement vide ouvre l'éditeur 3:1 ; la bannière validée remplace
+    # l'emplacement dans l'aperçu et le bouton propose de la retirer.
+    f.click("onboarding-banner-slot", parent="onboarding-scroll")
+    f.wait(lambda: has("image-cropper-frame") and has("crop-confirm"), "la bannière n'ouvre pas l'éditeur")
+    capture("05-banner-editor")
+    f.click("crop-confirm")
+    f.wait(lambda: not has("image-cropper"), "Valider ne ferme pas l'éditeur de bannière")
+    crop = f.load("preview-crop.json")
+    assert crop["target"] == "banner" and crop["out"] == [1500, 500], crop
+    f.wait(lambda: etat().get("banner_busy") is True, "bannière non envoyée")
+    commande("banner-done")
+    f.wait(
+        lambda: etat().get("banner") and has("onboarding-banner-image") and not etat().get("banner_busy"),
+        "bannière absente de l'aperçu",
+    )
+    image = f.load("preview-layout.json")["onboarding-banner-image"]
+    assert abs(image[2] / image[3] - 3) < 0.05, f"bannière non 3:1 : {image}"
+    capture("05-profile-banner")
+    f.click("onboarding-banner", parent="onboarding-scroll")
+    attendre(ONB, "banner-remove", "retrait de la bannière non demandé")
+    f.wait(lambda: etat().get("banner_busy") is True, "retrait non envoyé")
+    commande("banner-removed")
+    f.wait(
+        lambda: etat().get("banner") is None and has("onboarding-banner-slot") and not has("onboarding-banner-image"),
+        "l'emplacement ne revient pas après le retrait",
+    )
+
     saisir("onboarding-name", "Lea Martin", parent="onboarding-scroll")
     f.click("onboarding-next")
     action = attendre(ONB, "name", "nom non enregistré")

@@ -4218,6 +4218,21 @@ impl SionApp {
                         overlay.data["banner"] = json!(PREVIEW_ACCOUNT_BANNER);
                     }
                 }
+                if let Some(onboarding) = &mut self.onboarding {
+                    onboarding.banner = Some(PREVIEW_ACCOUNT_BANNER.into());
+                }
+            }
+            "banner-removed" => {
+                // Comme `Event::AccountBanner` sans adresse : bannière retirée.
+                self.banner_uploading = false;
+                if let Some(overlay) = &mut self.overlay {
+                    if matches!(overlay.kind, OverlayKind::Page(Page::Profile)) {
+                        overlay.data["banner"] = Value::Null;
+                    }
+                }
+                if let Some(onboarding) = &mut self.onboarding {
+                    onboarding.banner = None;
+                }
             }
             "name-done" => {
                 self.name_saving = false;
