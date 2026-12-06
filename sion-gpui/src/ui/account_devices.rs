@@ -72,7 +72,8 @@ pub(super) fn last_seen_label(timestamp: Option<u64>) -> String {
 }
 
 /// Les trois étapes numérotées de `ConnexionTelephoneModal.tsx`.
-pub(super) const QR_STEPS: [&'static str; 3] = ["qr.step1", "qr.step2", "qr.step3"];
+pub(super) const QR_STEPS: [&'static str; 3] =
+    ["gpui.loginQr.step1", "gpui.loginQr.step2", "gpui.loginQr.step3"];
 
 /// Secondes restantes avant expiration, arrondies au supérieur comme Tauri
 /// (`Math.ceil`) ; jamais négatives.
@@ -80,6 +81,18 @@ pub(super) fn qr_remaining_seconds(expires_at: Option<i64>, now_ms: i64) -> u64 
     match expires_at {
         Some(expires_at) if expires_at > now_ms => ((expires_at - now_ms) as u64).div_ceil(1000),
         _ => 0,
+    }
+}
+
+/// Part de validité restante du QR (1 = tout neuf, 0 = expiré), pour la
+/// barre sous le code. Sans date d'émission connue : pleine tant qu'il vaut.
+pub(super) fn qr_progress(issued_at: Option<i64>, expires_at: Option<i64>, now_ms: i64) -> f32 {
+    let Some(expires_at) = expires_at.filter(|&expires| expires > now_ms) else {
+        return 0.;
+    };
+    match issued_at.filter(|&issued| issued < expires_at) {
+        Some(issued) => ((expires_at - now_ms) as f32 / (expires_at - issued) as f32).clamp(0., 1.),
+        None => 1.,
     }
 }
 
@@ -246,7 +259,11 @@ impl SionApp {
                         overlay.request = None;
                         overlay.error = None;
                         overlay.fields.clear();
-                        overlay.data = json!({ "qr": true, "expires_at": expires_at });
+                        overlay.data = json!({
+                            "qr": true,
+                            "expires_at": expires_at,
+                            "issued_at": expires_at - 210_000,
+                        });
                     }
                     self.login_qr = Some(image);
                     self.login_qr_baseline = Some(Vec::new());
@@ -348,11 +365,20 @@ mod tests {
     }
 
     #[test]
+    fn la_barre_du_qr_suit_le_temps_restant() {
+        assert_eq!(super::qr_progress(Some(0), Some(200_000), 100_000), 0.5);
+        assert_eq!(super::qr_progress(Some(0), Some(200_000), 0), 1.);
+        assert_eq!(super::qr_progress(Some(0), Some(200_000), 250_000), 0.);
+        assert_eq!(super::qr_progress(None, Some(200_000), 100_000), 1.);
+        assert_eq!(super::qr_progress(Some(0), None, 0), 0.);
+    }
+
+    #[test]
     fn les_trois_etapes_du_qr_sont_numerotees() {
         assert_eq!(QR_STEPS.len(), 3);
-        assert_eq!(QR_STEPS[0], "qr.step1");
-        assert_eq!(QR_STEPS[1], "qr.step2");
-        assert_eq!(QR_STEPS[2], "qr.step3");
+        assert_eq!(QR_STEPS[0], "gpui.loginQr.step1");
+        assert_eq!(QR_STEPS[1], "gpui.loginQr.step2");
+        assert_eq!(QR_STEPS[2], "gpui.loginQr.step3");
     }
 
     #[test]

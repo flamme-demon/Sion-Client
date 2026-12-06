@@ -187,7 +187,6 @@
       "open_source_mit_apache_2_0": "Open source · MIT / Apache-2.0",
       "profile_exported": "Profile exported",
       "sion_gpui_profile": "Sion Client profile",
-      "connect_a_phone_with_a_qr_code": "Connect a phone with a QR code",
       "import_and_trim_a_sound": "Import and trim a sound",
       "import_and_trim_a_video": "Import and trim a video",
       "video_import_auto": "Automatic import",
@@ -912,6 +911,15 @@
       "keyFileAccount": "Account: {{user}}",
       "keyFileHelp": "This key restores your encrypted messages on a new device. Never share it.",
       "keyFileName": "sion-recovery-key.txt"
+    },
+    "loginQr": {
+      "title": "Connect your phone",
+      "step1": "Open Sion on your phone.",
+      "step2": "Tap “Scan the PC's QR code” and aim at this code.",
+      "step3": "Accept the verification it will ask for here.",
+      "keepPrivate": "This code opens your account: don't show it to anyone.",
+      "connectedHint": "Accept its verification request when it appears: it will then be able to read your encrypted messages.",
+      "passwordHint": "Confirm your password: a one-time QR code will let Sion on your phone sign in to this account without typing anything."
     }
   }
 }

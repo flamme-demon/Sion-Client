@@ -435,9 +435,18 @@ def french(window, process, log, destination):
     assert qr["password_kept"] is True, "Le mot de passe n’est pas conservé pour régénérer"
     f.wait(lambda: "login-qr-code" in f.layout(), "Le QR n’est pas peint")
     code = f.bounds("login-qr-code")
-    assert abs(code[2] - 240) < 1 and abs(code[3] - 240) < 1, f"QR non carré 240 px : {code}"
+    assert abs(code[2] - 196) < 1 and abs(code[3] - 196) < 1, f"QR non carré 196 px : {code}"
     f.wait(lambda: "login-qr-steps" in f.layout(), "Les trois étapes ne sont pas peintes")
     f.wait(lambda: "login-qr-countdown" in f.layout(), "Le compte à rebours n’est pas peint")
+    # Code à gauche, étapes et avertissement à droite, fenêtre à la hauteur
+    # de son contenu (l'ancienne gardait 640 px et un grand vide).
+    steps, warning, dialog = f.bounds("login-qr-steps"), f.bounds("login-qr-warning"), f.bounds("dialog")
+    assert steps[0] >= code[0] + code[2] + 20, f"Étapes pas à droite du code : {steps} / {code}"
+    assert warning[0] >= code[0] + code[2] + 20, f"Avertissement pas à droite du code : {warning}"
+    assert dialog[3] <= 440, f"Fenêtre QR trop haute : {dialog}"
+    cancel = f.bounds("cancel-form")
+    assert f.contains(dialog, cancel), f"Annuler hors de la fenêtre : {cancel} / {dialog}"
+    assert dialog[1] + dialog[3] - (cancel[1] + cancel[3]) <= 32, f"Vide sous Annuler : {cancel} / {dialog}"
     f.capture("11-phone-qr")
 
     f.command("qr-expired")

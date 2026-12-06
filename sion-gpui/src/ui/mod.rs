@@ -2351,7 +2351,11 @@ impl SionApp {
                             overlay.request = None;
                             overlay.fields.clear();
                             overlay.error = None;
-                            overlay.data = json!({ "qr": true, "expires_at": expires_at });
+                            overlay.data = json!({
+                                "qr": true,
+                                "expires_at": expires_at,
+                                "issued_at": chrono::Utc::now().timestamp_millis(),
+                            });
                         }
                         self.login_qr = Some(image);
                         self.login_qr_baseline = Some(baseline);

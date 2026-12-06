@@ -55,7 +55,7 @@ impl SionApp {
         let title = match kind {
             FormKind::DeleteAccount => t("account.deleteSection"),
             FormKind::CueUrl => t("soundboard.importLinkTitle"),
-            FormKind::LoginQr => t("gpui.ui.connect_a_phone_with_a_qr_code"),
+            FormKind::LoginQr => t("gpui.loginQr.title"),
             FormKind::LogoutConfirm => t("auth.logoutConfirmTitle"),
             FormKind::ImportSound => t("soundboard.uploadTitle"),
             FormKind::ImportMeme => t("memeboard.importTitle"),
@@ -1310,9 +1310,12 @@ impl SionApp {
         // du champ, que l'estimation par champ ne compte pas (les boutons
         // sortaient de la fenêtre). À la hauteur de son contenu, erreur de
         // mot de passe comprise.
-        let fit_content = moderation
-            || (matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
-                && overlay.data["qr"] != true);
+        // Le QR téléphone aussi : code et étapes côte à côte, sans le vide
+        // d'une hauteur fixe.
+        let fit_content =
+            moderation || matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr));
+        let login_qr_shown = matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
+            && overlay.data["qr"] == true;
         let compact = matches!(
             overlay.kind,
             OverlayKind::Form(_)
@@ -1447,6 +1450,8 @@ impl SionApp {
             .relative()
             .w(px(if moderation {
                 420.
+            } else if login_qr_shown {
+                560.
             } else if confirm_only {
                 460.
             } else if compact {
@@ -1563,7 +1568,7 @@ impl SionApp {
             && overlay.data["qr"] != true
         {
             body = body
-                .child(self.caption(t("qr.passwordHint")))
+                .child(self.caption(t("gpui.loginQr.passwordHint")))
                 .child(self.record_bounds("login-qr-hint"));
         }
         if let OverlayKind::Form(kind @ (FormKind::Kick | FormKind::VoiceKick | FormKind::Ban)) =
@@ -1681,61 +1686,90 @@ impl SionApp {
             }
         }
         if overlay.data["qr"] == true {
+            let p = self.palette;
             let connected = self.login_qr_connected.clone();
             if let Some(name) = connected {
-                // Tauri : « “X” est connecté », le QR disparaît, « Fermer ».
+                // Le QR a servi : pastille verte, nom du téléphone, et la
+                // vérification à accepter ici.
                 body = body
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .line_height(relative(1.5))
-                            .child(t_args("qr.phoneConnected", &[("name", name)])),
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(
+                                div()
+                                    .size(px(48.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(Hsla { a: 0.18, ..p.green })
+                                    .text_color(p.green)
+                                    .child(Icon::new(IconName::Check).size(px(22.))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(t_args("qr.phoneConnected", &[("name", name)])),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .line_height(relative(1.5))
+                                            .text_color(p.muted)
+                                            .child(t("gpui.loginQr.connectedHint")),
+                                    ),
+                            )
+                            .child(self.record_bounds("login-qr-connected")),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(relative(1.5))
-                            .text_color(self.palette.muted)
-                            .child(t("qr.phoneConnectedHint")),
-                    )
-                    .child(
-                        div().flex().justify_end().child(
-                            self.button("cancel-form", t("qr.close"), UiAction::Close, cx)
-                                .child(self.record_bounds("cancel-form")),
-                        ),
-                    )
-                    .child(self.record_bounds("login-qr-connected"));
+                    .child(div().flex().justify_end().child(self.dialog_button(
+                        "cancel-form",
+                        t("qr.close"),
+                        UiAction::Close,
+                        DialogButton::Primary,
+                        true,
+                        cx,
+                    )));
             } else {
                 let expires_at = overlay.data["expires_at"].as_i64();
+                let issued_at = overlay.data["issued_at"].as_i64();
                 let now = chrono::Utc::now().timestamp_millis();
                 let expired = expires_at.is_none_or(|expires| now >= expires);
                 let remaining = account_devices::qr_remaining_seconds(expires_at, now);
-                let mut steps = div().flex().flex_col().gap(px(3.));
-                for (index, key) in account_devices::QR_STEPS.iter().enumerate() {
-                    steps = steps.child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(relative(1.6))
-                            .text_color(self.palette.muted)
-                            .child(format!("{}. {}", index + 1, t(key))),
+                let progress = account_devices::qr_progress(issued_at, expires_at, now);
+                const CODE: f32 = 196.;
+
+                // Le code sur sa carte blanche (l'image porte sa marge
+                // claire), une barre de validité et le temps restant.
+                let mut code = div()
+                    .relative()
+                    .size(px(CODE))
+                    .flex_shrink_0()
+                    .rounded(px(16.))
+                    .overflow_hidden()
+                    .bg(gpui::white());
+                if let Some(image) = &self.login_qr {
+                    code = code.child(
+                        div().size_full().when(expired, |code| code.opacity(0.2)).child(
+                            img(image.clone())
+                                .size_full()
+                                .rounded(px(16.))
+                                .object_fit(ObjectFit::Contain),
+                        ),
                     );
                 }
-                body = body
-                    .child(steps)
-                    .child(self.record_bounds("login-qr-steps"));
-                let mut code = div().relative().w(px(240.)).h(px(240.)).flex_shrink_0();
-                if let Some(image) = &self.login_qr {
-                    code = code
-                        .child(
-                            div().when(expired, |code| code.opacity(0.35)).child(
-                                img(image.clone())
-                                    .w(px(240.))
-                                    .h(px(240.))
-                                    .object_fit(ObjectFit::Contain),
-                            ),
-                        )
-                        .child(self.record_bounds("login-qr-code"));
-                }
+                code = code.child(self.record_bounds("login-qr-code"));
                 if expired {
                     code = code.child(
                         div()
@@ -1744,24 +1778,37 @@ impl SionApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(
-                                self.button(
-                                    "renew-login-qr",
-                                    t("qr.newCode"),
-                                    UiAction::RegenerateLoginQr,
-                                    cx,
-                                )
-                                .primary()
-                                .child(self.record_bounds("renew-login-qr")),
-                            ),
+                            .child(self.dialog_button(
+                                "renew-login-qr",
+                                t("qr.newCode"),
+                                UiAction::RegenerateLoginQr,
+                                DialogButton::Primary,
+                                true,
+                                cx,
+                            )),
                     );
                 }
-                body = body
+                let left = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .flex_shrink_0()
                     .child(code)
                     .child(
                         div()
+                            .w(px(CODE))
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .overflow_hidden()
+                            .bg(p.highest)
+                            .child(div().h_full().w(px(CODE * progress)).bg(p.accent)),
+                    )
+                    .child(
+                        div()
+                            .relative()
                             .text_size(px(12.))
-                            .text_color(self.palette.muted)
+                            .text_color(if expired { p.error } else { p.muted })
                             .child(if expired {
                                 t("qr.expired").to_owned()
                             } else {
@@ -1769,22 +1816,86 @@ impl SionApp {
                                     "qr.validFor",
                                     &[("time", account_devices::qr_time_label(remaining))],
                                 )
-                            }),
-                    )
-                    .child(self.record_bounds("login-qr-countdown"))
+                            })
+                            .child(self.record_bounds("login-qr-countdown")),
+                    );
+
+                // Les trois étapes, numérotées sur des pastilles.
+                let mut steps = div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(self.record_bounds("login-qr-steps"));
+                for (index, key) in account_devices::QR_STEPS.iter().enumerate() {
+                    steps = steps.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .size(px(24.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(p.accent_container)
+                                    .text_color(p.on_accent_container)
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child((index + 1).to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .pt(px(2.))
+                                    .text_size(px(13.))
+                                    .line_height(relative(1.5))
+                                    .child(t(key)),
+                            ),
+                    );
+                }
+                let right = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(16.))
+                    .pt(px(6.))
+                    .child(steps)
                     .child(
                         div()
+                            .relative()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
                             .text_size(px(12.))
                             .line_height(relative(1.45))
-                            .text_color(self.palette.error)
-                            .child(t("qr.keepPrivate")),
-                    )
-                    .child(
-                        div().flex().justify_end().child(
-                            self.button("cancel-form", t("auth.cancel"), UiAction::Close, cx)
-                                .child(self.record_bounds("cancel-form")),
-                        ),
+                            .text_color(p.muted)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .pt(px(1.))
+                                    .text_color(p.orange)
+                                    .child(Icon::new(IconName::Shield).size(px(15.))),
+                            )
+                            .child(div().flex_1().min_w_0().child(t("gpui.loginQr.keepPrivate")))
+                            .child(self.record_bounds("login-qr-warning")),
                     );
+                body = body
+                    .child(div().flex().gap(px(28.)).child(left).child(right))
+                    .child(div().flex().justify_end().child(self.dialog_button(
+                        "cancel-form",
+                        t("auth.cancel"),
+                        UiAction::Close,
+                        DialogButton::Secondary,
+                        true,
+                        cx,
+                    )));
             }
         } else if let Some(preview) = overlay.data.get("conservation_preview") {
             body = body.child(self.heading(t("gpui.ui.preview_before_applying")))

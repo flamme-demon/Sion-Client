@@ -187,7 +187,6 @@
       "open_source_mit_apache_2_0": "Logiciel libre · MIT / Apache-2.0",
       "profile_exported": "Profil exporté",
       "sion_gpui_profile": "Profil Sion Client",
-      "connect_a_phone_with_a_qr_code": "Connecter un téléphone par QR",
       "import_and_trim_a_sound": "Importer et découper un son",
       "import_and_trim_a_video": "Importer et découper une vidéo",
       "video_import_auto": "Import automatique",
@@ -912,6 +911,15 @@
       "keyFileAccount": "Compte : {{user}}",
       "keyFileHelp": "Cette clé te rend tes messages chiffrés sur un nouvel appareil. Ne la partage avec personne.",
       "keyFileName": "sion-cle-de-recuperation.txt"
+    },
+    "loginQr": {
+      "title": "Connecter ton téléphone",
+      "step1": "Ouvre Sion sur ton téléphone.",
+      "step2": "Touche « Scanner le QR code du PC » et vise ce code.",
+      "step3": "Accepte ici la vérification qu’il te demandera.",
+      "keepPrivate": "Ce code ouvre ton compte : ne le montre à personne.",
+      "connectedHint": "Accepte sa demande de vérification quand elle apparaît : il pourra alors lire tes messages chiffrés.",
+      "passwordHint": "Confirme ton mot de passe : un QR code à usage unique permettra à Sion sur ton téléphone de se connecter à ce compte sans rien taper."
     }
   }
 }
