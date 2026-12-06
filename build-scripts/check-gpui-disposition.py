@@ -211,12 +211,19 @@ def exercise(window, process, log, destination):
              "Les trois cartes de disposition ne sont pas rendues")
     assert "settings-disposition-advanced" not in load("preview-layout.json"), \
         "Le dépliant « Disposition avancée » ne doit plus exister"
-    # Les trois sélecteurs tiennent dans leur carte, libellés compris.
+    # Les deux contrôles segmentés et la liste tiennent dans leur groupe,
+    # chaque segment et le libellé de la liste dans leur contrôle.
     disposition = bounds("settings-disposition-card")
-    for name in ("settings-disposition-sidebar-mode", "settings-disposition-sidebar-side",
-                 "settings-disposition-navigation"):
+    for name, parts in (
+        ("settings-disposition-sidebar-mode", ("full", "rail", "hidden")),
+        ("settings-disposition-sidebar-side", ("left", "right")),
+    ):
         assert inside(bounds(name), disposition), f"{name} hors de sa carte : {bounds(name)}"
-        assert inside(bounds(name + "-label"), bounds(name)), f"Libellé de {name} hors du champ"
+        for part in parts:
+            assert inside(bounds(f"{name}-{part}"), bounds(name)), f"Segment {name}-{part} hors du contrôle"
+    name = "settings-disposition-navigation"
+    assert inside(bounds(name), disposition), f"{name} hors de sa carte : {bounds(name)}"
+    assert inside(bounds(name + "-label"), bounds(name)), f"Libellé de {name} hors du champ"
 
     # Passe anglaise courte (audit §5 F1) : la séquence de gestes ci-dessous ne
     # contient aucune assertion dépendante de la langue, elle reste donc dans la
@@ -229,7 +236,7 @@ def exercise(window, process, log, destination):
         checks = [
             "the Layout section renders the three disposition cards",
             "Appearance no longer renders the disposition",
-            "the three selectors and labels stay inside settings-disposition-card",
+            "the two segmented controls, the list and its label stay inside settings-disposition-card",
         ]
         (destination / f"disposition-{scenario}.json").write_text(json.dumps({
             "scenario": scenario,
@@ -242,7 +249,7 @@ def exercise(window, process, log, destination):
             "panels": state()["panels"],
         }, indent=2) + "\n")
         print("OK disposition EN court : rubrique Disposition, trois cartes, "
-              "trois sélecteurs et libellés dans leur carte", flush=True)
+              "segments, liste et libellé dans leur groupe", flush=True)
         return
 
     show("settings-disposition-sidebar-mode")
@@ -251,16 +258,16 @@ def exercise(window, process, log, destination):
 
     # ── Menu des salons ────────────────────────────────────────────────────
     assert state()["layout"]["sidebar_mode"] == "full"
-    choose("settings-disposition-sidebar-mode", 2,
-           lambda: state()["layout"]["sidebar_mode"] == "rail", "Mode rail non appliqué")
-    choose("settings-disposition-sidebar-mode", 1,
-           lambda: state()["layout"]["sidebar_mode"] == "full", "Retour au mode déployé absent")
+    click_until("settings-disposition-sidebar-mode-rail",
+                lambda: state()["layout"]["sidebar_mode"] == "rail", "Mode rail non appliqué")
+    click_until("settings-disposition-sidebar-mode-full",
+                lambda: state()["layout"]["sidebar_mode"] == "full", "Retour au mode déployé absent")
     checks.append("sidebar mode full/rail")
 
-    choose("settings-disposition-sidebar-side", 2,
-           lambda: state()["layout"]["sidebar_side"] == "right", "Menu à droite non appliqué")
-    choose("settings-disposition-sidebar-side", 1,
-           lambda: state()["layout"]["sidebar_side"] == "left", "Menu à gauche non appliqué")
+    click_until("settings-disposition-sidebar-side-right",
+                lambda: state()["layout"]["sidebar_side"] == "right", "Menu à droite non appliqué")
+    click_until("settings-disposition-sidebar-side-left",
+                lambda: state()["layout"]["sidebar_side"] == "left", "Menu à gauche non appliqué")
     checks.append("sidebar side")
 
     # ── Navigation des espaces ─────────────────────────────────────────────

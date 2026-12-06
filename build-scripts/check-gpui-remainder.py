@@ -68,34 +68,53 @@ def admin(authorized):
 def backgrounds(window, process, log, destination):
     f = feedback.Fixture(window, process, log, destination)
     scopes = ("chat", "channels", "members", "soundboard", "memeboard", "transcription", "pins")
-    f.wait(lambda: all(f"settings-background-grid-{s}" in f.load("preview-layout.json") for s in scopes), "Fonds actifs incomplets")
-    card = f.bounds("settings-background-card")
-    previous_bottom = None
+    f.wait(lambda: all(f"bg-tile-{s}" in f.load("preview-layout.json") for s in scopes), "Vignettes des fonds incomplètes")
+    tiles = f.bounds("settings-background-tiles")
+    rects = [f.bounds(f"bg-tile-{scope}") for scope in scopes]
+    for scope, rect in zip(scopes, rects):
+        assert contains(tiles, rect), (scope, tiles, rect)
+    for i, first in enumerate(rects):
+        for second in rects[i + 1:]:
+            apart = (first[0] + first[2] <= second[0] or second[0] + second[2] <= first[0]
+                     or first[1] + first[3] <= second[1] or second[1] + second[3] <= first[1])
+            assert apart, f"Les vignettes des fonds se superposent : {first} {second}"
+    # Chaque vignette montre le détail de son fond : image, effet, opacité,
+    # position (grille 3×3).
     for scope in scopes:
+        show(f, f"bg-tile-{scope}")
+        for _ in range(3):
+            f.click(f"bg-tile-{scope}")
+            try:
+                f.wait(lambda: f"settings-background-grid-{scope}" in f.load("preview-layout.json"), "")
+                break
+            except AssertionError:
+                pass
+        else:
+            raise AssertionError(f"Détail du fond absent : {scope}")
+        time.sleep(.3)
+        card = f.bounds("settings-background-card")
         row = f.bounds(f"settings-background-row-{scope}")
         grid = f.bounds(f"settings-background-grid-{scope}")
-        assert contains(card, row) and contains(row, grid), (scope,card,row,grid)
-        assert grid[2:] == [60.,60.], (scope,grid)
-        if previous_bottom is not None:
-            assert row[1] >= previous_bottom, "Les fonds actifs se superposent"
-        previous_bottom = row[1]+row[3]
+        assert contains(card, row) and contains(card, grid), (scope, card, row, grid)
+        assert grid[2] == 48., (scope, grid)
         for anchor in ("tl","tc","tr","ml","mc","mr","bl","bc","br"):
             assert contains(grid,f.bounds(f"bg-{scope}-{anchor}")), (scope,anchor)
     show(f,"bg-pins-br")
     f.click("bg-pins-br")
     f.wait(lambda:f.load("preferences.json")["layout"]["backgrounds"]["pins"]["anchor"]=="br", "Ancrage non mémorisé")
-    show(f,"bg-mode-pins")
-    f.click("bg-mode-pins")
+    show(f,"bg-mode-pins-blur")
+    f.click("bg-mode-pins-blur")
     f.wait(lambda:f.load("preferences.json")["layout"]["backgrounds"]["pins"]["mode"]=="blur", "Mode non mémorisé")
     f.capture("seven-backgrounds-bottom")
     f.xdo("windowsize", "--sync", window, 950, 650)
     f.wait(lambda:f.bounds("workspace")[2:]==[950.,650.], "La petite fenêtre n’est pas prête")
+    time.sleep(.6)
     show(f,"bg-pins-tl")
     f.click("bg-pins-tl")
     f.wait(lambda:f.load("preferences.json")["layout"]["backgrounds"]["pins"]["anchor"]=="tl", "Ancrage inaccessible sur petite fenêtre")
     assert contains(f.bounds("settings-background-card"),f.bounds("settings-background-row-pins"))
     f.capture("seven-backgrounds-small")
-    print("OK sept fonds actifs : carte complète, grilles 3×3, aucune superposition, commandes accessibles", flush=True)
+    print("OK sept fonds actifs : vignettes sans superposition, détail de chaque fond, grilles 3×3, commandes accessibles", flush=True)
 
 
 def models(loaded):

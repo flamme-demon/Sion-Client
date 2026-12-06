@@ -619,7 +619,7 @@ def exercise(window, process, log, destination):
                     *settings_background_keys, "camera-settings-import",
                     message="Grille Fond des Paramètres incomplète")
     panel = data["settings-content"]
-    tile_geometry("camera-settings-background", background_ids, panel, 3,
+    tile_geometry("camera-settings-background", background_ids, panel, 5,
                   "Paramètres/Fond", padding=0, data=data)
     # Le libellé d'import n'est plus l'ancien « image ou un GIF ».
     source = (ROOT / "sion-gpui/src/ui/settings.rs").read_text()
@@ -636,7 +636,7 @@ def exercise(window, process, log, destination):
                     *settings_background_keys, "camera-settings-blur-value",
                     message="Réglage de flou absent des Paramètres")
 
-    # Filtres : mêmes cartes et même grille à trois colonnes, atteintes en
+    # Filtres : mêmes cartes, cinq par rangée comme les fonds, atteintes en
     # défilant la rubrique (pas de capture d'une rangée hors viewport).
     filter_ids = ["none", "mono", "cinema", "vhs", "pixel"]
     settings_filter_keys = tile_keys("camera-settings-filter", filter_ids)
@@ -646,26 +646,29 @@ def exercise(window, process, log, destination):
                     message="Grille Filtres des Paramètres incomplète")
     panel = data["settings-content"]
     tile_geometry("camera-settings-filter", filter_ids,
-                  panel, 3, "Paramètres/Filtres", padding=0, data=data)
+                  panel, 5, "Paramètres/Filtres", padding=0, data=data)
     click_snapshot("camera-settings-filter-mono",
                    "settings-panel", *settings_filter_keys)
     f.wait(lambda: camera()["cameraSettings"].get("filter") == "mono",
            "Le filtre choisi dans les Paramètres n'est pas persisté")
 
-    # Réglages : trois rangées de même largeur et même hauteur.
+    # Réglages : trois lignes à interrupteur dans un même groupe, les
+    # interrupteurs alignés à droite, de même taille.
     toggle_keys = tuple(f"camera-settings-toggle-{key}"
                         for key in ("light", "autoFrame", "outline"))
     data = scroll_to("camera-settings-toggle-outline")
-    data = snapshot("settings-panel", "camera-settings-pane", *toggle_keys,
-                    message="Bascules des Paramètres incomplètes")
+    data = snapshot("settings-panel", "camera-settings-pane", "camera-settings-adjustments",
+                    *toggle_keys, message="Bascules des Paramètres incomplètes")
     toggles = [data[key] for key in toggle_keys]
-    assert max(value[2] for value in toggles) - min(value[2] for value in toggles) <= 1, (
-        f"Bascules de largeurs inégales : {toggles}")
-    assert max(value[3] for value in toggles) - min(value[3] for value in toggles) <= 1, (
-        f"Bascules de hauteurs inégales : {toggles}")
-    # Même convention que la modale : bordure de 1 px hors du canvas inset_0.
-    assert min(value[3] + 2 for value in toggles) >= 43, (
-        f"Bascule trop basse : {toggles}")
+    group = data["camera-settings-adjustments"]
+    for key, value in zip(toggle_keys, toggles):
+        assert inside(value, group), f"{key} hors de son groupe : {value} / {group}"
+        assert value[2:] == [36., 20.], f"Interrupteur {key} mal dimensionné : {value}"
+    assert max(value[0] for value in toggles) - min(value[0] for value in toggles) <= 1, (
+        f"Interrupteurs non alignés : {toggles}")
+    tops = [value[1] for value in toggles]
+    assert tops == sorted(tops) and min(b - a for a, b in zip(tops, tops[1:])) >= 40, (
+        f"Lignes à interrupteur trop serrées : {toggles}")
 
     # Réinitialisation toujours disponible depuis les Paramètres.
     data = scroll_to("camera-settings-reset")
@@ -738,7 +741,7 @@ def exercise(window, process, log, destination):
           "sur ACK (une publication, zéro arrêt), second clic = couper, "
           "Annuler/Échap, 460 px et 760x620 ; "
           "grilles d'effets égales (5/4 colonnes), Aurore/Sion et filtres "
-          "distincts, Paramètres → Caméra (rubrique) à 3 colonnes ; FR/EN", flush=True)
+          "distincts, Paramètres → Caméra (rubrique) à 5 colonnes ; FR/EN", flush=True)
 
 
 def exercise_strip(window, process, log, destination):

@@ -24,16 +24,20 @@ feedback=importlib.util.module_from_spec(feedback_spec);feedback_spec.loader.exe
 # Un suffixe « * » désigne un préfixe (thèmes, pastilles d'accent, modules).
 CARD_CONTROLS={
     "appearance":{
-        "settings-appearance-card":["theme-*","accent-*","theme-import","theme-import-label","theme-export","theme-export-label"],
-        "settings-background-card":["settings-background-row-*","settings-background-grid-*","bg-mode-*","bg-chat-*"],
+        "settings-theme-grid":["theme-sion-*","theme-custom-*"],
+        "settings-accent-row":["accent-*"],
         "settings-text-card":["font-minus","font-plus"],
+        "settings-background-tiles":["bg-tile-*"],
+        "settings-background-card":["settings-background-row-*","settings-background-grid-*","bg-mode-*","bg-opacity-*","bg-pick-*","bg-remove-*","bg-chat-*"],
+        "settings-appearance-card":["theme-import","theme-import-label","theme-export","theme-export-label"],
     },
     "language":{
-        "settings-locale-card":["settings-language","settings-language-label","language-selector","settings-default-channel","settings-default-channel-label","settings-default-channel-icon"],
+        "settings-locale-card":["settings-language-*","language-selector","settings-default-channel","settings-default-channel-label","settings-default-channel-icon","setting-auto-join-voice"],
     },
     "audio":{
-        "settings-audio-devices-card":["settings-audio-input","settings-audio-input-label","settings-audio-output","settings-audio-output-label","audio-threshold","audio-test-speaker","audio-test-speaker-label"],
-        "settings-audio-processing-card":["setting-noise","setting-echo","setting-gain","settings-audio-quality","settings-audio-quality-label"],
+        "settings-audio-devices-card":["settings-audio-input","settings-audio-input-label","settings-audio-output","settings-audio-output-label","audio-test-speaker","audio-test-speaker-label"],
+        "settings-audio-threshold-card":["audio-threshold"],
+        "settings-audio-processing-card":["setting-noise","audio-noise-mix","setting-echo","setting-gain","settings-audio-quality","settings-audio-quality-label"],
         "settings-audio-voice-card":["setting-muted-alert","setting-join-muted"],
     },
     "notifications":{
@@ -46,53 +50,59 @@ CARD_CONTROLS={
         "settings-link-previews-card":["setting-link-previews","settings-link-previews-source","settings-link-previews-source-label","setting-link-previews-encrypted","setting-gifs"],
     },
     "share":{
-        "share-settings-card":["setting-share-auto-quality","settings-share-codec","settings-share-codec-label","share-resolution-*","share-framerate-*","setting-share-audio","setting-share-cursor-overlay"],
-        "share-dock-card":["share-dock-inline","share-dock-floating","share-display-inline","share-display-floating","share-height-minus","share-height-plus"],
+        "share-settings-card":["setting-share-auto-quality","settings-share-codec","settings-share-codec-label","share-resolution-*","share-framerate-*"],
+        "share-during-card":["setting-share-audio","setting-share-cursor-overlay"],
+        "share-dock-card":["share-dock-inline","share-dock-floating","share-height-minus","share-height-plus"],
     },
     "transcription":{
-        "settings-transcription-card":["settings-transcription-model","settings-transcription-model-label","settings-transcription-language","settings-transcription-language-label","settings-asr-download","settings-asr-download-label","settings-summary-engine","settings-summary-engine-label","settings-summary-download","settings-summary-download-label"],
+        "settings-transcription-card":["transcription-model-*","settings-asr-download","settings-asr-download-label"],
+        "settings-transcription-language-card":["settings-transcription-language","settings-transcription-language-label"],
+        "settings-summary-card":["settings-summary-engine","settings-summary-engine-label","settings-summary-download","settings-summary-download-label"],
     },
     "shortcuts":{
-        "settings-shortcuts-card":["record-shortcut-mute","record-shortcut-deafen","record-shortcut-push","setting-global-shortcuts","setting-push-to-talk"],
+        "settings-shortcuts-card":["record-shortcut-mute","record-shortcut-deafen","setting-global-shortcuts"],
+        "settings-push-card":["setting-push-to-talk","record-shortcut-push"],
     },
     "updates":{
-        "advanced-update-card":[],
+        "advanced-update-card":["update-check"],
+        "settings-update-beta-card":["update-beta"],
     },
     "tools":{
+        "advanced-models-card":["advanced-models","advanced-models-label"],
         "advanced-tts-card":["advanced-tts-pick","advanced-tts-pick-label","advanced-tts-engine","advanced-tts-engine-label"],
         # Chemin personnalisé replié par défaut : état, vérification et repli.
-        "advanced-yt-dlp-card":["advanced-ytdlp-state","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-custom","advanced-feedback-yt-dlp"],
-        "advanced-models-card":["advanced-models","advanced-models-label"],
+        "advanced-yt-dlp-card":["advanced-ytdlp-state","advanced-ytdlp-versions","advanced-ytdlp-versions-label","advanced-ytdlp-custom"],
     },
     "diagnostic":{
-        "advanced-diagnostic-card":["advanced-diagnostic-mode","advanced-diagnostic-reports","advanced-diagnostic","advanced-diagnostic-label","advanced-diagnostic-folder","advanced-diagnostic-folder-label","advanced-feedback-diagnostic"],
+        "advanced-diagnostic-card":["advanced-diagnostic-mode","advanced-diagnostic-reports","advanced-diagnostic","advanced-diagnostic-label","advanced-diagnostic-folder","advanced-diagnostic-folder-label"],
     },
     "storage":{
         "settings-profile-card":["export-preferences","export-preferences-label","import-preferences","import-preferences-label"],
-        "advanced-purge-card":["advanced-purge","advanced-purge-label","advanced-feedback-purge"],
+        "advanced-purge-card":["advanced-purge","advanced-purge-label"],
     },
     "layout":{
-        "settings-disposition-card":["settings-disposition-sidebar-mode","settings-disposition-sidebar-mode-label","settings-disposition-sidebar-side","settings-disposition-sidebar-side-label","settings-disposition-navigation","settings-disposition-navigation-label"],
+        "settings-disposition-card":["settings-disposition-sidebar-mode-*","settings-disposition-sidebar-side-*","settings-disposition-navigation","settings-disposition-navigation-label"],
         "settings-modules-card":["module-*"],
-        "settings-sizes-card":["size-*","sidebar-width","sidebar-width-minus","sidebar-width-plus","sidebar-width-reset","layout-reset"],
+        "settings-sizes-card":["size-*","sidebar-width","sidebar-width-minus","sidebar-width-plus","sidebar-width-reset"],
+        "settings-layout-reset-card":["layout-reset","layout-reset-label"],
     },
 }
 # Présence exigée pendant le défilement : ces contrôles ont déjà fui (select
 # codec et segments du partage) ou servent de témoins par rubrique.
 REQUIRED={
-    "appearance":["theme-sion-dark","font-minus"],
-    "language":["settings-language","settings-default-channel"],
+    "appearance":["theme-sion-dark","font-minus","bg-tile-pins","theme-export"],
+    "language":["settings-language-fr","settings-default-channel"],
     "audio":["settings-audio-input","settings-audio-output","settings-audio-quality"],
     "notifications":["notification-mode-all","setting-voice-cues","cue-preview-undeafen"],
     "links":["setting-link-previews","setting-gifs"],
     "share":["settings-share-codec","settings-share-codec-label","share-dock-inline","share-dock-floating"],
-    "transcription":["settings-transcription-model"],
+    "transcription":["transcription-model-whisper-base","settings-asr-download"],
     "shortcuts":["record-shortcut-mute","setting-global-shortcuts","setting-push-to-talk"],
-    "updates":[],
+    "updates":["update-beta"],
     "tools":["advanced-ytdlp-state","advanced-models"],
     "diagnostic":["advanced-diagnostic"],
     "storage":["export-preferences","advanced-purge"],
-    "layout":["settings-disposition-sidebar-mode","module-members","size-right"],
+    "layout":["settings-disposition-sidebar-mode-full","module-members","size-right","layout-reset"],
 }
 SECTIONS=("appearance","layout","language","audio","camera","share","shortcuts",
           "notifications","links","transcription","updates","tools","diagnostic","storage")
@@ -350,15 +360,25 @@ def exercise(window,process,log,destination):
     content=initial["settings-content"]
     assert initial["settings-nav-appearance"][0]+initial["settings-nav-appearance"][2]<content[0], \
         "Le contenu chevauche la navigation"
-    card=initial["settings-background-card"]
+    tiles=initial["settings-background-tiles"]
     for scope in ("chat","channels","members","soundboard","memeboard","transcription","pins"):
-        assert contains(card,initial["settings-background-row-"+scope]),f"Réglage hors de sa carte : {scope}"
+        assert contains(tiles,initial["bg-tile-"+scope]),f"Vignette hors de sa grille : {scope}"
+    assert contains(initial["settings-background-card"],initial["settings-background-row-chat"]), \
+        "Détail du fond Conversation hors de son groupe"
     capture("appearance-top")
-    # Apparence : thème, taille du texte puis fonds ; la langue et la sauvegarde
-    # du profil ont leur propre rubrique.
-    sections=("settings-appearance-card","settings-text-card","settings-background-card")
-    tops=[initial[key][1] for key in sections]
-    assert tops==sorted(tops),f"Ordre des cartes d'Apparence : {dict(zip(sections,tops))}"
+    # Apparence (maquette C) : thème, accent et texte côte à côte, fonds,
+    # thèmes personnalisés ; la langue et la sauvegarde ont leur rubrique.
+    sections=("settings-theme-grid","settings-text-card","settings-background-card","settings-appearance-card")
+    tops=[initial[key][1] for key in sections if key in initial]
+    assert len(tops)>=3 and tops==sorted(tops),f"Ordre des blocs d'Apparence : {dict(zip(sections,tops))}"
+    accent,text=initial["settings-accent-row"],initial["settings-text-card"]
+    assert accent[0]+accent[2]<=text[0] and abs(accent[1]-text[1])<30, \
+        f"Accent et texte doivent être côte à côte : {accent} {text}"
+    # Une vignette de fond choisit le panneau détaillé dessous.
+    ensure("bg-tile-members",lambda:"settings-background-row-members" in read("preview-layout.json"),
+           "La vignette Membres n'affiche pas son détail")
+    capture("appearance-background-members")
+    ensure("bg-tile-chat",lambda:bounds("settings-background-row-chat")[1]>0,"Retour à la vignette Conversation")
     for name in ("settings-locale-card","settings-profile-card","page-disposition","settings-disposition-card"):
         assert name not in initial,f"{name} ne doit plus être rendu dans Apparence"
     # Survol de la couleur personnalisée : la roue reste entière. Le bouton du
@@ -396,9 +416,9 @@ def exercise(window,process,log,destination):
     section("language")
     current=layout()
     locale=current["settings-locale-card"]
-    assert contains(locale,current["settings-language"]),"Langue hors de sa carte"
+    assert contains(locale,current["language-selector"]),"Langue hors de sa carte"
     assert contains(locale,current["settings-default-channel"]),"Canal au démarrage hors de sa carte"
-    assert current["settings-language"][1] < current["settings-default-channel"][1], \
+    assert current["language-selector"][1] < current["settings-default-channel"][1], \
         "Canal au démarrage doit suivre Langue"
     menu_layout=open_channel_menu()
     capture("channel-menu")
@@ -466,21 +486,18 @@ def exercise(window,process,log,destination):
     # Transcription et IA.
     section("transcription");wait(lambda:not read("preview-interactions.json")["audio_settings_active"],"Audio reste actif après changement de rubrique")
     capture("transcription")
-    choose("settings-transcription-model",1,lambda:prefs()["transcription_preset"]=="whisper-base")
-    wait(lambda:prefs()["transcription_preset"]=="whisper-base","Modèle non mémorisé")
+    ensure("transcription-model-whisper-base",lambda:prefs()["transcription_preset"]=="whisper-base","Modèle non mémorisé")
     choose("settings-transcription-language",3,lambda:prefs()["transcription_language"]=="en")
     wait(lambda:prefs()["transcription_language"]=="en","Langue parlée non mémorisée")
     button=show("settings-asr-download")
     assert button[2]>=80 and button[3]<=60,f"Bouton Télécharger comprimé : {button}"
     assert contains(button,bounds("settings-asr-download-label")),"Libellé Télécharger hors de son bouton"
     ensure("settings-asr-download",lambda:read("preview-settings-action.json")["action"]=="asr-model","Téléchargement du modèle non raccordé")
-    choose("settings-transcription-model",4,lambda:prefs()["transcription_preset"]=="parakeet-v3")
-    wait(lambda:prefs()["transcription_preset"]=="parakeet-v3","Parakeet non mémorisé")
+    ensure("transcription-model-parakeet-v3",lambda:prefs()["transcription_preset"]=="parakeet-v3","Parakeet non mémorisé")
     # Revenir à Whisper : le sélecteur de langue reste alors rendu, et l'audit
     # de containment qui visite la rubrique plus tard vérifie un contrôle réel
     # au lieu d'un rectangle laissé par une frame précédente.
-    choose("settings-transcription-model",1,lambda:prefs()["transcription_preset"]=="whisper-base")
-    wait(lambda:prefs()["transcription_preset"]=="whisper-base","Retour à Whisper non mémorisé")
+    ensure("transcription-model-whisper-base",lambda:prefs()["transcription_preset"]=="whisper-base","Retour à Whisper non mémorisé")
 
     # Liens et GIF : défauts GPUI (serveur puis appareil, chiffrés coupés)
     # puis les trois contrôles.

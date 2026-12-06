@@ -25,11 +25,9 @@ SHARE_KEYS = (
     "setting-share-auto-quality",
     "settings-share-codec",
     "settings-share-codec-label",
-    "setting-share-audio",
-    "setting-share-cursor-overlay",
 )
+DURING_KEYS = ("setting-share-audio", "setting-share-cursor-overlay")
 DOCK_KEYS = ("share-dock-inline", "share-dock-floating",
-             "share-display-inline", "share-display-floating",
              "share-height-minus", "share-height-plus")
 ADVANCED_KEYS = ("share-resolution-720", "share-resolution-1080",
                  "share-resolution-1440", "share-framerate-5",
@@ -184,6 +182,10 @@ def exercise(window, process, log, destination):
     card = data["share-settings-card"]
     for key in SHARE_KEYS:
         assert contains(card, data[key]), f"{key} hors de la carte Partage d'écran"
+    show("share-during-card")
+    during = snapshot("share-during-card", *DURING_KEYS)
+    for key in DURING_KEYS:
+        assert contains(during["share-during-card"], during[key]), f"{key} hors du groupe « Pendant le partage »"
     # Le libellé du codec est coupé par une ellipse à l'intérieur du champ, et
     # aligné à gauche : la boîte du texte n'occupe pas toute la largeur.
     field, label = data["settings-share-codec"], data["settings-share-codec-label"]
@@ -235,9 +237,9 @@ def exercise(window, process, log, destination):
            "Hauteur du partage non modifiée")
     assert "share-dock-floating" in layout() and "share-dock-inline" in layout(), \
         "Contrôles du mode de partage absents de la rubrique"
-    # Les deux options tiennent dans la carte, même largeur, sans se
-    # chevaucher, et rien ne dépasse de la colonne de contenu. La carte est
-    # amenée entièrement dans le viewport avant de comparer.
+    # Les deux segments tiennent dans le groupe sans se chevaucher, et rien ne
+    # dépasse de la colonne de contenu. Le groupe est amené entièrement dans
+    # le viewport avant de comparer.
     show("share-dock-card")
     data = snapshot("share-dock-card", "settings-content", *DOCK_KEYS)
     dock, panel = data["share-dock-card"], data["settings-content"]
@@ -245,8 +247,6 @@ def exercise(window, process, log, destination):
     for key in DOCK_KEYS:
         assert contains(dock, data[key]), f"{key} hors de la carte Affichage du partage : {data[key]} vs {dock}"
     inline, floating = data["share-dock-inline"], data["share-dock-floating"]
-    assert abs(inline[2] - floating[2]) <= 1, \
-        f"Options du partage de largeurs inégales : {inline} vs {floating}"
     assert (inline[1] + inline[3] <= floating[1] or floating[1] + floating[3] <= inline[1]
             or inline[0] + inline[2] <= floating[0] or floating[0] + floating[2] <= inline[0]), \
         f"Les options du partage se chevauchent : {inline} / {floating}"

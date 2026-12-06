@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Choose English, French and system language through the actual settings menu."""
+"""Choose English, French and system language through the segmented control of the settings window."""
 import importlib.util
 import json
 from pathlib import Path
@@ -18,11 +18,11 @@ def exercise(window, process, log, destination):
     assert profile.name.startswith("sion-gpui-preview-")
     def xdo(*args):
         subprocess.run(["xdotool", *map(str,args)], check=True, capture_output=True, timeout=5)
-    def choose(locale, keys):
+    def choose(locale):
+        segment = "settings-language-" + (locale or "system")
         for _ in range(25):
             layout = json.loads((profile/"preview-layout.json").read_text())
-            bounds = layout["language-selector"]; area=layout["settings-scroll-area"]
-            panel = layout["settings-panel"]
+            bounds = layout[segment]; area=layout["settings-scroll-area"]
             if area[1]+4 < bounds[1] and bounds[1]+bounds[3] < area[1]+area[3]-4: break
             xdo("mousemove","--window",window,round(area[0]+area[2]/2),round(area[1]+area[3]-40))
             xdo("click",5 if bounds[1]>area[1]+4 else 4)
@@ -30,13 +30,7 @@ def exercise(window, process, log, destination):
         else: raise AssertionError("Le choix de langue reste hors de la zone défilable")
         xdo("mousemove", "--window", window, round(bounds[0]+bounds[2]/2), round(bounds[1]+bounds[3]/2))
         assert subprocess.check_output(["xdotool","getwindowfocus"],text=True).strip()==window, "La fenêtre de contrôle a perdu le focus"
-        time.sleep(0.12); xdo("click",1); time.sleep(0.4)
-        # GPUI Kit recale le menu dans la fenêtre : en bas de la fenêtre
-        # Paramètres, il s'ouvre sous le pointeur, dont le survol déplacerait
-        # la sélection. Le pointeur part sur l'en-tête avant les touches.
-        xdo("mousemove","--window",window,round(panel[0]+panel[2]/2),round(panel[1]+60)); time.sleep(0.2)
-        for key in keys:
-            xdo("key", "--window", window, "--clearmodifiers",key)
+        time.sleep(0.12); xdo("click",1)
         deadline = time.monotonic()+5
         while time.monotonic() < deadline and process.poll() is None:
             try:
@@ -68,10 +62,10 @@ def exercise(window, process, log, destination):
         assert time.monotonic() < deadline, "La rubrique Langue ne s'ouvre pas"
         time.sleep(.05)
     time.sleep(.3)
-    choose("en",["Up","Return"])
-    choose("fr",["Down","Down","Return"])
-    choose("",["Down","Return"])
-    print("OK langues : choix anglais/français/système enregistré par le sélecteur natif",flush=True)
+    choose("en")
+    choose("fr")
+    choose("")
+    print("OK langues : choix anglais/français/système enregistré par les segments de la rubrique",flush=True)
 
 
 if __name__=="__main__":
