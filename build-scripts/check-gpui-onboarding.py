@@ -144,11 +144,20 @@ def francais(window, process, log, destination):
     assert action["name"] == "Lea Martin", action
     f.wait(lambda: etat().get("step") == "join", "étape Rejoindre absente")
 
-    # 3. Rejoindre : annuaire du serveur, Espaces d'abord.
-    f.wait(lambda: annuaire().get("entries") == 5 and has("directory-entry-0"), "annuaire du serveur absent")
+    # 3. Rejoindre : trois choix d'abord, rien d'autre.
+    f.wait(
+        lambda: etat().get("join_view") == "menu"
+        and all(has(f"onboarding-choice-{c}") for c in ("invite", "discover", "create")),
+        "trois choix de Rejoindre absents",
+    )
+    assert not has("directory-address") and not has("directory-entry-0"), "annuaire affiché avant tout choix"
     capture("06-join")
-    entrees = {i: f.bounds(f"directory-entry-{i}")[1] for i in range(5)}
-    assert entrees[1] < entrees[0] and entrees[2] < entrees[0], ("Espaces pas en tête", entrees)
+
+    # J'ai reçu une invitation : le seul champ d'adresse.
+    f.click("onboarding-choice-invite", parent="onboarding-scroll")
+    f.wait(lambda: etat().get("join_view") == "invite" and has("directory-address"), "chemin invitation absent")
+    assert not has("directory-entry-0") and not has("directory-search"), "annuaire visible dans le chemin invitation"
+    capture("06-invite")
 
     # Champ unique : un alias qui répond par une demande d'accès.
     saisir("directory-address", "#demande-jeux:sion.test", parent="onboarding-scroll")
@@ -162,6 +171,26 @@ def francais(window, process, log, destination):
     saisir("directory-address", "pas une adresse", parent="onboarding-scroll")
     f.click("directory-address-join", parent="onboarding-scroll")
     f.wait(lambda: has("directory-address-error"), "adresse invalide acceptée")
+    # « Toutes les options » ramène aux trois choix.
+    f.click("onboarding-join-menu", parent="onboarding-scroll")
+    f.wait(lambda: etat().get("join_view") == "menu" and has("onboarding-choice-discover"), "retour aux choix absent")
+
+    # Explorer : annuaire du serveur, Espaces d'abord, sans champ d'adresse.
+    f.click("onboarding-choice-discover", parent="onboarding-scroll")
+    f.wait(lambda: etat().get("join_view") == "discover" and has("directory-entry-0"), "chemin annuaire absent")
+    f.wait(lambda: annuaire().get("entries") == 5, "annuaire du serveur absent")
+    assert not has("directory-address"), "champ d'adresse visible dans l'annuaire"
+    assert not has("directory-server"), "saisie du serveur dépliée d'office"
+    capture("06-discover")
+    entrees = {i: f.bounds(f"directory-entry-{i}")[1] for i in range(5)}
+    assert entrees[1] < entrees[0] and entrees[2] < entrees[0], ("Espaces pas en tête", entrees)
+    # Recherche en direct : la liste se relance après la frappe, sans bouton.
+    saisir("directory-search", "noob", parent="onboarding-scroll")
+    f.wait(lambda: annuaire().get("entries") == 1, "recherche en direct sans effet")
+    action = attendre(DIR, "browse", "recherche non relancée")
+    assert action["search"] == "noob", action
+    saisir("directory-search", "", parent="onboarding-scroll")
+    f.wait(lambda: annuaire().get("entries") == 5, "liste complète non revenue")
 
     # Espace sur demande : message facultatif, puis « Demande envoyée ».
     f.click("directory-action-2", parent="onboarding-scroll")
@@ -194,7 +223,9 @@ def francais(window, process, log, destination):
     assert etats["!salon-reserve:sion.test"] == "failed", etats
     capture("08-join-states")
 
-    # Autre serveur Matrix, puis serveur inconnu.
+    # Autre serveur Matrix (déplié depuis le bout du champ), puis inconnu.
+    f.click("directory-server-toggle", parent="onboarding-scroll")
+    f.wait(lambda: has("directory-server") and annuaire().get("server_open") is True, "saisie du serveur non dépliée")
     saisir("directory-server", "matrix.org", parent="onboarding-scroll")
     f.click("directory-browse", parent="onboarding-scroll")
     f.wait(lambda: annuaire().get("browsed") == "matrix.org" and annuaire().get("entries") == 1, "annuaire matrix.org absent")
@@ -207,17 +238,21 @@ def francais(window, process, log, destination):
     saisir("directory-server", "", parent="onboarding-scroll")
     f.click("directory-browse", parent="onboarding-scroll")
     f.wait(lambda: annuaire().get("entries") == 5 and annuaire().get("browsed") == "", "retour à son serveur absent")
+    f.wait(lambda: annuaire().get("server_open") is False and not has("directory-server"), "saisie du serveur restée dépliée")
 
-    # Retour au profil puis retour à Rejoindre (nom inchangé : rien à envoyer).
+    # Retour : d'abord aux trois choix, puis au profil ; et retour à
+    # Rejoindre (nom inchangé : rien à envoyer).
     noms = sum(1 for l in json_lines(f.profile / ONB) if l["action"] == "name")
+    f.click("onboarding-back")
+    f.wait(lambda: etat().get("step") == "join" and etat().get("join_view") == "menu", "Retour ne ramène pas aux choix")
     f.click("onboarding-back")
     f.wait(lambda: etat().get("step") == "profile", "retour au profil absent")
     f.click("onboarding-next")
-    f.wait(lambda: etat().get("step") == "join", "retour à Rejoindre absent")
+    f.wait(lambda: etat().get("step") == "join" and etat().get("join_view") == "menu", "retour à Rejoindre absent")
     assert sum(1 for l in json_lines(f.profile / ONB) if l["action"] == "name") == noms, "nom renvoyé sans changement"
 
     # Créer mon espace : la fenêtre d'ajout s'ouvre au-dessus, onglet Créer.
-    f.click("onboarding-create-space", parent="onboarding-scroll")
+    f.click("onboarding-choice-create", parent="onboarding-scroll")
     attendre(ONB, "create-space", "création d'espace non demandée")
     f.wait(lambda: (f.status().get("add_space") or {}).get("tab") == "create", "fenêtre de création absente")
     capture("10-create-space")
@@ -233,7 +268,10 @@ def francais(window, process, log, destination):
 
     # Découvrir reprend le même annuaire.
     commande("open-discover")
-    f.wait(lambda: has("directory-browse") and has("directory-entry-0"), "Découvrir sans annuaire")
+    f.wait(
+        lambda: has("directory-address") and has("directory-search") and has("directory-entry-0"),
+        "Découvrir sans annuaire",
+    )
     capture("12-discover")
     print("OK accueil FR : clé, échec, fichier, téléphone, profil, adresse, demande, annuaire distant, création, Découvrir", flush=True)
 
@@ -255,8 +293,11 @@ def anglais(window, process, log, destination):
     f.wait(lambda: etat().get("step") == "profile", "English profile missing")
     capture("05-profile")
     f.click("onboarding-next")
-    f.wait(lambda: etat().get("step") == "join" and has("directory-entry-0"), "English join missing")
+    f.wait(lambda: etat().get("step") == "join" and has("onboarding-choice-discover"), "English join missing")
     capture("06-join")
+    f.click("onboarding-choice-discover", parent="onboarding-scroll")
+    f.wait(lambda: has("directory-entry-0"), "English directory missing")
+    capture("06-discover")
     print("OK accueil EN : sécurité, profil, rejoindre", flush=True)
 
 

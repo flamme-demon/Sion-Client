@@ -1949,7 +1949,7 @@ impl SionApp {
             // Découvrir : champ unique, annuaire (le sien ou un autre
             // serveur) et demandes d'accès, partagés avec l'assistant.
             return body
-                .child(self.render_directory_block(directory::DirectoryHost::Discover, None, window, cx))
+                .child(self.render_directory_block(window, cx))
                 .child(
                     div().flex().gap_3().pt(px(4.)).child(self.button(
                         "directory-create-room",

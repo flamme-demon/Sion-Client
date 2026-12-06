@@ -37,6 +37,26 @@ impl OnboardingStep {
     }
 }
 
+/// Vue de l'étape Rejoindre : trois choix d'abord, puis le seul chemin
+/// choisi (« Créer mon espace » ouvre directement sa fenêtre).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JoinView {
+    Menu,
+    Invite,
+    Discover,
+}
+
+impl JoinView {
+    #[cfg(debug_assertions)]
+    fn id(self) -> &'static str {
+        match self {
+            Self::Menu => "menu",
+            Self::Invite => "invite",
+            Self::Discover => "discover",
+        }
+    }
+}
+
 /// Mot de passe de l'inscription, écrasé dès qu'il ne sert plus.
 pub(super) struct HeldPassword(String);
 
@@ -73,6 +93,7 @@ pub(super) struct Onboarding {
     pub name: Entity<InputState>,
     pub name_request: Option<u64>,
     pub name_error: Option<String>,
+    pub join_view: JoinView,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,6 +170,7 @@ impl SionApp {
             name,
             name_request: None,
             name_error: None,
+            join_view: JoinView::Menu,
             _subscriptions: subscriptions,
         });
         self.onboarding_create_key(cx);
@@ -304,10 +326,29 @@ impl SionApp {
 
     pub(super) fn onboarding_back(&mut self, cx: &mut Context<Self>) {
         if let Some(onboarding) = &mut self.onboarding {
+            // D'un chemin de Rejoindre, on revient d'abord aux trois choix.
             // La sécurité est faite (le mot de passe est effacé) : on ne
             // revient pas en arrière au-delà du profil.
-            if onboarding.step == OnboardingStep::Join && onboarding.name_request.is_none() {
+            if onboarding.step == OnboardingStep::Join && onboarding.join_view != JoinView::Menu {
+                onboarding.join_view = JoinView::Menu;
+            } else if onboarding.step == OnboardingStep::Join && onboarding.name_request.is_none() {
                 onboarding.step = OnboardingStep::Profile;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Ouvre un chemin de Rejoindre ; le champ d'invitation prend le focus.
+    fn onboarding_join_view(&mut self, view: JoinView, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        self.preview_onboarding_action(json!({ "action": "join-view", "view": view.id() }));
+        if let Some(onboarding) = &mut self.onboarding {
+            onboarding.join_view = view;
+        }
+        self.directory_ensure(window, cx);
+        if view == JoinView::Invite {
+            if let Some(address) = self.directory.as_ref().map(|d| d.address.clone()) {
+                address.update(cx, |input, cx| input.focus(window, cx));
             }
         }
         cx.notify();
@@ -443,6 +484,7 @@ impl SionApp {
             "name": onboarding.name.read(cx).value().to_string(),
             "name_busy": onboarding.name_request.is_some(),
             "name_error": onboarding.name_error,
+            "join_view": onboarding.join_view.id(),
             "hidden": self.onboarding_hidden(),
         })
     }
@@ -1007,21 +1049,43 @@ impl SionApp {
         (body.into_any_element(), footer.into_any_element())
     }
 
-    fn render_onboarding_join(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, AnyElement) {
+    /// Une tuile des trois choix : pastille d'icône teintée, titre, phrase
+    /// d'aide et chevron.
+    fn onboarding_choice(
+        &self,
+        id: &str,
+        icon: IconName,
+        tint: Hsla,
+        title: String,
+        help: String,
+    ) -> Stateful<Div> {
         let p = self.palette;
-        let create = div()
+        div()
+            .id(SharedString::from(id.to_owned()))
             .relative()
-            .p(px(14.))
-            .rounded(px(14.))
-            .border_1()
-            .border_color(p.outline_variant)
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(14.))
+            .p(px(16.))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(p.high)
+            .bg(p.card)
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.high).border_color(p.outline_variant))
+            .child(
+                div()
+                    .size(px(44.))
+                    .flex_shrink_0()
+                    .rounded(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(Hsla { a: 0.2, ..tint })
+                    .text_color(tint)
+                    .child(Icon::new(icon).size(px(20.))),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1031,51 +1095,143 @@ impl SionApp {
                     .gap(px(3.))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("gpui.onboarding.createTitle")),
+                            .text_color(p.text)
+                            .child(title),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t("gpui.onboarding.createHelp")),
-                    ),
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(help)),
             )
-            .child(
-                self.onboarding_button(
-                    "onboarding-create-space",
-                    t("gpui.onboarding.createAction"),
-                    false,
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    #[cfg(debug_assertions)]
-                    this.preview_onboarding_action(json!({ "action": "create-space" }));
-                    this.open_add_space(window, cx);
-                    this.add_space_tab(true, window, cx);
-                })),
-            );
-        let directory = self.render_directory_block(
-            directory::DirectoryHost::Onboarding,
-            Some(create.into_any_element()),
-            window,
-            cx,
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(self.heading(t("gpui.onboarding.joinTitle")))
             .child(
                 div()
-                    .text_size(px(13.))
-                    .line_height(relative(1.5))
+                    .flex_shrink_0()
                     .text_color(p.muted)
-                    .child(t("gpui.onboarding.joinHelp")),
+                    .child(Icon::new(IconName::ChevronRight).size(px(18.))),
             )
-            .child(directory);
+            .child(self.record_bounds(id))
+    }
+
+    fn render_onboarding_join(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let view = self
+            .onboarding
+            .as_ref()
+            .map(|onboarding| onboarding.join_view)
+            .unwrap_or(JoinView::Menu);
+        let title = |text: &str| {
+            div()
+                .font_family("Sion Heading")
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(text.to_owned())
+        };
+        let body = if view == JoinView::Menu {
+            let own = directory::server_of(self.user_id()).to_owned();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(title(t("gpui.onboarding.joinQuestion")).mb(px(4.)))
+                .child(
+                    self.onboarding_choice(
+                        "onboarding-choice-invite",
+                        IconName::Link,
+                        p.accent,
+                        t("gpui.onboarding.choiceInviteTitle").to_owned(),
+                        t("gpui.onboarding.choiceInviteHelp").to_owned(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.onboarding_join_view(JoinView::Invite, window, cx);
+                    })),
+                )
+                .child(
+                    self.onboarding_choice(
+                        "onboarding-choice-discover",
+                        IconName::Search,
+                        p.green,
+                        t("gpui.onboarding.choiceDiscoverTitle").to_owned(),
+                        t_args(
+                            "gpui.onboarding.choiceDiscoverHelp",
+                            &[("server", if own.is_empty() { "Matrix".into() } else { own })],
+                        ),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.onboarding_join_view(JoinView::Discover, window, cx);
+                    })),
+                )
+                .child(
+                    self.onboarding_choice(
+                        "onboarding-choice-create",
+                        IconName::Plus,
+                        p.orange,
+                        t("gpui.onboarding.createTitle").to_owned(),
+                        t("gpui.onboarding.choiceCreateHelp").to_owned(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        #[cfg(debug_assertions)]
+                        this.preview_onboarding_action(json!({ "action": "create-space" }));
+                        this.open_add_space(window, cx);
+                        this.add_space_tab(true, window, cx);
+                    })),
+                )
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_center()
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(t("gpui.onboarding.joinLater")),
+                )
+        } else {
+            let back = div()
+                .id("onboarding-join-menu")
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(28.))
+                .pr(px(6.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(p.text))
+                .child(Icon::new(IconName::ChevronLeft).size(px(16.)))
+                .child(t("gpui.onboarding.allOptions"))
+                .child(self.record_bounds("onboarding-join-menu"))
+                .on_click(cx.listener(|this, _, _, cx| this.onboarding_back(cx)));
+            let content = if view == JoinView::Invite {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(title(t("gpui.onboarding.inviteTitle")))
+                    .child(self.caption(t("gpui.onboarding.inviteLabel")))
+                    .child(self.render_directory_address(window, cx))
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(title(t("gpui.onboarding.choiceDiscoverTitle")))
+                    .child(self.render_directory_browser(
+                        directory::DirectoryHost::Onboarding,
+                        window,
+                        cx,
+                    ))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(div().flex().child(back))
+                .child(content)
+        };
         let footer = div()
             .flex()
             .items_center()

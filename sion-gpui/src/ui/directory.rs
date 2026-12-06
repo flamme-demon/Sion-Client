@@ -13,6 +13,7 @@
 //! fixtures, et chaque geste est consigné dans
 //! `preview-directory-actions.jsonl` pour le harnais.
 use super::*;
+use super::components::{initial_color, room_initial};
 
 /// Issue d'un geste sur une entrée.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,10 @@ pub(super) struct Directory {
     /// « Rejoindre » par lien ou identifiant.
     pub address_request: Option<u64>,
     pub address_result: Option<Result<Value, String>>,
+    /// Saisie d'un autre serveur Matrix dépliée.
+    pub server_open: bool,
+    /// Frappe dans la recherche : seule la dernière relance la liste.
+    search_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -134,6 +139,7 @@ impl Directory {
             "error": self.error,
             "states": states,
             "knocking": self.knocking,
+            "server_open": self.server_open,
             "address_busy": self.address_request.is_some(),
             "address_result": match &self.address_result {
                 Some(Ok(data)) => data.clone(),
@@ -163,19 +169,52 @@ impl SionApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.access.addressPlaceholder")));
         let reason =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.access.reasonPlaceholder")));
-        let mut subscriptions = Vec::new();
-        for input in [&server, &search] {
-            subscriptions.push(cx.subscribe_in(
-                input,
-                window,
-                |this, _, event: &InputEvent, _window, cx| {
-                    if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
-                        this.directory_browse(cx);
+        let mut subscriptions = vec![cx.subscribe_in(
+            &server,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
+                    this.directory_browse(cx);
+                }
+                cx.notify();
+            },
+        )];
+        // La recherche se relance d'elle-même après une courte pause de
+        // frappe (plus de bouton « Parcourir » à côté), ou tout de suite sur
+        // Entrée.
+        subscriptions.push(cx.subscribe_in(
+            &search,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary: false, .. } => this.directory_browse(cx),
+                    InputEvent::Change => {
+                        let Some(directory) = &mut this.directory else {
+                            return;
+                        };
+                        directory.search_generation += 1;
+                        let generation = directory.search_generation;
+                        cx.spawn(async move |view, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(400))
+                                .await;
+                            let _ = view.update(cx, |this, cx| {
+                                if this
+                                    .directory
+                                    .as_ref()
+                                    .is_some_and(|d| d.search_generation == generation)
+                                {
+                                    this.directory_browse(cx);
+                                }
+                            });
+                        })
+                        .detach();
                     }
-                    cx.notify();
-                },
-            ));
-        }
+                    _ => {}
+                }
+                cx.notify();
+            },
+        ));
         subscriptions.push(cx.subscribe_in(
             &address,
             window,
@@ -220,6 +259,8 @@ impl SionApp {
             knocking: None,
             address_request: None,
             address_result: None,
+            server_open: false,
+            search_generation: 0,
             _subscriptions: subscriptions,
         });
         self.directory_browse(cx);
@@ -241,6 +282,12 @@ impl SionApp {
         // Son propre serveur saisi en toutes lettres reste « le sien » : les
         // ID locaux n'ont pas besoin de `via`.
         let server = if server == own { String::new() } else { server };
+        // Retour à son serveur : la saisie d'un autre serveur se replie.
+        if server.is_empty() {
+            if let Some(directory) = &mut self.directory {
+                directory.server_open = false;
+            }
+        }
         #[cfg(debug_assertions)]
         if self.preview_mode {
             let entries = preview_directory(&server, &search);
@@ -571,13 +618,41 @@ impl SionApp {
             .child(self.record_bounds(&id))
     }
 
-    /// Le bloc complet : champ unique, serveur, recherche et résultats.
-    pub(super) fn render_directory_block(
+    /// Bouton d'une ligne de l'annuaire : contour fin et libellé accent,
+    /// pour qu'une liste de dix entrées ne fasse pas dix aplats bleus.
+    /// Inactif (Rejoint, Demande envoyée, Envoi…) : libellé atténué, sans
+    /// contour.
+    fn directory_row_button(
+        &self,
+        id: String,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        self.bare_control(SharedString::from(id.clone()), UiAction::Noop, cx)
+            .relative()
+            .flex_shrink_0()
+            .h(px(32.))
+            .px(px(14.))
+            .rounded(px(10.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(enabled, |d| {
+                d.border_1()
+                    .border_color(p.outline_variant)
+                    .text_color(p.accent)
+                    .hover(move |style| style.bg(p.high))
+            })
+            .when(!enabled, |d| d.text_color(p.muted).cursor_default())
+            .child(label.into())
+            .child(self.record_bounds(&id))
+    }
+
+    /// Champ « lien ou identifiant » et son verdict (rejoint, demande
+    /// envoyée, erreur).
+    pub(super) fn render_directory_address(
         &mut self,
-        host: DirectoryHost,
-        // Inséré entre le champ d'adresse et l'annuaire (l'assistant y met
-        // « Créer mon espace », visible sans faire défiler la liste).
-        after_address: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -587,56 +662,37 @@ impl SionApp {
             return div().into_any_element();
         };
         let address = directory.address.clone();
-        let server = directory.server.clone();
-        let search = directory.search.clone();
-        let reason = directory.reason.clone();
-        let address_busy = directory.address_request.is_some();
-        let address_result = directory.address_result.clone();
-        let loading = directory.request.is_some();
-        let browsed = directory.browsed.clone();
-        let entries = directory.entries.clone();
-        let error = directory.error.clone();
-        let states = directory.states.clone();
-        let knocking = directory.knocking.clone();
-        let own = server_of(self.user_id()).to_owned();
-
-        let mut body = div().flex().flex_col().gap(px(12.));
-        // Champ unique : lien, alias ou identifiant.
-        let mut join = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(self.heading(t("gpui.access.addressTitle")))
-            .child(self.caption(t("gpui.access.addressHelp")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&address))
-                            .child(self.record_bounds("directory-address")),
+        let busy = directory.address_request.is_some();
+        let result = directory.address_result.clone();
+        let mut column = div().flex().flex_col().gap(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&address))
+                        .child(self.record_bounds("directory-address")),
+                )
+                .child(
+                    self.directory_pill(
+                        "directory-address-join".into(),
+                        if busy {
+                            t("gpui.access.joining")
+                        } else {
+                            t("gpui.access.join")
+                        },
+                        true,
+                        !busy,
+                        cx,
                     )
-                    .child(
-                        self.directory_pill(
-                            "directory-address-join".into(),
-                            if address_busy {
-                                t("gpui.access.joining")
-                            } else {
-                                t("gpui.access.join")
-                            },
-                            true,
-                            !address_busy,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.directory_join_address(cx))),
-                    ),
-            );
-        match &address_result {
+                    .on_click(cx.listener(|this, _, _, cx| this.directory_join_address(cx))),
+                ),
+        );
+        match result {
             Some(Ok(data)) => {
                 let name = data["name"]
                     .as_str()
@@ -651,8 +707,9 @@ impl SionApp {
                 } else {
                     t_args("gpui.access.addressJoined", &[("name", name)])
                 };
-                join = join.child(
+                column = column.child(
                     div()
+                        .relative()
                         .text_size(px(12.))
                         .text_color(p.green)
                         .child(text)
@@ -660,69 +717,139 @@ impl SionApp {
                 );
             }
             Some(Err(message)) => {
-                join = join.child(
+                column = column.child(
                     div()
+                        .relative()
                         .text_size(px(12.))
                         .text_color(p.error)
-                        .child(message.clone())
+                        .child(message)
                         .child(self.record_bounds("directory-address-error")),
                 );
             }
             None => {}
         }
-        body = body.child(join).children(after_address);
+        column.into_any_element()
+    }
 
-        // Annuaire : serveur (vide = le sien) et recherche.
-        body = body.child(
+    /// Recherche (le serveur parcouru se choisit au bout du champ) et liste
+    /// de l'annuaire, Espaces d'abord.
+    pub(super) fn render_directory_browser(
+        &mut self,
+        host: DirectoryHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.directory_ensure(window, cx);
+        let p = self.palette;
+        let Some(directory) = &self.directory else {
+            return div().into_any_element();
+        };
+        let server = directory.server.clone();
+        let search = directory.search.clone();
+        let reason = directory.reason.clone();
+        let server_open = directory.server_open;
+        let loading = directory.request.is_some();
+        let browsed = directory.browsed.clone();
+        let entries = directory.entries.clone();
+        let listed = entries.is_some();
+        let error = directory.error.clone();
+        let states = directory.states.clone();
+        let knocking = directory.knocking.clone();
+        let own = server_of(self.user_id()).to_owned();
+        let shown = if browsed.is_empty() { own.clone() } else { browsed.clone() };
+        // Survol d'une ligne : un cran au-dessus du fond qui l'accueille
+        // (carte de l'assistant, ou fenêtre Découvrir déjà en `card`).
+        let row_hover = if host == DirectoryHost::Onboarding { p.card } else { p.high };
+
+        // Serveur parcouru, au bout du champ de recherche : un clic déplie
+        // la saisie d'un autre serveur Matrix.
+        let chip = div()
+            .id("directory-server-toggle")
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .h(px(24.))
+            .pl(px(8.))
+            .pr(px(4.))
+            .rounded(px(7.))
+            .bg(p.highest)
+            .text_size(px(12.))
+            .text_color(if server_open { p.text } else { p.muted })
+            .cursor_pointer()
+            .hover(move |style| style.text_color(p.text))
+            .child(if shown.is_empty() { t("gpui.access.serverPlaceholder").to_owned() } else { shown })
+            .child(Icon::new(IconName::ChevronDown).size(px(14.)))
+            .child(self.record_bounds("directory-server-toggle"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                let Some(directory) = &mut this.directory else {
+                    return;
+                };
+                directory.server_open = !directory.server_open;
+                if directory.server_open {
+                    let server = directory.server.clone();
+                    server.update(cx, |input, cx| input.focus(window, cx));
+                }
+                cx.notify();
+            }));
+        let mut body = div().flex().flex_col().gap(px(8.)).child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .pt(px(4.))
-                .child(self.heading(t("gpui.access.directoryTitle")))
-                .child(self.caption(t_args(
-                    "gpui.access.directoryHelp",
-                    &[("server", if own.is_empty() { "—".into() } else { own.clone() })],
-                )))
+                .relative()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
+                    Input::new(&search)
+                        .prefix(
                             div()
-                                .relative()
-                                .w(px(170.))
-                                .flex_shrink_0()
-                                .child(Input::new(&server))
-                                .child(self.record_bounds("directory-server")),
+                                .text_color(p.muted)
+                                .child(Icon::new(IconName::Search).size(px(15.))),
                         )
-                        .child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&search))
-                                .child(self.record_bounds("directory-search")),
-                        )
-                        .child(
-                            self.directory_pill(
-                                "directory-browse".into(),
-                                t("gpui.access.browse"),
-                                false,
-                                !loading,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.directory_browse(cx))),
-                        ),
-                ),
+                        .suffix(chip),
+                )
+                .child(self.record_bounds("directory-search")),
         );
+        if server_open {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&server))
+                                    .child(self.record_bounds("directory-server")),
+                            )
+                            .child(
+                                self.directory_pill(
+                                    "directory-browse".into(),
+                                    t("gpui.access.browse"),
+                                    false,
+                                    !loading,
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.directory_browse(cx))),
+                            ),
+                    )
+                    .child(self.caption(t_args(
+                        "gpui.access.directoryHelp",
+                        &[("server", if own.is_empty() { "—".into() } else { own.clone() })],
+                    ))),
+            );
+        }
         if loading {
             body = body.child(self.caption(t("gpui.access.loading")));
         }
         if let Some(error) = error {
             body = body.child(
                 div()
+                    .relative()
                     .text_size(px(12.))
                     .text_color(p.error)
                     .child(if browsed.is_empty() {
@@ -734,13 +861,16 @@ impl SionApp {
             );
         }
         let entries = entries.unwrap_or_default();
-        if !loading && self.directory.as_ref().is_some_and(|d| d.entries.is_some()) && entries.is_empty() {
+        if !loading && listed && entries.is_empty() {
             body = body.child(
                 self.caption(t("gpui.access.empty"))
+                    .relative()
                     .child(self.record_bounds("directory-empty")),
             );
         }
-        // Espaces d'abord : c'est par eux qu'on entre dans une communauté.
+        // Lignes à plat : pastille, nom et membres, description sur une
+        // ligne. Le bouton dit déjà si l'accès est libre ou sur demande.
+        let mut list = div().flex().flex_col().mx(px(-8.));
         let mut ordered: Vec<(usize, &Value)> = entries.iter().enumerate().collect();
         ordered.sort_by_key(|(index, entry)| (entry["room_type"] != "m.space", *index));
         for (index, entry) in ordered {
@@ -763,65 +893,74 @@ impl SionApp {
                 .or_else(|| entry["canonical_alias"].as_str().map(str::to_owned))
                 .unwrap_or_default();
             let members = entry["num_joined_members"].as_u64().unwrap_or_default();
+            let mut meta = vec![
+                if space { t("gpui.access.spaceChip") } else { t("gpui.access.roomChip") }.to_owned(),
+                t_args("gpui.access.members", &[("count", members.to_string())]),
+            ];
+            // Seules les règles que le bouton ne dit pas.
+            match rule {
+                "restricted" => meta.push(t("gpui.access.ruleRestricted").to_owned()),
+                "invite" => meta.push(t("gpui.access.ruleInvite").to_owned()),
+                _ => {}
+            }
             let state = states.get(&room);
             let knocked = self.preferences.knocked.contains(&room);
             let action = entry_action(entry, state, knocked);
-            let mut chips = div().flex().flex_wrap().items_center().gap(px(6.));
-            let chip = |label: &str, accent: bool| {
-                div()
-                    .px(px(6.))
-                    .py(px(1.))
-                    .rounded(px(6.))
-                    .text_size(px(10.))
-                    .bg(if accent { p.accent_container } else { p.high })
-                    .text_color(if accent { p.accent } else { p.muted })
-                    .child(label.to_owned())
-            };
-            if space {
-                chips = chips.child(chip(t("gpui.access.spaceChip"), true));
-            }
-            chips = chips.child(chip(
-                match rule {
-                    "knock" => t("gpui.access.ruleKnock"),
-                    "knock_restricted" => t("gpui.access.ruleKnockRestricted"),
-                    "restricted" => t("gpui.access.ruleRestricted"),
-                    "invite" => t("gpui.access.ruleInvite"),
-                    _ => t("gpui.access.rulePublic"),
-                },
-                false,
-            ));
-            chips = chips.child(
-                div()
-                    .text_size(px(10.))
-                    .text_color(p.muted)
-                    .child(t_args("gpui.access.members", &[("count", members.to_string())])),
-            );
+            let tint = initial_color(&room);
+            let tile = div()
+                .size(px(38.))
+                .flex_shrink_0()
+                .rounded(px(11.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(Hsla { a: 0.22, ..tint })
+                .text_color(Hsla { l: 0.78, ..tint })
+                .font_family("Sion Heading")
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(room_initial(&name));
             let mut text = div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
+                .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_ellipsis()
-                        .child(name),
-                )
-                .child(chips);
+                        .flex()
+                        .items_baseline()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .text_ellipsis()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(meta.join(" · ")),
+                        ),
+                );
             if !topic.is_empty() {
                 text = text.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(p.muted)
-                        .line_clamp(2)
+                        .line_clamp(1)
                         .child(topic),
                 );
             }
             if let Some(JoinState::Failed(message)) = state {
                 text = text.child(
                     div()
+                        .relative()
                         .text_size(px(11.))
                         .text_color(p.error)
                         .child(message.clone())
@@ -833,7 +972,7 @@ impl SionApp {
             let button = match action {
                 EntryAction::Open if host == DirectoryHost::Discover => {
                     let open = room.clone();
-                    self.directory_pill(key, t("gpui.access.open"), false, true, cx)
+                    self.directory_row_button(key, t("gpui.access.open"), true, cx)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.act(UiAction::Close, window, cx);
                             if space {
@@ -843,59 +982,69 @@ impl SionApp {
                             }
                         }))
                 }
-                EntryAction::Open => self.directory_pill(key, t("gpui.access.joined"), false, false, cx),
+                EntryAction::Open => self.directory_row_button(key, t("gpui.access.joined"), false, cx),
                 EntryAction::Pending => {
-                    self.directory_pill(key, t("gpui.access.pending"), false, false, cx)
+                    self.directory_row_button(key, t("gpui.access.pending"), false, cx)
                 }
                 EntryAction::Knock => {
                     let target = room.clone();
-                    self.directory_pill(
+                    let button = self.directory_row_button(
                         key,
                         if busy { t("gpui.access.sending") } else { t("gpui.access.knock") },
-                        true,
                         !busy,
                         cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.directory_start_knock(target.clone(), window, cx);
-                    }))
+                    );
+                    if busy {
+                        button
+                    } else {
+                        button.on_click(cx.listener(move |this, _, window, cx| {
+                            this.directory_start_knock(target.clone(), window, cx);
+                        }))
+                    }
                 }
                 EntryAction::Join => {
                     let target = entry_target(entry, &browsed);
                     let joined = room.clone();
-                    self.directory_pill(
+                    let button = self.directory_row_button(
                         key,
                         if busy { t("gpui.access.joining") } else { t("gpui.access.join") },
-                        true,
                         !busy,
                         cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.directory_join(joined.clone(), target.clone(), cx);
-                    }))
+                    );
+                    if busy {
+                        button
+                    } else {
+                        button.on_click(cx.listener(move |this, _, _, cx| {
+                            this.directory_join(joined.clone(), target.clone(), cx);
+                        }))
+                    }
                 }
             };
-            let mut card = div()
+            let mut row = div()
+                .id(SharedString::from(format!("directory-row-{index}")))
                 .relative()
-                .p(px(12.))
-                .rounded(px(14.))
-                .bg(p.card)
                 .flex()
                 .flex_col()
                 .gap(px(8.))
+                .px(px(8.))
+                .py(px(9.))
+                .rounded(px(12.))
+                .hover(move |style| style.bg(row_hover))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(12.))
+                        .child(tile)
                         .child(text)
                         .child(button),
                 )
                 .child(self.record_bounds(&format!("directory-entry-{index}")));
             if knocking.as_deref() == Some(room.as_str()) {
                 let send = room.clone();
-                card = card.child(
+                row = row.child(
                     div()
+                        .pl(px(50.))
                         .flex()
                         .flex_col()
                         .gap(px(6.))
@@ -943,9 +1092,47 @@ impl SionApp {
                         ),
                 );
             }
-            body = body.child(card);
+            list = list.child(row);
         }
-        body.into_any_element()
+        body.child(list).into_any_element()
+    }
+
+    /// Découvrir : le champ « lien ou identifiant » puis l'annuaire, chacun
+    /// sous un intitulé discret.
+    pub(super) fn render_directory_block(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let label = |text: &str| {
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(text.to_owned())
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(label(t("gpui.access.addressTitle")))
+                    .child(self.render_directory_address(window, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(label(t("gpui.access.directoryTitle")))
+                    .child(self.render_directory_browser(DirectoryHost::Discover, window, cx)),
+            )
+            .into_any_element()
     }
 }
 
