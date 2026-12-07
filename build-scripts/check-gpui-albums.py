@@ -506,6 +506,9 @@ if __name__=="__main__":
     server=ThreadingHTTPServer(("127.0.0.1",0),Originals)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     os.environ["SION_GPUI_TEST_IMAGE_ORIGIN"]=f"http://127.0.0.1:{server.server_port}"
+    # Les originaux viennent de 127.0.0.1 : sans cette autorisation de
+    # fixture, les médias partagés refusent le réseau local (backend.rs).
+    os.environ["SION_GPUI_PREVIEW_LINK_FIXTURE"]="1"
     try:
         ui.run_scenario(ROOT/"src-tauri/target/debug/sion-gpui",destination,"parity-chat-albums-async",exercise=exercise)
     finally:
