@@ -414,10 +414,6 @@ pub enum Action {
         request: u64,
     },
     Shortcuts(Preferences),
-    SaveMedia {
-        url: String,
-        name: String,
-    },
     /// Copie l'image elle-même dans le presse-papiers système, puis rend
     /// compte par `Event::ImageCopied` (corrélé à `request`).
     CopyImage {
@@ -2376,40 +2372,11 @@ impl Backend {
                 #[cfg(not(feature = "native-voice"))]
                 let _ = request;
             }
-            Action::SaveMedia { url, name } => {
-                if let Some(file) = rfd::AsyncFileDialog::new()
-                    .set_file_name(&name)
-                    .save_file()
-                    .await
-                {
-                    let bytes = if let Some(local) = url.strip_prefix("local:") {
-                        let path = PathBuf::from(local).canonicalize()?;
-                        anyhow::ensure!(
-                            path.starts_with(self.directory.canonicalize()?),
-                            t("gpui.ui.this_file_does_not_belong_to_this_profile")
-                        );
-                        tokio::fs::read(path).await?
-                    } else {
-                        self.media(&url).await?
-                    };
-                    file.write(&bytes).await?;
-                    self.notice(t("gpui.ui.file_saved")).await;
-                }
-            }
             Action::CopyImage { request, url } => {
-                // Même sélection de source que `SaveMedia`, mais toute erreur
-                // revient dans `Event::ImageCopied` pour rester corrélée.
+                // Même source qu'« Enregistrer » (`media_bytes`), mais toute
+                // erreur revient dans `Event::ImageCopied` pour rester corrélée.
                 let copied: anyhow::Result<()> = async {
-                    let bytes = if let Some(local) = url.strip_prefix("local:") {
-                        let path = PathBuf::from(local).canonicalize()?;
-                        anyhow::ensure!(
-                            path.starts_with(self.directory.canonicalize()?),
-                            t("gpui.ui.this_file_does_not_belong_to_this_profile")
-                        );
-                        tokio::fs::read(path).await?
-                    } else {
-                        self.media(&url).await?
-                    };
+                    let bytes = self.media_bytes(&url).await?;
                     tokio::task::spawn_blocking(move || {
                         crate::clipboard_image::copy_image_bytes(bytes)
                     })
@@ -4408,6 +4375,20 @@ impl Backend {
             })
             .await?;
         Ok(())
+    }
+
+    /// Octets d'un média à enregistrer ou copier : fichier local du profil
+    /// (`local:`, jamais hors de lui) ou média distant (`media`).
+    pub async fn media_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        if let Some(local) = url.strip_prefix("local:") {
+            let path = PathBuf::from(local).canonicalize()?;
+            anyhow::ensure!(
+                path.starts_with(self.directory.canonicalize()?),
+                t("gpui.ui.this_file_does_not_belong_to_this_profile")
+            );
+            return Ok(tokio::fs::read(path).await?);
+        }
+        self.media(url).await
     }
 
     pub async fn media(&self, url: &str) -> Result<Vec<u8>> {

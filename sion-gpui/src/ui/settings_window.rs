@@ -246,6 +246,8 @@ impl SettingsSection {
                 "diagnostic.openLogs",
             ],
             S::Storage => &[
+                "gpui.downloads.title",
+                "gpui.downloads.folder",
                 "profile.title",
                 "profile.exportButton",
                 "profile.importButton",
@@ -609,6 +611,7 @@ impl SionApp {
                 .flex()
                 .flex_col()
                 .gap(px(16.))
+                .child(self.render_download_folder_setting(cx))
                 .child(self.appearance_controls(AppearancePart::Backup, cx))
                 .child(self.render_advanced_settings(AdvancedPart::Storage, cx))
                 .into_any_element(),

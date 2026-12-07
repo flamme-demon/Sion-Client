@@ -118,21 +118,35 @@ impl SionApp {
         image: Option<&sion_matrix::PieceJointe>,
     ) -> Vec<(String, MessageMenuEntry)> {
         let mut entries = Vec::new();
+        // Pièce jointe sous le clic droit : image (ouvrir, copier,
+        // enregistrer) ou fichier (enregistrer). « Enregistrer » range dans
+        // le dossier des téléchargements, « Enregistrer sous… » demande où.
         if let Some(image) = image {
+            if image.mime_type.starts_with("image/") {
+                entries.push((
+                    t("download.open").into(),
+                    MessageMenuEntry::Act(UiAction::OpenChatImage(
+                        message.event_id.clone(),
+                        image.id.clone(),
+                    )),
+                ));
+                entries.push((
+                    t("chat.copyImage").into(),
+                    MessageMenuEntry::Act(UiAction::CopyImage(image.url.clone())),
+                ));
+                entries.push((
+                    t("chat.saveImage").into(),
+                    MessageMenuEntry::Act(UiAction::Save(image.url.clone(), image.name.clone())),
+                ));
+            } else {
+                entries.push((
+                    t("gpui.downloads.save").into(),
+                    MessageMenuEntry::Act(UiAction::Save(image.url.clone(), image.name.clone())),
+                ));
+            }
             entries.push((
-                t("download.open").into(),
-                MessageMenuEntry::Act(UiAction::OpenChatImage(
-                    message.event_id.clone(),
-                    image.id.clone(),
-                )),
-            ));
-            entries.push((
-                t("chat.copyImage").into(),
-                MessageMenuEntry::Act(UiAction::CopyImage(image.url.clone())),
-            ));
-            entries.push((
-                t("chat.saveImage").into(),
-                MessageMenuEntry::Act(UiAction::Save(image.url.clone(), image.name.clone())),
+                t("gpui.downloads.saveAs").into(),
+                MessageMenuEntry::Act(UiAction::SaveAs(image.url.clone(), image.name.clone())),
             ));
             entries.push((String::new(), MessageMenuEntry::Separator));
         }
@@ -248,6 +262,7 @@ impl SionApp {
                             UiAction::OpenChatImage(..) => IconName::Image,
                             UiAction::CopyImage(_) => IconName::Copy,
                             UiAction::Save(..) => IconName::Download,
+                            UiAction::SaveAs(..) => IconName::Folder,
                             _ => IconName::Trash,
                         };
                         menu = menu.item(

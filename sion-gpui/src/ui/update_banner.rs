@@ -1,9 +1,11 @@
-//! Mise à jour du client (`updater.rs`) : bannière en haut de la fenêtre,
-//! comme UpdateBanner.tsx, et carte « Mises à jour » de Paramètres → Avancé.
+//! Mise à jour du client (`updater.rs`) : carte épinglée en haut du centre
+//! de téléchargements (downloads.rs), dont la pastille porte un point tant
+//! qu'une version attend, et carte « Mises à jour » des Paramètres.
 //!
 //! La recherche part 20 s après le démarrage puis toutes les heures ; elle ne
-//! se montre que si une version est proposée. « Plus tard » masque la bannière
-//! pour cette version seulement ; la carte d'Avancé la garde accessible.
+//! se montre que si une version est proposée. « Plus tard » éteint le point
+//! pour cette version seulement ; la carte reste dans le panneau et dans les
+//! Paramètres.
 //!
 //! « Voir les nouveautés » ouvre les notes de la release dans une modale,
 //! comme Tauri (Markdown GitHub) ; la page de la release reste à un clic.
@@ -59,7 +61,7 @@ impl UpdateState {
         )
     }
 
-    fn installing(&self) -> bool {
+    pub(super) fn installing(&self) -> bool {
         matches!(self.phase, UpdatePhase::Downloading { .. } | UpdatePhase::Installing)
     }
 }
@@ -128,6 +130,17 @@ impl SionApp {
         if matches!(self.update.phase, UpdatePhase::Failed(_)) {
             self.update.phase = UpdatePhase::Idle;
         }
+    }
+
+    /// Version proposée que l'utilisateur n'a pas écartée, ou installation
+    /// en cours ou en échec : la pastille des téléchargements porte un point.
+    pub(super) fn update_pending(&self) -> bool {
+        let Some(info) = &self.update.info else {
+            return false;
+        };
+        self.update.installing()
+            || matches!(self.update.phase, UpdatePhase::Failed(_))
+            || self.update.dismissed.as_deref() != Some(info.version.as_str())
     }
 
     pub(super) fn open_update_notes(&mut self) {
@@ -298,20 +311,22 @@ impl SionApp {
         } else {
             t("update.download")
         };
-        let id = if banner { "update-banner-install" } else { "update-card-install" };
+        let id = if banner { "downloads-update-install" } else { "update-card-install" };
         row = row.child(
             self.filled_button(id, primary.to_owned(), UiAction::UpdateInstall, cx)
                 .child(self.record_bounds(id)),
         );
         row = row.child(self.update_secondary(
-            if banner { "update-banner-notes" } else { "update-card-notes" },
+            if banner { "downloads-update-notes" } else { "update-card-notes" },
             t("update.notes").to_owned(),
             UiAction::UpdateNotes,
             cx,
         ));
-        if banner {
+        // « Plus tard » une seule fois : écartée, la version reste dans le
+        // panneau sans point sur la pastille.
+        if banner && self.update_pending() {
             row = row.child(self.update_secondary(
-                "update-banner-later",
+                "downloads-update-later",
                 t("update.later").to_owned(),
                 UiAction::UpdateLater,
                 cx,
@@ -320,43 +335,22 @@ impl SionApp {
         row
     }
 
-    pub(super) fn render_update_banner(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(info) = self.update.info.clone() else {
-            return div().into_any_element();
-        };
-        let active = self.update.installing() || matches!(self.update.phase, UpdatePhase::Failed(_));
-        if !active && self.update.dismissed.as_deref() == Some(info.version.as_str()) {
-            return div().into_any_element();
-        }
-        let Some(message) = self.update_message() else {
-            return div().into_any_element();
-        };
+    /// Carte de la version proposée, en tête du centre de téléchargements :
+    /// canal, état, progression et actions (`Plus tard` éteint le point de
+    /// la pastille sans retirer la carte).
+    pub(super) fn render_update_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let info = self.update.info.clone()?;
+        let message = self.update_message()?;
         let p = self.palette;
-        // Même place que le bandeau d'erreur (centre de la zone de contenu,
-        // sous l'en-tête du salon), et juste sous lui quand il est affiché.
-        let (left, mut top, width) = self.error_banner_geometry(window);
-        if self.error.is_some() {
-            if let Some(error) = self.module_bounds.borrow().get("global-error") {
-                top = top.max(f32::from(error.bottom()) + 8.);
-            }
-        }
+        let failed = matches!(self.update.phase, UpdatePhase::Failed(_));
         let mut card = div()
-            .id("update-banner")
-            .absolute()
-            .top(px(top))
-            .left(px(left))
-            .w(px(width))
+            .id("downloads-update")
+            .relative()
             .rounded(px(14.))
             .bg(p.accent_container)
             .text_color(p.on_accent_container)
-            .shadow_lg()
-            .occlude()
             .px(px(14.))
-            .py(px(10.))
+            .py(px(12.))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -369,24 +363,24 @@ impl SionApp {
                     .child(t(&format!("update.channel.{}", info.channel)).to_owned()),
             );
         }
-        card = card.child(div().child(message));
+        card = card.child(div().font_weight(FontWeight::MEDIUM).child(message));
         if let Some(progress) = self.update_progress() {
             card = card.child(progress);
         }
-        if matches!(self.update.phase, UpdatePhase::Failed(_)) {
+        if failed {
             card = card.child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
                     .child(self.update_secondary(
-                        "update-banner-manual",
+                        "downloads-update-manual",
                         t("update.manual").to_owned(),
                         UiAction::UpdateReleasePage,
                         cx,
                     ))
                     .child(self.update_secondary(
-                        "update-banner-later",
+                        "downloads-update-later",
                         t("update.later").to_owned(),
                         UiAction::UpdateLater,
                         cx,
@@ -395,7 +389,7 @@ impl SionApp {
         } else {
             card = card.child(self.update_buttons(true, cx));
         }
-        card.child(self.record_bounds("update-banner")).into_any_element()
+        Some(card.child(self.record_bounds("downloads-update")).into_any_element())
     }
 
     /// Notes de la version proposée, au-dessus de tout le reste : titre,

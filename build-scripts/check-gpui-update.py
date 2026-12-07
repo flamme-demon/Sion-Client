@@ -194,7 +194,8 @@ def main():
                     os.kill(pid, signal.SIGKILL)
 
         try:
-            # Sans installation automatique : la bannière propose la version.
+            # Sans installation automatique : la pastille des téléchargements
+            # signale la version (carte dans le panneau).
             if args.captures:
                 shown = subprocess.Popen([str(installed)],
                                          env={k: v for k, v in environment.items() if k != "SION_GPUI_UPDATE_AUTOINSTALL"},

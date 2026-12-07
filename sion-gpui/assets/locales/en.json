@@ -1175,6 +1175,47 @@
       "logout": "Sign out",
       "waitingTitle": "Your account is waiting for approval",
       "waitingBody": "The account {{address}} is waiting for an admin of {{server}} to accept it. You can enter the rooms as soon as they do."
+    },
+    "downloads": {
+      "title": "Downloads",
+      "runningCount": "{{count}} in progress",
+      "sectionRunning": "In progress — {{count}}",
+      "sectionDone": "Finished",
+      "running": "Downloading…",
+      "missing": "File moved or deleted",
+      "failed": "Failed",
+      "interrupted": "interrupted when Sion closed",
+      "cancel": "Cancel",
+      "reveal": "Show in folder",
+      "retry": "Retry",
+      "remove": "Remove from list",
+      "close": "Close",
+      "openFolder": "Open the downloads folder",
+      "empty": "Nothing yet. Images, videos and files saved from messages show up here, along with Sion updates.",
+      "emptyFilter": "Nothing in this category.",
+      "savedIn": "Saved to {{folder}}",
+      "clear": "Clear list",
+      "yesterday": "yesterday {{time}}",
+      "defaultName": "file",
+      "kind": {
+        "image": "Image",
+        "video": "Video",
+        "audio": "Audio",
+        "file": "File",
+        "transcript": "Transcript"
+      },
+      "filter": {
+        "all": "All",
+        "images": "Images",
+        "videos": "Videos",
+        "files": "Files"
+      },
+      "save": "Save",
+      "saveAs": "Save as…",
+      "folder": "Downloads folder",
+      "open": "Open",
+      "change": "Change…",
+      "reset": "Default"
     }
   }
 }

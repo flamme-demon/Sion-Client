@@ -198,6 +198,9 @@ pub struct Preferences {
     pub camera_device: String,
     pub camera_settings: serde_json::Value,
     pub sound_favorites: Vec<String>,
+    /// Dossier où « Enregistrer » range les médias ; `None` :
+    /// `Téléchargements/Sion` du système (ui/downloads.rs).
+    pub download_dir: Option<String>,
     pub meme_favorites: Vec<String>,
     pub sound_counts: BTreeMap<String, u64>,
     pub meme_counts: BTreeMap<String, u64>,
@@ -304,6 +307,7 @@ impl Default for Preferences {
             camera_device: String::new(),
             camera_settings: serde_json::json!({}),
             sound_favorites: vec![],
+            download_dir: None,
             meme_favorites: vec![],
             sound_counts: BTreeMap::new(),
             meme_counts: BTreeMap::new(),

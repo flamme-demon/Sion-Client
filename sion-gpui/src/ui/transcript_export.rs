@@ -2,9 +2,10 @@
 //!
 //! Le document reprend exactement le corpus de « Copier » (lignes déjà
 //! formatées `[HH:MM] Nom : texte`) et y ajoute le compte-rendu local déjà
-//! obtenu pour la session, s'il existe. Le clic fige un instantané, puis le
-//! dialogue d'enregistrement natif et l'écriture disque s'exécutent hors du
-//! rendu : annuler ne produit rien, un échec s'affiche sous les actions.
+//! obtenu pour la session, s'il existe. Le clic fige un instantané, écrit
+//! hors du rendu dans le dossier des téléchargements (sans jamais écraser) ;
+//! la ligne apparaît dans le centre de téléchargements, un échec s'affiche
+//! aussi sous les actions.
 
 use super::*;
 use crate::ui::transcripts::{speaker_name, transcript_date};
@@ -124,8 +125,8 @@ impl SionApp {
         participants
     }
 
-    /// Clic « Exporter .md » : instantané de la session affichée, puis
-    /// dialogue natif et écriture hors du rendu. Annuler ne fait rien.
+    /// Clic « Exporter .md » : instantané de la session affichée, écrit hors
+    /// du rendu dans le dossier des téléchargements.
     pub(super) fn transcript_export(&mut self, cx: &mut Context<Self>) {
         let (account, room, session) = self.transcript_summary_parts();
         let (_, lines) = self.transcript_corpus_lines();
@@ -160,51 +161,41 @@ impl SionApp {
         self.transcript_export.done = false;
         self.transcript_export.error = None;
         cx.notify();
-        // Sonde de harnais : écrit directement à l'emplacement imposé, sans
-        // dialogue, pour que le contenu du fichier soit vérifiable.
+        // Rangé sans question dans le dossier des téléchargements, comme
+        // « Enregistrer » ; la ligne apparaît dans le centre (downloads.rs).
+        // Sonde de harnais : écrit à l'emplacement imposé, pour que le
+        // contenu du fichier soit vérifiable.
         let forced_path = std::env::var_os("SION_GPUI_TEST_EXPORT_PATH").map(PathBuf::from);
-        let filter = t("transcript.exportTitle").to_owned();
-        // Le dialogue natif et l'écriture disque tournent sur le runtime Tokio
-        // du backend, comme les autres exports GPUI : `rfd` y attend son
-        // événement, alors que l'exécuteur GPUI n'a pas de réacteur. L'issue
-        // revient par un canal ; seul son attente reste sur `cx.spawn`.
+        let dir = self.download_dir();
+        let id = self.downloads.begin(
+            super::downloads::DownloadKind::Transcript,
+            &file_name,
+            "",
+            false,
+        );
+        // L'écriture disque tourne sur le runtime Tokio du backend, comme les
+        // autres exports GPUI ; l'issue revient par un canal.
         let (written_tx, written_rx) = tokio::sync::oneshot::channel();
         self.backend.runtime.spawn(async move {
-            let written: Option<Result<PathBuf, String>> = if let Some(path) = forced_path {
-                Some(
-                    std::fs::write(&path, document.as_bytes())
-                        .map(|()| path)
-                        .map_err(|error| error.to_string()),
-                )
-            } else {
-                rfd::AsyncFileDialog::new()
-                    .set_file_name(&file_name)
-                    .add_filter(filter.as_str(), &["md"])
-                    .save_file()
-                    .await
-                    .map(|file| {
-                        let path = file.path().to_path_buf();
-                        std::fs::write(&path, document.as_bytes())
-                            .map(|()| path)
-                            .map_err(|error| error.to_string())
-                    })
+            let size = document.len() as u64;
+            let written: Result<PathBuf, String> = match forced_path {
+                Some(path) => std::fs::write(&path, document.as_bytes())
+                    .map(|()| path)
+                    .map_err(|error| error.to_string()),
+                None => super::downloads::write_unique(&dir, &file_name, document.as_bytes())
+                    .map_err(|error| error.to_string()),
             };
-            // Annuler (None) est une issue normale : rien n'est écrit.
-            let _ = written_tx.send(written);
+            let _ = written_tx.send(written.map(|path| (path, size)));
         });
         cx.spawn(async move |view, cx| {
             let Ok(written) = written_rx.await else {
                 return;
             };
-            let Some(result) = written else {
-                return;
-            };
-            let error = result.err();
-            let ok = error.is_none();
+            let ok = written.is_ok();
             let _ = view.update(cx, |this, cx| {
                 this.transcript_export.done = ok;
-                this.transcript_export.error = error;
-                cx.notify();
+                this.transcript_export.error = written.as_ref().err().cloned();
+                this.finish_download(id, written.map(Some), cx);
             });
             if ok {
                 // Confirmation brève, sans toucher à un export plus récent.

@@ -1187,6 +1187,13 @@ impl SionApp {
                 if self.preview_mode {
                     file = file.child(self.record_bounds(&format!("file-{}", message.id)));
                 }
+                // Clic droit sur la carte : le menu du message propose
+                // « Enregistrer » et « Enregistrer sous… » pour ce fichier.
+                let target = attachment.clone();
+                let menu_target = image_menu.clone();
+                file = file.on_mouse_down(MouseButton::Right, move |_, _, _| {
+                    *menu_target.borrow_mut() = Some(target.clone());
+                });
                 bubble = bubble.child(file);
             }
         }

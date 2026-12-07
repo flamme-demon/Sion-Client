@@ -637,6 +637,27 @@ impl SionApp {
         }
         // Un salon non ouvert avec deux messages reçus : exerce la pastille de
         // non-lus et son agrégation par espace, sans toucher au salon actif.
+        // Centre de téléchargements ouvert : mise à jour proposée et un
+        // exemple de chaque état (downloads.rs), données fictives.
+        if scenario == "downloads" || scenario == "downloads-en" {
+            if scenario.ends_with("-en") {
+                self.preferences.language = "en".into();
+                self.refresh_language(window, cx);
+            }
+            self.update.info = Some(crate::updater::UpdateInfo {
+                version: "2.1.0-beta.4".into(),
+                channel: "beta",
+                package_name: "Sion_Client-2.1.0-beta.4-x86_64.AppImage".into(),
+                package_url: String::new(),
+                package_size: 98_000_000,
+                signature_url: String::new(),
+                release_url: String::new(),
+                notes: String::new(),
+            });
+            self.downloads =
+                super::downloads::Downloads::preview(&self.backend.directory.join("downloads"));
+            self.downloads.open = true;
+        }
         if scenario == "workspace" {
             if let Some(other) = self
                 .rooms

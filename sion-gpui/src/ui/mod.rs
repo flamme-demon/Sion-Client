@@ -25,6 +25,7 @@ mod connection_banner;
 mod desktop;
 mod dialogs;
 mod directory;
+mod downloads;
 mod emoji;
 mod error_banner;
 mod frame_trace;
@@ -489,6 +490,21 @@ enum UiAction {
     /// Page GitHub de la release, dans le navigateur.
     UpdateReleasePage,
     UpdateBeta(bool),
+    /// Centre de téléchargements (downloads.rs).
+    DownloadsToggle,
+    DownloadsClose,
+    DownloadsFilter(downloads::DownloadFilter),
+    DownloadsClear,
+    DownloadsOpenFolder,
+    DownloadsPickFolder,
+    DownloadsResetFolder,
+    DownloadOpen(u64),
+    DownloadReveal(u64),
+    DownloadCancel(u64),
+    DownloadRetry(u64),
+    DownloadRemove(u64),
+    /// « Enregistrer sous… » : dialogue natif, puis la ligne du centre.
+    SaveAs(String, String),
     /// Intention micro du module Transcription, revérifiée au clic.
     TranscriptMic(bool),
     /// « Rejoindre » du ruban du chat : la cible est revérifiée avant
@@ -990,6 +1006,8 @@ pub struct SionApp {
     transcript_end_confirm: bool,
     transcript_end_room: Option<String>,
     update: update_banner::UpdateState,
+    /// Centre de téléchargements (downloads.rs).
+    downloads: downloads::Downloads,
     /// Session visée par « Terminer » : une fin ou un changement de session
     /// referme la confirmation, même quand le salon vocal n'a pas changé.
     transcript_end_session: Option<String>,
@@ -1697,6 +1715,7 @@ impl SionApp {
             transcript_end_confirm: false,
             transcript_end_room: None,
             update: update_banner::UpdateState::detect(),
+            downloads: downloads::Downloads::load(&backend.directory, true),
             transcript_end_session: None,
             transcript_banner_dismissed: None,
             transcription_ready: std::cell::RefCell::new(None),
@@ -6283,20 +6302,19 @@ impl SionApp {
                 {
                     return;
                 }
-                // Aperçu : on consigne la cible réellement visée au lieu
-                // d'ouvrir le sélecteur de fichier natif. Le chemin réel est
-                // inchangé hors fixture.
+                // Aperçu : on consigne aussi la cible réellement visée, que
+                // le harnais compare à l'image affichée.
                 #[cfg(debug_assertions)]
                 if self.preview_mode {
                     let _ = std::fs::write(
                         self.backend.directory.join("preview-save.json"),
                         json!({"url": url, "name": name}).to_string(),
                     );
-                } else {
-                    self.backend.dispatch(Action::SaveMedia { url, name });
                 }
-                #[cfg(not(debug_assertions))]
-                self.backend.dispatch(Action::SaveMedia { url, name });
+                // Rangé sans question dans le dossier des téléchargements ;
+                // la ligne apparaît dans le centre (downloads.rs).
+                let dir = self.download_dir();
+                self.start_download(url, name, downloads::DownloadTarget::Folder(dir), cx);
             }
             UiAction::CopyImage(url) => {
                 // Même garde que `Save` : rien tant que l'image de la galerie
@@ -6500,6 +6518,42 @@ impl SionApp {
             UiAction::UpdateBeta(enabled) => {
                 self.set_beta_updates(enabled);
                 cx.notify();
+            }
+            UiAction::DownloadsToggle => {
+                self.toggle_downloads();
+                cx.notify();
+            }
+            UiAction::DownloadsClose => {
+                self.close_downloads();
+                cx.notify();
+            }
+            UiAction::DownloadsFilter(filter) => {
+                self.set_download_filter(filter);
+                cx.notify();
+            }
+            UiAction::DownloadsClear => {
+                self.clear_downloads();
+                cx.notify();
+            }
+            UiAction::DownloadsOpenFolder => self.open_download_dir(),
+            UiAction::DownloadsPickFolder => self.pick_download_dir(cx),
+            UiAction::DownloadsResetFolder => {
+                self.reset_download_dir();
+                cx.notify();
+            }
+            UiAction::DownloadOpen(id) => self.open_download(id),
+            UiAction::DownloadReveal(id) => self.reveal_download(id),
+            UiAction::DownloadCancel(id) => {
+                self.cancel_download(id);
+                cx.notify();
+            }
+            UiAction::DownloadRetry(id) => self.retry_download(id, cx),
+            UiAction::DownloadRemove(id) => {
+                self.remove_download(id);
+                cx.notify();
+            }
+            UiAction::SaveAs(url, name) => {
+                self.start_download(url, name, downloads::DownloadTarget::Ask, cx);
             }
             UiAction::TranscriptMic(want_armed) => {
                 self.transcript_mic(want_armed, window, cx)
@@ -7639,6 +7693,13 @@ impl Render for SionApp {
                     cx.stop_propagation();
                     return;
                 }
+                if this.downloads.open {
+                    // Le centre de téléchargements se referme d'abord.
+                    this.close_downloads();
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.camera_modal.is_some() {
                     // Échap ferme l'aperçu privé avant toute autre surface.
                     this.close_camera_modal(window, cx);
@@ -7951,7 +8012,7 @@ impl Render for SionApp {
         // Peinte après le panneau Compte : une demande de vérification ne doit
         // jamais être masquée par le panneau qu'elle vient justement alerter.
         root = root.child(self.render_verification_banner(window, cx));
-        root = root.child(self.render_update_banner(window, cx));
+        root = root.child(self.render_downloads_panel(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
         #[cfg(feature = "native-voice")]
         {

@@ -967,8 +967,11 @@ impl SionApp {
         let horizontal = layout::horizontal(zone);
         let p = self.palette;
         let hidden = self.preferences.layout.sidebar_mode == SidebarMode::Hidden;
-        let tools_width =
-            (if hidden { 157. } else { 70. }) + if self.server_admin() { 52. } else { 0. };
+        // Outils : séparateur, téléchargements (52 px avec l'écart), bascule
+        // de la colonne, compte et réglages quand elle est masquée, admin.
+        let tools_width = (if hidden { 157. } else { 70. })
+            + 52.
+            + if self.server_admin() { 52. } else { 0. };
         let drag = div()
             .id("move-spaces")
             .w(px(18.))
@@ -1245,6 +1248,7 @@ impl SionApp {
                     .when(!horizontal, |d| d.w(px(24.)).h(px(1.)))
                     .bg(p.border),
             )
+            .child(self.render_downloads_button(40., cx))
             .child(
                 self.control("sidebar-toggle", UiAction::Sidebar, cx)
                     .relative()

@@ -1175,6 +1175,47 @@
       "logout": "Se déconnecter",
       "waitingTitle": "Ton compte attend sa validation",
       "waitingBody": "Le compte {{address}} attend qu'un admin de {{server}} l'accepte. Tu pourras entrer dans les salons dès qu'il l'aura fait."
+    },
+    "downloads": {
+      "title": "Téléchargements",
+      "runningCount": "{{count}} en cours",
+      "sectionRunning": "En cours — {{count}}",
+      "sectionDone": "Terminés",
+      "running": "Téléchargement…",
+      "missing": "Fichier déplacé ou supprimé",
+      "failed": "Échec",
+      "interrupted": "interrompu à la fermeture de Sion",
+      "cancel": "Annuler",
+      "reveal": "Afficher dans le dossier",
+      "retry": "Réessayer",
+      "remove": "Retirer de la liste",
+      "close": "Fermer",
+      "openFolder": "Ouvrir le dossier des téléchargements",
+      "empty": "Rien pour l’instant. Les images, vidéos et fichiers enregistrés depuis les messages arrivent ici, avec les mises à jour de Sion.",
+      "emptyFilter": "Rien dans cette catégorie.",
+      "savedIn": "Enregistrés dans {{folder}}",
+      "clear": "Effacer la liste",
+      "yesterday": "hier {{time}}",
+      "defaultName": "fichier",
+      "kind": {
+        "image": "Image",
+        "video": "Vidéo",
+        "audio": "Audio",
+        "file": "Fichier",
+        "transcript": "Transcription"
+      },
+      "filter": {
+        "all": "Tout",
+        "images": "Images",
+        "videos": "Vidéos",
+        "files": "Fichiers"
+      },
+      "save": "Enregistrer",
+      "saveAs": "Enregistrer sous…",
+      "folder": "Dossier des téléchargements",
+      "open": "Ouvrir",
+      "change": "Changer…",
+      "reset": "Par défaut"
     }
   }
 }
