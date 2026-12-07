@@ -224,6 +224,12 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     // gardaient les teintes par défaut de la bibliothèque (blanc et noir).
     theme.tokens.slider_bar = p.accent.into();
     theme.tokens.slider_thumb = p.accent.into();
+    // `global_mut` ne reconstruit pas non plus le thème de base, que lit le
+    // markdown des messages : le code en ligne y gardait la police à chasse
+    // fixe par défaut au lieu de Sion Mono (sous Linux DejaVu Sans Mono, sans
+    // hauteur de capitales, et son fond se réduisait à une bande sous la
+    // ligne de base).
+    Theme::sync_base(cx);
 }
 
 #[cfg(test)]
