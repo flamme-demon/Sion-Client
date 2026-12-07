@@ -7578,7 +7578,7 @@ dependencies = [
 
 [[package]]
 name = "sion-client"
-version = "2.1.0-beta.2"
+version = "2.1.0-beta.3"
 dependencies = [
  "ab_glyph",
  "arboard",
