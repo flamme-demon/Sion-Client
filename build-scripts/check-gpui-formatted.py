@@ -8,11 +8,15 @@ Scénarios `parity-chat-formatted` (FR) et `parity-chat-formatted-en` (EN) :
   sa présence prouve que le HTML prime ;
 - message 2 : `formatted_body` vide → repli sur le markdown du texte ;
 - message 3 : `mx-reply` avec une mention → aucune pastille (citation retirée) ;
-- message 4 : citation, liste et lien.
+- message 4 : citation, liste et lien ;
+puis, dans une exécution à part, un message envoyé avec du code en ligne :
+son fond entoure tout le texte.
 """
 import importlib.util
 import json
+import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -136,6 +140,63 @@ def exercise(window, process, log, destination):
           f"repli texte, mx-reply retiré, citation/liste peintes", flush=True)
 
 
+def inline_code(window, process, log, destination):
+    """Envoie un message avec du code en ligne et mesure la hauteur de son fond.
+
+    Quand le thème de base de GPUI Kit n'était pas resynchronisé, le code en
+    ligne gardait sa police à chasse fixe par défaut (DejaVu Sans Mono sous
+    Linux, sans hauteur de capitales) et son fond n'était plus qu'une bande
+    d'environ 6 px sous la ligne de base.
+    """
+    f = feedback.Fixture(window, process, log, destination)
+    f.click("composer-input")
+    f.xdo("type", "--window", window, "--delay", "20", "openssh en `ECDSA P-384`")
+    f.key("Return")
+    prefix = "markdown-root-message-content-pending-"
+    f.wait(lambda: any(key.startswith(prefix) for key in f.load("preview-layout.json")),
+           "message avec du code en ligne absent")
+    rect = next(rect for key, rect in f.load("preview-layout.json").items()
+                if key.startswith(prefix))
+    path = destination / f"{log.stem}-inline-code.png"
+    # La trace précède la frame à l'écran : on recapture jusqu'à voir le texte.
+    deadline = time.monotonic() + 5
+    while True:
+        subprocess.run(["import", "-window", window, str(path)], check=True, timeout=10)
+        region = crop(path, rect)
+        bubble = dominant(region)
+        if any(distance(pixel, bubble) >= 40 for pixel in region.getdata()):
+            break
+        assert time.monotonic() < deadline, "message avec du code en ligne jamais peint"
+        time.sleep(.2)
+    # La pastille est la couleur unie, autre que celle de la bulle, qui forme
+    # les plus longs segments horizontaux. Les lettres coupent ces segments à
+    # hauteur du texte : on mesure donc l'écart entre la première et la
+    # dernière rangée qui en ont un.
+    # Elle est proche de la bulle (surface sombre sur accent sombre) : on
+    # compare à la couleur exacte de la bulle, pas à sa classe de `dominant`.
+    width, height = region.size
+    pixels = region.load()
+    bubble = Counter(pixels[x, y] for x in range(width) for y in range(height)).most_common(1)[0][0]
+    def runs(color=None):
+        for y in range(height):
+            start = 0
+            for x in range(1, width + 1):
+                if x == width or distance(pixels[x, y], pixels[start, y]) > 12:
+                    if x - start >= 12 and (color is None or distance(pixels[start, y], color) <= 12):
+                        yield y, pixels[start, y], x - start
+                    start = x
+    lengths = Counter()
+    for _, color, length in runs():
+        if distance(color, bubble) > 10:
+            lengths[color] += length
+    assert lengths, "aucun fond de code en ligne dans le message"
+    pill = lengths.most_common(1)[0][0]
+    rows = [y for y, _, _ in runs(pill)]
+    pill_height = max(rows) - min(rows) + 1
+    assert pill_height >= 12, f"fond du code en ligne écrasé : {pill_height} px de haut"
+    print(f"OK code en ligne : fond de {pill_height} px de haut", flush=True)
+
+
 if __name__ == "__main__":
     destination = ROOT / "sion-gpui/artifacts/formatted"
     destination.mkdir(parents=True, exist_ok=True)
@@ -143,3 +204,7 @@ if __name__ == "__main__":
     for scenario in scenarios:
         feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination,
                                  scenario, exercise=exercise)
+    inline = destination / "inline-code"
+    inline.mkdir(exist_ok=True)
+    feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", inline,
+                             "parity-chat-formatted", exercise=inline_code)
