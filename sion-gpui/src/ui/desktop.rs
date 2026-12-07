@@ -565,9 +565,6 @@ impl SionApp {
                 self.render_navigation("right", cx)
             });
         }
-        if self.admin.open && width >= 700. {
-            row = row.child(self.render_admin_panel(window, cx));
-        }
         #[cfg(feature = "native-voice")]
         if !self.share_keys().is_empty() && self.preferences.layout.share_floating {
             row = row.child({

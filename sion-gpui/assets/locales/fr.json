@@ -1041,6 +1041,69 @@
       "muted": "Coupé",
       "moderation": "Modération",
       "suspendHint": "Sur tout le serveur Sion"
+    },
+    "adminWindow": {
+      "title": "Administration",
+      "subtitle": "Continuwuity · {{server}}",
+      "groups": {
+        "server": "Serveur",
+        "tools": "Outils"
+      },
+      "sections": {
+        "overview": "Vue d'ensemble",
+        "registrations": "Inscriptions",
+        "accounts": "Comptes et rôles",
+        "rooms": "Salons et Espaces"
+      },
+      "tools": {
+        "adminRoom": "Salon d'administration",
+        "command": "Commande serveur"
+      },
+      "overview": {
+        "online": "En ligne",
+        "uptime": "en ligne depuis {{uptime}}",
+        "memory": "mémoire {{ram}}",
+        "accounts": "Comptes",
+        "accountsHint_one": "dont {{count}} en attente",
+        "accountsHint_other": "dont {{count}} en attente",
+        "connected": "Connectés",
+        "connectedHint": "non publié",
+        "rooms": "Salons",
+        "roomsHint": "{{voice}} vocaux · {{text}} texte",
+        "matrixRooms": "Rooms Matrix",
+        "matrixRoomsHint": "sur tout le serveur",
+        "todo": "À traiter",
+        "pending_one": "{{count}} inscription en attente",
+        "pending_other": "{{count}} inscriptions en attente",
+        "review": "Examiner",
+        "manage": "Gérer",
+        "tokensLimited": "Inscription limitée par token",
+        "tokensOpen": "Inscription ouverte",
+        "tokensUnknown": "État de l'inscription inconnu",
+        "tokens_one": "{{count}} token actif",
+        "tokens_other": "{{count}} tokens actifs",
+        "noTokens": "Aucun token actif",
+        "createHint": "Texte ou vocal, dans l'Espace actif",
+        "adminRoomHint": "Les commandes envoyées au serveur et ses réponses",
+        "commandHint": "Une commande !admin et sa réponse",
+        "create": "Créer",
+        "open": "Ouvrir",
+        "run": "Exécuter…"
+      },
+      "registrations": {
+        "pending": "En attente",
+        "newToken": "Nouveau token"
+      },
+      "accounts": {
+        "search": "Nom ou identifiant Matrix",
+        "all": "Tous",
+        "admins": "Admins",
+        "suspended": "Suspendus",
+        "you": "vous",
+        "suspend": "Suspendre le compte",
+        "resume": "Réactiver le compte",
+        "note": "Un admin gère les inscriptions, les salons et les comptes du serveur. Suspendre empêche le compte de se connecter et d'écrire, sans rien supprimer ; Réactiver le rétablit."
+      }
     }
   }
 }

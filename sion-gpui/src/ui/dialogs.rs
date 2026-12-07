@@ -2022,7 +2022,8 @@ impl SionApp {
             // La page d'espace n'existe plus : `open_page` ouvre la fenêtre.
             Page::Space => div().into_any_element(),
             Page::Discover | Page::People => self.render_directory(page == Page::People, window, cx),
-            Page::Admin => self.render_admin_panel(window, cx),
+            // L'administration est une fenêtre à part (`render_admin_window`).
+            Page::Admin => div().into_any_element(),
         }
     }
 

@@ -291,7 +291,13 @@ enum UiAction {
     ImportUrlUpdateYtdlp,
     ImportUrlQuality(u32),
     ImportUrlBack,
-    AdminDialog(admin_menu::AdminDialog),
+    AdminSection(admin_menu::AdminSection),
+    AdminAccountFilter(admin_menu::AccountFilter),
+    /// Ouvre le salon d'administration et ferme la fenêtre.
+    AdminOpenRoom(String),
+    /// Ouvre ou referme le formulaire de token d'inscription.
+    AdminTokenForm,
+    AdminTokenSubmit,
     AdminForm(FormKind, String),
     AdminRefresh,
     AdminRoomFilter(String),
@@ -4203,7 +4209,17 @@ impl SionApp {
             }
         }
         match action {
-            UiAction::AdminDialog(d) => self.open_admin_dialog(d, window, cx),
+            UiAction::AdminSection(section) => self.open_admin_section(section, window, cx),
+            UiAction::AdminAccountFilter(filter) => {
+                self.admin.account_filter = filter;
+                cx.notify();
+            }
+            UiAction::AdminOpenRoom(room) => {
+                self.close_admin();
+                self.act(UiAction::Room(room), window, cx);
+            }
+            UiAction::AdminTokenForm => self.open_token_form(window, cx),
+            UiAction::AdminTokenSubmit => self.submit_token_form(cx),
             UiAction::AdminForm(k, target) => self.open_admin_form(k, target, window, cx),
             UiAction::AdminRefresh => self.admin_refresh(),
             UiAction::AdminRoomFilter(k) => self.admin_set_filter(k),
@@ -7841,13 +7857,10 @@ impl Render for SionApp {
                 }),
             )
             .child(content);
-        if self.admin.open && f32::from(window.viewport_size().width) < 700. {
-            root = root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(self.render_admin_panel(window, cx)),
-            );
+        // Fenêtre Administration : sous les formulaires (création de salon,
+        // confirmations), qui s'ouvrent par-dessus elle.
+        if self.admin.open {
+            root = root.child(self.render_admin_window(window, cx));
         }
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -7891,9 +7904,6 @@ impl Render for SionApp {
         root = root.child(self.render_verification_banner(window, cx));
         root = root.child(self.render_update_banner(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
-        if self.admin.dialog.is_some() && self.overlay.is_none() {
-            root = root.child(self.render_admin_dialog(window, cx));
-        }
         #[cfg(feature = "native-voice")]
         {
             root = root.child(self.render_share_fullscreen(cx));

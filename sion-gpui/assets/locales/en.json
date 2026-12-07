@@ -1041,6 +1041,69 @@
       "muted": "Muted",
       "moderation": "Moderation",
       "suspendHint": "Across the whole Sion server"
+    },
+    "adminWindow": {
+      "title": "Administration",
+      "subtitle": "Continuwuity · {{server}}",
+      "groups": {
+        "server": "Server",
+        "tools": "Tools"
+      },
+      "sections": {
+        "overview": "Overview",
+        "registrations": "Registrations",
+        "accounts": "Accounts and roles",
+        "rooms": "Rooms and Spaces"
+      },
+      "tools": {
+        "adminRoom": "Admin room",
+        "command": "Server command"
+      },
+      "overview": {
+        "online": "Online",
+        "uptime": "up for {{uptime}}",
+        "memory": "memory {{ram}}",
+        "accounts": "Accounts",
+        "accountsHint_one": "{{count}} pending",
+        "accountsHint_other": "{{count}} pending",
+        "connected": "Online",
+        "connectedHint": "not published",
+        "rooms": "Rooms",
+        "roomsHint": "{{voice}} voice · {{text}} text",
+        "matrixRooms": "Matrix rooms",
+        "matrixRoomsHint": "across the server",
+        "todo": "To do",
+        "pending_one": "{{count}} pending registration",
+        "pending_other": "{{count}} pending registrations",
+        "review": "Review",
+        "manage": "Manage",
+        "tokensLimited": "Registration limited by token",
+        "tokensOpen": "Registration open",
+        "tokensUnknown": "Registration state unknown",
+        "tokens_one": "{{count}} active token",
+        "tokens_other": "{{count}} active tokens",
+        "noTokens": "No active token",
+        "createHint": "Text or voice, in the active Space",
+        "adminRoomHint": "Commands sent to the server and its replies",
+        "commandHint": "An !admin command and its reply",
+        "create": "Create",
+        "open": "Open",
+        "run": "Run…"
+      },
+      "registrations": {
+        "pending": "Pending",
+        "newToken": "New token"
+      },
+      "accounts": {
+        "search": "Name or Matrix ID",
+        "all": "All",
+        "admins": "Admins",
+        "suspended": "Suspended",
+        "you": "you",
+        "suspend": "Suspend account",
+        "resume": "Reactivate account",
+        "note": "An admin manages the server's registrations, rooms and accounts. Suspending stops the account from signing in and writing without deleting anything; Reactivate restores it."
+      }
     }
   }
 }
