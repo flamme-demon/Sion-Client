@@ -95,6 +95,8 @@ impl AssetSource for Assets {
             "sion/upload.svg" => "<path d='M12 15V4M7 9l5-5 5 5M5 20h14'/>",
             "sion/folder.svg" => "<path d='M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z'/>",
             "sion/type.svg" => "<path d='M4 18L9 6l5 12M5.8 14h6.4M15 18l3-7 3 7M15.9 16h4.2'/>",
+            "sion/user-x.svg" => "<circle cx='9' cy='7' r='4'/><path d='M2 21v-2a7 7 0 0 1 14 0v2M17 8l5 5M22 8l-5 5'/>",
+            "sion/pause-circle.svg" => "<circle cx='12' cy='12' r='9'/><path d='M10 15V9M14 15V9'/>",
             "sion/gif.svg" => "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M10 10H8v4h2v-1.5M13 10v4M16.5 14v-4H18M16.5 12h1.2'/>",
             "sion/house.svg" => "<path d='m3 10 9-7 9 7v11h-6v-7H9v7H3z'/>",
             "sion/message.svg" => {

@@ -1031,6 +1031,16 @@
       "keepPrivate": "Ce code ouvre ton compte : ne le montre à personne.",
       "connectedHint": "Accepte sa demande de vérification quand elle apparaît : il pourra alors lire tes messages chiffrés.",
       "passwordHint": "Confirme ton mot de passe : un QR code à usage unique permettra à Sion sur ton téléphone de se connecter à ce compte sans rien taper."
+    },
+    "memberMenu": {
+      "inVoice": "En vocal",
+      "message": "Message",
+      "mute": "Couper",
+      "unmute": "Rétablir",
+      "ignored": "Ignoré",
+      "muted": "Coupé",
+      "moderation": "Modération",
+      "suspendHint": "Sur tout le serveur Sion"
     }
   }
 }
