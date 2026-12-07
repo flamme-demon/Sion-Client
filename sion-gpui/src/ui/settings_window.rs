@@ -377,6 +377,7 @@ impl SionApp {
             .h_full()
             .flex()
             .flex_col()
+            .rounded_r(px(15.))
             .bg(p.card)
             .child(header)
             .child(self.model_delete_confirmation(cx))
@@ -536,6 +537,10 @@ impl SionApp {
             .gap(px(10.))
             .pt(px(18.))
             .px(px(12.))
+            // GPUI ne découpe les enfants qu'en rectangle, même sous
+            // `overflow_hidden` : un fond carré déborderait dans les coins
+            // arrondis de la carte (16 px moins sa bordure de 1 px).
+            .rounded_l(px(15.))
             .bg(p.surface)
             .child(
                 div()

@@ -156,6 +156,9 @@ impl SionApp {
                     .flex()
                     .gap(px(4.))
                     .p(px(6.))
+                    // Coins de la carte (12 px moins sa bordure de 2 px) :
+                    // GPUI ne découpe les enfants qu'en rectangle.
+                    .rounded_t(px(10.))
                     .bg(colors.background)
                     .child(div().w(px(22.)).h_full().rounded(px(3.)).bg(colors.card))
                     .child(
