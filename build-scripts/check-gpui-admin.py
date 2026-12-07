@@ -500,6 +500,10 @@ def exercise(window, process, log, destination):
         # « Réactiver » remplace « Suspendre ».
         (f.profile / "preview-admin-suspensions.json").write_text(json.dumps({"@membre0002:sion.test": True}))
         command("member-menu", user="@membre0002:sion.test")
+        # La suspension vit dans le sous-menu Modération du menu.
+        f.wait(lambda:"member-moderation" in f.load("preview-layout.json"),"Moderation entry missing")
+        time.sleep(.3)
+        f.click("member-moderation")
         f.wait(lambda:"member-resume" in f.load("preview-layout.json"),"Suspend/Reactivate toggle missing")
         assert "member-suspend" not in f.load("preview-layout.json")
         f.capture("member-resume")

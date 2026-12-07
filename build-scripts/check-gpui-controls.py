@@ -132,14 +132,19 @@ def exercise(window, process, log, destination):
         assert not (profile/"preview-chat-menu-opened").exists(), "Le clic traverse encore vers le menu du message"
         if scenario.endswith("admin"):
             assert "member-kick" in load("preview-layout.json"), "La modération autorisée n’est pas proposée"
+            # Carte de profil : la bannière occupe toute la largeur du menu.
             band=bounds("member-menu-banner"); menu=bounds("member-menu")
-            assert abs(band[2]-(menu[2]-8))<=1 and abs(band[2]/band[3]-3)<0.05, f"Bannière du menu non 3:1 : {band} dans {menu}"
+            assert abs(band[2]-menu[2])<=1 and abs(band[2]/band[3]-3)<0.05, f"Bannière du menu non 3:1 : {band} dans {menu}"
+            # Kick en accès rapide, dans la rangée des boutons rapides.
+            kick=bounds("member-kick"); message=bounds("member-direct-message")
+            assert abs(kick[1]-message[1])<=1 and abs(kick[3]-message[3])<=1, f"Kick hors de la rangée rapide : {kick} / {message}"
+            assert menu[0] <= kick[0] and kick[0]+kick[2] <= menu[0]+menu[2], f"Kick hors du menu : {kick} / {menu}"
         else:
             assert "member-kick" not in load("preview-layout.json"), "La modération est proposée sans droits"
         # Placé d'après sa taille réelle : tout le contenu tient, sans
         # défilement, et le menu reste dans la fenêtre.
         menu=bounds("member-menu"); inner=bounds("member-menu-content")
-        assert inner[3]+8 <= menu[3]+1, f"Menu rogné (défilement) : contenu {inner} dans {menu}"
+        assert inner[3] <= menu[3]+1, f"Menu rogné (défilement) : contenu {inner} dans {menu}"
         # Et rien à faire défiler : la marge intérieure n'est plus comptée deux
         # fois dans la hauteur défilable (sondes au bord de la marge).
         point(bounds("member-menu")); time.sleep(0.3)
@@ -149,6 +154,21 @@ def exercise(window, process, log, destination):
         capture(name)
         hauteur=int(subprocess.run(["identify","-format","%h",str(destination/f"controls-{name}.png")],check=True,capture_output=True,text=True,timeout=8).stdout)
         assert menu[1] >= 7 and menu[1]+menu[3] <= hauteur-7, f"Menu hors de la fenêtre ({hauteur} px) : {menu}"
+        if scenario.endswith("admin"):
+            # Expulser, bannir et le rôle vivent dans le sous-menu Modération,
+            # ouvert à côté du menu et aligné sur son bas.
+            click("member-moderation")
+            wait(lambda:"member-moderation-menu" in load("preview-layout.json"),"Le sous-menu Modération ne s’ouvre pas")
+            time.sleep(0.3)
+            sub=bounds("member-moderation-menu"); menu=bounds("member-menu")
+            assert sub[0] >= menu[0]+menu[2] or sub[0]+sub[2] <= menu[0], f"Sous-menu sur le menu : {sub} / {menu}"
+            assert abs((sub[1]+sub[3])-(menu[1]+menu[3]))<=2, f"Sous-menu non aligné sur le bas du menu : {sub} / {menu}"
+            for name in ("member-kick-room","member-ban","member-role-user","member-role-moderator"):
+                item=bounds(name)
+                assert sub[0] <= item[0] and item[0]+item[2] <= sub[0]+sub[2] and sub[1] <= item[1] and item[1]+item[3] <= sub[1]+sub[3], f"{name} hors du sous-menu : {item} / {sub}"
+            capture("member-menu-moderation")
+            click("member-moderation")
+            time.sleep(0.3)
         click("member-local-mute")
         wait(lambda:load("preferences.json")["participant_volumes"]["@lou:sion.test"]["muted"],"La coupure locale n’est pas persistée")
         point(bounds("member-volume-slider"));time.sleep(0.12)
@@ -164,7 +184,7 @@ def exercise(window, process, log, destination):
         wait(lambda:status()["muted"]!=before,"F8 ne coupe pas le micro de l’aperçu")
         before=status()["deafened"];key("F9")
         wait(lambda:status()["deafened"]!=before,"F9 ne bascule pas la sourdine")
-        print("OK rail: survol, menu du bon participant sans traversée, volume local, droits ; F8/F9",flush=True)
+        print("OK rail: survol, menu du bon participant sans traversée, carte de profil, Kick rapide, sous-menu Modération, volume local, droits ; F8/F9",flush=True)
         return
     assert scenario=="parity-shortcuts"
     assert load("preview-interactions.json")["settings"]["section"]=="shortcuts","Raccourcis n’ouvre pas sa rubrique"
