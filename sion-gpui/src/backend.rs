@@ -267,6 +267,15 @@ pub enum Action {
         payload: String,
     },
     Restore,
+    /// Sonde un serveur pour l'écran de connexion (sans compte).
+    ProbeServer(String),
+    /// Validité d'un token d'inscription, avant de créer le compte.
+    CheckRegistrationToken {
+        server: String,
+        token: String,
+    },
+    /// Le compte connecté attend-il la validation d'un admin ?
+    CheckSuspended,
     Login {
         server: String,
         username: String,
@@ -428,6 +437,18 @@ pub enum Action {
 }
 
 pub enum Event {
+    /// `None` : la sonde n'a pas abouti à temps.
+    ServerProbe {
+        server: String,
+        probe: Option<sion_matrix::SondeServeur>,
+    },
+    RegistrationToken {
+        server: String,
+        token: String,
+        valid: Result<bool, String>,
+    },
+    /// Verdict de suspension du compte connecté (attente de validation).
+    Suspended(Result<bool, String>),
     UpdateChecked {
         manual: bool,
         result: Result<Option<crate::updater::UpdateInfo>, String>,
@@ -1171,6 +1192,48 @@ impl Backend {
     }
 
     pub fn dispatch(self: &Arc<Self>, action: Action) {
+        // Écran de connexion : sondes indépendantes de la file d'actions,
+        // une sonde lente ne retient pas la connexion.
+        if let Action::ProbeServer(server) = action {
+            let events = self.events.clone();
+            self.runtime.spawn(async move {
+                let probe = tokio::time::timeout(
+                    std::time::Duration::from_secs(12),
+                    sion_matrix::CoeurMatrix::sonder_serveur(&server),
+                )
+                .await
+                .ok();
+                let _ = events.send(Event::ServerProbe { server, probe }).await;
+            });
+            return;
+        }
+        if let Action::CheckRegistrationToken { server, token } = action {
+            let events = self.events.clone();
+            self.runtime.spawn(async move {
+                let valid = match tokio::time::timeout(
+                    std::time::Duration::from_secs(12),
+                    sion_matrix::CoeurMatrix::jeton_inscription_valide(&server, &token),
+                )
+                .await
+                {
+                    Ok(result) => result.map_err(|e| e.to_string()),
+                    Err(_) => Err("délai dépassé".into()),
+                };
+                let _ = events
+                    .send(Event::RegistrationToken { server, token, valid })
+                    .await;
+            });
+            return;
+        }
+        if let Action::CheckSuspended = action {
+            let events = self.events.clone();
+            let core = self.core.clone();
+            self.runtime.spawn(async move {
+                let result = core.est_suspendu().await.map_err(|e| e.to_string());
+                let _ = events.send(Event::Suspended(result)).await;
+            });
+            return;
+        }
         if let Action::UpdateCheck { beta, manual } = action {
             let events = self.events.clone();
             self.runtime.spawn(async move {
@@ -1508,6 +1571,10 @@ impl Backend {
             Action::ChatVideo { .. } | Action::CancelChatVideo(_) => unreachable!(),
             Action::BoardUrl { .. } => unreachable!(),
             Action::UpdateCheck { .. } | Action::UpdateInstall(_) => unreachable!(),
+            // Traitées à part par `dispatch`, hors de la file d'actions.
+            Action::ProbeServer(_) | Action::CheckRegistrationToken { .. } | Action::CheckSuspended => {
+                unreachable!()
+            }
             Action::SendDraft(batch) => {
                 let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
                 self.events

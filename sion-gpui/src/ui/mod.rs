@@ -36,6 +36,7 @@ mod inline_player;
 mod language;
 mod layout_settings;
 mod link_preview;
+mod login;
 mod matrix_html;
 #[cfg(feature = "native-voice")]
 mod meeting;
@@ -341,7 +342,15 @@ enum UiAction {
     Submit,
     RegenerateLoginQr,
     Login,
-    Register,
+    /// Onglet Connexion (`false`) ou Inscription (`true`).
+    LoginTab(bool),
+    /// Ouvre ou referme le champ du serveur dans le volet de connexion.
+    LoginServerEdit,
+    RegisterNext,
+    RegisterBack,
+    /// Écran d'attente : revérifier la validation du compte.
+    PendingCheck,
+    PendingLogout,
     Send,
     /// Renvoi manuel d'un message en échec, avec sa transaction d'origine.
     RetryPending(String),
@@ -1053,6 +1062,7 @@ pub struct SionApp {
     username: Entity<InputState>,
     password: Entity<InputState>,
     registration_token: Entity<InputState>,
+    login: login::LoginState,
     register: bool,
     restoring: bool,
     /// Une session était enregistrée au lancement : pendant sa reprise,
@@ -1279,7 +1289,8 @@ impl SionApp {
                 .masked(true)
         });
         let registration_token =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.registration_token")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.login.tokenPlaceholder")));
+        let login = login::LoginState::new(window, cx);
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_channels")));
         let member_search =
@@ -1507,7 +1518,25 @@ impl SionApp {
                 if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                     this.act(UiAction::Login, window, cx);
                 }
+                // Inscription : l'indice de confirmation suit la frappe.
+                cx.notify();
             }),
+            cx.subscribe_in(&login.confirm, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
+                    this.act(UiAction::RegisterNext, window, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(&registration_token, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
+                    this.act(UiAction::RegisterNext, window, cx);
+                } else if matches!(event, InputEvent::Change) {
+                    this.login.token_check = login::TokenCheck::Idle;
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&username, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&server, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.hover_epoch += 1;
@@ -1713,6 +1742,7 @@ impl SionApp {
             username,
             password,
             registration_token,
+            login,
             register: false,
             restoring: true,
             saved_session: crate::tauri_import::session::session_present(
@@ -1858,6 +1888,9 @@ impl SionApp {
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if self.receive_update(&event, cx) {
+            return;
+        }
+        if self.login_event(&event, window, cx) {
             return;
         }
         // Volet Voix : ses requêtes (catalogue, génération, publication) sont
@@ -2142,6 +2175,8 @@ impl SionApp {
             Event::ChatVideo { id, result } => self.chat_video_result(id, result, window, cx),
             // Traités par receive_update avant ce match.
             Event::UpdateChecked { .. } | Event::UpdateProgress { .. } | Event::UpdateInstalled(_) => {}
+            // Routés par `login_event` en tête de `receive`.
+            Event::ServerProbe { .. } | Event::RegistrationToken { .. } | Event::Suspended(_) => {}
             Event::ChatVideoProgress { id, phase, percent } => self.chat_video_progress(id, phase, percent),
             Event::BoardUrl { id, result } => self.board_url_result(id, result, window, cx),
             Event::BoardUrlProgress { id, phase, percent } => self.board_url_progress(id, phase, percent),
@@ -2493,13 +2528,14 @@ impl SionApp {
                 if matches!(state, EtatConnexion::Deconnecte) && !deconnecte_avant {
                     self.onboarding = None;
                     self.pending_onboarding = None;
+                    self.login.reset_session();
                 }
                 if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
-                    if let Some(password) = self.pending_onboarding.take() {
-                        self.register = false;
-                        self.open_onboarding(password, window, cx);
-                    }
+                    // Un compte peut attendre la validation d'un admin : la
+                    // connexion lit son état avant d'ouvrir l'assistant.
+                    let onboarding = self.pending_onboarding.take();
+                    self.login_connected(onboarding, window, cx);
                     self.connected_at = chrono::Utc::now().timestamp_millis();
                     self.backend.dispatch(Action::LoadProfile);
                     self.password
@@ -4184,6 +4220,9 @@ impl SionApp {
     }
 
     fn act(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.login_action(&action, window, cx) {
+            return;
+        }
         // Les contrôles privés n'ont pas de session : le vote et la clôture
         // sont journalisés puis court-circuités, comme les envois de formulaire.
         #[cfg(debug_assertions)]
@@ -5566,12 +5605,20 @@ impl SionApp {
                 }
                 self.submit_form(window, cx);
             }
-            UiAction::Register => {
-                self.register = !self.register;
-                self.error = None;
-            }
             UiAction::Login => {
                 if self.login_busy {
+                    return;
+                }
+                // Inscription : le bouton principal mène l'étape en cours.
+                if self.register {
+                    self.act(UiAction::RegisterNext, window, cx);
+                    return;
+                }
+                #[cfg(debug_assertions)]
+                if self.preview_mode {
+                    // Aperçu : pas de serveur, la connexion est refusée.
+                    self.set_error("M_FORBIDDEN Invalid username or password".into());
+                    cx.notify();
                     return;
                 }
                 let server = self.server.read(cx).value().trim().to_owned();
@@ -7373,6 +7420,14 @@ impl Render for SionApp {
                     && !k.starts_with("space-knock-")
                     && k != "space-directory"
                     && !k.starts_with("onboarding-")
+                    // Connexion, inscription et attente de validation : un
+                    // écran remplace l'autre (volet masqué en fenêtre
+                    // étroite, étapes), les clés du précédent disparaissent.
+                    && !k.starts_with("login-")
+                    && !k.starts_with("register-")
+                    && !k.starts_with("pending-")
+                    && k != "login"
+                    && k != "registration"
                     // Invite de bannière vide / voile de survol : l'un
                     // remplace l'autre quand une bannière est posée.
                     && !k.starts_with("account-banner-")
@@ -7501,7 +7556,7 @@ impl Render for SionApp {
         if !connected {
             self.emoji_picker = None;
         }
-        let content = if connected {
+        let content = if connected && !self.login.holds_screen() {
             // Fondu à l'arrivée : la reprise de session ne « saute » pas de
             // l'écran d'ouverture (ou du formulaire) à l'espace complet.
             div()
@@ -7513,7 +7568,7 @@ impl Render for SionApp {
                     |workspace, delta| workspace.opacity(delta),
                 )
                 .into_any_element()
-        } else if self.restoring && self.saved_session {
+        } else if !connected && self.restoring && self.saved_session {
             self.render_session_opening()
         } else {
             self.render_login(window, cx)
@@ -8066,6 +8121,9 @@ impl Render for SionApp {
                 .as_ref()
                 .map(|(request, url, done)| json!({"request": request, "url": url, "done": done})));
             interactions["error"] = json!(self.error);
+            interactions["login"] = self.login.status();
+            interactions["login_fields"] = self.login_fields_status(cx);
+            interactions["register"] = json!(self.register);
             // Autocomplétion du composeur : requête, entrée active et liste
             // affichée, pour que le harnais juge le filtrage et l'insertion.
             interactions["autocomplete"]=self.autocomplete.query.as_ref().map(|query| json!({

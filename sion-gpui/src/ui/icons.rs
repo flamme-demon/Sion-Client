@@ -89,6 +89,7 @@ pub(super) enum IconName {
     PauseCircle,
     UserPlus,
     Terminal,
+    Hourglass,
 }
 
 impl IconName {
@@ -205,6 +206,7 @@ impl From<IconName> for Icon {
             IconName::PauseCircle => "sion/pause-circle.svg",
             IconName::UserPlus => "sion/user-plus.svg",
             IconName::Terminal => "sion/terminal.svg",
+            IconName::Hourglass => "sion/hourglass.svg",
         };
         Icon::empty().path(path)
     }

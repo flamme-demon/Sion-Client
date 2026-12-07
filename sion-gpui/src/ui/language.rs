@@ -6,10 +6,9 @@ impl SionApp {
         for (input, key) in [
             (&self.username, "auth.username"),
             (&self.password, "auth.password"),
-            (
-                &self.registration_token,
-                "auth.registrationTokenPlaceholder",
-            ),
+            (&self.registration_token, "gpui.login.tokenPlaceholder"),
+            (&self.login.display_name, "gpui.login.displayNamePlaceholder"),
+            (&self.login.confirm, "gpui.login.confirmPlaceholder"),
             (&self.search, "spaces.searchRooms"),
             (&self.space_search, "spaces.searchRoomsPlaceholder"),
             (&self.member_search, "members.search"),

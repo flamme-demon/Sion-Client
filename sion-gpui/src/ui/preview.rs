@@ -428,7 +428,11 @@ impl SionApp {
             crate::i18n::apply("en");
         }
         eprintln!("sion-preview-profile: {}", self.backend.directory.display());
-        if scenario == "login" {
+        if scenario == "login" || scenario == "login-en" {
+            if scenario == "login-en" {
+                self.preferences.language = "en".into();
+                crate::i18n::apply("en");
+            }
             self.restoring = false;
             return;
         }

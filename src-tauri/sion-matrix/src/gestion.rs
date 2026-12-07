@@ -179,6 +179,17 @@ pub struct EtapesInscription {
     pub disabled: bool,
 }
 
+/// Ce que l'écran de connexion montre d'un serveur avant tout compte :
+/// joignable ou non, son logiciel s'il le publie, et ses étapes
+/// d'inscription.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SondeServeur {
+    pub joignable: bool,
+    /// « Continuwuity 0.5.0 », lu sur la version de fédération.
+    pub logiciel: Option<String>,
+    pub etapes: EtapesInscription,
+}
+
 /// Niveau d'un utilisateur ; l'infini (créateur, salon v12) devient
 /// `i64::MAX`, que la façade rend en `Infinity` comme le JS.
 fn en_nombre(niveau: UserPowerLevel) -> i64 {
@@ -1135,6 +1146,49 @@ impl CoeurMatrix {
         administration_etapes(r)
     }
 
+    /// Sonde un serveur pour l'écran de connexion : `/versions` dit s'il
+    /// répond, la version de fédération nomme son logiciel, et les étapes
+    /// d'inscription disent s'il accepte de nouveaux comptes.
+    pub async fn sonder_serveur(serveur: &str) -> SondeServeur {
+        let ferme = || EtapesInscription { flows: json!([]), params: json!({}), session: String::new(), disabled: true };
+        let injoignable = SondeServeur { joignable: false, logiciel: None, etapes: ferme() };
+        let Ok(base) = adresse_serveur(serveur).await else { return injoignable };
+        match http("GET", &format!("{base}/_matrix/client/versions"), None, None).await {
+            Ok(r) if r.status == 200 => {}
+            _ => return injoignable,
+        }
+        let logiciel = match http("GET", &format!("{base}/_matrix/federation/v1/version"), None, None).await {
+            Ok(r) if r.status == 200 => logiciel_serveur(&r.corps),
+            _ => None,
+        };
+        let etapes = match http("POST", &format!("{base}/_matrix/client/v3/register"), None, Some(&json!({ "kind": "user" }))).await {
+            Ok(r) => administration_etapes(r),
+            Err(_) => ferme(),
+        };
+        SondeServeur { joignable: true, logiciel, etapes }
+    }
+
+    /// Validité d'un token d'inscription avant de créer le compte
+    /// (`m.login.registration_token/validity`). Une erreur veut dire « pas
+    /// vérifiable ici » : l'inscription tranchera.
+    pub async fn jeton_inscription_valide(serveur: &str, jeton: &str) -> Resultat<bool> {
+        let base = adresse_serveur(serveur).await?;
+        let url = matrix_sdk::reqwest::Url::parse_with_params(
+            &format!("{base}/_matrix/client/v1/register/m.login.registration_token/validity"),
+            &[("token", jeton)],
+        )
+        .map_err(|e| Erreur::Autre(e.to_string()))?;
+        let r = http("GET", url.as_str(), None, None).await?;
+        match (r.status, r.corps.get("valid").and_then(Value::as_bool)) {
+            (200, Some(valide)) => Ok(valide),
+            _ => Err(Erreur::Autre(format!(
+                "{} {}",
+                r.corps.get("errcode").and_then(Value::as_str).unwrap_or("M_UNKNOWN"),
+                r.corps.get("error").and_then(Value::as_str).unwrap_or("vérification indisponible")
+            ))),
+        }
+    }
+
     /// Inscription (`registerUser`) puis connexion comme nouvel appareil. Le
     /// JS se connectait une seconde fois après avoir créé une session à
     /// l'inscription, laissant un appareil orphelin : ici l'inscription ne
@@ -1335,6 +1389,15 @@ impl CoeurMatrix {
 /// Réponse de `POST /register` sans authentification → étapes
 /// (`getRegistrationFlows`) : 403 = inscription fermée, 401 = étapes,
 /// 200 = serveur ouvert (une étape factice).
+/// « Continuwuity 0.5.0 » depuis `{"server": {"name", "version"}}`.
+fn logiciel_serveur(corps: &Value) -> Option<String> {
+    let nom = corps["server"]["name"].as_str().map(str::trim).filter(|n| !n.is_empty())?;
+    Some(match corps["server"]["version"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(version) => format!("{nom} {version}"),
+        None => nom.to_owned(),
+    })
+}
+
 fn administration_etapes(r: ReponseServeur) -> EtapesInscription {
     let ferme = EtapesInscription { flows: json!([]), params: json!({}), session: String::new(), disabled: true };
     if r.status == 403 {
@@ -1363,6 +1426,17 @@ mod tests {
             "type": "m.room.message", "event_id": id, "sender": expeditrice,
             "origin_server_ts": ts, "content": { "msgtype": "m.text", "body": texte }
         })
+    }
+
+    #[test]
+    fn logiciel_du_serveur_depuis_la_version_de_federation() {
+        assert_eq!(
+            logiciel_serveur(&json!({ "server": { "name": "Continuwuity", "version": "0.5.0" } })).as_deref(),
+            Some("Continuwuity 0.5.0")
+        );
+        assert_eq!(logiciel_serveur(&json!({ "server": { "name": "Synapse" } })).as_deref(), Some("Synapse"));
+        assert_eq!(logiciel_serveur(&json!({ "server": {} })), None);
+        assert_eq!(logiciel_serveur(&Value::Null), None);
     }
 
     /// Le robot répond en HTML : `formatted_body` fait foi, sinon `body`.

@@ -40,7 +40,7 @@ mod voix;
 
 pub use acces::{nom_demande, regle_accepte_demande, ApercuAcces, DemandeAcces};
 pub use appels::{AppareilVocal, DeclarationAppel, UtilisateurVocal, TYPE_TEMOIN_APPEL};
-pub use gestion::NavigationAdministration;
+pub use gestion::{NavigationAdministration, SondeServeur};
 pub use coeur::{CoeurMatrix, EtatConnexion};
 pub use coffre::{Coffre, CoffreMemoire};
 pub use confiance::{EmojiSas, EtatVerification};
