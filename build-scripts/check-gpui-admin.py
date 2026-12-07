@@ -108,10 +108,21 @@ def exercise(window, process, log, destination):
         time.sleep(.3)
         return f.load("preview-layout.json")
 
+    def section(name):
+        """Ouvre une rubrique de la fenêtre ; un clic synthétique peut se perdre."""
+        for _ in range(3):
+            f.click(f"admin-nav-{name}")
+            try:
+                f.wait(lambda: state()["section"] == name, "retry")
+                return
+            except AssertionError:
+                continue
+        raise AssertionError(f"Rubrique {name} non ouverte")
+
     def ensure_visible(key):
-        """Fait défiler le panneau jusqu'à ce que `key` soit dans sa zone."""
+        """Fait défiler la rubrique jusqu'à ce que `key` soit dans sa zone."""
         for _ in range(40):
-            panel_rect = f.bounds("admin-panel")
+            panel_rect = f.bounds("admin-scroll-area")
             rect = f.load("preview-layout.json").get(key)
             if rect is not None and panel_rect[1] <= rect[1] and rect[1] + rect[3] <= panel_rect[1] + panel_rect[3]:
                 return
@@ -121,7 +132,7 @@ def exercise(window, process, log, destination):
         raise AssertionError(f"Élément hors du panneau : {key}")
 
     def panel_home():
-        """Remonte le panneau en tête (les boutons de carte sont au-dessus)."""
+        """Remonte la rubrique en tête (les boutons de légende sont au-dessus)."""
         for _ in range(60):
             if state()["admin_scroll"] == 0:
                 return
@@ -129,7 +140,7 @@ def exercise(window, process, log, destination):
             for ratio in (0.2, 0.5, 0.75):
                 if state()["admin_scroll"] == 0:
                     break
-                rect = f.bounds("admin-panel")
+                rect = f.bounds("admin-scroll-area")
                 f.point(rect[0] + rect[2] / 2, rect[1] + rect[3] * ratio)
                 f.xdo("click", 4)
                 time.sleep(.12)
@@ -225,12 +236,23 @@ def exercise(window, process, log, destination):
     f.click("header-admin")
     expected_accounts = 1512 if large else 6
     f.wait(lambda: state()["open"] and state()["accounts"] == expected_accounts, "Admin data did not load")
-    f.wait(lambda: all(key in f.load("preview-layout.json") for key in ("admin-actions", "admin-pending", "admin-users-card", "admin-rooms-card", "admin-server-card")), "Admin cards missing")
+    overview_keys = ("admin-server-card", "admin-stats", "admin-todo", "admin-tools", "admin-nav-overview", "admin-nav-registrations", "admin-nav-accounts", "admin-nav-rooms", "admin-create", "admin-command")
+    f.wait(lambda: all(key in f.load("preview-layout.json") for key in overview_keys), "Admin overview missing")
+    # Fenêtre centrée de 880 × 720 (comme les Paramètres), rubrique d'accueil.
     panel=f.bounds("admin-panel")
-    assert panel[2] == 280. and not state()["dialog"], panel
-    for key in ("admin-actions", "admin-pending", "admin-users-card", "admin-rooms-card", "admin-server-card"):
+    # Mesure intérieure : la bordure de 1 px est hors du rectangle relevé.
+    assert abs(panel[2] - 880.) <= 2 and abs(panel[3] - 720.) <= 2 and state()["section"] == "overview", (panel, state()["section"])
+    workspace = f.bounds("workspace")
+    assert abs((panel[0] + panel[2] / 2) - (workspace[0] + workspace[2] / 2)) <= 1, (panel, workspace)
+    for key in ("admin-server-card", "admin-stats", "admin-todo", "admin-tools"):
         bounds=f.bounds(key)
         assert panel[0] <= bounds[0] and bounds[0]+bounds[2] <= panel[0]+panel[2]+1,(key,bounds,panel)
+    # Pastille de la rubrique Inscriptions : comptes en attente.
+    if not large:
+        f.wait(lambda: "admin-nav-badge" in f.load("preview-layout.json"), "Pending badge missing from the navigation")
+    time.sleep(.4)
+    f.capture("overview")
+    section("registrations")
     assert state()["tokens"] == ["r10tL4u3PLUsmZQd", "yRxjBs3nJegeaXFy"], state()["tokens"]
     # Métadonnées du vrai format 26.9.1 : créateur, 0 usage, plafond 1.
     assert state()["tokens_state"] == "limited", state()["tokens_state"]
@@ -248,17 +270,21 @@ def exercise(window, process, log, destination):
     # Explication du régime d'inscription toujours visible.
     explanation = f.bounds("admin-token-explanation")
     assert explanation[3] > 0, explanation
-    # Molette dans le panneau : le fil derrière ne bouge pas, le panneau défile.
-    f.wait(lambda: "scroll-thumb-admin" in f.load("preview-layout.json"), "Admin panel has no scrollbar")
+    # Molette dans la rubrique : le fil derrière ne bouge pas, la rubrique
+    # défile. Le formulaire de token rend la rubrique plus haute que sa zone.
+    open_token_form()
     chat_before = state()["chat_top"]
-    tokens_rect = read("admin-tokens")
+    tokens_rect = read("admin-scroll-area")
     f.point(tokens_rect[0] + tokens_rect[2] / 2, tokens_rect[1] + tokens_rect[3] / 2)
     for _ in range(6):
         f.xdo("click", 5)
         time.sleep(.05)
     time.sleep(.4)
     assert state()["chat_top"] == chat_before, ("Wheel leaked behind the admin panel", chat_before, state()["chat_top"])
-    assert state()["admin_scroll"] < 0, ("The admin panel did not scroll", state()["admin_scroll"])
+    assert state()["admin_scroll"] < 0, ("The registrations section did not scroll", state()["admin_scroll"])
+    # La sonde de la barre lit la course au rendu : elle n'est publiée qu'au
+    # rendu qui suit la mise en page, donc après le premier cran.
+    f.wait(lambda: "scroll-thumb-admin" in f.load("preview-layout.json"), "Registrations section has no scrollbar")
     f.capture("panel-scroll")
     # Remonter : repointer à chaque cran, la carte sous le curseur change en
     # défilant (une liste virtualisée ne propage pas la molette, et le point à
@@ -270,7 +296,7 @@ def exercise(window, process, log, destination):
         for ratio in (0.2, 0.5, 0.75):
             if state()["admin_scroll"] == 0:
                 break
-            rect = f.bounds("admin-panel")
+            rect = f.bounds("admin-scroll-area")
             f.point(rect[0] + rect[2] / 2, rect[1] + rect[3] * ratio)
             f.xdo("click", 4)
             time.sleep(.12)
@@ -278,6 +304,9 @@ def exercise(window, process, log, destination):
                 break
     f.wait(lambda: state()["admin_scroll"] == 0, "Admin panel did not scroll back to top")
     f.capture("panel")
+    ensure_visible("admin-token-cancel")
+    f.click("admin-token-cancel")
+    f.wait(lambda: not state()["token_form"], "Token form did not close")
     if not large:
         # États de la carte : liste explicitement vide -> « ouverte » ;
         # réponse illisible -> « inconnue » (jamais « ouverte »).
@@ -453,7 +482,7 @@ def exercise(window, process, log, destination):
                     assert right[1] >= left[1] + left[3] - 1, ("Detail wrap cuts a line", left, right)
         # Dernière ligne (expiration datée) entièrement visible pour la
         # capture : le détail du troisième jeton est sous le pli initial.
-        panel_rect = f.bounds("admin-panel")
+        panel_rect = f.bounds("admin-scroll-area")
         f.point(panel_rect[0] + panel_rect[2] / 2, panel_rect[1] + panel_rect[3] * 0.7)
         for _ in range(3):
             f.xdo("click", 5)
@@ -483,21 +512,26 @@ def exercise(window, process, log, destination):
             for ratio in (0.2, 0.5, 0.75):
                 if state()["admin_scroll"] == 0:
                     break
-                rect = f.bounds("admin-panel")
+                rect = f.bounds("admin-scroll-area")
                 f.point(rect[0] + rect[2] / 2, rect[1] + rect[3] * ratio)
                 f.xdo("click", 4)
                 time.sleep(.12)
                 if state()["admin_scroll"] != before:
                     break
         f.wait(lambda: state()["admin_scroll"] == 0, "Admin panel did not scroll back after tokens")
-    refresh = f.bounds("admin-refresh")
+    # Vue d'ensemble : la carte du serveur porte l'actualisation.
+    section("overview")
+    refresh = read("admin-refresh")
     f.point(refresh[0]+refresh[2]/2, refresh[1]+refresh[3]/2)
     time.sleep(1.2)
     f.capture("tooltip-refresh")
 
     if not large:
-        # Menu d'un membre : l'état de suspension est lu à l'ouverture, donc
+        # Menu d'un membre : la fenêtre Administration est modale, elle se
+        # ferme d'abord. L'état de suspension est lu à l'ouverture, donc
         # « Réactiver » remplace « Suspendre ».
+        f.key("Escape")
+        f.wait(lambda: not state()["open"], "Escape did not close the admin window")
         (f.profile / "preview-admin-suspensions.json").write_text(json.dumps({"@membre0002:sion.test": True}))
         command("member-menu", user="@membre0002:sion.test")
         # La suspension vit dans le sous-menu Modération du menu.
@@ -514,6 +548,8 @@ def exercise(window, process, log, destination):
         f.wait(lambda:f.status()["fields"].get("target")=="@membre0002:sion.test", f"Resume form target: {f.status()['fields']}")
         f.key("Escape")
         f.wait(lambda:state()["form"] is None,"Resume form did not close")
+        f.click("header-admin")
+        f.wait(lambda: state()["open"] and "admin-create" in f.load("preview-layout.json"), "Admin window did not reopen")
 
     if not large:
         # Des Espaces existent mais aucun n'est actif : refus explicite, pas de
@@ -561,11 +597,11 @@ def exercise(window, process, log, destination):
         assert action["fields"]["name"]=="Validation admin" and action["fields"]["voice"] and action["fields"]["encrypted"],action
         assert action["fields"]["topic"]=="Annonces et vie du serveur",action
         assert action["fields"]["avatar_mime"]=="image/png" and action["fields"]["avatar"],action
-        f.wait(lambda:state()["form"] is None and state()["open"],"Creating a room discarded the sidebar")
+        f.wait(lambda:state()["form"] is None and state()["open"],"Creating a room closed the admin window")
 
     started=time.monotonic()
-    f.click("admin-permissions")
-    f.wait(lambda:state()["dialog"]=="permissions" and "admin-account-1" in f.load("preview-layout.json"),"Permissions missing")
+    section("accounts")
+    f.wait(lambda:"admin-account-1" in f.load("preview-layout.json"),"Accounts missing")
     elapsed=time.monotonic()-started
     bounds=None
     for _ in range(80):
@@ -577,7 +613,7 @@ def exercise(window, process, log, destination):
     assert bounds, "Account rows never appeared"
     visible=[k for k in bounds if k.startswith("admin-account-")]
     assert 1<=len(visible)<35,("Account list is not virtualized",len(visible))
-    assert "admin-admin-badge-0" in bounds and "admin-admin-badge-1" in bounds, "ADMIN badge missing from permissions"
+    assert "admin-admin-badge-0" in bounds and "admin-admin-badge-1" in bounds, "ADMIN badge missing from accounts"
     assert "admin-accounts-scrollbar" in bounds, "Account list has no scrollbar area"
     account_bar = bounds["admin-accounts-scrollbar"]
     assert abs(account_bar[2]-8.) < .5, account_bar
@@ -593,7 +629,7 @@ def exercise(window, process, log, destination):
         f.wait(lambda:state()["form"]["done"],"Permission result missing")
         assert f.load("preview-admin-action.json")["action"]=="promote"
         f.click("admin-form-cancel")
-        f.wait(lambda:state()["form"] is None and state()["dialog"]=="permissions","Closing confirmation lost the permissions dialog")
+        f.wait(lambda:state()["form"] is None and state()["section"]=="accounts","Closing confirmation lost the accounts section")
         # Le compte à promouvoir reste proposé quel que soit l'ordre d'arrivée
         # des réponses : trois rafraîchissements complets le gardent en liste.
         f.wait(lambda: "admin-account-5" in f.load("preview-layout.json"), "flammemob missing from permissions")
@@ -603,32 +639,60 @@ def exercise(window, process, log, destination):
             command("release")
             f.wait(lambda: state()["accounts"] == 6 and not state()["requests"], "Account list changed on refresh")
             f.wait(lambda: "admin-account-5" in f.load("preview-layout.json"), "flammemob disappeared after a refresh")
-        # Molette dans la fenêtre de permissions : le panneau derrière et le fil
-        # ne bougent pas.
-        panel_before = state()["admin_scroll"]
+        # Molette dans la liste des comptes : le fil derrière ne bouge pas.
         chat_before = state()["chat_top"]
-        dialog = f.bounds("admin-dialog")
-        f.point(dialog[0]+dialog[2]/2, dialog[1]+dialog[3]/2)
+        accounts_rect = f.bounds("admin-accounts-list")
+        f.point(accounts_rect[0]+accounts_rect[2]/2, accounts_rect[1]+accounts_rect[3]/2)
         for _ in range(5):
             f.xdo("click", 5)
             time.sleep(.05)
         time.sleep(.3)
-        assert state()["admin_scroll"] == panel_before and state()["chat_top"] == chat_before, ("Wheel leaked behind permissions", state())
+        assert state()["chat_top"] == chat_before, ("Wheel leaked behind the accounts list", state())
         type_into("admin-search","flammemob")
         f.wait(lambda: "admin-account-5" in f.load("preview-layout.json") and "admin-account-0" not in f.load("preview-layout.json"), "flammemob search failed")
         f.capture("permissions-flammemob")
+        f.click("admin-search")
+        f.key("ctrl+a")
+        f.key("BackSpace")
+        f.wait(lambda: "admin-account-0" in f.load("preview-layout.json"), "Search did not clear")
+        # Filtre « Suspendus » : seuls les comptes suspendus restent, et leur
+        # ligne propose « Réactiver » au lieu de « Suspendre ».
+        for _ in range(3):
+            f.click("admin-accounts-filter-suspended")
+            try:
+                f.wait(lambda: state()["account_filter"] == "suspended", "retry")
+                break
+            except AssertionError:
+                continue
+        else:
+            raise AssertionError("Suspended filter not selected")
+        f.wait(lambda: "admin-resume-2" in f.load("preview-layout.json") and "admin-account-1" not in f.load("preview-layout.json"), "Suspended filter did not apply")
+        time.sleep(.3)
+        f.capture("accounts-suspended")
+        f.click("admin-resume-2")
+        f.wait(lambda: state()["form"] is not None, "Resume confirmation missing")
+        assert f.status()["fields"]["target"] == "@membre0002:sion.test", f.status()["fields"]
+        f.key("Escape")
+        f.wait(lambda: state()["form"] is None and state()["open"], "Resume confirmation did not close")
+        for _ in range(3):
+            f.click("admin-accounts-filter-all")
+            try:
+                f.wait(lambda: state()["account_filter"] == "all", "retry")
+                break
+            except AssertionError:
+                continue
+        else:
+            raise AssertionError("All-accounts filter not restored")
     type_into("admin-search","membre1511" if large else "membre0003")
     target="admin-account-1511" if large else "admin-account-3"
     f.wait(lambda:target in f.load("preview-layout.json"),"Account search failed")
     f.capture("search")
-    f.key("Escape")
-    f.wait(lambda:state()["dialog"] is None and state()["open"],"Closing permissions discarded sidebar")
 
-    f.click("admin-rooms")
-    f.wait(lambda:state()["dialog"]=="rooms" and "admin-filter-dm" in f.load("preview-layout.json"),"Room manager missing")
+    section("rooms")
+    f.wait(lambda:"admin-filter-dm" in f.load("preview-layout.json"),"Room manager missing")
     f.wait(lambda:state()["hierarchy"].get("!unknown:sion.test",{}).get("name")=="Salon non rejoint","Unjoined room name missing from the hierarchy")
     f.wait(lambda:"admin-rooms-scrollbar" in f.load("preview-layout.json"), "Room list has no scrollbar area")
-    dialog_bounds = f.bounds("admin-dialog")
+    dialog_bounds = f.bounds("admin-panel")
     room_bar = f.bounds("admin-rooms-scrollbar")
     assert abs(room_bar[2]-8.) < .5 and room_bar[0] >= dialog_bounds[0] and room_bar[0]+room_bar[2] <= dialog_bounds[0]+dialog_bounds[2], (room_bar, dialog_bounds)
     # Les logos viennent du serveur d'images local : attendre leur chargement
@@ -642,6 +706,20 @@ def exercise(window, process, log, destination):
     # Anatomie de ligne : pleine largeur, hauteur fixe, « Supprimer » à un x
     # unique et contenu dans sa ligne, logo peint. La trace est réécrite à
     # chaque frame : attendre un instantané qui contient toutes les clés.
+    def private_rows(layout):
+        """Lignes du groupe « Messages privés » : elles n'ont pas de
+        « Supprimer » (on ne supprime pas une conversation privée)."""
+        header = layout.get("admin-room-group-dm")
+        if not header:
+            return set()
+        below = [rect[1] for key, rect in layout.items() if key.startswith("admin-room-group-") and rect[1] > header[1]]
+        end = min(below) if below else float("inf")
+        return {
+            int(key.rsplit("-", 1)[1])
+            for key, rect in layout.items()
+            if key.startswith("admin-server-room-") and header[1] < rect[1] < end
+        }
+
     geometry = None
     for _ in range(80):
         candidate = f.load("preview-layout.json")
@@ -649,7 +727,7 @@ def exercise(window, process, log, destination):
             int(key.rsplit("-", 1)[1])
             for key in candidate
             if key.startswith("admin-server-room-")
-        }
+        } - private_rows(candidate)
         # Toutes les lignes visibles doivent avoir leur logo et leur bouton :
         # une frame intermédiaire peut n'avoir peint que les lignes.
         if (
@@ -800,21 +878,19 @@ def exercise(window, process, log, destination):
     # La fenêtre modale se remesure après le redimensionnement : attendre sa
     # géométrie peinte, pas l'ancienne.
     def dialog_fits():
-        d = f.load("preview-layout.json").get("admin-dialog")
-        return d is not None and 0 <= d[0] and d[0] + d[2] <= 950 and 0 <= d[1] and d[1] + d[3] <= 650
-    f.wait(dialog_fits, "Admin dialog overflows the small window")
-    dialog=f.bounds("admin-dialog")
+        d = f.load("preview-layout.json").get("admin-panel")
+        return d is not None and 0 <= d[0] and d[0] + d[2] <= 950 and 0 <= d[1] and d[1] + d[3] <= 650 and d[3] < 720
+    f.wait(dialog_fits, "Admin window overflows the small window")
+    dialog=f.bounds("admin-panel")
     assert 0<=dialog[0] and dialog[0]+dialog[2]<=950 and 0<=dialog[1] and dialog[1]+dialog[3]<=650,dialog
     f.capture("small")
     small_layout = f.load("preview-layout.json")
-    assert "scroll-thumb-admin" in small_layout, "Admin panel has no scrollbar at 950x650"
-    done = small_layout["admin-dialog-done"]
-    assert 0 <= done[0] and done[0]+done[2] <= 950 and 0 <= done[1] and done[1]+done[3] <= 650, done
+    close = small_layout["close-admin"]
+    assert 0 <= close[0] and close[0]+close[2] <= 950 and 0 <= close[1] and close[1]+close[3] <= 650, close
     assert "admin-rooms-scrollbar" in small_layout, "Rooms list lost its scrollbar at 950x650"
-    f.key("Escape")
-    f.wait(lambda:state()["dialog"] is None,"Rooms dialog did not close")
     f.xdo("windowsize","--sync",window,1440,900)
     f.wait(lambda:f.bounds("workspace")[2:]==[1440.,900.],"Window not restored")
+    section("overview")
 
     command("hold")
     f.wait(lambda:len(state()["requests"])==3,"Held queries missing")
@@ -830,14 +906,6 @@ def exercise(window, process, log, destination):
     f.capture("accounts-error")
     command("release")
     f.wait(lambda:not state()["requests"],"Held requests did not finish")
-    # Le panneau a défilé plus haut : revenir en tête avant de cliquer la
-    # pastille d'actualisation, sinon le clic tombe hors de la zone visible.
-    panel_rect = f.bounds("admin-panel")
-    f.point(panel_rect[0]+panel_rect[2]/2, panel_rect[1]+panel_rect[3]*0.4)
-    for _ in range(14):
-        f.xdo("click", 4)
-        time.sleep(.04)
-    time.sleep(.3)
     f.click("admin-refresh")
     f.wait(lambda:not state()["errors"] and state()["accounts"]>0,"Refresh did not recover")
     f.capture("recovered")
@@ -845,7 +913,7 @@ def exercise(window, process, log, destination):
     f.wait(lambda:not state()["open"] and not f.status()["server_admin"],"Revocation left admin controls active")
     f.wait(lambda:state()["live_pending"] == 0,"Revocation left the global pending badge")
     (destination/"report.json").write_text(json.dumps({"accounts":1512 if large else 6,"visible_account_rows":len(visible),"permissions_open_observed_s":elapsed,"search":True,"room_confirmation":True,"room_rows_full_width":True,"delete_buttons_aligned":True,"room_logos_painted":True,"federated_filter":True,"unknown_origin":True,"stale_scope_result_ignored":True,"revocation":True,"live_badge":True,"notice_badge":not large,"tokens":True,"token_actions":not large,"token_modes":not large,"token_detail_units":not large,"hierarchy_name":True,"inline_confirmation":True,"scrollbars":True,"wheel_occlusion":True,"create_topic_icon":not large,"permissions_stable":not large},indent=2)+"\n")
-    print(f"OK administration: {1512 if large else 6} accounts, {len(visible)} rendered rows, live badge, tokens (create/copy/revoke), hierarchy, full-width room rows, aligned delete, painted logos, federated filter, scrolling, wheel occlusion, dialogs and revocation",flush=True)
+    print(f"OK administration: window with sections, {1512 if large else 6} accounts, {len(visible)} rendered rows, live badge, tokens (create/copy/revoke), account filters, hierarchy, full-width room rows, aligned delete, painted logos, federated filter, scrolling, wheel occlusion and revocation",flush=True)
 
 
 def english(window, process, log, destination):
@@ -855,7 +923,18 @@ def english(window, process, log, destination):
     def state():
         return f.status()["admin_state"]
     f.click("header-admin")
-    f.wait(lambda: state()["open"], "Admin panel did not open (EN)")
+    f.wait(lambda: state()["open"] and "admin-server-card" in f.load("preview-layout.json"), "Admin window did not open (EN)")
+    time.sleep(.8)
+    f.capture("en-overview")
+    for _ in range(3):
+        f.click("admin-nav-registrations")
+        try:
+            f.wait(lambda: state()["section"] == "registrations", "retry")
+            break
+        except AssertionError:
+            continue
+    else:
+        raise AssertionError("Registrations section not opened (EN)")
     # Carte des tokens complète en anglais : bouton de création et explication.
     f.wait(lambda: "admin-token-create" in f.load("preview-layout.json") and "admin-token-explanation" in f.load("preview-layout.json"), "Token card incomplete (EN)")
     assert f.bounds("admin-token-explanation")[3] > 0
@@ -867,7 +946,7 @@ def english(window, process, log, destination):
     f.capture("en-panel")
     def ensure_visible(key):
         for _ in range(20):
-            panel_rect = f.bounds("admin-panel")
+            panel_rect = f.bounds("admin-scroll-area")
             rect = f.load("preview-layout.json").get(key)
             if rect is not None and panel_rect[1] <= rect[1] and rect[1] + rect[3] <= panel_rect[1] + panel_rect[3]:
                 return
@@ -893,15 +972,22 @@ def english(window, process, log, destination):
     f.capture("en-token-form")
     f.click("admin-token-cancel")
     f.wait(lambda: not state()["token_form"], "Token form did not close (EN)")
-    f.click("admin-rooms")
-    f.wait(lambda: state()["dialog"] == "rooms", "Rooms dialog missing (EN)")
+    for _ in range(3):
+        f.click("admin-nav-rooms")
+        try:
+            f.wait(lambda: state()["section"] == "rooms", "retry")
+            break
+        except AssertionError:
+            continue
+    else:
+        raise AssertionError("Rooms section missing (EN)")
     f.wait(lambda: "admin-filter-federated" in f.load("preview-layout.json"), "Federated filter missing (EN)")
     f.wait(lambda: f.load("preview-images.json")["requests"] >= 3, "Room logos not requested (EN)")
     time.sleep(1.0)
     chat_before = state()["chat_top"]
     panel_before = state()["admin_scroll"]
     rooms_before = state()["rooms_top"]
-    dialog = f.bounds("admin-dialog")
+    dialog = f.bounds("admin-panel")
     # Au-dessus de la liste (en-tête de la fenêtre) : rien ne doit défiler,
     # ni la liste, ni le panneau, ni le fil derrière.
     f.point(dialog[0] + dialog[2] / 2, dialog[1] + 40)

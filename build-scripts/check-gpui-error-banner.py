@@ -194,7 +194,7 @@ def exercise(window, process, log, destination):
     before_panel = read("admin-panel")
     before_state = {
         key: state()[key]
-        for key in ("open", "dialog", "form", "scope", "accounts", "requests", "deleting")
+        for key in ("open", "section", "form", "scope", "accounts", "requests", "deleting")
     }
     f.click("error-message")
     time.sleep(.25)
@@ -208,8 +208,8 @@ def exercise(window, process, log, destination):
     f.wait(lambda: state()["global_error"] is None, "Fermer n'efface pas l'erreur")
     f.wait(lambda: not probes_present(), "Les sondes du bandeau survivent à sa disparition")
     assert state()["open"] is True, "Fermer a fermé l'administration"
-    assert state()["dialog"] is None and state()["form"] is None, (
-        f"Fermer a ouvert ou fermé une autre surface : {state()['dialog']} / {state()['form']}"
+    assert state()["section"] == "overview" and state()["form"] is None, (
+        f"Fermer a ouvert ou fermé une autre surface : {state()['section']} / {state()['form']}"
     )
     assert f.status()["blocking_overlay"] is False, "Fermer a laissé un voile modal"
     assert not witness_file.exists(), "Fermer a atteint le témoin sous la carte"
