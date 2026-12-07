@@ -2373,11 +2373,10 @@ impl VoiceService {
                         let audio = session.audio.clone();
                         let old = session.audio_selection.clone();
                         let next = preferences.clone();
-                        tokio::task::spawn_blocking(move || {
+                        session.audio_selection = tokio::task::spawn_blocking(move || {
                             configure_devices(&audio, &next, Some(&old))
                         })
                         .await??;
-                        session.audio_selection = requested;
                     }
                     settings::update_quality(session, &preferences.audio_quality).await?;
                 }
@@ -2390,20 +2389,9 @@ impl VoiceService {
             VoiceCommand::Enumerate => {
                 let devices = tokio::task::spawn_blocking(|| -> Result<Value> {
                     let audio = PlatformAudio::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
-                    let inputs: Vec<_> = audio
-                        .recording_devices()
-                        .take(64)
-                        .filter(|device| !device.name.is_empty())
-                        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
-                        .collect();
-                    let outputs: Vec<_> = audio
-                        .playout_devices()
-                        .take(64)
-                        .filter(|device| !device.name.is_empty())
-                        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
-                        .collect();
-                    let cameras = crate::camera::devices().unwrap_or_default();
-                    Ok(json!({ "input": inputs, "output": outputs, "camera": cameras }))
+                    let mut devices = audio_device_list(&audio);
+                    devices["camera"] = json!(crate::camera::devices().unwrap_or_default());
+                    Ok(devices)
                 })
                 .await??;
                 self.emit(VoiceEvent::Devices(devices)).await;
@@ -3779,10 +3767,16 @@ impl VoiceService {
         // périphérique par défaut. On réapplique le choix de l'utilisateur puis
         // on démarre la capture, juste avant de publier la piste.
         let activate_preferences = preferences.clone();
-        let audio = tokio::task::spawn_blocking(move || {
-            activate_audio(audio, &activate_preferences)
+        let (audio, audio_selection, devices) = tokio::task::spawn_blocking(move || {
+            activate_audio(audio, &activate_preferences).map(|(audio, selection)| {
+                let devices = audio_device_list(&audio);
+                (audio, selection, devices)
+            })
         })
         .await??;
+        // L'interface enregistre le nom du périphérique utilisé, ou son
+        // nouvel identifiant s'il a été retrouvé par son nom.
+        self.emit(VoiceEvent::Devices(devices)).await;
         let microphone = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
         let desired = self.state.lock_or_recover().clone();
         if desired.muted || desired.deafened {
@@ -5102,10 +5096,7 @@ impl VoiceService {
         *self.session.lock().await = Some(Session {
             room,
             audio,
-            audio_selection: [
-                preferences.input_device.clone(),
-                preferences.output_device.clone(),
-            ],
+            audio_selection,
             audio_quality: preferences.audio_quality.clone(),
             microphone,
             tasks: SessionTasks(vec![key_task, repair_task, event_task, meter_task, afk_task]),
@@ -8784,65 +8775,109 @@ fn configure_processing(preferences: &Preferences) {
     );
 }
 
-/// Ignore placeholder ADM entries and retain the OS default when a saved
-/// headset has been unplugged. The native Tauri engine follows the same rule.
+/// Ignore placeholder ADM entries, find the saved device by its id then by
+/// its name (`audio_device`), and keep the OS default when it is missing.
+/// The flag tells that the device was found by its name under a new id.
 fn choose_audio_device<T>(
     devices: impl Iterator<Item = T>,
     preferred: &str,
+    preferred_name: &str,
     describe: impl Fn(&T) -> (&str, &str),
-) -> Option<T> {
-    let mut default = None;
-    for device in devices.take(64) {
-        let (id, name) = describe(&device);
-        if id.trim().is_empty() && name.trim().is_empty() {
-            continue;
-        }
-        if !preferred.is_empty() && id == preferred {
-            return Some(device);
-        }
-        if default.is_none() {
-            default = Some(device);
-        }
+) -> Option<(T, bool)> {
+    let mut devices: Vec<T> = devices
+        .take(64)
+        .filter(|device| {
+            let (id, name) = describe(device);
+            !id.trim().is_empty() || !name.trim().is_empty()
+        })
+        .collect();
+    let found = crate::audio_device::find(&devices, preferred, preferred_name, &describe);
+    match found {
+        Some(crate::audio_device::Found::Name(index)) => log::info!(
+            "[Sion][vocal] périphérique « {} » retrouvé par son nom (identifiant changé)",
+            describe(&devices[index]).1
+        ),
+        None if !preferred.is_empty() && !devices.is_empty() => log::warn!(
+            "[Sion][vocal] périphérique « {preferred_name} » introuvable, périphérique par défaut"
+        ),
+        _ => {}
     }
-    default
+    let index = found.map_or(0, crate::audio_device::Found::index);
+    let renamed = matches!(found, Some(crate::audio_device::Found::Name(_)));
+    (index < devices.len()).then(|| (devices.swap_remove(index), renamed))
 }
 
+/// Applique le micro et la sortie choisis, sauf ceux déjà appliqués d'après
+/// `previous`. Renvoie la sélection à mémoriser : les identifiants demandés,
+/// remplacés par le nouvel identifiant d'un périphérique retrouvé par son nom
+/// (l'interface l'enregistre ensuite, sans nouveau changement d'ADM).
 fn configure_devices(
     audio: &PlatformAudio,
     preferences: &Preferences,
     previous: Option<&[String; 2]>,
-) -> Result<()> {
+) -> Result<[String; 2]> {
+    let mut selection = [
+        preferences.input_device.clone(),
+        preferences.output_device.clone(),
+    ];
     if previous.is_none_or(|old| old[0] != preferences.input_device) {
-        let input =
-            choose_audio_device(audio.recording_devices(), &preferences.input_device, |d| {
-                (d.id.as_str(), &d.name)
-            })
-            .context(t(
-                "gpui.ui.no_microphone_available_waiting_for_audio_devices",
-            ))?;
+        let (input, renamed) = choose_audio_device(
+            audio.recording_devices(),
+            &preferences.input_device,
+            &preferences.input_device_name,
+            |d| (d.id.as_str(), &d.name),
+        )
+        .context(t(
+            "gpui.ui.no_microphone_available_waiting_for_audio_devices",
+        ))?;
         audio
             .switch_recording_device(&input.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
             .with_context(|| {
                 crate::i18n::args("gpui.deviceMicrophone", &[("name", input.name.to_owned())])
             })?;
+        if renamed {
+            selection[0] = input.id.as_str().to_owned();
+        }
     }
     if previous.is_none_or(|old| old[1] != preferences.output_device) {
-        let output =
-            choose_audio_device(audio.playout_devices(), &preferences.output_device, |d| {
-                (d.id.as_str(), &d.name)
-            })
-            .context(t(
-                "gpui.ui.no_audio_output_available_waiting_for_audio_devices",
-            ))?;
+        let (output, renamed) = choose_audio_device(
+            audio.playout_devices(),
+            &preferences.output_device,
+            &preferences.output_device_name,
+            |d| (d.id.as_str(), &d.name),
+        )
+        .context(t(
+            "gpui.ui.no_audio_output_available_waiting_for_audio_devices",
+        ))?;
         audio
             .switch_playout_device(&output.id)
             .map_err(|e| anyhow::anyhow!(e.to_string()))
             .with_context(|| {
                 crate::i18n::args("gpui.deviceOutput", &[("name", output.name.to_owned())])
             })?;
+        if renamed {
+            selection[1] = output.id.as_str().to_owned();
+        }
     }
-    Ok(())
+    Ok(selection)
+}
+
+/// Micros et sorties tels que les réglages les listent (`VoiceEvent::Devices`).
+fn audio_device_list(audio: &PlatformAudio) -> Value {
+    let inputs: Vec<_> = audio
+        .recording_devices()
+        .take(64)
+        .filter(|device| !device.name.is_empty())
+        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
+        .collect();
+    let outputs: Vec<_> = audio
+        .playout_devices()
+        .take(64)
+        .filter(|device| !device.name.is_empty())
+        .map(|device| json!({ "id": device.id.as_str(), "name": device.name }))
+        .collect();
+    json!({ "input": inputs, "output": outputs })
 }
 
 /// Prépare l'ADM et les périphériques pour une jonction, sans démarrer la
@@ -8871,7 +8906,7 @@ fn prepare_audio(preferences: &Preferences) -> Result<PlatformAudio> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         match configure_devices(&audio, preferences, None) {
-            Ok(()) => return Ok(audio),
+            Ok(_) => return Ok(audio),
             Err(error) if std::time::Instant::now() >= deadline => {
                 return Err(error.context(t(
                     "gpui.ui.voice_connection_audio_devices_unavailable_after_initialization",
@@ -8885,13 +8920,17 @@ fn prepare_audio(preferences: &Preferences) -> Result<PlatformAudio> {
 /// Réapplique les périphériques choisis une fois la première PeerConnection
 /// créée (le moteur vocal vient de remettre les périphériques par défaut via
 /// `adm_helpers::Init`), puis démarre la capture avant la publication du micro.
-fn activate_audio(audio: PlatformAudio, preferences: &Preferences) -> Result<PlatformAudio> {
-    configure_devices(&audio, preferences, None)?;
+/// Renvoie aussi la sélection appliquée (`configure_devices`).
+fn activate_audio(
+    audio: PlatformAudio,
+    preferences: &Preferences,
+) -> Result<(PlatformAudio, [String; 2])> {
+    let selection = configure_devices(&audio, preferences, None)?;
     audio
         .start_recording()
         .map_err(|e| anyhow::anyhow!(e.to_string()))
         .context(t("gpui.ui.starting_the_microphone"))?;
-    Ok(audio)
+    Ok((audio, selection))
 }
 
 fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
@@ -10317,20 +10356,16 @@ mod tests {
             ("default", "Microphone système"),
             ("headset", "Casque"),
         ];
+        let choose = |id: &str, name: &str| {
+            super::choose_audio_device(devices.into_iter(), id, name, |d| (d.0, d.1))
+        };
+        assert_eq!(choose("headset", "Casque"), Some((devices[2], false)));
+        assert_eq!(choose("unplugged", "Casque Bluetooth"), Some((devices[1], false)));
+        assert_eq!(choose("", ""), Some((devices[1], false)));
+        // Identifiant changé (Windows) : le casque est retrouvé par son nom.
+        assert_eq!(choose("old-headset-id", "Casque"), Some((devices[2], true)));
         assert_eq!(
-            super::choose_audio_device(devices.into_iter(), "headset", |d| (d.0, d.1)),
-            Some(devices[2])
-        );
-        assert_eq!(
-            super::choose_audio_device(devices.into_iter(), "unplugged", |d| (d.0, d.1)),
-            Some(devices[1])
-        );
-        assert_eq!(
-            super::choose_audio_device(devices.into_iter(), "", |d| (d.0, d.1)),
-            Some(devices[1])
-        );
-        assert_eq!(
-            super::choose_audio_device([("", "")].into_iter(), "", |d| (d.0, d.1)),
+            super::choose_audio_device([("", "")].into_iter(), "", "", |d| (d.0, d.1)),
             None
         );
     }

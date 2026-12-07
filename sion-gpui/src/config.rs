@@ -122,8 +122,13 @@ pub struct Preferences {
     /// clic dans le rail).
     pub knocked: Vec<String>,
     pub draft_files: BTreeMap<String, Vec<crate::composer::DraftFile>>,
+    /// Identifiant WebRTC du micro et de la sortie choisis (vide : défaut),
+    /// puis leur nom, pour les retrouver si Windows change l'identifiant
+    /// (voir `audio_device`).
     pub input_device: String,
     pub output_device: String,
+    pub input_device_name: String,
+    pub output_device_name: String,
     pub participant_volumes: BTreeMap<String, ParticipantVolume>,
     pub echo_cancellation: bool,
     pub auto_gain_control: bool,
@@ -254,6 +259,8 @@ impl Default for Preferences {
             draft_files: BTreeMap::new(),
             input_device: String::new(),
             output_device: String::new(),
+            input_device_name: String::new(),
+            output_device_name: String::new(),
             participant_volumes: BTreeMap::new(),
             echo_cancellation: true,
             auto_gain_control: true,

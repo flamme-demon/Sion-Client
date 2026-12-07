@@ -107,10 +107,12 @@ impl VoiceService {
             .map(|m| (m.audio.clone(), m.selection.clone()));
         if let Some((audio, previous)) = meter {
             let next = p.clone();
-            tokio::task::spawn_blocking(move || configure_devices(&audio, &next, Some(&previous)))
-                .await??;
+            let selection = tokio::task::spawn_blocking(move || {
+                configure_devices(&audio, &next, Some(&previous))
+            })
+            .await??;
             if let Some(m) = self.settings_meter.lock_or_recover().as_mut() {
-                m.selection = requested;
+                m.selection = selection;
             }
         }
         Ok(())
@@ -125,7 +127,10 @@ impl VoiceService {
     pub async fn test_speaker(&self) -> Result<()> {
         let _transition = self.transition.lock().await;
         let outside_call = self.session.lock().await.is_none();
-        let output = self.preferences.lock_or_recover().output_device.clone();
+        let (output, output_name) = {
+            let p = self.preferences.lock_or_recover();
+            (p.output_device.clone(), p.output_device_name.clone())
+        };
         tokio::task::spawn_blocking(move || -> Result<()> {
             let factory =
                 webrtc_sys::peer_connection_factory::ffi::create_peer_connection_factory();
@@ -136,10 +141,20 @@ impl VoiceService {
                     t("gpui.audioOutputTestFailed")
                 );
                 audio.set_adm_playout_enabled(true);
-                let selected = if output.is_empty() {
-                    audio.set_playout_device(0)
-                } else {
-                    audio.set_playout_device_by_guid(output)
+                // Même recherche que pendant un appel : identifiant, puis nom,
+                // sinon la sortie par défaut.
+                let count = audio.playout_devices().clamp(0, 64) as u16;
+                let outputs: Vec<(String, String)> = (0..count)
+                    .map(|i| (audio.playout_device_guid(i), audio.playout_device_name(i)))
+                    .collect();
+                let found = crate::audio_device::find(&outputs, &output, &output_name, |d| {
+                    (d.0.as_str(), d.1.as_str())
+                });
+                let selected = match found {
+                    Some(found) => {
+                        audio.set_playout_device_by_guid(outputs[found.index()].0.clone())
+                    }
+                    None => audio.set_playout_device(0),
                 };
                 if !selected || !audio.init_playout() || !audio.start_playout() {
                     audio.release_platform_adm();

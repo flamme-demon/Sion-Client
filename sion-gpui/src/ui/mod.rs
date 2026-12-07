@@ -6805,14 +6805,7 @@ impl SionApp {
                 UiAction::LeaveVoice => self.voice.room = None,
                 UiAction::Mute => self.voice.muted = !self.voice.muted,
                 UiAction::Deafen => self.voice.deafened = !self.voice.deafened,
-                UiAction::Device(kind, id) => {
-                    if kind == "input" {
-                        self.preferences.input_device = id;
-                    } else {
-                        self.preferences.output_device = id;
-                    }
-                    self.persist();
-                }
+                UiAction::Device(kind, id) => self.select_audio_device(&kind, id),
                 UiAction::Push(pressed) if self.preferences.push_to_talk => {
                     self.voice.muted = !pressed
                 }
@@ -6939,12 +6932,7 @@ impl SionApp {
                 UiAction::Camera => VoiceCommand::Camera,
                 UiAction::Push(pressed) => VoiceCommand::Push(pressed),
                 UiAction::Device(kind, id) => {
-                    if kind == "input" {
-                        self.preferences.input_device = id.clone();
-                    } else {
-                        self.preferences.output_device = id.clone();
-                    }
-                    self.persist();
+                    self.select_audio_device(&kind, id);
                     VoiceCommand::Devices(self.preferences.clone())
                 }
                 UiAction::Sound(event) => {
@@ -7256,7 +7244,13 @@ impl SionApp {
                 self.sync_video_view();
             }
             VoiceEvent::Devices(devices) => {
-                self.audio_devices = devices;
+                // Les réglages listent aussi les caméras ; la jonction à un
+                // salon vocal, seulement l'audio.
+                match (self.audio_devices.as_object_mut(), devices.as_object()) {
+                    (Some(current), Some(update)) => current.extend(update.clone()),
+                    _ => self.audio_devices = devices,
+                }
+                self.relink_audio_devices();
             }
             VoiceEvent::AudioLevel(level) => self.audio_level = level,
             VoiceEvent::MutedSpeak => {

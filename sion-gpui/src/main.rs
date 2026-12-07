@@ -13,6 +13,8 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 mod admin;
 mod assets;
 mod audio_controls;
+#[cfg(feature = "native-voice")]
+mod audio_device;
 mod backend;
 mod backgrounds;
 mod browser_presence;

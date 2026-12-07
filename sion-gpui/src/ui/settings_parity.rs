@@ -554,6 +554,64 @@ impl SionApp {
         self.persist();
         self.sync_voice_settings();
     }
+    /// Micros (`input`) ou sorties (`output`) listés par le moteur vocal.
+    #[cfg(feature = "native-voice")]
+    fn listed_audio_devices(&self, kind: &str) -> Vec<(String, String)> {
+        self.audio_devices[kind]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let id = entry["id"].as_str().unwrap_or_default();
+                        (id.to_owned(), entry["name"].as_str().unwrap_or(id).to_owned())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Enregistre l'identifiant et le nom du périphérique choisi (vide : défaut).
+    #[cfg(feature = "native-voice")]
+    pub(super) fn select_audio_device(&mut self, kind: &str, id: String) {
+        let name = if id.is_empty() {
+            String::new()
+        } else {
+            self.listed_audio_devices(kind)
+                .into_iter()
+                .find(|device| device.0 == id)
+                .map(|device| device.1)
+                .unwrap_or_default()
+        };
+        let p = &mut self.preferences;
+        if kind == "input" {
+            (p.input_device, p.input_device_name) = (id, name);
+        } else {
+            (p.output_device, p.output_device_name) = (id, name);
+        }
+        self.persist();
+    }
+
+    /// Tient à jour le périphérique enregistré d'après la liste reçue : son
+    /// nom s'il a changé, son identifiant s'il n'est retrouvé que par son nom
+    /// (Windows change parfois l'identifiant, voir `audio_device`).
+    #[cfg(feature = "native-voice")]
+    pub(super) fn relink_audio_devices(&mut self) {
+        let inputs = self.listed_audio_devices("input");
+        let outputs = self.listed_audio_devices("output");
+        let p = &mut self.preferences;
+        let input =
+            crate::audio_device::refresh(&inputs, &mut p.input_device, &mut p.input_device_name);
+        let output = crate::audio_device::refresh(
+            &outputs,
+            &mut p.output_device,
+            &mut p.output_device_name,
+        );
+        if input || output {
+            self.persist();
+        }
+    }
+
     pub(super) fn render_audio_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let mut devices = Vec::new();
