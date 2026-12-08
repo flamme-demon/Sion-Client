@@ -53,6 +53,7 @@ impl Regime {
         if token { Self::Token } else { Self::Unsupported }
     }
 
+    #[cfg(debug_assertions)]
     fn id(self) -> &'static str {
         match self {
             Self::Open => "open",
@@ -191,6 +192,7 @@ impl LoginState {
         self.held_name = None;
     }
 
+    #[cfg(debug_assertions)]
     pub(super) fn status(&self) -> Value {
         json!({
             "step": if self.pending.is_some() { "approval" } else {
@@ -253,6 +255,7 @@ pub(super) fn server_label(raw: &str) -> String {
 impl SionApp {
     /// Champs du formulaire vus par le harnais (aperçu) : partie locale
     /// retenue et cohérence des mots de passe.
+    #[cfg(debug_assertions)]
     pub(super) fn login_fields_status(&self, cx: &App) -> Value {
         let handle = localpart(&self.username.read(cx).value());
         let password = self.password.read(cx).value().to_string();
@@ -292,7 +295,7 @@ impl SionApp {
             cx.background_executor()
                 .timer(Duration::from_millis(450))
                 .await;
-            let _ = view.update(cx, |this, cx| {
+            let _ = view.update(cx, |this, #[cfg_attr(not(debug_assertions), allow(unused_variables))] cx| {
                 if this.login.probe_generation != generation {
                     return;
                 }

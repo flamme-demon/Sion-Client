@@ -194,7 +194,10 @@ impl SionApp {
 
     /// Crée la signature croisée et la sauvegarde chiffrée, qui rendent la
     /// clé de récupération.
-    pub(super) fn onboarding_create_key(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn onboarding_create_key(
+        &mut self,
+        #[cfg_attr(not(debug_assertions), allow(unused_variables))] cx: &mut Context<Self>,
+    ) {
         let Some(onboarding) = &mut self.onboarding else {
             return;
         };
