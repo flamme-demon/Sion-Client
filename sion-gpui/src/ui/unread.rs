@@ -183,6 +183,8 @@ mod tests {
             reply_to: None,
             reactions: None,
             poll: None,
+            thread: None,
+            thread_summary: None,
         }
     }
 

@@ -565,6 +565,22 @@ pub(crate) async fn cache_du_salon(
     cache.room(salon.room_id()).await.map_err(|e| Erreur::Autre(e.to_string()))
 }
 
+/// Racine du fil où doit aller une réponse à `cible` (voir
+/// `messages::racine_de_reponse`). Hors du cache, l'événement visé est lu
+/// seul : son propre fil se voit, pas les réponses qu'il aurait reçues.
+pub(crate) async fn racine_de_reponse(salon: &Room, cible: &EventId) -> Option<String> {
+    if let Ok((cache, _poignees)) = cache_du_salon(salon).await {
+        if let Ok(evenements) = cache.events().await {
+            let bruts: Vec<EvenementBrut> = evenements.iter().filter_map(brut).collect();
+            if bruts.iter().any(|ev| ev.id == cible.as_str()) {
+                return messages::racine_de_reponse(&bruts, cible.as_str());
+            }
+        }
+    }
+    let ev = salon.load_or_fetch_event(cible, None).await.ok()?;
+    messages::racine_de_reponse(&[brut(&ev)?], cible.as_str())
+}
+
 /// Utilisateurs ignorés du compte (`m.ignored_user_list`).
 fn ignores(salon: &Room) -> HashSet<String> {
     salon.client().subscribe_to_ignore_user_list_changes().get().iter().map(ToString::to_string).collect()

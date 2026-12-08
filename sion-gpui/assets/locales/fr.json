@@ -1262,6 +1262,15 @@
       "menuAssign": "Attribuer un raccourci…",
       "menuChange": "Changer le raccourci ({{combo}})…",
       "menuRemove": "Retirer le raccourci"
+    },
+    "threads": {
+      "tag": "Fil de {{name}}",
+      "tagUnknown": "Dans un fil",
+      "summary_one": "{{count}} réponse dans ce fil",
+      "summary_other": "{{count}} réponses dans ce fil",
+      "latest": "dernière à {{time}}",
+      "composerHint": "Reste dans le fil de {{name}}",
+      "composerHintUnknown": "Reste dans ce fil"
     }
   }
 }

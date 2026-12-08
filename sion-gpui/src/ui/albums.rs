@@ -119,6 +119,8 @@ mod tests {
             reply_to: None,
             reactions: None,
             poll: None,
+            thread: None,
+            thread_summary: None,
             attachments: Some(vec![PieceJointe {
                 id: format!("a-{index}"),
                 name: "photo.png".into(),

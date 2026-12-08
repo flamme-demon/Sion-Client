@@ -1262,6 +1262,15 @@
       "menuAssign": "Assign a shortcut…",
       "menuChange": "Change the shortcut ({{combo}})…",
       "menuRemove": "Remove the shortcut"
+    },
+    "threads": {
+      "tag": "{{name}}’s thread",
+      "tagUnknown": "In a thread",
+      "summary_one": "{{count}} reply in this thread",
+      "summary_other": "{{count}} replies in this thread",
+      "latest": "last at {{time}}",
+      "composerHint": "Stays in {{name}}’s thread",
+      "composerHintUnknown": "Stays in this thread"
     }
   }
 }

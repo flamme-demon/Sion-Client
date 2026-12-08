@@ -119,6 +119,25 @@ pub(crate) fn reponse(cible: &str, corps: &str, membres: &[Membre]) -> Value {
     avec_mentions(c, corps, membres)
 }
 
+/// Réponse dans un fil (`m.thread`). `repli` : la cible n'est que le dernier
+/// message du fil, citée pour les clients sans fils (`is_falling_back`), et
+/// non une vraie réponse.
+pub(crate) fn reponse_fil(racine: &str, cible: &str, corps: &str, repli: bool, membres: &[Membre]) -> Value {
+    let mut c = Map::new();
+    c.insert("msgtype".into(), "m.text".into());
+    c.insert("body".into(), corps.into());
+    c.insert(
+        "m.relates_to".into(),
+        json!({
+            "rel_type": "m.thread",
+            "event_id": racine,
+            "is_falling_back": repli,
+            "m.in_reply_to": { "event_id": cible }
+        }),
+    );
+    avec_mentions(c, corps, membres)
+}
+
 /// Change the text or caption without discarding media, keys or custom metadata.
 pub(crate) fn edition(cible: &str, texte: &str, origine: &Value) -> Result<Value, String> {
     let mut nouveau = origine.as_object().cloned().ok_or("Message original indisponible")?;
@@ -353,6 +372,22 @@ mod tests {
         assert_eq!(e["body"], "* corrigé");
         assert_eq!(e["m.new_content"], json!({ "msgtype": "m.text", "body": "corrigé" }));
         assert_eq!(e["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": "$a" }));
+    }
+
+    #[test]
+    fn reponse_dans_un_fil() {
+        let r = reponse_fil("$racine", "$lou", "ok", false, &[]);
+        assert_eq!(
+            r["m.relates_to"],
+            json!({ "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": false,
+                    "m.in_reply_to": { "event_id": "$lou" } })
+        );
+        assert_eq!((r["msgtype"].as_str(), r["body"].as_str()), (Some("m.text"), Some("ok")));
+        let suite = reponse_fil("$racine", "$dernier", "suite", true, &[]);
+        assert_eq!(suite["m.relates_to"]["is_falling_back"], true);
+        let mention = reponse_fil("$racine", "$lou", "salut @John", false, &membres());
+        assert_eq!(mention["m.mentions"], json!({ "user_ids": ["@john:hs"] }));
+        assert_eq!(mention["m.relates_to"]["rel_type"], "m.thread");
     }
 
     #[test]

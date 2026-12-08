@@ -65,7 +65,9 @@ impl CoeurMatrix {
         resultat
     }
 
-    /// Réponse à un message (`sendReply`).
+    /// Réponse à un message (`sendReply`). Visant un message d'un fil, ou le
+    /// départ d'un fil, elle part dans ce fil (`m.thread`) : Element et les
+    /// autres clients à fils la retrouvent au bon endroit.
     pub async fn repondre(&self, salon: &str, cible: &str, corps: &str) -> Resultat<String> {
         self.repondre_transaction(salon, cible, corps, None).await
     }
@@ -74,7 +76,13 @@ impl CoeurMatrix {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
         let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
-        let contenu = envoi::reponse(cible.as_str(), corps, &membres);
+        let contenu = match crate::fil::racine_de_reponse(&salon, &cible).await {
+            Some(racine) => {
+                log::info!("[Sion][envoi] réponse dans le fil {racine} salon={}", salon.room_id());
+                envoi::reponse_fil(&racine, cible.as_str(), corps, false, &membres)
+            }
+            None => envoi::reponse(cible.as_str(), corps, &membres),
+        };
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 

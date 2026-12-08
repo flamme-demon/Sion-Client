@@ -2760,6 +2760,8 @@ impl SionApp {
                         reply_to: None,
                         reactions: None,
                         poll: None,
+                        thread: None,
+                        thread_summary: None,
                     }],
                     a_plus: false,
                     epingles: Vec::new(),

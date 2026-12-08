@@ -594,6 +594,8 @@ impl SionApp {
                 reply_to: None,
                 reactions: None,
                 poll: None,
+                thread: None,
+                thread_summary: None,
             });
         }
         self.timelines.insert(
@@ -923,6 +925,88 @@ impl SionApp {
                     "Camille",
                     "Et un second message de Camille.".into(),
                 ),
+            ];
+        }
+        // Fils de discussion, mode Conversation : un fil de quatre réponses
+        // (deux replis `is_falling_back`, une vraie réponse à Lou, la
+        // dernière d'Alex), un message ordinaire au milieu, et une réponse
+        // dont le départ n'est pas chargé. Données fictives.
+        if scenario == "parity-threads" || scenario == "parity-threads-en" {
+            self.notice = None;
+            self.preferences.panels.clear();
+            if scenario.ends_with("-en") {
+                self.preferences.language = "en".into();
+                crate::i18n::apply("en");
+            }
+            let me = self.user_id().to_owned();
+            let template = self.timelines[&room].messages[0].clone();
+            let suite = |index: usize, sender: &str, name: &str, text: &str| {
+                let mut message = template.clone();
+                message.id = format!("threads-{index}");
+                message.event_id = format!("$threads-{index}");
+                message.transaction_id = None;
+                message.sender_id = sender.into();
+                message.user = name.into();
+                message.ts = template.ts + index as i64 * 60_000;
+                message.text = text.into();
+                message.formatted_body = None;
+                message.attachments = None;
+                message.edited = None;
+                message.reply_to = None;
+                message.reactions = None;
+                message.poll = None;
+                message.thread = None;
+                message.thread_summary = None;
+                message
+            };
+            let racine = "Salut ! Quelqu’un a testé la nouvelle version ce matin ?";
+            let dans_le_fil = |mut message: Message, cible: (&str, &str, &str), repli: bool| {
+                message.thread = Some(sion_matrix::DansFil {
+                    root_id: "$threads-0".into(),
+                    root_sender_id: Some("@camille:sion.test".into()),
+                    root_user: Some("Camille".into()),
+                    root_text: Some(racine.into()),
+                    falling_back: repli,
+                });
+                message.reply_to = Some(sion_matrix::Reponse {
+                    event_id: cible.0.into(),
+                    sender_id: Some(cible.1.into()),
+                    user: Some(cible.2.into()),
+                    text: Some(if cible.0 == "$threads-0" { racine.into() } else { "Chez moi aussi.".into() }),
+                    msgtype: Some("m.text".into()),
+                    attachment_name: None,
+                });
+                message
+            };
+            let depart = ("$threads-0", "@camille:sion.test", "Camille");
+            let lou = ("$threads-2", "@lou:sion.test", "Lou");
+            let mut depart_du_fil = suite(0, "@camille:sion.test", "Camille", racine);
+            depart_du_fil.thread_summary = Some(sion_matrix::ResumeFil {
+                count: 4,
+                participants: vec![
+                    "@alex:sion.test".into(),
+                    me.clone(),
+                    "@lou:sion.test".into(),
+                ],
+                latest_event_id: "$threads-5".into(),
+                latest_ts: template.ts + 5 * 60_000,
+            });
+            let mut ancien = suite(6, "@lou:sion.test", "Lou", "Je reprends ce vieux fil : c’est réglé chez moi.");
+            ancien.thread = Some(sion_matrix::DansFil {
+                root_id: "$threads-ancien".into(),
+                root_sender_id: None,
+                root_user: None,
+                root_text: None,
+                falling_back: true,
+            });
+            self.timelines.get_mut(&room).unwrap().messages = vec![
+                depart_du_fil,
+                dans_le_fil(suite(1, "@alex:sion.test", "Alex", "Oui, la mise à jour s’est bien passée."), depart, true),
+                dans_le_fil(suite(2, "@lou:sion.test", "Lou", "Chez moi aussi."), depart, true),
+                dans_le_fil(suite(3, &me, "Aperçu", "Super, je la propose à tout le monde."), lou, false),
+                suite(4, "@sam:sion.test", "Sam", "Qui est partant pour une partie ce soir ?"),
+                dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci."), depart, true),
+                ancien,
             ];
         }
         // Messages en attente, peints dans le fil comme les autres bulles :

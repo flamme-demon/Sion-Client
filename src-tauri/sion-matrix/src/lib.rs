@@ -51,7 +51,7 @@ pub use fil::{FilSalon, Frappe, LecturesSalon, Personne};
 pub use fonctions_sion::{EtatSalon, EvenementSion, ResultatSoundboard, SonAjoute};
 pub use gestion::{Appareil, DetailsSalon, EtapesInscription, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
 pub use medias::{plage_http, type_mime, FormatMedia, PREFIXE_PAR_DEFAUT};
-pub use messages::{Message, PieceJointe, Reaction, Reponse, ReponseSondage, Sondage};
+pub use messages::{DansFil, Message, PieceJointe, Reaction, Reponse, ReponseSondage, ResumeFil, Sondage};
 /// Erreur brute du SDK, pour classer un refus d'endpoint côté interface.
 pub use matrix_sdk::Error as MatrixError;
 pub use rtc::{CleMedia, identite_decomposee};

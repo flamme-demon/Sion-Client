@@ -804,6 +804,10 @@ impl SionApp {
                     .and_then(|m| m.attachments.as_ref()?.first().map(|a| a.name.clone())),
             }
         });
+        let thread = pending.reply.as_ref().and_then(|id| {
+            let target = self.active_messages().iter().find(|m| &m.event_id == id)?;
+            threads::reply_thread(target)
+        });
         Message {
             id: format!("pending-{}", pending.transaction),
             event_id: String::new(),
@@ -826,6 +830,8 @@ impl SionApp {
             reply_to,
             reactions: None,
             poll: None,
+            thread,
+            thread_summary: None,
         }
     }
 
@@ -956,6 +962,9 @@ impl SionApp {
                 d.relative()
                     .child(self.record_bounds(&format!("message-body-{}", message.id)))
             });
+        if let Some(thread) = &message.thread {
+            body = body.child(self.thread_tag(&message.id, thread, cx));
+        }
         let mut bubble = div()
             .relative()
             .when(preview, |d| d.w_full())
@@ -986,12 +995,17 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap_2();
-        if let Some(reply) = &message.reply_to {
+        let thread_fallback = message.thread.as_ref().is_some_and(|thread| thread.falling_back);
+        if let Some(reply) = message.reply_to.as_ref().filter(|_| !thread_fallback) {
             let action = UiAction::Jump(reply.event_id.clone());
             bubble =
                 bubble.child(
                     div()
                         .id(SharedString::from(format!("reply-{}", message.id)))
+                        .when(self.preview_mode, |d| {
+                            d.relative()
+                                .child(self.record_bounds(&format!("reply-{}", message.id)))
+                        })
                         .pl_3()
                         .py_2()
                         .border_l_2()
@@ -1282,6 +1296,9 @@ impl SionApp {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
         body = body.child(bubble);
+        if let Some(summary) = &message.thread_summary {
+            body = body.child(self.thread_summary_line(&message.id, summary, cx));
+        }
         if let Some(SendState {
             transaction,
             text,
@@ -1752,6 +1769,17 @@ impl SionApp {
             .flex_col()
             .child(self.record_bounds("composer-field"));
         field = field.child(self.render_pending_files(cx));
+        let thread_hint = self
+            .reply
+            .as_ref()
+            .and_then(|reply| self.active_messages().iter().find(|m| &m.event_id == reply))
+            .and_then(threads::reply_thread)
+            .map(|thread| threads::composer_hint(crate::i18n::language(), &thread));
+        if thread_hint.is_none() {
+            // L'indication disparue ne repeint plus sa sonde : le harnais la
+            // croirait encore affichée.
+            self.forget_preview_bounds("composer-thread-hint");
+        }
         if let Some(id) = self.reply.as_ref().or(self.edit.as_ref()) {
             let preview = self
                 .active_messages()
@@ -1779,10 +1807,28 @@ impl SionApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .line_clamp(2)
-                            .text_size(px(12.))
-                            .text_color(p.muted)
-                            .child(preview),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .line_clamp(2)
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(preview),
+                            )
+                            .children(thread_hint.map(|hint| {
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_size(px(11.))
+                                    .text_color(p.accent)
+                                    .child(Icon::new(IconName::MessageCircle).size(px(12.)))
+                                    .child(hint)
+                                    .child(self.record_bounds("composer-thread-hint"))
+                            })),
                     )
                     .child(
                         self.icon_control("cancel-reply", IconName::X, UiAction::CancelReply, cx)

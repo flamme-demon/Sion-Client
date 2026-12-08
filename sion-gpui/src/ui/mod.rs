@@ -71,6 +71,7 @@ mod share_preview;
 mod camera_strip_preview;
 mod shares;
 mod spaces;
+mod threads;
 mod transcript_export;
 mod transcript_summary;
 mod transcripts;
@@ -8557,6 +8558,8 @@ mod history_fill_tests {
             reply_to: None,
             reactions: None,
             poll: None,
+            thread: None,
+            thread_summary: None,
         };
         FilSalon {
             salon: "!mp:sion.test".into(),

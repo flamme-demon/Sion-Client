@@ -178,6 +178,35 @@ pub struct Sondage {
     pub ends_ts: Option<i64>,
 }
 
+/// Place d'un message dans un fil (`m.thread`) : la racine du fil, résolue
+/// depuis les messages chargés quand elle l'est.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DansFil {
+    pub root_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_sender_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_text: Option<String>,
+    /// `m.in_reply_to` n'est qu'un repli pour les clients sans fils
+    /// (`is_falling_back`) : `reply_to` reste rempli pour eux, mais ce n'est
+    /// pas une vraie réponse.
+    pub falling_back: bool,
+}
+
+/// Résumé d'un fil, porté par son message de départ : les réponses chargées.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeFil {
+    pub count: usize,
+    /// Auteurs des réponses, du plus récent au plus ancien, sans doublon.
+    pub participants: Vec<String>,
+    pub latest_event_id: String,
+    pub latest_ts: i64,
+}
+
 /// Miroir de `ChatMessage`, sans `time` : l'heure affichée est calculée par
 /// l'interface à partir de `ts`, dans le fuseau et le format de l'utilisateur.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -208,6 +237,10 @@ pub struct Message {
     pub reactions: Option<Vec<Reaction>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub poll: Option<Sondage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<DansFil>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_summary: Option<ResumeFil>,
 }
 
 // ── Utilitaires JS portés ─────────────────────────────────────────────────────
@@ -334,7 +367,78 @@ fn nouveau(ev: &EvenementBrut, ctx: &Contexte, texte: String) -> Message {
         reply_to: None,
         reactions: None,
         poll: None,
+        thread: None,
+        thread_summary: None,
     }
+}
+
+/// Racine du fil d'un contenu (`rel_type: m.thread`), si c'en est un.
+fn racine_du_contenu(contenu: &Value) -> Option<&str> {
+    let relation = contenu.get("m.relates_to")?;
+    (relation.get("rel_type")?.as_str()? == "m.thread")
+        .then(|| relation.get("event_id")?.as_str())
+        .flatten()
+        .filter(|racine| !racine.is_empty())
+}
+
+/// Place d'un message dans son fil, la racine cherchée parmi les messages
+/// déjà extraits (elle les précède toujours).
+fn dans_fil(contenu: &Value, msgs: &[Message]) -> Option<DansFil> {
+    let racine = racine_du_contenu(contenu)?;
+    let origine = msgs.iter().find(|m| m.id == racine);
+    Some(DansFil {
+        root_id: racine.to_owned(),
+        root_sender_id: origine.map(|o| o.sender_id.clone()),
+        root_user: origine.map(|o| o.user.clone()),
+        root_text: origine.and_then(|o| {
+            Some(o.text.clone())
+                .filter(|t| !t.is_empty())
+                .or_else(|| o.attachments.as_ref()?.first().map(|a| a.name.clone()))
+        }),
+        falling_back: contenu.pointer("/m.relates_to/is_falling_back").and_then(Value::as_bool) == Some(true),
+    })
+}
+
+/// Résumé de chaque fil, posé sur son message de départ s'il est chargé.
+fn resumer_fils(msgs: &mut [Message]) {
+    let mut resumes: HashMap<String, ResumeFil> = HashMap::new();
+    for m in msgs.iter() {
+        let Some(fil) = &m.thread else { continue };
+        let resume = resumes.entry(fil.root_id.clone()).or_insert_with(|| ResumeFil {
+            count: 0,
+            participants: Vec::new(),
+            latest_event_id: String::new(),
+            latest_ts: 0,
+        });
+        resume.count += 1;
+        resume.participants.retain(|p| p != &m.sender_id);
+        resume.participants.insert(0, m.sender_id.clone());
+        resume.latest_event_id = m.event_id.clone();
+        resume.latest_ts = m.ts;
+    }
+    for m in msgs.iter_mut() {
+        if let Some(resume) = resumes.remove(&m.event_id) {
+            m.thread_summary = Some(resume);
+        }
+    }
+}
+
+/// Racine du fil où doit aller une réponse à `cible` : le fil de `cible`,
+/// ou celui dont `cible` est le départ. `None` pour un message ordinaire.
+pub(crate) fn racine_de_reponse(evenements: &[EvenementBrut], cible: &str) -> Option<String> {
+    let supprimes = evenements_supprimes(evenements);
+    if let Some(racine) = evenements
+        .iter()
+        .find(|ev| ev.id == cible)
+        .and_then(|ev| racine_du_contenu(&ev.contenu))
+    {
+        return Some(racine.to_owned());
+    }
+    evenements
+        .iter()
+        .filter(|ev| !supprimes.contains(ev.id.as_str()))
+        .any(|ev| racine_du_contenu(&ev.contenu) == Some(cible))
+        .then(|| cible.to_owned())
 }
 
 /// Miniature jointe au message : on demande cette petite image directement.
@@ -491,6 +595,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
                 m.formatted_body = html;
                 m.msgtype = Some(msgtype);
                 m.reply_to = reponse;
+                m.thread = dans_fil(contenu, &msgs);
                 msgs.push(m);
             }
             "m.image" | "m.file" | "m.video" | "m.audio" => {
@@ -552,6 +657,7 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
                 m.msgtype = Some(msgtype);
                 m.reply_to = reponse;
                 m.attachments = Some(vec![piece]);
+                m.thread = dans_fil(contenu, &msgs);
                 msgs.push(m);
             }
             _ => {}
@@ -592,6 +698,9 @@ pub(crate) fn extraire(evenements: &[EvenementBrut], ctx: &Contexte) -> Vec<Mess
             }),
         }
     }
+
+    // Avant le plafond : une racine gardée compte aussi ses réponses.
+    resumer_fils(&mut msgs);
 
     if msgs.len() > MAX_MESSAGES_PAR_SALON {
         msgs.drain(..msgs.len() - MAX_MESSAGES_PAR_SALON);
@@ -700,6 +809,108 @@ mod tests {
             ev("com.sion.transcript", json!({ "text": "segment" })),
         ]);
         assert!(m.is_empty());
+    }
+
+    // — fils (`m.thread`)
+
+    fn dans_le_fil(racine: &str, cible: &str, corps: &str, repli: bool) -> Value {
+        json!({
+            "msgtype": "m.text", "body": corps,
+            "m.relates_to": { "rel_type": "m.thread", "event_id": racine, "is_falling_back": repli,
+                              "m.in_reply_to": { "event_id": cible } }
+        })
+    }
+
+    #[test]
+    fn reponse_de_fil_porte_sa_racine_et_la_racine_son_resume() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let bob = de(avec_id(ev("m.room.message", dans_le_fil("$racine", "$racine", "oui", true)), "$bob"), "@bob:hs");
+        let m = extraire_(&[racine, bob]);
+        assert_eq!(
+            m[1].thread,
+            Some(DansFil {
+                root_id: "$racine".into(),
+                root_sender_id: Some("@alice:hs".into()),
+                root_user: Some("Alice".into()),
+                root_text: Some("salut".into()),
+                falling_back: true,
+            })
+        );
+        // Le repli reste lisible pour les clients sans fils (Tauri).
+        assert_eq!(m[1].reply_to.as_ref().map(|r| r.event_id.as_str()), Some("$racine"));
+        assert_eq!(m[1].thread_summary, None);
+        let resume = m[0].thread_summary.as_ref().unwrap();
+        assert_eq!((resume.count, resume.latest_event_id.as_str()), (1, "$bob"));
+        assert_eq!(resume.participants, vec!["@bob:hs".to_owned()]);
+        assert_eq!(m[0].thread, None);
+    }
+
+    #[test]
+    fn resume_compte_les_reponses_et_ordonne_les_participants() {
+        let mut evs = vec![avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "go" })), "$r")];
+        for (i, qui) in ["@bob:hs", "@carol:hs", "@bob:hs"].into_iter().enumerate() {
+            let mut e = de(avec_id(ev("m.room.message", dans_le_fil("$r", "$r", "x", false)), &format!("$f{i}")), qui);
+            e.ts += i as i64 + 1;
+            evs.push(e);
+        }
+        let m = extraire_(&evs);
+        let resume = m[0].thread_summary.as_ref().unwrap();
+        assert_eq!(resume.count, 3);
+        assert_eq!(resume.participants, vec!["@bob:hs".to_owned(), "@carol:hs".to_owned()]);
+        assert_eq!((resume.latest_event_id.as_str(), resume.latest_ts), ("$f2", 1_700_000_000_003));
+        assert!(m[1..].iter().all(|r| r.thread.as_ref().is_some_and(|f| !f.falling_back)));
+    }
+
+    #[test]
+    fn reponse_de_fil_editee_reste_dans_le_fil() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let reponse = avec_id(ev("m.room.message", dans_le_fil("$racine", "$racine", "typo", true)), "$rep");
+        let corrigee = edition("$rep", json!({ "msgtype": "m.text", "body": "corrigé" }));
+        let m = extraire_(&[racine, reponse, corrigee]);
+        assert_eq!((m.len(), m[1].text.as_str()), (2, "corrigé"));
+        assert_eq!(m[1].thread.as_ref().map(|f| f.root_id.as_str()), Some("$racine"));
+        assert_eq!(m[0].thread_summary.as_ref().map(|r| r.count), Some(1));
+    }
+
+    #[test]
+    fn racine_absente_du_fil_charge() {
+        let image = json!({ "msgtype": "m.image", "body": "photo.png", "url": "mxc://hs/p",
+            "m.relates_to": { "rel_type": "m.thread", "event_id": "$ancienne", "is_falling_back": true,
+                              "m.in_reply_to": { "event_id": "$ancienne" } } });
+        let m = extraire_(&[ev("m.room.message", image)]);
+        let fil = m[0].thread.as_ref().unwrap();
+        assert_eq!((fil.root_id.as_str(), fil.root_user.as_deref(), fil.root_text.as_deref()), ("$ancienne", None, None));
+    }
+
+    #[test]
+    fn message_hors_fil_serialise_comme_avant() {
+        let m = extraire_(&[ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" }))]);
+        let json = serde_json::to_value(&m[0]).unwrap();
+        assert!(json.get("thread").is_none() && json.get("threadSummary").is_none());
+    }
+
+    #[test]
+    fn racine_de_reponse_selon_le_message_vise() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let lou = avec_id(ev("m.room.message", dans_le_fil("$racine", "$racine", "oui", true)), "$lou");
+        let seul = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "hors fil" })), "$seul");
+        let reponse = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "cité",
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$seul" } } })), "$cite");
+        let evs = [racine, lou, seul, reponse];
+        assert_eq!(racine_de_reponse(&evs, "$lou").as_deref(), Some("$racine"));
+        assert_eq!(racine_de_reponse(&evs, "$racine").as_deref(), Some("$racine"));
+        assert_eq!(racine_de_reponse(&evs, "$seul"), None);
+        assert_eq!(racine_de_reponse(&evs, "$cite"), None);
+        assert_eq!(racine_de_reponse(&evs, "$inconnu"), None);
+    }
+
+    #[test]
+    fn fil_dont_toutes_les_reponses_sont_supprimees_n_en_est_plus_un() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let mut lou = avec_id(ev("m.room.message", dans_le_fil("$racine", "$racine", "oui", true)), "$lou");
+        lou.supprime = true;
+        assert_eq!(racine_de_reponse(&[racine.clone(), lou.clone()], "$racine"), None);
+        assert_eq!(extraire_(&[racine, lou])[0].thread_summary, None);
     }
 
     // — éditions
