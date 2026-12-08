@@ -434,14 +434,20 @@ impl SionApp {
         if zoomed {
             let canvas_width = picture_width.max((viewport_width - 32.).max(1.));
             let canvas_height = picture_height.max((viewport_height - 172.).max(1.));
+            // Le viewport laisse 60 px en haut et 112 en bas : centrée dans
+            // lui, l'image remontait de 26 px par rapport à « Ajusté », centré
+            // sur la fenêtre. On vise le centre de la fenêtre, sans sortir du
+            // viewport ; une image plus haute que lui part du haut.
+            let top = ((viewport_height - picture_height) / 2. - 60.)
+                .clamp(0., (canvas_height - picture_height).max(0.));
             let canvas = div()
                 .w(px(canvas_width))
                 .h(px(canvas_height))
                 .flex_shrink_0()
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_center()
-                .child(picture);
+                .child(div().flex_shrink_0().mt(px(top)).child(picture));
             let viewport = div()
                 .id("image-viewer-frame")
                 .absolute()

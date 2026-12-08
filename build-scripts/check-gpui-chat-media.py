@@ -118,6 +118,14 @@ def exercise(window, process, log, destination):
         assert abs(expanded[2] - natural["width"]) < 1 and abs(expanded[3] - natural["height"]) < 1, (
             f"Zoom non appliqué : {expanded}, attendu {natural}"
         )
+        # Déjà à sa taille réelle en « Ajusté » et assez petite pour le
+        # viewport du zoom : « 100 % » ne la déplace pas.
+        if (abs(picture[2] - natural["width"]) < 1 and abs(picture[3] - natural["height"]) < 1
+                and natural["height"] <= frame[3] - 224 and natural["width"] <= frame[2] - 32):
+            assert abs(expanded[0] - picture[0]) < 2 and abs(expanded[1] - picture[1]) < 2, (
+                f"l'image bouge entre Ajusté et 100 % : {picture} -> {expanded}"
+            )
+            print(f"{log.stem}: même place en Ajusté et à 100 %", flush=True)
         if natural["height"] > frame[3]:
             # Molette dans le viewport dédié.
             xdo("mousemove", "--window", window, round(frame[0] + frame[2] / 2), round(frame[1] + frame[3] / 2))
