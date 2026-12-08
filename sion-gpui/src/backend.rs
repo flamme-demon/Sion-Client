@@ -696,6 +696,9 @@ pub enum Event {
         pressed: bool,
     },
     ShortcutsActive(u64, bool),
+    /// Raccourcis de sons, de mèmes ou de bascule que le système a refusés
+    /// (touche prise ailleurs) ; les autres restent actifs. Vide : aucun.
+    ShortcutsRefused(u64, Vec<String>),
     Progress {
         id: u64,
         operation: String,

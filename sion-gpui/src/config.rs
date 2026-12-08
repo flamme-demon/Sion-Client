@@ -73,6 +73,19 @@ pub const VOICE_CUES: [&str; 10] = [
     "undeafen",
 ];
 
+/// Raccourci d'un son ou d'un mème. `label` garde le nom affiché, pour le
+/// portail et Paramètres → Raccourcis avant le chargement des boards.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoardShortcut {
+    /// Identifiant d'événement Matrix de l'entrée.
+    pub id: String,
+    pub meme: bool,
+    /// Combinaison au format `gpui::Keystroke` (`ctrl-shift-b`, `f6`).
+    pub key: String,
+    pub label: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -182,6 +195,13 @@ pub struct Preferences {
     pub mute_shortcut: String,
     pub deafen_shortcut: String,
     pub push_shortcut: String,
+    /// Couper ou rétablir la soundboard ou la memeboard d'une touche (envoi
+    /// et réception, comme l'interrupteur du panneau). Vide : aucune touche.
+    pub soundboard_shortcut: String,
+    pub memeboard_shortcut: String,
+    /// Raccourcis des sons et des mèmes (clic droit sur la carte), une
+    /// combinaison par entrée et jamais deux entrées sur la même.
+    pub board_shortcuts: Vec<BoardShortcut>,
     pub voice_channel_sounds: bool,
     pub mute_sounds_when_deafened: bool,
     /// Proposer aussi les préversions (alpha, bêta, rc) : `experimentalUpdates` de Tauri.
@@ -290,6 +310,9 @@ impl Default for Preferences {
             mute_shortcut: "f8".into(),
             deafen_shortcut: "f9".into(),
             push_shortcut: "f10".into(),
+            soundboard_shortcut: String::new(),
+            memeboard_shortcut: String::new(),
+            board_shortcuts: Vec::new(),
             voice_channel_sounds: true,
             mute_sounds_when_deafened: false,
             // Une préversion installée propose les suivantes tant que

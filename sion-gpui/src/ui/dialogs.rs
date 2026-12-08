@@ -1194,6 +1194,11 @@ impl SionApp {
             FormKind::Conservation => Mutation::ConservationPreview,
             _ => return,
         };
+        if matches!(kind, FormKind::DeleteBoardEntry) {
+            // Son raccourci part quand la board relue ne contient plus
+            // l'entrée (board_shortcuts.rs, `refresh_board_shortcuts`).
+            self.board_delete_pending = Some((self.board.clone(), target.clone()));
+        }
         let id = self.next_request();
         if let Some(overlay) = &mut self.overlay {
             overlay.request = Some(id);

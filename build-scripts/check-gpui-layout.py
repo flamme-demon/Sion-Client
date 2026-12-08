@@ -302,6 +302,9 @@ def exercise(window, process, log, destination):
     xdo("mousemove","--window",window,round(card[0]+card[2]/2),round(card[1]+card[3]/2))
     xdo("click",3)
     time.sleep(0.3)
+    # Menu de la carte : « Attribuer un raccourci… », séparateur, puis
+    # « Ajouter aux favoris » (le séparateur est sauté au clavier).
+    key("Down")
     key("Down")
     key("Return")
     wait_for(lambda:"$sound-1" in state()["sound_favorites"],"Favori non enregistré")

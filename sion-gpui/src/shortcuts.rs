@@ -16,11 +16,52 @@ pub fn is_current(generation: u64) -> bool {
     GENERATION.load(Ordering::Acquire) == generation
 }
 
+/// Actions vocales : si le système en refuse une, tout repasse par la
+/// fenêtre (`ShortcutsActive(false)`). Les sons, les mèmes et les bascules
+/// de boards refusés sont seulement signalés (`ShortcutsRefused`).
+pub const VOICE_ACTIONS: [&str; 3] = ["mute", "deafen", "push"];
+pub const TOGGLE_SOUNDBOARD: &str = "board-toggle-sound";
+pub const TOGGLE_MEMEBOARD: &str = "board-toggle-meme";
+const SOUND_PREFIX: &str = "board-sound:";
+const MEME_PREFIX: &str = "board-meme:";
+
+/// Un raccourci à enregistrer : action rendue par `Event::Shortcut`, nom
+/// montré par le bureau (portail), combinaison `gpui::Keystroke`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub action: String,
+    pub label: String,
+    pub key: String,
+}
+
+impl Binding {
+    pub fn essential(&self) -> bool {
+        VOICE_ACTIONS.contains(&self.action.as_str())
+    }
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn push(&self) -> bool {
+        self.action == "push"
+    }
+}
+
+/// Action d'un raccourci de son ou de mème.
+pub fn board_action(meme: bool, id: &str) -> String {
+    format!("{}{id}", if meme { MEME_PREFIX } else { SOUND_PREFIX })
+}
+
+/// Son (`false`) ou mème (`true`) visé par une action, avec son identifiant.
+pub fn board_target(action: &str) -> Option<(bool, &str)> {
+    action
+        .strip_prefix(SOUND_PREFIX)
+        .map(|id| (false, id))
+        .or_else(|| action.strip_prefix(MEME_PREFIX).map(|id| (true, id)))
+}
+
 pub fn configure(
     runtime: &Arc<crate::runtime::Runtime>,
     events: async_channel::Sender<Event>,
     enabled: bool,
-    bindings: [String; 3],
+    bindings: Vec<Binding>,
 ) {
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     if let Some(cancel) = CANCEL.lock_or_recover().take() {
@@ -29,6 +70,7 @@ pub fn configure(
     #[cfg(windows)]
     shortcuts_windows::stop();
     let _ = events.try_send(Event::ShortcutsActive(generation, false));
+    let _ = events.try_send(Event::ShortcutsRefused(generation, Vec::new()));
     // Isolated previews exercise the foreground handlers only. Never grab
     // the user's real F8/F9 keys or open the compositor's permission dialog.
     if cfg!(test) {
@@ -62,7 +104,7 @@ pub fn configure(
     #[cfg(windows)]
     {
         let _ = runtime;
-        if bindings.iter().any(|binding| !binding.is_empty()) {
+        if !bindings.is_empty() {
             shortcuts_windows::spawn(events, generation, bindings);
         } else {
             let _ = events.try_send(Event::ShortcutsActive(generation, true));
@@ -87,7 +129,7 @@ async fn portal(
     events: async_channel::Sender<Event>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     generation: u64,
-    bindings: [String; 3],
+    bindings: Vec<Binding>,
 ) -> anyhow::Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
@@ -118,23 +160,20 @@ async fn portal(
     let session = tokio::select! { result = portal.create_session(Default::default()) => result?, _ = &mut cancel => return Ok(()) };
     let mut activated = std::pin::pin!(portal.receive_activated().await?);
     let mut deactivated = std::pin::pin!(portal.receive_deactivated().await?);
-    let triggers = bindings.each_ref().map(|binding| portal_trigger(binding));
-    let entries = [
-        ("mute", t("gpui.ui.mute_or_unmute_the_microphone")),
-        ("deafen", t("gpui.ui.toggle_deafen")),
-        ("push", t("gpui.ui.push_to_talk")),
-    ];
-    let ids: Vec<_> = entries
+    let ids: Vec<_> = bindings
         .iter()
-        .zip(bindings.iter())
-        .map(|((action, _), key)| shortcut_id(action, key))
+        .map(|binding| shortcut_id(&binding.action, &binding.key))
         .collect();
-    let shortcuts: Vec<_> = entries
+    let triggers: Vec<_> = bindings
+        .iter()
+        .map(|binding| portal_trigger(&binding.key))
+        .collect();
+    let shortcuts: Vec<_> = bindings
         .iter()
         .enumerate()
-        .filter(|(i, _)| !bindings[*i].is_empty())
-        .map(|(i, (_, label))| {
-            NewShortcut::new(ids[i].clone(), *label).preferred_trigger(triggers[i].as_str())
+        .map(|(i, binding)| {
+            NewShortcut::new(ids[i].clone(), binding.label.as_str())
+                .preferred_trigger(triggers[i].as_str())
         })
         .collect();
     let request = tokio::select! {
@@ -155,13 +194,22 @@ async fn portal(
         .collect();
     if let Some(id) = ids
         .iter()
-        .enumerate()
-        .find(|(i, id)| !bindings[*i].is_empty() && !bound.contains(*id))
-        .map(|(_, id)| id)
+        .zip(&bindings)
+        .find(|(id, binding)| binding.essential() && !bound.contains(*id))
+        .map(|(id, _)| id)
     {
         let _ = session.close().await;
         anyhow::bail!("{}: {id}", t("gpui.shortcutsNotAssigned"));
     }
+    let refused: Vec<String> = ids
+        .iter()
+        .zip(&bindings)
+        .filter(|(id, _)| !bound.contains(*id))
+        .map(|(_, binding)| binding.action.clone())
+        .collect();
+    events
+        .send(Event::ShortcutsRefused(generation, refused))
+        .await?;
     events
         .send(Event::ShortcutsActive(generation, true))
         .await?;
@@ -174,11 +222,10 @@ async fn portal(
         let Some(index) = ids.iter().position(|id| id == &action) else {
             continue;
         };
-        let action = entries[index].0;
         if events
             .send(Event::Shortcut {
                 generation,
-                action: action.into(),
+                action: bindings[index].action.clone(),
                 pressed,
             })
             .await
@@ -192,18 +239,119 @@ async fn portal(
     Ok(())
 }
 
-pub fn bindings(preferences: &crate::config::Preferences) -> [String; 3] {
-    [
-        preferences.mute_shortcut.clone(),
-        preferences.deafen_shortcut.clone(),
-        if preferences.push_to_talk {
-            preferences.push_shortcut.clone()
+/// Tout ce qu'il faut enregistrer, dans l'ordre : voix, bascules des boards,
+/// puis sons et mèmes. Une combinaison vide n'est jamais enregistrée.
+pub fn bindings(preferences: &crate::config::Preferences) -> Vec<Binding> {
+    let mut list = Vec::new();
+    let mut add = |action: String, label: String, key: &str| {
+        if !key.is_empty() {
+            list.push(Binding {
+                action,
+                label,
+                key: key.to_owned(),
+            });
+        }
+    };
+    add(
+        "mute".into(),
+        t("gpui.ui.mute_or_unmute_the_microphone").into(),
+        &preferences.mute_shortcut,
+    );
+    add(
+        "deafen".into(),
+        t("gpui.ui.toggle_deafen").into(),
+        &preferences.deafen_shortcut,
+    );
+    if preferences.push_to_talk {
+        add(
+            "push".into(),
+            t("gpui.ui.push_to_talk").into(),
+            &preferences.push_shortcut,
+        );
+    }
+    add(
+        TOGGLE_SOUNDBOARD.into(),
+        t("gpui.boardShortcuts.toggleSoundboard").into(),
+        &preferences.soundboard_shortcut,
+    );
+    add(
+        TOGGLE_MEMEBOARD.into(),
+        t("gpui.boardShortcuts.toggleMemeboard").into(),
+        &preferences.memeboard_shortcut,
+    );
+    for entry in &preferences.board_shortcuts {
+        let name = if entry.label.trim().is_empty() {
+            t(if entry.meme {
+                "gpui.boardShortcuts.unnamedMeme"
+            } else {
+                "gpui.boardShortcuts.unnamedSound"
+            })
+            .to_owned()
         } else {
-            String::new()
-        },
-    ]
+            entry.label.clone()
+        };
+        add(
+            board_action(entry.meme, &entry.id),
+            crate::i18n::args(
+                if entry.meme {
+                    "gpui.boardShortcuts.playMeme"
+                } else {
+                    "gpui.boardShortcuts.playSound"
+                },
+                &[("name", name)],
+            ),
+            &entry.key,
+        );
+    }
+    list
 }
+
+/// Combinaison utilisable en raccourci global : Ctrl, Alt ou Super, ou une
+/// touche de fonction seule. Une touche simple bloquerait la saisie.
+pub fn global_combo(key: &gpui::Keystroke) -> bool {
+    key.modifiers.control
+        || key.modifiers.alt
+        || key.modifiers.platform
+        || key.key.starts_with('f') && key.key[1..].parse::<u8>().is_ok()
+}
+
+/// Combinaison lisible (`Ctrl+Maj+B`, `F6`), pour les cartes et les
+/// Paramètres.
+pub fn display(key: &str) -> String {
+    if key.is_empty() {
+        return String::new();
+    }
+    key.split('-')
+        .map(|part| match part {
+            "ctrl" | "control" => "Ctrl".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "shift" => t("gpui.boardShortcuts.shift").to_owned(),
+            "super" | "cmd" | "win" | "platform" => {
+                if cfg!(windows) { "Win".to_owned() } else { "Super".to_owned() }
+            }
+            "space" => t("gpui.boardShortcuts.space").to_owned(),
+            "" => "-".to_owned(),
+            _ if part.starts_with('f') && part[1..].parse::<u8>().is_ok() => part.to_uppercase(),
+            _ => {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().chain(chars).collect(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 fn shortcut_id(action: &str, key: &str) -> String {
+    // Sons et mèmes : l'identifiant d'événement (`$…`, parfois `:serveur`)
+    // est réduit à des caractères sûrs pour la configuration du bureau.
+    // `mute`, `deafen` et `push` gardent leur identifiant d'avant.
+    let action: String = action
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+        .collect();
     format!(
         "sion-gpui-{action}-{}",
         key.chars()
@@ -283,6 +431,54 @@ mod tests {
         assert!(required_modifiers_held(gpui::Modifiers::default(), "f10"));
     }
     #[test]
+    fn boards_toggles_and_entries_follow_the_voice_actions() {
+        let mut prefs = crate::config::Preferences::default();
+        prefs.soundboard_shortcut = "ctrl-f7".into();
+        prefs.board_shortcuts = vec![
+            crate::config::BoardShortcut {
+                id: "$son:sion.test".into(),
+                meme: false,
+                key: "ctrl-1".into(),
+                label: "Bravo".into(),
+            },
+            crate::config::BoardShortcut {
+                id: "$meme:sion.test".into(),
+                meme: true,
+                key: String::new(),
+                label: "Vide".into(),
+            },
+        ];
+        let list = bindings(&prefs);
+        let actions: Vec<_> = list.iter().map(|binding| binding.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            ["mute", "deafen", TOGGLE_SOUNDBOARD, "board-sound:$son:sion.test"]
+        );
+        assert!(list[0].essential() && !list[2].essential() && !list[3].essential());
+        assert_eq!(board_target(&list[3].action), Some((false, "$son:sion.test")));
+        assert_eq!(board_target(&board_action(true, "$m")), Some((true, "$m")));
+        assert_eq!(board_target("mute"), None);
+        // Deux sons sur la même touche n'existent pas ; deux touches pour le
+        // même son non plus : l'identifiant du portail reste unique.
+        assert_ne!(
+            shortcut_id(&board_action(false, "$a"), "ctrl-1"),
+            shortcut_id(&board_action(false, "$b"), "ctrl-2")
+        );
+    }
+
+    #[test]
+    fn combinations_read_like_keys() {
+        assert_eq!(display("f6"), "F6");
+        assert_eq!(display("ctrl-2"), "Ctrl+2");
+        assert_eq!(display("alt-shift-t").split('+').count(), 3);
+        assert_eq!(display(""), "");
+        assert!(global_combo(&gpui::Keystroke::parse("ctrl-2").unwrap()));
+        assert!(global_combo(&gpui::Keystroke::parse("f6").unwrap()));
+        assert!(!global_combo(&gpui::Keystroke::parse("a").unwrap()));
+        assert!(!global_combo(&gpui::Keystroke::parse("shift-a").unwrap()));
+    }
+
+    #[test]
     fn portal_and_window_use_the_same_recorded_combination() {
         assert_eq!(portal_trigger("ctrl-alt-m"), "CTRL+ALT+m");
         assert_eq!(portal_trigger("f8"), "F8");
@@ -296,10 +492,21 @@ mod tests {
         ));
         assert_ne!(shortcut_id("mute", "f8"), shortcut_id("mute", "ctrl-alt-m"));
         assert_ne!(shortcut_id("mute", "f8"), shortcut_id("deafen", "f8"));
+        assert_eq!(shortcut_id("mute", "f8"), "sion-gpui-mute-f8");
+        assert_eq!(
+            shortcut_id(&board_action(false, "$Ab_c-9:sion.test"), "ctrl-1"),
+            "sion-gpui-board-sound--Ab_c-9-sion.test-ctrl-1"
+        );
         let mut prefs = crate::config::Preferences::default();
-        assert_eq!(bindings(&prefs)[2], "");
+        let push = |prefs: &crate::config::Preferences| {
+            bindings(prefs)
+                .into_iter()
+                .find(|binding| binding.action == "push")
+                .map(|binding| binding.key)
+        };
+        assert_eq!(push(&prefs), None);
         prefs.push_to_talk = true;
-        assert_eq!(bindings(&prefs)[2], "f10");
+        assert_eq!(push(&prefs).as_deref(), Some("f10"));
         assert!(!matches(
             &gpui::Keystroke::parse("f8").unwrap(),
             "ctrl-alt-m"

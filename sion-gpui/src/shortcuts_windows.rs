@@ -43,9 +43,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::backend::Event;
 use crate::i18n::t;
 
-/// Bindings order produced by `shortcuts::bindings`.
-const ACTIONS: [&str; 3] = ["mute", "deafen", "push"];
-const PUSH_SLOT: usize = 2;
 const POLL_INTERVAL: Duration = Duration::from_millis(15);
 const KEY_DOWN_MASK: u16 = 0x8000;
 /// Serialises `spawn`/`stop`: only one worker may own the hotkey ids.
@@ -59,8 +56,10 @@ struct Resolved {
     id: i32,
     modifiers: HOT_KEY_MODIFIERS,
     vk: u32,
-    action: &'static str,
+    action: String,
     push: bool,
+    /// Muet, sourdine, parler : un refus fait tout repasser par la fenêtre.
+    essential: bool,
 }
 
 /// Stop the worker installed by a previous generation. The worker
@@ -92,33 +91,39 @@ fn stop_locked() {
 pub(crate) fn spawn(
     events: async_channel::Sender<Event>,
     generation: u64,
-    bindings: [String; 3],
+    bindings: Vec<crate::shortcuts::Binding>,
 ) -> u32 {
     let _lifecycle = LIFECYCLE.lock_or_recover();
     stop_locked();
 
     let layout = unsafe { GetKeyboardLayout(0) };
     let mut hotkeys = Vec::new();
-    for (slot, spec) in bindings.iter().enumerate() {
-        if spec.is_empty() {
-            continue;
-        }
-        match keystroke_to_hotkey(spec, layout) {
+    let mut refused = Vec::new();
+    for (slot, binding) in bindings.iter().enumerate() {
+        match keystroke_to_hotkey(&binding.key, layout) {
             Some((modifiers, vk)) => hotkeys.push(Resolved {
                 id: slot as i32 + 1,
                 modifiers,
                 vk,
-                action: ACTIONS[slot],
-                push: slot == PUSH_SLOT,
+                action: binding.action.clone(),
+                push: binding.push(),
+                essential: binding.essential(),
             }),
-            None => {
+            None if binding.essential() => {
                 fail(
                     &events,
                     generation,
-                    ACTIONS[slot],
+                    &binding.action,
                     "aucune touche sur la disposition active",
                 );
                 return 0;
+            }
+            None => {
+                log::warn!(
+                    "[Sion][raccourcis] {}: aucune touche sur la disposition active",
+                    binding.action
+                );
+                refused.push(binding.action.clone());
             }
         }
     }
@@ -126,7 +131,7 @@ pub(crate) fn spawn(
     let (tid_tx, tid_rx) = mpsc::channel::<u32>();
     let spawned = thread::Builder::new()
         .name("sion-global-shortcuts".into())
-        .spawn(move || run(events, generation, hotkeys, tid_tx));
+        .spawn(move || run(events, generation, hotkeys, refused, tid_tx));
     if let Err(error) = spawned {
         log::warn!("[Sion][raccourcis] fil indisponible: {error}");
         return 0;
@@ -167,6 +172,7 @@ fn run(
     events: async_channel::Sender<Event>,
     generation: u64,
     hotkeys: Vec<Resolved>,
+    mut refused: Vec<String>,
     tid_tx: mpsc::Sender<u32>,
 ) {
     unsafe {
@@ -190,21 +196,31 @@ fn run(
                     );
                     registered.push(hotkey.id);
                 }
-                Err(error) => {
+                Err(error) if hotkey.essential => {
                     for id in &registered {
                         let _ = UnregisterHotKey(None, *id);
                     }
                     fail(
                         &events,
                         generation,
-                        hotkey.action,
+                        &hotkey.action,
                         &format!("RegisterHotKey: {error}"),
                     );
                     finish(thread_id);
                     return;
                 }
+                // Son, mème ou bascule pris par une autre application : les
+                // autres raccourcis restent actifs, la ligne est signalée.
+                Err(error) => {
+                    log::warn!(
+                        "[Sion][raccourcis] {} refusé : RegisterHotKey: {error}",
+                        hotkey.action
+                    );
+                    refused.push(hotkey.action.clone());
+                }
             }
         }
+        send(&events, Event::ShortcutsRefused(generation, refused));
         send(&events, Event::ShortcutsActive(generation, true));
 
         let push = hotkeys.iter().find(|hotkey| hotkey.push).cloned();
@@ -225,13 +241,16 @@ fn run(
                 }
                 if message.message == WM_HOTKEY {
                     let id = message.wParam.0 as i32;
-                    if let Some(hotkey) = hotkeys.iter().find(|hotkey| hotkey.id == id) {
+                    if let Some(hotkey) = hotkeys
+                        .iter()
+                        .find(|hotkey| hotkey.id == id && registered.contains(&id))
+                    {
                         if !hotkey.push {
-                            press(&events, generation, hotkey.action, true);
+                            press(&events, generation, &hotkey.action, true);
                         } else if !pushed {
                             pushed = true;
                             checked = Instant::now();
-                            press(&events, generation, hotkey.action, true);
+                            press(&events, generation, &hotkey.action, true);
                         }
                     }
                 } else {
@@ -249,7 +268,7 @@ fn run(
                 checked = Instant::now();
                 if let Some(hotkey) = push.as_ref() {
                     if !combination_held(hotkey.vk, hotkey.modifiers) {
-                        press(&events, generation, hotkey.action, false);
+                        press(&events, generation, &hotkey.action, false);
                         pushed = false;
                     }
                 }

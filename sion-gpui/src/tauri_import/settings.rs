@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::config::{CustomTheme, ParticipantVolume, Preferences};
+use crate::config::{BoardShortcut, CustomTheme, ParticipantVolume, Preferences};
 
 use super::ImportReport;
 
@@ -208,6 +208,7 @@ pub fn map_tauri(
     }
 
     map_active_space(storage, prefs, report);
+    map_board_hotkeys(storage, prefs, report);
 
     // Clés volontairement sans équivalent. `sion_auth_credentials_rust` n'est
     // jamais lue (filtrée dès le lecteur), on ne consigne que son nom.
@@ -227,10 +228,6 @@ pub fn map_tauri(
         (
             "sion-headset-action",
             "bouton de casque Android, sans équivalent sur ordinateur",
-        ),
-        (
-            "sion.soundboard.hotkeys",
-            "raccourcis globaux par son : GPUI n'a pas de raccourcis soundboard",
         ),
         (
             "sion_last_username",
@@ -259,12 +256,85 @@ pub fn map_tauri(
         .imported
         .keys()
         .map(|key| key.split('.').next().unwrap_or(key).to_owned())
+        .chain(report.imported.keys().cloned())
         .chain(report.ignored.iter().map(|entry| entry.key.clone()))
         .collect();
     for key in storage.keys() {
         if !connues.contains(key) && !key.starts_with("sion_hierarchies:") {
             report.ignore(key, "aucun équivalent GPUI");
         }
+    }
+}
+
+/// `sion.soundboard.hotkeys` : `{eventId: "Ctrl+Digit1"}`, sons seulement
+/// (Tauri n'avait pas de raccourcis de mèmes). Le nom de chaque son arrive
+/// avec la board ; une combinaison introuvable, simple, déjà prise par la
+/// voix ou par un autre son n'est pas reprise.
+fn map_board_hotkeys(
+    storage: &BTreeMap<String, String>,
+    prefs: &mut Preferences,
+    report: &mut ImportReport,
+) {
+    const KEY: &str = "sion.soundboard.hotkeys";
+    let Some(raw) = storage.get(KEY) else {
+        return;
+    };
+    let Some(map) = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|value| value.as_object().cloned())
+    else {
+        report.ignore(KEY, "JSON illisible");
+        return;
+    };
+    let mut skipped = 0usize;
+    let mut added = 0usize;
+    for (id, combo) in &map {
+        let Some(combo) = combo.as_str() else {
+            skipped += 1;
+            continue;
+        };
+        let Some(key) = shortcut_to_gpui(combo) else {
+            skipped += 1;
+            continue;
+        };
+        let Some(parsed) = crate::shortcuts::parse(&key) else {
+            skipped += 1;
+            continue;
+        };
+        let taken = [
+            &prefs.mute_shortcut,
+            &prefs.deafen_shortcut,
+            &prefs.push_shortcut,
+            &prefs.soundboard_shortcut,
+            &prefs.memeboard_shortcut,
+        ]
+        .into_iter()
+        .any(|other| crate::shortcuts::matches(&parsed, other))
+            || prefs
+                .board_shortcuts
+                .iter()
+                .any(|entry| entry.id == *id || crate::shortcuts::matches(&parsed, &entry.key));
+        if id.is_empty() || !crate::shortcuts::global_combo(&parsed) || taken {
+            skipped += 1;
+            continue;
+        }
+        prefs.board_shortcuts.push(BoardShortcut {
+            id: id.clone(),
+            meme: false,
+            key,
+            label: String::new(),
+        });
+        added += 1;
+    }
+    if added > 0 {
+        imported(report, KEY, "board_shortcuts");
+    } else if !map.is_empty() {
+        report.ignore(KEY, "aucune combinaison utilisable par GPUI");
+    }
+    if skipped > 0 {
+        report.notes.push(format!(
+            "{skipped} raccourci(s) de son non repris (touche simple, ponctuation, pavé numérique ou déjà prise)"
+        ));
     }
 }
 
@@ -1025,19 +1095,55 @@ mod tests {
     }
 
     #[test]
+    fn sound_hotkeys_are_kept_when_gpui_can_register_them() {
+        let mut prefs = Preferences::default();
+        let mut report = ImportReport::default();
+        let hotkeys = json!({
+            "$a:sion.test": "Ctrl+Digit1",
+            "$b:sion.test": "F6",
+            "$c:sion.test": "KeyA",
+            "$d:sion.test": "F8",
+            "$e:sion.test": "Ctrl+Backquote",
+            "$f:sion.test": "Alt+Shift+KeyT",
+            "$g:sion.test": "Ctrl+1",
+        })
+        .to_string();
+        let values = storage(json!({}), &[("sion.soundboard.hotkeys", &hotkeys)]);
+        map_tauri(&values, &mut prefs, &mut report);
+        let kept: Vec<_> = prefs
+            .board_shortcuts
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.key.as_str(), entry.meme))
+            .collect();
+        // Touche simple, Muet (F8), ponctuation et doublon de Ctrl+1 écartés.
+        assert_eq!(
+            kept,
+            [
+                ("$a:sion.test", "ctrl-1", false),
+                ("$b:sion.test", "f6", false),
+                ("$f:sion.test", "shift-alt-t", false),
+            ]
+        );
+        assert_eq!(
+            report.imported.get("sion.soundboard.hotkeys").map(String::as_str),
+            Some("board_shortcuts")
+        );
+        assert!(!report
+            .ignored
+            .iter()
+            .any(|entry| entry.key == "sion.soundboard.hotkeys"));
+        assert!(report.notes.iter().any(|note| note.starts_with("4 ")));
+    }
+
+    #[test]
     fn unknown_keys_and_known_unmapped_keys_get_a_reason() {
         let mut prefs = Preferences::default();
         let mut report = ImportReport::default();
         let mut values = storage(json!({"ttsModel": "chatterbox"}), &[]);
         values.insert("sion-last-read".into(), "{}".into());
-        values.insert("sion.soundboard.hotkeys".into(), "{}".into());
         values.insert("inconnue".into(), "x".into());
         map_tauri(&values, &mut prefs, &mut report);
         assert!(report.ignored.iter().any(|entry| entry.key == "sion-last-read"));
-        assert!(report
-            .ignored
-            .iter()
-            .any(|entry| entry.key == "sion.soundboard.hotkeys"));
         assert!(report
             .ignored
             .iter()

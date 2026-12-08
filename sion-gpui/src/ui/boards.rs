@@ -696,6 +696,23 @@ impl SionApp {
         } else {
             visual = visual.child(entry.emoji.clone());
         }
+        let shortcut = self
+            .board_shortcut(meme, &id)
+            .map(|shortcut| shortcut.key.clone());
+        if shortcut.is_none() {
+            self.forget_preview_bounds(&format!("board-keycap-{id}"));
+        }
+        // Mème : la touche coiffe la vignette, en haut à gauche (les actions
+        // occupent la droite au survol).
+        if meme && let Some(key) = &shortcut {
+            visual = visual.child(
+                self.keycap(key, true)
+                    .absolute()
+                    .top(px(4.))
+                    .left(px(4.))
+                    .child(self.record_bounds(&format!("board-keycap-{id}"))),
+            );
+        }
         let mut description = div()
             .min_w_0()
             .when(horizontal, |d| d.flex_1())
@@ -790,6 +807,16 @@ impl SionApp {
             .on_click(cx.listener(move |this, _, window, cx| this.act(play.clone(), window, cx)))
             .child(visual)
             .child(description);
+        // Son : la touche en bas à droite de la carte.
+        if !meme && let Some(key) = &shortcut {
+            card = card.child(
+                self.keycap(key, true)
+                    .absolute()
+                    .bottom(px(8.))
+                    .right(px(8.))
+                    .child(self.record_bounds(&format!("board-keycap-{id}"))),
+            );
+        }
         if entry.can_edit || entry.can_delete {
             let mut actions = div()
                 .id(SharedString::from(format!("board-actions-{id}")))
@@ -846,19 +873,48 @@ impl SionApp {
             }
             card = card.child(actions);
         }
-        let mut items = vec![(
-            if favorites.contains(&id) {
+        // Clic droit : raccourci, puis favoris et Modifier, puis Supprimer.
+        let mut items: Vec<Option<CardMenuItem>> = vec![Some(CardMenuItem {
+            probe: "shortcut",
+            label: match &shortcut {
+                Some(key) => t_args(
+                    "gpui.boardShortcuts.menuChange",
+                    &[("combo", crate::shortcuts::display(key))],
+                ),
+                None => t("gpui.boardShortcuts.menuAssign").to_owned(),
+            },
+            icon: IconName::Keyboard,
+            action: UiAction::BoardShortcutOpen(meme, id.clone()),
+            danger: false,
+        })];
+        if shortcut.is_some() {
+            items.push(Some(CardMenuItem {
+                probe: "remove-shortcut",
+                label: t("gpui.boardShortcuts.menuRemove").to_owned(),
+                icon: IconName::X,
+                action: UiAction::BoardShortcutClear(meme, id.clone()),
+                danger: false,
+            }));
+        }
+        items.push(None);
+        items.push(Some(CardMenuItem {
+            probe: "favorite",
+            label: if favorites.contains(&id) {
                 t("gpui.ui.remove_from_favorites")
             } else {
                 t("gpui.ui.add_to_favorites")
             }
             .to_owned(),
-            UiAction::BoardFavorite(meme, id.clone()),
-        )];
+            icon: IconName::Pin,
+            action: UiAction::BoardFavorite(meme, id.clone()),
+            danger: false,
+        }));
         if entry.can_edit {
-            items.push((
-                t("memeboard.edit").into(),
-                UiAction::Form(
+            items.push(Some(CardMenuItem {
+                probe: "edit",
+                label: t("memeboard.edit").into(),
+                icon: IconName::Pencil,
+                action: UiAction::Form(
                     if meme {
                         FormKind::EditMeme
                     } else {
@@ -866,20 +922,58 @@ impl SionApp {
                     },
                     id.clone(),
                 ),
-            ));
+                danger: false,
+            }));
+        }
+        if entry.can_delete {
+            items.push(None);
+            items.push(Some(CardMenuItem {
+                probe: "delete",
+                label: t("memeboard.delete").into(),
+                icon: IconName::Trash,
+                action: UiAction::Form(FormKind::DeleteBoardEntry, id.clone()),
+                danger: true,
+            }));
         }
         let view = cx.entity().downgrade();
+        let bounds = self.module_bounds.clone();
+        #[cfg(debug_assertions)]
+        let trace = self
+            .preview_mode
+            .then(|| self.backend.directory.join("preview-layout.json"));
+        #[cfg(not(debug_assertions))]
+        let trace: Option<std::path::PathBuf> = None;
         card.child(self.record_bounds(&format!("board-card-{id}")))
             .context_menu(move |mut menu, _, _| {
-                for (label, action) in &items {
+                menu = menu.min_w(px(220.)).max_w(px(320.));
+                for item in &items {
+                    let Some(item) = item else {
+                        menu = menu.separator();
+                        continue;
+                    };
                     let view = view.clone();
-                    let action = action.clone();
-                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                view.update(cx, |this, cx| this.act(action.clone(), window, cx));
-                        },
-                    ));
+                    let action = item.action.clone();
+                    let label = item.label.clone();
+                    let color = item.danger.then_some(p.error);
+                    let bounds = bounds.clone();
+                    let trace = trace.clone();
+                    let probe = format!("board-menu-{}", item.probe);
+                    let entry = PopupMenuItem::element(move |_, _| {
+                        div()
+                            .when_some(color, |d, color| d.text_color(color))
+                            .child(label.clone())
+                            .child(desktop::bounds_probe(
+                                bounds.clone(),
+                                trace.clone(),
+                                probe.clone(),
+                            ))
+                    })
+                    .icon(Icon::new(item.icon).when_some(color, |icon, color| {
+                        icon.text_color(color)
+                    }));
+                    menu = menu.item(entry.on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| this.act(action.clone(), window, cx));
+                    }));
                 }
                 menu
             })
@@ -920,7 +1014,28 @@ impl SionApp {
                     cx,
                 )
                 .p(px(4.))
-                .text_color(if enabled { p.text } else { p.error }),
+                .text_color(if enabled { p.text } else { p.error })
+                .tooltip({
+                    // Interrupteur : dire ce qu'il coupe, et sa touche.
+                    let mut text = t(match (meme, enabled) {
+                        (false, true) => "gpui.boardShortcuts.disableSoundboard",
+                        (false, false) => "gpui.boardShortcuts.enableSoundboard",
+                        (true, true) => "gpui.boardShortcuts.disableMemeboard",
+                        (true, false) => "gpui.boardShortcuts.enableMemeboard",
+                    })
+                    .to_owned();
+                    let key = if meme {
+                        &self.preferences.memeboard_shortcut
+                    } else {
+                        &self.preferences.soundboard_shortcut
+                    };
+                    if !key.is_empty() {
+                        text = format!("{text} · {}", crate::shortcuts::display(key));
+                    }
+                    move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                    }
+                }),
             )
             .child(
                 div()
@@ -1443,4 +1558,15 @@ mod tests_droits_boards {
         assert_eq!(tts_model_label("qwen3_tts"), "Qwen3-TTS");
         assert_eq!(tts_model_label("modele-inconnu"), "modele-inconnu");
     }
+}
+
+/// Entrée du menu du clic droit d'une carte de son ou de mème.
+#[derive(Clone)]
+struct CardMenuItem {
+    /// Sonde `board-menu-{probe}` (géométrie d'aperçu).
+    probe: &'static str,
+    label: String,
+    icon: IconName,
+    action: UiAction,
+    danger: bool,
 }

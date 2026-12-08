@@ -11,6 +11,7 @@ mod autocomplete;
 mod backgrounds;
 mod board_editor;
 mod board_import;
+mod board_shortcuts;
 mod boards;
 mod camera_effects_ui;
 mod camera_preview;
@@ -434,6 +435,14 @@ enum UiAction {
     BoardVolume(bool, f32),
     BoardEnabled(bool),
     RecordShortcut(&'static str),
+    /// Retire la touche d'une bascule de board (`toggle-sound`, `toggle-meme`).
+    ClearShortcut(&'static str),
+    /// Raccourci d'un son (`false`) ou d'un mème (`true`), board_shortcuts.rs.
+    BoardShortcutOpen(bool, String),
+    BoardShortcutClear(bool, String),
+    BoardShortcutRetry,
+    BoardShortcutSave,
+    BoardShortcutCancel,
     Language(&'static str),
     SettingValue(&'static str, String),
     SettingNumber(&'static str, f32),
@@ -859,6 +868,9 @@ pub struct SionApp {
     admin: admin_menu::AdminState,
     #[cfg(debug_assertions)]
     preview_render_count: u64,
+    /// Aperçu : actions de raccourcis de boards exécutées (harnais).
+    #[cfg(debug_assertions)]
+    preview_board_shortcut_log: Vec<String>,
     #[cfg(debug_assertions)]
     preview_background_ticks: u64,
     #[cfg(debug_assertions)]
@@ -904,6 +916,13 @@ pub struct SionApp {
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
     recording_shortcut: Option<&'static str>,
+    /// Fenêtre de capture du raccourci d'un son ou d'un mème.
+    board_shortcut_capture: Option<board_shortcuts::Capture>,
+    /// Actions refusées par le système (touche prise ailleurs).
+    refused_shortcuts: Vec<String>,
+    /// Son ou mème dont la suppression est demandée : son raccourci part
+    /// quand la board relue ne le contient plus.
+    board_delete_pending: Option<(Option<String>, String)>,
     account_subscription: Option<Subscription>,
     module_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     drop_target: Option<desktop::DropTarget>,
@@ -1614,6 +1633,8 @@ impl SionApp {
             #[cfg(debug_assertions)]
             preview_render_count: 0,
             #[cfg(debug_assertions)]
+            preview_board_shortcut_log: Vec::new(),
+            #[cfg(debug_assertions)]
             preview_background_ticks: 0,
             #[cfg(debug_assertions)]
             preview_texture_reuses: 0,
@@ -1649,6 +1670,9 @@ impl SionApp {
             hover_closing: false,
             hover_pointer: point(px(0.), px(0.)),
             recording_shortcut: None,
+            board_shortcut_capture: None,
+            refused_shortcuts: Vec::new(),
+            board_delete_pending: None,
             account_subscription: None,
             module_bounds: Rc::default(),
             drop_target: None,
@@ -3135,6 +3159,7 @@ impl SionApp {
                 self.sounds = sounds;
                 self.memes = memes;
                 self.board_can_upload = can_upload;
+                self.refresh_board_shortcuts();
                 // Droits ou galerie relus : le formulaire ne survit pas à une
                 // perte d'écriture ni à un changement de board.
                 let fermeture = self.voice_panel_invalider(self.board_can_upload);
@@ -3580,6 +3605,12 @@ impl SionApp {
                     }
                 }
             }
+            Event::ShortcutsRefused(generation, refused) => {
+                if crate::shortcuts::is_current(generation) && self.refused_shortcuts != refused {
+                    self.refused_shortcuts = refused;
+                    cx.notify();
+                }
+            }
             Event::Shortcut {
                 generation,
                 action,
@@ -3590,6 +3621,9 @@ impl SionApp {
                         ("mute", true) => self.act(UiAction::Mute, window, cx),
                         ("deafen", true) => self.act(UiAction::Deafen, window, cx),
                         ("push", pressed) => self.act(UiAction::Push(pressed), window, cx),
+                        (action, true) => {
+                            self.run_board_shortcut(action, window, cx);
+                        }
                         _ => {}
                     }
                 }
@@ -4441,9 +4475,41 @@ impl SionApp {
             }
             UiAction::MemberMenu(action) => self.member_menu_action(action, window, cx),
             UiAction::RecordShortcut(kind) => {
+                self.board_shortcut_capture = None;
                 self.recording_shortcut = Some(kind);
                 self.focus.focus(window, cx);
             }
+            UiAction::ClearShortcut(kind) => {
+                match kind {
+                    "toggle-sound" => self.preferences.soundboard_shortcut.clear(),
+                    "toggle-meme" => self.preferences.memeboard_shortcut.clear(),
+                    _ => return,
+                }
+                self.recording_shortcut = None;
+                self.apply_shortcuts();
+            }
+            UiAction::BoardShortcutOpen(meme, id) => {
+                self.open_board_shortcut(meme, id, window, cx);
+            }
+            UiAction::BoardShortcutClear(meme, id) => {
+                self.clear_board_shortcut(meme, &id);
+                if self
+                    .board_shortcut_capture
+                    .as_ref()
+                    .is_some_and(|capture| capture.meme == meme && capture.id == id)
+                {
+                    self.board_shortcut_capture = None;
+                }
+            }
+            UiAction::BoardShortcutRetry => {
+                if let Some(capture) = self.board_shortcut_capture.as_mut() {
+                    capture.key = None;
+                    capture.issue = None;
+                }
+                self.focus.focus(window, cx);
+            }
+            UiAction::BoardShortcutSave => self.save_board_shortcut(),
+            UiAction::BoardShortcutCancel => self.board_shortcut_capture = None,
             UiAction::ThemeFile(export) => {
                 self.backend.dispatch(Action::ThemeFile(if export {Some(json!({"format":1,"name":"Sion","id":self.preferences.theme_id,"mode":if self.preferences.dark{"dark"}else{"light"},"tokens":theme::tokens(&self.preferences)}))}else{None}));
             }
@@ -7686,6 +7752,13 @@ impl Render for SionApp {
             .bg(self.palette.background)
             .text_color(self.palette.text)
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+                // Échap pendant une capture de touche : annule la capture
+                // seulement (la liaison passe avant `capture_key_down`).
+                if this.cancel_key_capture() {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.update_notes_open() {
                     // Les notes de mise à jour sont peintes au-dessus de tout.
                     this.close_update_notes();
@@ -7776,13 +7849,19 @@ impl Render for SionApp {
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                this.act(UiAction::Sidebar, window, cx)
+                if !this.capture_reserved("ctrl-b", cx) {
+                    this.act(UiAction::Sidebar, window, cx)
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
-                this.act(UiAction::Page(Page::Appearance), window, cx)
+                if !this.capture_reserved("ctrl-,", cx) {
+                    this.act(UiAction::Page(Page::Appearance), window, cx)
+                }
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.search.update(cx, |input, cx| input.focus(window, cx))
+                if !this.capture_reserved("ctrl-k", cx) {
+                    this.search.update(cx, |input, cx| input.focus(window, cx))
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleMute, window, cx| {
                 if !this.shortcuts_active {
@@ -7796,6 +7875,13 @@ impl Render for SionApp {
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if this.board_shortcut_capture.is_some() {
+                    if this.capture_board_key(key, cx.platform_info().os) {
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                }
                 if let Some(kind) = this.recording_shortcut {
                     if matches!(
                         key.key.as_str(),
@@ -7826,16 +7912,10 @@ impl Render for SionApp {
                         return;
                     }
                     let value = key.unparse(cx.platform_info().os);
-                    let conflict = [
-                        ("mute", &this.preferences.mute_shortcut),
-                        ("deafen", &this.preferences.deafen_shortcut),
-                        ("push", &this.preferences.push_shortcut),
-                    ]
-                    .iter()
-                    .any(|(other, combo)| *other != kind && crate::shortcuts::matches(key, combo));
-                    if conflict
-                        || matches!(value.as_str(), "ctrl-q" | "ctrl-b" | "ctrl-k" | "ctrl-,")
-                    {
+                    // Voix, bascules des boards, sons et mèmes : une touche
+                    // ne sert qu'une fois (board_shortcuts.rs).
+                    let conflict = board_shortcuts::fixed_conflict(&this.preferences, key, kind);
+                    if conflict || board_shortcuts::RESERVED.contains(&value.as_str()) {
                         this.set_error(
                             t("gpui.ui.this_combination_is_already_in_use_choose_another_key")
                                 .into(),
@@ -7848,6 +7928,8 @@ impl Render for SionApp {
                     match kind {
                         "mute" => this.preferences.mute_shortcut = value,
                         "deafen" => this.preferences.deafen_shortcut = value,
+                        "toggle-sound" => this.preferences.soundboard_shortcut = value,
+                        "toggle-meme" => this.preferences.memeboard_shortcut = value,
                         _ => this.preferences.push_shortcut = value,
                     }
                     this.recording_shortcut = None;
@@ -7942,6 +8024,14 @@ impl Render for SionApp {
                         this.act(UiAction::Push(true), window, cx);
                         cx.stop_propagation();
                     }
+                }
+                // Sons, mèmes et bascules : par la fenêtre sans raccourcis
+                // globaux, ou quand le système a refusé cette touche-là.
+                if let Some(action) = this.window_board_shortcut(key)
+                    && (!this.shortcuts_active || this.refused_shortcuts.contains(&action))
+                {
+                    this.run_board_shortcut(&action, window, cx);
+                    cx.stop_propagation();
                 }
             }))
             .capture_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
@@ -8038,6 +8128,7 @@ impl Render for SionApp {
         root = root.child(self.render_default_channel_menu(window, cx));
         root = root.child(self.render_emoji_picker(window, cx));
         root = root.child(self.render_update_notes(window, cx));
+        root = root.child(self.render_board_shortcut_dialog(window, cx));
         if self.preview_mode && self.preview_label {
             root = root.child(
                 div()
@@ -8215,6 +8306,20 @@ impl Render for SionApp {
                 .map(|directory| directory.status(cx))
                 .unwrap_or(Value::Null);
             interactions["knocked"] = json!(self.preferences.knocked);
+            interactions["board_shortcuts"] = json!({
+                "list": self.preferences.board_shortcuts,
+                "soundboard": self.preferences.soundboard_shortcut,
+                "memeboard": self.preferences.memeboard_shortcut,
+                "soundboard_enabled": self.preferences.soundboard_enabled,
+                "memeboard_enabled": self.preferences.memeboard_enabled,
+                "capture": self.board_shortcut_capture.as_ref().map(|capture| json!({
+                    "meme": capture.meme,
+                    "id": capture.id,
+                    "key": capture.key,
+                    "issue": capture.issue.as_ref().map(|issue| format!("{issue:?}")),
+                })),
+                "log": self.preview_board_shortcut_log,
+            });
             interactions["onboarding"] = self.onboarding_status(cx);
             interactions["account"] = json!({
                 "avatar_uploading": self.avatar_uploading,

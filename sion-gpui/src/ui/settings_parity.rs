@@ -1317,7 +1317,7 @@ impl SionApp {
             } else if empty && value.is_empty() {
                 t("settings.none").to_owned()
             } else {
-                value.to_uppercase()
+                crate::shortcuts::display(value)
             }
         };
         let mut main = Vec::new();
@@ -1394,6 +1394,70 @@ impl SionApp {
             )
             .into_any_element(),
         ];
+        // Couper la soundboard ou la memeboard d'une touche (aucune par
+        // défaut) : la croix retire la touche.
+        let mut boards = Vec::new();
+        for (kind, label, icon, value) in [
+            (
+                "toggle-sound",
+                "gpui.boardShortcuts.toggleSoundboard",
+                IconName::Soundboard,
+                &self.preferences.soundboard_shortcut,
+            ),
+            (
+                "toggle-meme",
+                "gpui.boardShortcuts.toggleMemeboard",
+                IconName::Memeboard,
+                &self.preferences.memeboard_shortcut,
+            ),
+        ] {
+            let recording = self.recording_shortcut == Some(kind);
+            let text = if recording {
+                t("settings.pressKey").to_owned()
+            } else if value.is_empty() {
+                t("gpui.boardShortcuts.noKey").to_owned()
+            } else {
+                crate::shortcuts::display(value)
+            };
+            let refused = self.refused_shortcuts.iter().any(|action| {
+                action
+                    == if kind == "toggle-sound" {
+                        crate::shortcuts::TOGGLE_SOUNDBOARD
+                    } else {
+                        crate::shortcuts::TOGGLE_MEMEBOARD
+                    }
+            });
+            let mut right = div().flex().items_center().gap(px(6.)).child(
+                self.kit_key(
+                    &format!("record-shortcut-{kind}"),
+                    text,
+                    recording,
+                    UiAction::RecordShortcut(kind),
+                    cx,
+                )
+                .when(refused, |d| d.border_color(self.palette.orange)),
+            );
+            if value.is_empty() {
+                self.forget_preview_bounds(&format!("clear-shortcut-{kind}"));
+            } else {
+                right = right.child(self.kit_icon_button(
+                    format!("clear-shortcut-{kind}"),
+                    IconName::X,
+                    UiAction::ClearShortcut(kind),
+                    Some("gpui.boardShortcuts.clearToggle"),
+                    cx,
+                ));
+            }
+            boards.push(
+                self.kit_row(
+                    icon,
+                    t(label),
+                    refused.then(|| SharedString::from(t("gpui.boardShortcuts.refusedShort"))),
+                    Some(right.into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
         div()
             .flex()
             .flex_col()
@@ -1407,6 +1471,12 @@ impl SionApp {
                     .child(self.kit_group("settings-push-card", talk))
                     .child(self.kit_note(t("settings.shortcutHint"))),
             )
+            .child(
+                self.kit_section(Some(t("gpui.boardShortcuts.boardsCaption")))
+                    .child(self.kit_group("settings-board-toggles-card", boards))
+                    .child(self.kit_note(t("gpui.boardShortcuts.toggleHint"))),
+            )
+            .child(self.render_board_shortcut_list(cx))
             .into_any_element()
     }
 }

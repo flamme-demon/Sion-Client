@@ -2612,6 +2612,97 @@ impl SionApp {
                     })
                     .collect();
             }
+            // Raccourcis des sons et des mèmes (board_shortcuts.rs) : deux
+            // modules à droite, quatre raccourcis posés, celui d'un mème
+            // refusé par le système, Couper la soundboard sur Ctrl+F7.
+            // Données fictives.
+            if scenario == "board-shortcuts" || scenario == "board-shortcuts-en" {
+                if scenario.ends_with("-en") {
+                    self.preferences.language = "en".into();
+                    crate::i18n::apply("en");
+                }
+                #[cfg(feature = "native-voice")]
+                {
+                    self.voice.room = Some("!preview-3:sion.test".into());
+                }
+                self.preferences.panels = vec!["soundboard".into(), "memeboard".into()];
+                // Soundboard seule à droite (toutes ses cartes visibles),
+                // memeboard dans la bande du bas.
+                self.preferences
+                    .panel_positions
+                    .insert("soundboard".into(), "right".into());
+                self.preferences
+                    .panel_positions
+                    .insert("memeboard".into(), "bottom".into());
+                self.preferences.layout.set_size("right", 380.);
+                self.board_can_upload = true;
+                let sounds = [
+                    ("Applaudissements", "👏"),
+                    ("Bravo !", "🎉"),
+                    ("Mission accomplie", "🏁"),
+                    ("Roulement de tambour", "🥁"),
+                    ("Fanfare", "🎺"),
+                    ("Rires", "😂"),
+                ];
+                self.sounds = sounds
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, emoji))| Son {
+                        event_id: format!("$sound-sc-{index}"),
+                        mxc_url: format!("mxc://sion.test/sound-sc-{index}"),
+                        label: (*label).into(),
+                        category: "Réactions".into(),
+                        emoji: Some((*emoji).into()),
+                        body: format!("sound-sc-{index}.ogg"),
+                        mimetype: "audio/ogg".into(),
+                        size: 42000,
+                        duration: Some(2400),
+                        sender_id: "@apercu:sion.test".into(),
+                        timestamp: 1793952000000,
+                        gain: 1.,
+                        ref_text: None,
+                        avatar_url: None,
+                        kind: "sound",
+                        tts_model: None,
+                    })
+                    .collect();
+                let memes = [("Ça alors !", "😮"), ("Victoire", "🏆"), ("Bof", "😐"), ("Oups", "🙈")];
+                self.memes = memes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (label, emoji))| Meme {
+                        event_id: format!("$meme-sc-{index}"),
+                        mxc_url: format!("mxc://sion.test/meme-sc-{index}"),
+                        apercu_mxc: None,
+                        label: (*label).into(),
+                        category: "Réactions".into(),
+                        emoji: Some((*emoji).into()),
+                        gain: 1.,
+                        duration_ms: Some(3000),
+                        largeur: Some(256),
+                        hauteur: Some(256),
+                        sender_id: "@apercu:sion.test".into(),
+                        timestamp: 1793952000000,
+                    })
+                    .collect();
+                let shortcut = |id: &str, meme: bool, key: &str, label: &str| {
+                    crate::config::BoardShortcut {
+                        id: id.into(),
+                        meme,
+                        key: key.into(),
+                        label: label.into(),
+                    }
+                };
+                self.preferences.board_shortcuts = vec![
+                    shortcut("$sound-sc-0", false, "ctrl-1", "Applaudissements"),
+                    shortcut("$sound-sc-1", false, "ctrl-2", "Bravo !"),
+                    shortcut("$sound-sc-2", false, "f6", "Mission accomplie"),
+                    shortcut("$meme-sc-1", true, "ctrl-4", "Victoire"),
+                ];
+                self.preferences.soundboard_shortcut = "ctrl-f7".into();
+                self.refused_shortcuts =
+                    vec![crate::shortcuts::board_action(true, "$meme-sc-1")];
+            }
             #[cfg(feature = "native-voice")]
             if scenario.starts_with("soundboard") || scenario.starts_with("memeboard") {
                 self.voice.room = Some("!preview-3:sion.test".into());

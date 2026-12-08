@@ -156,6 +156,7 @@ raison dans le compte rendu.
 | `sion-recent-emojis.recent` | `recent_emojis` | 8 premiers |
 | `sion_last_homeserver` | `server` | chaîne brute, http(s) uniquement |
 | `sion_espace_actif:<mxid>` | `active_space` | espace du compte Tauri (`sion_last_username`) ; ambiguïté = ignorée |
+| `sion.soundboard.hotkeys` | `board_shortcuts` | `{eventId: "Ctrl+Digit1"}` → `ctrl-1`, sons seulement ; touche simple, ponctuation, pavé numérique ou touche déjà prise (voix, autre son) non reprise ; le nom arrive avec la board |
 
 ## Clés sans équivalent (et pourquoi)
 
@@ -165,7 +166,6 @@ raison dans le compte rendu.
 | `sion-last-read` | Identifiants d’événement Matrix ; GPUI mémorise des horodatages (ms). Une conversion exigerait de résoudre chaque événement. |
 | `sion-downloaded-files` | Liste de fichiers déjà ouverts par la WebView Tauri. |
 | `sion-headset-action` | Bouton de casque Android, sans équivalent bureau. |
-| `sion.soundboard.hotkeys` | GPUI n’a pas de raccourcis globaux par son. |
 | `sion_last_username` | Préremplissage de connexion ; GPUI n’a pas de champ. Sert seulement à choisir `sion_espace_actif`. |
 | `i18nextLng` | Cache de détection ; `sion-settings.language` fait foi. |
 | `sion-cache-v4`, `mxjssdk_*`, `sion_hierarchies:*` | Caches reconstruits depuis le serveur. |
