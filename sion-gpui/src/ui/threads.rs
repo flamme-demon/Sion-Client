@@ -856,6 +856,7 @@ impl SionApp {
         root_id: &str,
         summary: &sion_matrix::ResumeFil,
         card: SummaryCard,
+        mine: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.palette;
@@ -869,13 +870,13 @@ impl SionApp {
             .id(SharedString::from(key.clone()))
             .relative()
             .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-            .mt_1()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.act(action.clone(), window, cx)
             }));
         if !separate {
             return line
+                .mt_1()
                 .px_1()
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -883,6 +884,19 @@ impl SionApp {
                 .hover(|d| d.underline())
                 .child(label);
         }
+        // Tiroir sous la bulle : sa teinte, un cran plus sombre (plus clair
+        // au survol), ses couleurs de texte.
+        let bubble = if mine { p.accent_container } else { p.high };
+        let drawer = Hsla { l: (bubble.l - 0.035).max(0.), ..bubble };
+        let hover = Hsla { l: (bubble.l - 0.01).max(0.), ..bubble };
+        let (strong, soft, name_color) = if mine {
+            (p.on_accent_container, p.on_accent_container.opacity(0.72), p.on_accent_container)
+        } else {
+            (p.accent, p.muted, p.text)
+        };
+        // Coins du bas : arrondis du côté opposé à l'auteur, la pointe de la
+        // bulle (4 px) du sien.
+        let line = line.rounded_bl(px(if mine { 20. } else { 4. })).rounded_br(px(if mine { 4. } else { 20. }));
         let mut faces = div().flex().items_center();
         let faces_shown = match card {
             SummaryCard::Full => 3,
@@ -902,7 +916,7 @@ impl SionApp {
                     .when(index > 0, |d| d.ml(px(-5.)))
                     .rounded_full()
                     .border_2()
-                    .border_color(p.card)
+                    .border_color(drawer)
                     .child(self.avatar_tile(url.as_deref(), &name, 20., true)),
             );
         }
@@ -924,7 +938,6 @@ impl SionApp {
                 .unwrap_or_default();
             (reply.user.clone(), text)
         });
-        let hover = p.high;
         if card != SummaryCard::Full {
             // Sous une bulle étroite : visages, « 3 réponses » (ou l'icône
             // des fils et « 3 »), un point s'il y a du nouveau, la flèche.
@@ -939,7 +952,7 @@ impl SionApp {
                     .flex_shrink_0()
                     .size(px(7.))
                     .rounded_full()
-                    .bg(p.accent)
+                    .bg(strong)
                     .when(self.preview_mode, |d| {
                         d.child(self.record_bounds(&format!("thread-badge-summary-{}", key_of(root_id))))
                     })
@@ -947,27 +960,24 @@ impl SionApp {
             return line
                 .flex()
                 .items_center()
+                .when(card == SummaryCard::Mini, |d| d.justify_center())
                 .gap(px(6.))
-                .pl(px(6.))
-                .pr(px(8.))
-                .py(px(5.))
-                .rounded(px(12.))
-                .bg(p.card)
-                .border_1()
-                .border_color(p.border)
+                .px(px(if card == SummaryCard::Mini { 8. } else { 12. }))
+                .py(px(6.))
+                .bg(drawer)
                 .hover(move |d| d.bg(hover))
                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                 .child(faces)
                 .child(
                     div()
-                        .flex_1()
+                        .when(card == SummaryCard::Compact, |d| d.flex_1())
                         .flex()
                         .items_center()
                         .gap(px(3.))
                         .whitespace_nowrap()
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.accent)
+                        .text_color(strong)
                         .when(card == SummaryCard::Mini, |d| {
                             d.child(Icon::new(IconName::MessageCircle).size(px(13.)))
                                 .child(summary.count.to_string())
@@ -978,18 +988,16 @@ impl SionApp {
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(13.))
-                        .text_color(p.muted),
+                        .text_color(soft),
                 );
         }
         line.flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(px(12.))
-            .bg(p.card)
-            .border_1()
-            .border_color(p.border)
+            .gap(px(4.))
+            .px(px(16.))
+            .pt(px(8.))
+            .pb(px(10.))
+            .bg(drawer)
             .hover(move |d| d.bg(hover))
             .child(
                 div()
@@ -1005,7 +1013,7 @@ impl SionApp {
                             .items_center()
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent)
+                            .text_color(strong)
                             .child(div().flex_shrink_0().whitespace_nowrap().child(count_label))
                             .children(latest_label.map(|latest| div().min_w_0().truncate().child(latest))),
                     )
@@ -1013,7 +1021,7 @@ impl SionApp {
                     .child(
                         Icon::new(IconName::ChevronRight)
                             .size(px(14.))
-                            .text_color(p.muted),
+                            .text_color(soft),
                     ),
             )
             .children(last.map(|(name, text)| {
@@ -1021,12 +1029,12 @@ impl SionApp {
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.))
-                    .text_color(p.muted)
+                    .text_color(soft)
                     .child(
                         StyledText::new(format!("{name} : {text}")).with_highlights([(
                             0..name.len(),
                             HighlightStyle {
-                                color: Some(p.text),
+                                color: Some(name_color),
                                 font_weight: Some(FontWeight::SEMIBOLD),
                                 ..Default::default()
                             },

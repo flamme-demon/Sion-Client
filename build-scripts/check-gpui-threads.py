@@ -298,11 +298,12 @@ def separate(window, process, log, destination):
     assert rows["$threads-0"]["unread"] == 1 and rows["$threads-0"]["followed"], rows
     assert rows["$threads-ancien"]["mention"] and rows["$threads-ancien"]["followed"], rows
     before = t.threads()["markers"]["$threads-0"]
-    # La carte de résumé prend la largeur de la bulle : un seul bloc.
+    # Le résumé est un tiroir collé sous la bulle, à sa largeur.
     card, bubble = layout()["thread-summary-threads-0"], layout()["bubble-threads-0"]
     # (bordure d’1 px de la carte non comptée par sa sonde)
     assert abs(card[0] - bubble[0]) <= 1 and abs(card[2] - bubble[2]) <= 2, \
         f"carte de résumé décalée de sa bulle : {card} / {bubble}"
+    assert abs(card[1] - (bubble[1] + bubble[3])) <= 1, f"tiroir décollé de sa bulle : {card} / {bubble}"
     t.capture("salon")
 
     # Ouvrir le fil le lit ; « Nouveau » précède la réponse d'Alex.
@@ -452,6 +453,7 @@ def compact(window, process, log, destination):
         box, bubble = layout()[key], layout()[f"bubble-{message}"]
         # Bordure d'1 px de la carte non comptée par sa sonde.
         assert box[2] <= bubble[2] + 2, f"carte de {message} plus large que sa bulle : {box} / {bubble}"
+        assert abs(box[1] - (bubble[1] + bubble[3])) <= 1, f"tiroir de {message} décollé de sa bulle : {box} / {bubble}"
         if mine:
             assert abs((box[0] + box[2]) - (bubble[0] + bubble[2])) <= 1, f"{message} : carte pas à droite"
         else:

@@ -16,8 +16,9 @@ les préférences GPUI) :
 - **Fils à part** : comme Element, les réponses quittent le salon ; le départ
   porte une carte de résumé (dernières personnes qui ont répondu, « 4
   réponses · dernière à 09:41 », la pastille « N nouvelles » ou « @ toi », la
-  dernière réponse) qui ouvre le fil. La carte a la largeur de la bulle.
-  Sous une bulle étroite elle se réduit (`threads::summary_card`, d'après la
+  dernière réponse) qui ouvre le fil. Ce résumé est un tiroir collé sous
+  la bulle : sa largeur, sa teinte un cran plus sombre, ses couleurs de
+  texte ; la bulle perd ses coins du bas. Sous une bulle étroite il se réduit (`threads::summary_card`, d'après la
   largeur prévue de la bulle) : « visages · 4 réponses › » sous 250 px,
   « visage · icône 4 › » sous 150 px (capture de téléphone) ; un point
   signale du nouveau, le détail passe en infobulle.
