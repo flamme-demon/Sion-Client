@@ -23,6 +23,7 @@ fn logout_cancels_a_draft_before_it_acquires_the_upload_slot() {
             files: vec![],
             text: String::new(),
             reply: None,
+            thread: None,
             caption: false,
             text_transaction: "draft-text".into(),
         }));
@@ -376,7 +377,7 @@ fn encrypted_roundtrip_through_the_gpui_backend() {
         }).await.unwrap();
         peer.execute(Action::More(room.clone())).await.unwrap();
         assert!(backend.core.details_salon(&room).await.unwrap().peut_ecrire);
-        backend.execute(Action::Send { room: room.clone(), text: "Bonjour depuis GPUI 👋".into(), reply: None, edit: None, thread: None, also_in_room: false, transaction: "gpui-roundtrip-1".into() }).await.unwrap();
+        backend.execute(Action::Send { room: room.clone(), text: "Bonjour depuis GPUI 👋".into(), reply: None, edit: None, thread: None, transaction: "gpui-roundtrip-1".into() }).await.unwrap();
         wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bonjour depuis GPUI 👋")).await;
         wait_until(&peer.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bonjour depuis GPUI 👋")).await;
         let original = backend.core.fils_actuels().iter().find(|timeline| timeline.salon == room).unwrap().messages.iter().find(|message| message.text == "Bonjour depuis GPUI 👋").unwrap().event_id.clone();
@@ -392,12 +393,12 @@ fn encrypted_roundtrip_through_the_gpui_backend() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }).await.expect("synchronisation de l'épingle");
-        backend.execute(Action::Send { room: room.clone(), text: "Message modifié".into(), reply: None, edit: Some(original.clone()), thread: None, also_in_room: false, transaction: "gpui-roundtrip-edit".into() }).await.unwrap();
+        backend.execute(Action::Send { room: room.clone(), text: "Message modifié".into(), reply: None, edit: Some(original.clone()), thread: None, transaction: "gpui-roundtrip-edit".into() }).await.unwrap();
         wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.event_id == original && message.text == "Message modifié")).await;
         wait_until(&peer.core, &room, |timeline| timeline.messages.iter().any(|message| message.event_id == original && message.text == "Message modifié")).await;
-        peer.execute(Action::Send { room: room.clone(), text: "Bien reçu depuis le deuxième client".into(), reply: None, edit: None, thread: None, also_in_room: false, transaction: "gpui-peer-reply".into() }).await.unwrap();
+        peer.execute(Action::Send { room: room.clone(), text: "Bien reçu depuis le deuxième client".into(), reply: None, edit: None, thread: None, transaction: "gpui-peer-reply".into() }).await.unwrap();
         wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Bien reçu depuis le deuxième client")).await;
-        backend.execute(Action::Send { room: room.clone(), text: "Réponse chiffrée".into(), reply: Some(original.clone()), edit: None, thread: None, also_in_room: false, transaction: "gpui-roundtrip-reply".into() }).await.unwrap();
+        backend.execute(Action::Send { room: room.clone(), text: "Réponse chiffrée".into(), reply: Some(original.clone()), edit: None, thread: None, transaction: "gpui-roundtrip-reply".into() }).await.unwrap();
         wait_until(&backend.core, &room, |timeline| timeline.messages.iter().any(|message| message.text == "Réponse chiffrée" && message.reply_to.as_ref().is_some_and(|reply| reply.event_id == original))).await;
         backend.execute(Action::Delete { room: room.clone(), event: original.clone() }).await.unwrap();
         wait_until(&backend.core, &room, |timeline| !timeline.messages.iter().any(|message| message.event_id == original)).await;

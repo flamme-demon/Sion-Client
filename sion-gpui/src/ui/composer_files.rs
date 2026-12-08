@@ -318,6 +318,8 @@ impl SionApp {
             return true;
         }
         let text = self.composer.read(cx).value().to_string();
+        // Fil ouvert : fichiers et texte partent dans le fil.
+        let thread = self.open_thread_root().map(str::to_owned);
         let batch = DraftBatch {
             owner: self.user_id().into(),
             request: self.next_request(),
@@ -325,6 +327,7 @@ impl SionApp {
             files,
             text: text.clone(),
             reply: self.reply.clone(),
+            thread,
             caption: !text.trim().is_empty() && self.reply.is_none(),
             text_transaction: uuid::Uuid::new_v4().to_string(),
         };
@@ -335,7 +338,7 @@ impl SionApp {
         self.files.batches.insert(room, batch.clone());
         #[cfg(debug_assertions)]
         if self.preview_mode {
-            let _ = std::fs::write(self.backend.directory.join("preview-draft-send.json"),json!({"request":batch.request,"room":batch.room,"ids":batch.files.iter().map(|f|&f.id).collect::<Vec<_>>(),"text":batch.text,"reply":batch.reply,"caption":batch.caption}).to_string());
+            let _ = std::fs::write(self.backend.directory.join("preview-draft-send.json"),json!({"request":batch.request,"room":batch.room,"ids":batch.files.iter().map(|f|&f.id).collect::<Vec<_>>(),"text":batch.text,"reply":batch.reply,"thread":batch.thread,"caption":batch.caption}).to_string());
             return true;
         }
         self.backend.dispatch(Action::SendDraft(batch));
@@ -348,8 +351,17 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.preferences.drafts.get(&batch.room) == Some(&batch.text) {
-            self.preferences.drafts.remove(&batch.room);
+        match &batch.thread {
+            Some(root) => {
+                if self.thread_panel.drafts.get(root) == Some(&batch.text) {
+                    self.thread_panel.drafts.remove(root);
+                }
+            }
+            None => {
+                if self.preferences.drafts.get(&batch.room) == Some(&batch.text) {
+                    self.preferences.drafts.remove(&batch.room);
+                }
+            }
         }
         if self.preferences.active_room.as_ref() == Some(&batch.room) {
             if self.composer.read(cx).value().as_ref() == batch.text {

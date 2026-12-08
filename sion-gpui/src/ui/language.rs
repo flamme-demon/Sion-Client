@@ -19,20 +19,10 @@ impl SionApp {
         ] {
             input.update(cx, |input, cx| input.set_placeholder(t(key), window, cx));
         }
-        let channel = self
-            .active_room()
-            .map(|room| room.name.clone())
-            .unwrap_or_default();
-        self.composer.update(cx, |input, cx| {
-            input.set_placeholder(
-                t_args("chat.placeholder", &[("channel", channel)]),
-                window,
-                cx,
-            )
-        });
-        self.thread_composer.update(cx, |input, cx| {
-            input.set_placeholder(t("gpui.threads.composerPlaceholder"), window, cx)
-        });
+        // « Message #salon », ou « Répondre dans le fil de … » dans un fil.
+        let placeholder = self.composer_placeholder();
+        self.composer
+            .update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
         self.members_fingerprint = 0;
         self.board_layout_keys = [0; 2];
         window.refresh();

@@ -358,22 +358,16 @@ enum UiAction {
     /// Renvoi manuel d'un message en échec, avec sa transaction d'origine.
     RetryPending(String),
     Reply(String),
-    /// Ouvre le fil lancé par ce message dans le module Fils.
+    /// Ouvre le fil lancé par ce message à la place du salon.
     OpenThread(String),
-    /// Module Fils : retour à la liste des fils du salon.
+    /// Fil ouvert : retour au salon.
     CloseThread,
-    /// Envoie la saisie du module Fils dans le fil ouvert.
-    SendThread,
-    /// Case « Envoyer aussi dans le salon » de la saisie du fil.
-    ThreadAlsoInRoom,
-    /// Joindre des fichiers au fil ouvert.
-    ThreadAttach,
+    /// Bouton Fils de l'en-tête : ouvre ou ferme la liste des fils.
+    ThreadsMenu,
     /// Onglet de la liste des fils : « all », « followed » ou « unread ».
     ThreadFilter(&'static str),
     /// Suivre (`true`) ou ne plus suivre un fil, par son départ.
     FollowThread(String, bool),
-    /// Réagir à un message depuis le module Fils.
-    ThreadReact(String),
     /// Bandeau d'éjection du vocal : rejoindre le salon quitté.
     KickReconnect,
     /// Bandeau d'éjection du vocal : le fermer.
@@ -751,12 +745,9 @@ struct PendingMessage {
     reply: Option<String>,
     edit: Option<String>,
     /// Départ du fil où va le message (`m.thread`), connu à l'envoi : le
-    /// panneau du fil l'y affiche et le mode « Fils à part » le retire du
+    /// fil ouvert l'y affiche et le mode « Fils à part » le retire du
     /// salon. Un renvoi garde le même fil.
     thread: Option<String>,
-    /// Envoi au fil « aussi dans le salon » : visible dans le salon même en
-    /// « Fils à part ».
-    also_in_room: bool,
     error: Option<String>,
     server_event: Option<String>,
     /// Heure de l'envoi (ms) : place et regroupe la bulle comme un message.
@@ -797,7 +788,6 @@ fn retry_action(pending: &PendingMessage) -> Option<Action> {
         reply: reply.map(str::to_owned),
         edit: edit.map(str::to_owned),
         thread: pending.thread.clone(),
-        also_in_room: pending.also_in_room,
         transaction: transaction.to_owned(),
     })
 }
@@ -1074,7 +1064,6 @@ pub struct SionApp {
     trust: Option<EtatVerification>,
     composer: Entity<TextareaState>,
     /// Saisie du fil ouvert dans le module Fils.
-    thread_composer: Entity<TextareaState>,
     /// Module Fils : liste des fils du salon ou fil ouvert.
     thread_panel: threads::ThreadPanel,
     /// Liste flottante de mentions et de smileys du composeur.
@@ -1381,12 +1370,6 @@ impl SionApp {
                 )
                 .auto_grow(1, 5)
         });
-        let thread_composer = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .submit_on_enter(true)
-                .placeholder(t("gpui.threads.composerPlaceholder"))
-                .auto_grow(1, 5)
-        });
         let board_sliders = [preferences.sound_volume, preferences.meme_volume].map(|volume| {
             cx.new(|_| {
                 SliderState::new()
@@ -1547,8 +1530,16 @@ impl SionApp {
                     InputEvent::Change => {
                         if let Some(room) = this.preferences.active_room.clone() {
                             let value = this.composer.read(cx).value().to_string();
-                            this.preferences.drafts.insert(room.clone(), value.clone());
-                            this.persist();
+                            // Fil ouvert : son brouillon, le salon garde le sien.
+                            match this.open_thread_root().map(str::to_owned) {
+                                Some(root) => {
+                                    this.thread_panel.drafts.insert(root, value.clone());
+                                }
+                                None => {
+                                    this.preferences.drafts.insert(room.clone(), value.clone());
+                                    this.persist();
+                                }
+                            }
                             if this.last_typing.elapsed() > Duration::from_secs(4) {
                                 this.backend.dispatch(Action::Typing {
                                     room,
@@ -1562,11 +1553,6 @@ impl SionApp {
                     _ => {}
                 },
             ),
-            cx.subscribe_in(&thread_composer, window, |this, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
-                    this.act(UiAction::SendThread, window, cx);
-                }
-            }),
             cx.subscribe(&member_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&board_search[0], |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1785,7 +1771,6 @@ impl SionApp {
             drop_paths: false,
             trust: None,
             composer,
-            thread_composer,
             thread_panel: threads::ThreadPanel::default(),
             autocomplete: Default::default(),
             autocomplete_keys: None,
@@ -2549,7 +2534,6 @@ impl SionApp {
                         reply: Some(target.event),
                         edit: None,
                         thread: None,
-                        also_in_room: false,
                         transaction: uuid::Uuid::new_v4().to_string(),
                     });
                 } else {
@@ -3541,17 +3525,6 @@ impl SionApp {
             Event::Notice(message) => {
                 self.notice = Some((message, Instant::now()));
             }
-            Event::ThreadFilesPicked { room, root, paths } => {
-                self.thread_files_picked(room, root, paths);
-                cx.notify();
-            }
-            Event::ThreadFileDone { id, error } => {
-                self.thread_panel.uploads.retain(|upload| upload.id != id);
-                if let Some(error) = error {
-                    self.set_error(error);
-                }
-                cx.notify();
-            }
             Event::Preferences(preferences) => {
                 self.preferences = preferences;
                 self.palette = Palette::new(&self.preferences);
@@ -4086,12 +4059,10 @@ impl SionApp {
     /// s'affiche sur le message qu'elle modifie.
     fn active_pending_rows(&self) -> impl Iterator<Item = &PendingMessage> {
         let room = self.preferences.active_room.as_deref();
-        // Fils à part : un envoi dans un fil s'affiche dans le module Fils.
+        // Fils à part : un envoi dans un fil s'affiche dans son fil.
         let separate = self.threads_separate();
         self.pending.iter().filter(move |p| {
-            Some(p.room.as_str()) == room
-                && p.edit.is_none()
-                && !(separate && p.thread.is_some() && !p.also_in_room)
+            Some(p.room.as_str()) == room && p.edit.is_none() && !(separate && p.thread.is_some())
         })
     }
     fn next_request(&mut self) -> u64 {
@@ -4147,11 +4118,12 @@ impl SionApp {
         {
             return;
         }
-        if let Some(previous) = self.preferences.active_room.clone() {
-            self.preferences
-                .drafts
-                .insert(previous, self.composer.read(cx).value().to_string());
-        }
+        // Le texte en cours reste là où il a été écrit (salon ou fil) ; un
+        // fil ouvert se referme, le nouveau salon s'ouvre sur ses messages.
+        self.stash_composer(cx);
+        self.thread_panel.open = None;
+        self.thread_panel.room_seen = None;
+        self.thread_panel.menu = false;
         self.emoji_picker = None;
         // Un menu de message ancré sur une autre conversation ne survit pas au
         // changement de salon : sa cible a disparu de l'écran.
@@ -5666,6 +5638,24 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
+                if self.thread_panel.menu {
+                    self.thread_panel.menu = false;
+                    cx.notify();
+                    return;
+                }
+                // Fil ouvert, sans modale ni réponse en cours : Échap
+                // revient au salon.
+                if self.overlay.is_none()
+                    && self.image_gallery.is_none()
+                    && self.reply.is_none()
+                    && self.edit.is_none()
+                    && self.open_thread_root().is_some()
+                {
+                    self.close_thread(window, cx);
+                    self.composer
+                        .update(cx, |input, cx| input.focus(window, cx));
+                    return;
+                }
                 if self
                     .overlay
                     .as_ref()
@@ -5812,16 +5802,20 @@ impl SionApp {
                     return;
                 }
                 let transaction = uuid::Uuid::new_v4().to_string();
+                let dive = self.open_thread_root().map(str::to_owned);
                 // Une réponse à un message de fil part dans ce fil (le moteur
-                // la route) : le fil est noté pour le panneau et le mode
-                // « Fils à part ».
-                let thread = self
-                    .reply
-                    .as_ref()
-                    .filter(|_| self.edit.is_none())
-                    .and_then(|reply| self.active_messages().iter().find(|m| &m.event_id == reply))
-                    .and_then(threads::reply_thread)
-                    .map(|thread| thread.root_id);
+                // la route) : le fil est noté pour la vue du fil et le mode
+                // « Fils à part ». Fil ouvert : tout envoi y part.
+                let thread = match &dive {
+                    Some(root) if self.edit.is_none() => Some(root.clone()),
+                    _ => self
+                        .reply
+                        .as_ref()
+                        .filter(|_| self.edit.is_none())
+                        .and_then(|reply| self.active_messages().iter().find(|m| &m.event_id == reply))
+                        .and_then(threads::reply_thread)
+                        .map(|thread| thread.root_id),
+                };
                 self.pending.push(PendingMessage {
                     room: room.clone(),
                     transaction: transaction.clone(),
@@ -5829,7 +5823,6 @@ impl SionApp {
                     reply: self.reply.clone(),
                     edit: self.edit.clone(),
                     thread: thread.clone(),
-                    also_in_room: false,
                     error: None,
                     server_event: None,
                     created: chrono::Utc::now().timestamp_millis(),
@@ -5840,19 +5833,27 @@ impl SionApp {
                     reply: self.reply.take(),
                     edit: self.edit.take(),
                     thread,
-                    also_in_room: false,
                     transaction,
                 });
                 self.pin_ui.composer_target = None;
                 self.composer
                     .update(cx, |input, cx| input.set_value("", window, cx));
-                self.preferences.drafts.remove(&room);
-                // Écrire vaut lecture, comme `markAsRead` de `MessageList.tsx`
-                // (le dernier message, expéditeur compris, hors envois en
-                // cours). Sans cet appel, le repère n'avançait qu'à l'écho du
-                // fil : un changement de salon dans l'intervalle le laissait
-                // en arrière et rouvrait des non-lus déjà lus.
-                self.mark_room_read(&room);
+                match &dive {
+                    // Dans un fil, le salon n'a pas été lu : son repère reste.
+                    Some(root) => {
+                        self.thread_panel.drafts.remove(root);
+                    }
+                    None => {
+                        self.preferences.drafts.remove(&room);
+                        // Écrire vaut lecture, comme `markAsRead` de
+                        // `MessageList.tsx` (le dernier message, expéditeur
+                        // compris, hors envois en cours). Sans cet appel, le
+                        // repère n'avançait qu'à l'écho du fil : un changement
+                        // de salon dans l'intervalle le laissait en arrière et
+                        // rouvrait des non-lus déjà lus.
+                        self.mark_room_read(&room);
+                    }
+                }
                 self.persist();
                 self.refresh_list();
                 self.backend.dispatch(Action::Typing {
@@ -5877,9 +5878,15 @@ impl SionApp {
                 self.backend.dispatch(action);
                 cx.notify();
             }
-            UiAction::Reply(event) if self.threads_separate() => {
+            UiAction::Reply(event) if self.open_thread_root() == Some(event.as_str()) => {
+                // Dans le fil ouvert, répondre au départ, c'est écrire au fil.
+                self.reply = None;
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::Reply(event) if self.threads_separate() && self.open_thread_root().is_none() => {
                 // Fils à part : « Répondre » ouvre le fil du message, ou en
-                // lance un sur un message ordinaire, dans le module Fils.
+                // lance un sur un message ordinaire.
                 let root = self
                     .active_messages()
                     .iter()
@@ -5904,21 +5911,18 @@ impl SionApp {
             }
             UiAction::OpenThread(root) => self.open_thread(root, false, window, cx),
             UiAction::CloseThread => {
-                self.thread_panel.open = None;
-                // Fenêtre étroite : le fil couvrait le salon, la flèche y
-                // ramène.
-                if self.thread_panel.fullscreen {
-                    self.preferences.panels.retain(|panel| panel != "threads");
-                    self.persist();
+                self.close_thread(window, cx);
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            UiAction::ThreadsMenu => {
+                self.thread_panel.menu = !self.thread_panel.menu;
+                if self.thread_panel.menu {
+                    self.thread_panel.menu_opened += 1;
+                    self.thread_panel.list_scroll.set_offset(point(px(0.), px(0.)));
                 }
                 cx.notify();
             }
-            UiAction::SendThread => self.send_thread(window, cx),
-            UiAction::ThreadAlsoInRoom => {
-                self.thread_panel.also_in_room = !self.thread_panel.also_in_room;
-                cx.notify();
-            }
-            UiAction::ThreadAttach => self.pick_thread_files(),
             UiAction::KickReconnect => {
                 if let Some((room, _)) = self.voice_kick.take() {
                     self.act(UiAction::JoinVoice(room), window, cx);
@@ -5934,21 +5938,6 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::FollowThread(root, follow) => self.follow_thread(root, follow, cx),
-            UiAction::ThreadReact(event) => {
-                // Le sélecteur se cale sur la sonde `emoji-reaction-…` : celle
-                // du bouton du module, pas celle du salon.
-                let anchor = self
-                    .module_bounds
-                    .borrow()
-                    .get(&format!("thread-emoji-{event}"))
-                    .copied();
-                if let Some(anchor) = anchor {
-                    self.module_bounds
-                        .borrow_mut()
-                        .insert(format!("emoji-reaction-{event}"), anchor);
-                }
-                self.act(UiAction::EmojiPicker(event), window, cx);
-            }
             UiAction::Reply(event) => {
                 self.remember_preview_target(&event);
                 self.close_message_preview_if_open(window);
@@ -8229,6 +8218,7 @@ impl Render for SionApp {
         root = root.child(self.render_message_menu(window, cx));
         root = root.child(self.render_transcript_summary(window, cx));
         root = root.child(self.render_default_channel_menu(window, cx));
+        root = root.child(self.render_threads_menu(window, cx));
         root = root.child(self.render_emoji_picker(window, cx));
         root = root.child(self.render_update_notes(window, cx));
         root = root.child(self.render_board_shortcut_dialog(window, cx));
@@ -8426,19 +8416,18 @@ impl Render for SionApp {
             interactions["onboarding"] = self.onboarding_status(cx);
             interactions["threads"] = json!({
                 "view": self.preferences.threads_view,
-                "open": self.thread_panel.open.as_ref().map(|(_, root)| root),
-                "panel": self.preferences.panels.iter().any(|panel| panel == "threads"),
-                "composer": self.thread_composer.read(cx).value().to_string(),
+                "open": self.open_thread_root(),
+                "menu": self.thread_panel.menu,
+                "composer": self.composer.read(cx).value().to_string(),
+                "placeholder": self.composer_placeholder(),
                 "pending": self.pending.iter().filter(|p| p.thread.is_some()).map(|p| json!({
                     "thread": p.thread,
                     "reply": p.reply,
                     "text": p.text,
-                    "also_in_room": p.also_in_room,
                 })).collect::<Vec<_>>(),
-                "also_in_room": self.thread_panel.also_in_room,
                 "filter": format!("{:?}", self.thread_panel.filter),
-                "uploads": self.thread_panel.uploads.iter().map(|u| &u.name).collect::<Vec<_>>(),
-                "fullscreen": self.thread_panel.fullscreen,
+                "drafts": self.thread_panel.drafts,
+                "room_news": self.open_thread_root().map(|root| self.room_news(root)),
                 "markers": self.preferences.thread_read_markers,
                 "follow": self.preferences.thread_follow,
                 "unread": self.followed_threads_unread(),
@@ -8845,7 +8834,6 @@ mod pending_retry_tests {
             reply: Some("$parent".into()),
             edit: Some("$edite".into()),
             thread: None,
-            also_in_room: false,
             error: error.map(str::to_owned),
             server_event: None,
             created: 0,

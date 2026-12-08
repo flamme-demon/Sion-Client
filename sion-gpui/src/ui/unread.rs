@@ -123,7 +123,7 @@ pub(super) fn compter_fils(
             if message.sender_id == me || crate::notifications::is_admin_bot(&message.sender_id) {
                 continue;
             }
-            match message.thread.as_ref().filter(|t| threads.separate && !t.also_in_room) {
+            match message.thread.as_ref().filter(|_| threads.separate) {
                 Some(thread) => {
                     let root = thread.root_id.as_str();
                     let suivi = *followed.entry(root).or_insert_with(|| {
@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn fils_a_part_ne_compte_que_les_fils_suivis() {
         let moi = "@moi:sion.test";
-        let reponse = |ts: i64, sender: &str, racine: &str, aussi: bool| {
+        let reponse = |ts: i64, sender: &str, racine: &str| {
             let mut m = message("!a", sender, ts);
             m.thread = Some(sion_matrix::DansFil {
                 root_id: racine.into(),
@@ -381,7 +381,6 @@ mod tests {
                 root_user: None,
                 root_text: None,
                 falling_back: true,
-                also_in_room: aussi,
             });
             m
         };
@@ -398,12 +397,11 @@ mod tests {
                     racine,
                     autre,
                     // Fil lancé par moi : suivi, compté après son repère.
-                    reponse(3_000, "@alex:sion.test", "$suivi", false),
-                    reponse(4_000, "@alex:sion.test", "$suivi", false),
-                    // Fil non suivi : jamais compté…
-                    reponse(5_000, "@alex:sion.test", "$autre", false),
-                    // … sauf envoyé aussi dans le salon.
-                    reponse(6_000, "@alex:sion.test", "$autre", true),
+                    reponse(3_000, "@alex:sion.test", "$suivi"),
+                    reponse(4_000, "@alex:sion.test", "$suivi"),
+                    // Fil non suivi : jamais compté.
+                    reponse(5_000, "@alex:sion.test", "$autre"),
+                    reponse(6_000, "@alex:sion.test", "$autre"),
                 ],
             ),
         );
@@ -423,7 +421,7 @@ mod tests {
             None,
             &super::ThreadPrefs { separate: true, markers: &fils, follow: &suivi },
         );
-        assert_eq!(separe.room("!a"), 2);
+        assert_eq!(separe.room("!a"), 1);
         // Suivre l'autre fil à la main fait compter sa réponse.
         let suivi = BTreeMap::from([("$autre".to_string(), true)]);
         let separe = super::compter_fils(

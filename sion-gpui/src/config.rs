@@ -549,7 +549,7 @@ impl Preferences {
         self.panels.retain(|p| {
             matches!(
                 p.as_str(),
-                "members" | "pins" | "soundboard" | "memeboard" | "transcription" | "threads"
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
             )
         });
         let mut seen = std::collections::HashSet::new();
@@ -557,7 +557,7 @@ impl Preferences {
         self.panel_positions.retain(|key, value| {
             matches!(
                 key.as_str(),
-                "members" | "pins" | "soundboard" | "memeboard" | "transcription" | "threads"
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
             ) && matches!(value.as_str(), "left" | "right" | "top" | "bottom")
         });
         self.drafts.retain(|_, value| !value.trim().is_empty());

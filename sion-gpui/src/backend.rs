@@ -334,20 +334,9 @@ pub enum Action {
         reply: Option<String>,
         edit: Option<String>,
         /// Départ du fil où va le message quand il ne vise aucune réponse
-        /// (saisie du panneau de fil, nouveau fil en mode « Fils à part »).
+        /// (saisie d'un fil ouvert, nouveau fil en mode « Fils à part »).
         thread: Option<String>,
-        /// Message de fil « envoyé aussi dans le salon ».
-        also_in_room: bool,
         transaction: String,
-    },
-    /// Fichier envoyé au fil `root` depuis le module Fils ; `id` suit la
-    /// ligne « Envoi… » du fil jusqu'à `Event::ThreadFileDone`.
-    SendThreadFile {
-        room: String,
-        root: String,
-        path: PathBuf,
-        id: String,
-        also_in_room: bool,
     },
     TestSound {
         request: u64,
@@ -693,17 +682,6 @@ pub enum Event {
         room: String,
         transaction: String,
         message: String,
-    },
-    /// Fichiers choisis pour le fil `root` (sélecteur du module Fils).
-    ThreadFilesPicked {
-        room: String,
-        root: String,
-        paths: Vec<PathBuf>,
-    },
-    /// Fin de l'envoi d'un fichier au fil ; `error` : son échec.
-    ThreadFileDone {
-        id: String,
-        error: Option<String>,
     },
     Notice(String),
     Preferences(Preferences),
@@ -1605,20 +1583,6 @@ impl Backend {
             Action::ProbeServer(_) | Action::CheckRegistrationToken { .. } | Action::CheckSuspended => {
                 unreachable!()
             }
-            Action::SendThreadFile {
-                room,
-                root,
-                path,
-                id,
-                also_in_room,
-            } => {
-                let error = self
-                    .send_thread_file(&room, &root, &path, also_in_room)
-                    .await
-                    .err()
-                    .map(|e| e.to_string());
-                self.events.send(Event::ThreadFileDone { id, error }).await?;
-            }
             Action::SendDraft(batch) => {
                 let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
                 self.events
@@ -2164,7 +2128,6 @@ impl Backend {
                 reply,
                 edit,
                 thread,
-                also_in_room,
                 transaction,
             } => {
                 let result = if let Some(event) = edit {
@@ -2175,13 +2138,7 @@ impl Backend {
                         .await
                 } else if let Some(root) = thread {
                     self.core
-                        .envoyer_dans_fil_transaction(
-                            &room,
-                            &root,
-                            &text,
-                            also_in_room,
-                            Some(&transaction),
-                        )
+                        .envoyer_dans_fil_transaction(&room, &root, &text, Some(&transaction))
                         .await
                 } else {
                     self.core

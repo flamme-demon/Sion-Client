@@ -79,7 +79,7 @@ impl CoeurMatrix {
         let contenu = match crate::fil::racine_de_reponse(&salon, &cible).await {
             Some(racine) => {
                 log::info!("[Sion][envoi] réponse dans le fil {racine} salon={}", salon.room_id());
-                envoi::reponse_fil(&racine, cible.as_str(), corps, false, false, &membres)
+                envoi::reponse_fil(&racine, cible.as_str(), corps, false, &membres)
             }
             None => envoi::reponse(cible.as_str(), corps, &membres),
         };
@@ -90,15 +90,14 @@ impl CoeurMatrix {
     /// saisie du panneau de fil, ou nouveau fil sur un message ordinaire.
     /// Une `racine` qui est elle-même dans un fil renvoie au départ de ce fil.
     /// Le dernier message du fil est cité en repli (`is_falling_back`) pour
-    /// les clients sans fils. `aussi` : « envoyé aussi dans le salon »
-    /// (`envoi::AUSSI_DANS_LE_SALON`).
-    pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, aussi: bool, transaction: Option<&str>) -> Resultat<String> {
+    /// les clients sans fils.
+    pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, transaction: Option<&str>) -> Resultat<String> {
         let racine = id_evenement(racine)?;
         let salon = self.salon(salon).await?;
         let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
         let (racine, cible) = fil_et_repli(&salon, &racine).await;
         log::info!("[Sion][envoi] message au fil {racine} salon={}", salon.room_id());
-        let contenu = envoi::reponse_fil(&racine, &cible, corps, true, aussi, &membres);
+        let contenu = envoi::reponse_fil(&racine, &cible, corps, true, &membres);
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
@@ -107,7 +106,7 @@ impl CoeurMatrix {
     #[allow(clippy::too_many_arguments)]
     pub async fn envoyer_fichier_dans_fil_transaction(
         &self, salon: &str, racine: &str, octets: Vec<u8>, nom: &str, mime: &str,
-        infos: InfosMedia, aussi: bool, transaction: Option<&str>,
+        infos: InfosMedia, transaction: Option<&str>,
     ) -> Resultat<String> {
         let racine = id_evenement(racine)?;
         let salon = self.salon(salon).await?;
@@ -116,7 +115,7 @@ impl CoeurMatrix {
         let Value::Object(mut contenu) = contenu else {
             return Err(Erreur::Autre("contenu de fichier inattendu".into()));
         };
-        envoi::lier_au_fil(&mut contenu, &racine, &cible, true, aussi);
+        envoi::lier_au_fil(&mut contenu, &racine, &cible, true);
         log::info!("[Sion][envoi] fichier au fil {racine} salon={}", salon.room_id());
         envoyer_transaction(&salon, "m.room.message", Value::Object(contenu), transaction).await
     }

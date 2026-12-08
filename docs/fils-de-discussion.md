@@ -12,41 +12,59 @@ les préférences GPUI) :
 - **Conversation** (par défaut) : les réponses d'un fil restent dans le salon,
   à leur heure, avec « Fil de Camille » au-dessus de la bulle ; le message de
   départ porte « 4 réponses dans ce fil ». Rien n'est caché. Un clic sur l'un
-  ou l'autre ouvre le fil dans le module Fils.
+  ou l'autre ouvre le fil.
 - **Fils à part** : comme Element, les réponses quittent le salon ; le départ
-  porte un résumé (dernières personnes qui ont répondu, « 4 réponses ·
-  dernière à 09:41 ») qui ouvre le fil.
+  porte une carte de résumé (dernières personnes qui ont répondu, « 4
+  réponses · dernière à 09:41 », la pastille d'activité, la dernière réponse)
+  qui ouvre le fil.
 
 Le défaut reste Conversation : rien n'y est caché. Fils à part s'appuie sur
 le suivi et les non-lus par fil (plus bas) pour qu'une réponse dans un vieux
 fil ne passe pas inaperçue.
 
-## Module Fils
+## Plongée dans un fil
 
-Bouton de l'en-tête du salon, dans les deux affichages. C'est un module comme
-les épinglés : il se place dans une zone et se règle dans la Disposition.
+Un fil ouvert prend la place du salon dans la même carte. Le fil arrive en
+fondu par la droite ; au retour, le salon revient par la gauche.
 
-- Liste des fils des messages chargés, le plus récemment actif en haut ; un
-  fil dont le départ n'est pas chargé y figure par ses réponses.
-- Un fil ouvert : départ, « N réponses », réponses, et sa saisie
-  « Répondre dans le fil… ». La flèche revient à la liste.
+- En-tête : flèche de retour, « # Général › Fil de Camille · 4 réponses »
+  (le nom du salon ramène aussi au salon), bouton **Suivre / Suivi**.
+- Le départ en tête, dans une carte : auteur, heure, « départ du fil », texte
+  plus grand, ses médias et ses réactions ; le clic droit garde le menu du
+  message.
+- Les réponses avec les bulles du salon : images, fichiers, réactions,
+  actions au survol, menu, modification, renvoi d'un envoi en échec.
+  « Nouveau » précède la première réponse d'une autre personne plus récente
+  que le repère du fil à l'ouverture.
+- La saisie du salon écrit dans le fil (« Répondre dans le fil de Camille… ») :
+  texte, pièces jointes, réponses citées. Chaque vue garde son brouillon (le
+  salon dans les préférences, les fils en mémoire).
+- Une pastille « N nouveaux messages dans Général » signale les messages du
+  salon arrivés pendant la lecture ; un clic ramène au salon.
+- Retour : flèche, nom du salon, pastille ou Échap (sans modale ni réponse en
+  cours). Changer de salon referme le fil.
+
+## Menu Fils
+
+Bouton de l'en-tête du salon, dans les deux affichages. Il ouvre un menu sous
+le bouton ; un clic à côté ou Échap le referme.
+
+- Fils des messages chargés, le plus récemment actif en haut ; un fil dont le
+  départ n'est pas chargé y figure par ses réponses.
 - Onglets **Tous / Suivis / Non lus** ; chaque fil porte sa pastille :
   « @ toi » (mention non lue), « N nouvelles », ou « Suivi ».
-- Un fil ouvert : bouton **Suivre / Suivi** dans son en-tête ; images,
-  fichiers (clic : aperçu) et réactions comme dans le salon, avec un bouton
-  de réaction par message.
-- La saisie envoie au fil sans viser de réponse
-  (`CoeurMatrix::envoyer_dans_fil_transaction`) : `is_falling_back: true`,
-  la dernière réponse du fil (ou le départ) citée pour les clients sans fils.
-- Le trombone joint des fichiers au fil
-  (`CoeurMatrix::envoyer_fichier_dans_fil_transaction`) : même limite de
-  taille que la saisie du salon, dimensions lues pour une image. Une ligne
-  « Envoi… » par fichier jusqu'à la fin de l'envoi.
-- En Fils à part, la case **Envoyer aussi dans le salon** (décochée après
-  chaque envoi).
-- Fenêtre étroite (moins de 1100 px, `layout::NARROW_WIDTH`) : un fil ouvert
-  depuis un module placé à gauche ou à droite couvre toute la conversation ;
-  la flèche ferme le fil et le module, et ramène au salon.
+- Un clic plonge dans le fil.
+
+## Envoi
+
+- Texte : `CoeurMatrix::envoyer_dans_fil_transaction`, `is_falling_back:
+  true`, la dernière réponse du fil (ou le départ) citée pour les clients
+  sans fils.
+- Pièces jointes de la saisie : `DraftBatch.thread`, envoyées par
+  `CoeurMatrix::envoyer_fichier_dans_fil_transaction` (même limite et mêmes
+  métadonnées que dans le salon), le texte d'accompagnement au fil aussi.
+- Répondre à un message du fil le cite et reste dans le fil ; répondre au
+  départ revient à écrire au fil.
 
 ## Suivi et non-lus
 
@@ -61,28 +79,21 @@ fils sur le repère de leur salon.
   deux). Les compteurs du salon ne changent pas.
 - **Fils à part** : une réponse de fil compte dans les non-lus du salon
   seulement si son fil est suivi et qu'elle est plus récente que le repère du
-  fil ; une réponse « aussi dans le salon » compte comme un message du salon.
-  Le bouton Fils de l'en-tête porte un point quand un fil suivi du salon a du
-  nouveau.
+  fil. Le bouton Fils de l'en-tête porte un point quand un fil suivi du salon
+  a du nouveau.
 - **Notifications** : une réponse dans un fil suivi notifie comme une réponse
   à soi ; la citation de repli d'un fil non suivi n'en est pas une.
+- Écrire dans un fil n'avance pas le repère du salon : il n'a pas été lu.
 
 Repères et suivi sont locaux à GPUI (préférences), comme les non-lus des
 salons : ils ne passent pas par les accusés de lecture Matrix par fil.
 
-## Envoyer aussi dans le salon
-
-Une réponse de fil marquée `"com.sion.thread.also_in_room": true` (clé Sion,
-à côté de `m.relates_to`) reste une réponse du fil pour tout le monde. Les
-clients Sion en Fils à part l'affichent aussi dans le salon, avec le nom de
-son fil ; Element et les autres l'ignorent et la gardent dans le fil.
-
 ## Un seul « Répondre »
 
-| Message visé | Conversation | Fils à part |
-|---|---|---|
-| Réponse d'un fil, ou départ d'un fil | réponse dans ce fil | réponse dans ce fil |
-| Message ordinaire | citation dans le salon | nouveau fil sur ce message |
+| Message visé | Conversation | Fils à part | Fil ouvert |
+|---|---|---|---|
+| Réponse d'un fil, ou départ d'un fil | réponse dans ce fil | ouvre ce fil | citation dans le fil |
+| Message ordinaire | citation dans le salon | nouveau fil sur ce message | — |
 
 La première ligne est appliquée par le moteur : `CoeurMatrix::repondre`
 cherche la racine (`fil::racine_de_reponse`, cache du salon puis l'événement
@@ -99,24 +110,24 @@ message de fil restent dans le fil.
   chargées, participants du plus récent au plus ancien, dernière réponse.
   Calculé avant le plafond de 500 messages ; une réponse plus ancienne que le
   fil chargé n'est pas comptée.
-- `DansFil.also_in_room` : marqueur « aussi dans le salon »
-  (`envoi::AUSSI_DANS_LE_SALON`), absent du JSON quand il est faux.
-- `envoi::lier_au_fil` pose la relation `m.thread` (et le marqueur) sur un
-  texte (`reponse_fil`) comme sur un média téléversé.
+- `envoi::lier_au_fil` pose la relation `m.thread` sur un texte
+  (`reponse_fil`) comme sur un média téléversé.
 - Une édition garde la relation d'origine, donc le fil.
 
 ## GPUI
 
-- `ui/threads.rs` : nom du fil, résumé, module Fils (liste, onglets, fil,
-  saisie, fichiers), activité d'un fil (`thread_activity` : suivi, non lues,
-  mention), filtre des lignes du salon en Fils à part, écho local des envois
-  au fil, fil en plein espace en fenêtre étroite.
+- `ui/threads.rs` : nom du fil, carte de résumé, plongée (en-tête, départ,
+  réponses, « Nouveau », pastille du salon), menu Fils, activité d'un fil
+  (`thread_activity` : suivi, non lues, mention), filtre des lignes du salon
+  en Fils à part, brouillons et invite de la saisie, écho local des envois au
+  fil.
+- `ui/chat.rs` : `render_chat` choisit l'en-tête et la zone des messages
+  (salon ou fil), `thread_transition` pose le fondu.
 - `ui/unread.rs::compter_fils` : non-lus des salons selon l'affichage.
-- `PendingMessage.thread` / `.also_in_room`, `Action::Send.thread` /
-  `.also_in_room` : le fil d'un envoi, connu à l'envoi, gardé pour un renvoi.
-  `Action::SendThreadFile` : un fichier envoyé au fil.
+- `PendingMessage.thread`, `Action::Send.thread`, `DraftBatch.thread` : le
+  fil d'un envoi, connu à l'envoi, gardé pour un renvoi.
 - Aperçus `parity-threads`, `parity-threads-en`, `parity-threads-separate`,
-  et le réglage dans `parity-settings`, vérifiés par
+  `parity-threads-dive`, et le réglage dans `parity-settings`, vérifiés par
   `build-scripts/check-gpui-threads.py`.
 
 ## Limites
@@ -126,5 +137,7 @@ message de fil restent dans le fil.
   vue.
 - Les repères de lecture des fils restent sur la machine (pas d'accusés de
   lecture Matrix par fil).
+- Une pièce jointe en cours d'envoi reste dans la saisie du salon : elle suit
+  la vue ouverte jusqu'à la fin de l'envoi.
 - Tauri n'affiche pas les fils : il voit les réponses dans le salon, avec la
   citation de repli.

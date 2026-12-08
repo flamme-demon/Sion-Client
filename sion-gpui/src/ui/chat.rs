@@ -305,7 +305,222 @@ impl SionApp {
                 ))
                 .into_any_element();
         };
-        let channel_icon = self.channel_icon(&room, false, false);
+        // Un fil ouvert prend la place du salon dans la carte : son en-tête,
+        // ses messages, la même saisie. Le salon revient en fondu au retour.
+        let dive = self.open_thread_root().map(str::to_owned);
+        let header = match &dive {
+            Some(root) => self.render_thread_header(&room, root, cx),
+            None => self.render_room_header(&room, cx).into_any_element(),
+        };
+        let header = self.thread_transition("header", header, dive.is_some());
+        let mut conversation = div()
+            .id("chat-conversation")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(px(20.))
+            .bg(p.surface)
+            .relative()
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(self.record_bounds("chat"))
+            .child(self.background_layer("chat", cx))
+            .child(header);
+        // Ruban d'invitation de transcription, sous l'en-tête et au-dessus des
+        // épingles/du partage comme `TranscriptInviteBanner` dans MainArea.
+        // Il ne peint que dans le chat du vocal connecté.
+        conversation = conversation.child(self.render_transcript_invite(&room.id, cx));
+        if self.can_write() && self.edit.is_none() {
+            conversation = conversation
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.accent))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    if !this.blocking_overlay() && this.can_write() && this.edit.is_none() {
+                        if let Some(room) = this.preferences.active_room.clone() {
+                            this.add_attachment_paths(room, paths.paths().to_vec());
+                            this.composer
+                                .update(cx, |input, cx| input.focus(window, cx));
+                            cx.notify();
+                        }
+                    }
+                }));
+        }
+        if self.drop_paths {
+            conversation = conversation.child(self.render_drop_zone(cx));
+        }
+        #[cfg(feature = "native-voice")]
+        if !self.share_keys().is_empty() && !self.preferences.layout.share_floating {
+            let height = if self.share_panel_collapsed() {
+                // Replié (image masquée, ou tout est dans une fenêtre) : une
+                // barre suffit, le chat récupère le reste. Onglets (40) et
+                // bande d'explication.
+                92.
+            } else {
+                (f32::from(window.viewport_size().height) * self.preferences.layout.share_height_vh
+                    / 100.)
+                    .min((f32::from(window.viewport_size().height) - 280.).max(80.))
+            };
+            conversation = conversation.child(
+                div()
+                    .relative()
+                    .h(px(height))
+                    .flex_shrink_0()
+                    .mb_3()
+                    .child(self.render_shares(false, cx))
+                    .child(self.resize_handle("share", "bottom", cx)),
+            );
+        }
+        // Bande des caméras : au-dessus du chat, sous le panneau de partage,
+        // exactement comme `CameraStrip` dans `MainArea.tsx`. Elle ne prend de
+        // hauteur que si une caméra est réellement visible ; aucune caméra ne
+        // crée donc de panneau partage vide.
+        #[cfg(feature = "native-voice")]
+        {
+            conversation = conversation.child(self.render_camera_strip(cx));
+        }
+        if self.preview_mode {
+            self.module_bounds.borrow_mut().retain(|key, _| {
+                ![
+                    "message-",
+                    "markdown-",
+                    "mention-",
+                    "album-",
+                    "attachment-",
+                    "bubble-",
+                    "file-",
+                    "chat-scroll-",
+                    // Salon ou fil ouvert : seule la vue affichée garde ses
+                    // sondes (noms de fil, résumés, départ, pastille…).
+                    "thread-",
+                    "threads-",
+                    // Les sondes de barre sont peintes comme les autres : sans
+                    // purge, une lecture entre deux frames mélange la vue de
+                    // l'ancienne taille avec les blocs de la nouvelle, et les
+                    // assertions de borne comparent deux mises en page.
+                    "scroll-",
+                ]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+            });
+        }
+        if let Some(root) = &dive {
+            let layer = self.render_thread_dive(&room, root, window, cx);
+            let layer = self.thread_transition("messages", layer, true);
+            conversation = conversation.child(layer);
+        } else {
+            if self.history_loading.as_ref() == Some(&room.id) {
+                conversation = conversation.child(
+                    div()
+                        .relative()
+                        .px_4()
+                        .py_1()
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds("history-loading"))
+                        })
+                        .child(self.caption(t("gpui.ui.loading_messages"))),
+                );
+            }
+            let view = cx.entity().downgrade();
+            self.list.set_scroll_handler(move |event, _, cx| {
+                // La liste garde son `RefCell` emprunté pendant ce rappel : aucune
+                // méthode de `ListState` (`item_count`, `bounds_for_item`…) n'est
+                // interrogeable ici — « RefCell already mutably borrowed ». L'état
+                // « en bas » se lit donc dans l'évènement, qui porte déjà la
+                // dernière ligne visible ; le rendu, lui, mesure au pixel.
+                if event.visible_range.end >= event.count {
+                    // Revenu en bas (molette, glisser ou barre) : le point rouge
+                    // « nouveaux messages plus bas » n'a plus de raison d'être.
+                    let _ = view.update(cx, |this, cx| {
+                        if this.chat_new_below {
+                            this.chat_new_below = false;
+                            cx.notify();
+                        }
+                    });
+                }
+                if event.is_scrolled {
+                    // Le menu ⋯ de transcription est ancré au module, pas à la
+                    // liste : un défilement du chat referme ce contexte flottant.
+                    let _ = view.update(cx, |this, cx| {
+                        if this.transcript_end_confirm {
+                            this.cancel_transcript_end();
+                            cx.notify();
+                        }
+                    });
+                }
+                if event.is_scrolled && event.visible_range.start < 2 {
+                    let _ = view.update(cx, |this, cx| {
+                        if !this.preview_mode && this.history_loading.is_none() {
+                            if let Some(room) = this
+                                .preferences
+                                .active_room
+                                .clone()
+                                .filter(|room| this.timelines.get(room).is_some_and(|t| t.a_plus))
+                            {
+                                this.history_loading = Some(room.clone());
+                                this.backend.dispatch(Action::More(room));
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+            });
+            let entity = cx.entity();
+            let message_list = list(self.list.clone(), move |index, window, cx| {
+                entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
+            })
+            .with_sizing_behavior(ListSizingBehavior::Auto)
+            .flex_1()
+            .min_h_0()
+            .py(px(20.));
+            let room_layer = div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.record_bounds("chat-message-list"))
+                .child(self.chat_width_probe(cx))
+                .child(message_list)
+                // Frère absolu de la liste, jamais enfant de la zone
+                // défilante : un overlay défilant agrandirait le contenu.
+                .child(self.scroll_down_button(cx))
+                .child(self.scrollbar_over("chat", ScrollbarAxis::Vertical, &self.list));
+            let room_layer = self.thread_transition("messages", room_layer.into_any_element(), false);
+            conversation = conversation.child(room_layer);
+        }
+        if dive.is_none() && self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
+            conversation = conversation.child(
+                div()
+                    .p_4()
+                    .child(self.caption(t("gpui.ui.loading_messages"))),
+            );
+        }
+        if let Some(people) = self
+            .typing
+            .get(&room.id)
+            .filter(|people| !people.is_empty())
+        {
+            let typing = match people.as_slice() {
+                [name] => t_args("chat.typingOne", &[("nom", name.clone())]),
+                [a, b] => t_args("chat.typingTwo", &[("a", a.clone()), ("b", b.clone())]),
+                [a, b, c] => t_args(
+                    "chat.typingThree",
+                    &[("a", a.clone()), ("b", b.clone()), ("c", c.clone())],
+                ),
+                _ => t("chat.typingMany").to_owned(),
+            };
+            conversation = conversation.child(div().px_5().py_1().child(self.caption(typing)));
+        }
+        conversation = conversation.child(self.render_composer(window, cx));
+        conversation.into_any_element()
+    }
+
+    /// En-tête du salon : nom, onglets des modules, Fils, épinglés, membres,
+    /// partage et menu ⋯.
+    fn render_room_header(&mut self, room: &Salon, cx: &mut Context<Self>) -> Div {
+        let p = self.palette;
+        let channel_icon = self.channel_icon(room, false, false);
         let mut header = div()
             .relative()
             .px(px(18.))
@@ -357,17 +572,21 @@ impl SionApp {
                 .child(self.panel_tab("memeboard", "Memeboard", IconName::Memeboard, cx));
         }
         header = header.child(tabs).child(div().flex_1());
-        let threads_open = self.preferences.panels.iter().any(|s| s == "threads");
+        let threads_open = self.thread_panel.menu;
         let threads_unread = self.followed_threads_unread();
         let mut actions = div().flex().items_center().gap(px(2.)).child(
             // 16 px comme les épinglés et les membres (24 px par défaut).
-            self.control("threads", UiAction::Panel("threads"), cx)
+            // Le menu des fils s'ancre sur cette sonde.
+            self.control("threads", UiAction::ThreadsMenu, cx)
                 .p(px(8.))
                 .child(Icon::new(IconName::MessageCircle).size(px(16.)))
                 .relative()
-                .when(self.preview_mode, |d| d.child(self.record_bounds("header-threads")))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("gpui.threads.title")).build(window, cx)
+                .child(self.record_bounds("header-threads"))
+                // Menu ouvert : l'infobulle le chevaucherait.
+                .when(!threads_open, |d| {
+                    d.tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("gpui.threads.title")).build(window, cx)
+                    })
                 })
                 .when(threads_open, |d| d.bg(p.accent_container).text_color(p.accent))
                 // Du nouveau dans un fil suivi : un point, comme un salon non lu.
@@ -549,221 +768,59 @@ impl SionApp {
             );
         }
         header = header.child(actions);
-        let mut conversation = div()
-            .id("chat-conversation")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .rounded(px(20.))
-            .bg(p.surface)
+        header
+    }
+
+    /// Fondu d'entrée d'une couche de la carte (en-tête, messages) quand on
+    /// ouvre un fil ou qu'on revient au salon : le fil arrive par la droite,
+    /// le salon revient par la gauche. Rien au premier affichage.
+    pub(super) fn thread_transition(&self, layer: &'static str, element: AnyElement, thread: bool) -> AnyElement {
+        let transition = self.thread_panel.transition;
+        if transition == 0 || thread != self.thread_panel.entering {
+            return element;
+        }
+        let shift = if thread { 36. } else { -28. };
+        div()
             .relative()
-            .border_1()
-            .border_color(p.border)
-            .overflow_hidden()
             .flex()
             .flex_col()
-            .child(self.record_bounds("chat"))
-            .child(self.background_layer("chat", cx))
-            .child(header);
-        // Ruban d'invitation de transcription, sous l'en-tête et au-dessus des
-        // épingles/du partage comme `TranscriptInviteBanner` dans MainArea.
-        // Il ne peint que dans le chat du vocal connecté.
-        conversation = conversation.child(self.render_transcript_invite(&room.id, cx));
-        if self.can_write() && self.edit.is_none() {
-            conversation = conversation
-                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.accent))
-                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                    if !this.blocking_overlay() && this.can_write() && this.edit.is_none() {
-                        if let Some(room) = this.preferences.active_room.clone() {
-                            this.add_attachment_paths(room, paths.paths().to_vec());
-                            this.composer
-                                .update(cx, |input, cx| input.focus(window, cx));
-                            cx.notify();
-                        }
-                    }
-                }));
-        }
-        if self.drop_paths {
-            conversation = conversation.child(self.render_drop_zone(cx));
-        }
-        #[cfg(feature = "native-voice")]
-        if !self.share_keys().is_empty() && !self.preferences.layout.share_floating {
-            let height = if self.share_panel_collapsed() {
-                // Replié (image masquée, ou tout est dans une fenêtre) : une
-                // barre suffit, le chat récupère le reste. Onglets (40) et
-                // bande d'explication.
-                92.
-            } else {
-                (f32::from(window.viewport_size().height) * self.preferences.layout.share_height_vh
-                    / 100.)
-                    .min((f32::from(window.viewport_size().height) - 280.).max(80.))
-            };
-            conversation = conversation.child(
-                div()
-                    .relative()
-                    .h(px(height))
-                    .flex_shrink_0()
-                    .mb_3()
-                    .child(self.render_shares(false, cx))
-                    .child(self.resize_handle("share", "bottom", cx)),
-            );
-        }
-        // Bande des caméras : au-dessus du chat, sous le panneau de partage,
-        // exactement comme `CameraStrip` dans `MainArea.tsx`. Elle ne prend de
-        // hauteur que si une caméra est réellement visible ; aucune caméra ne
-        // crée donc de panneau partage vide.
-        #[cfg(feature = "native-voice")]
-        {
-            conversation = conversation.child(self.render_camera_strip(cx));
-        }
-        if self.history_loading.as_ref() == Some(&room.id) {
-            conversation = conversation.child(
-                div()
-                    .relative()
-                    .px_4()
-                    .py_1()
-                    .when(self.preview_mode, |d| {
-                        d.child(self.record_bounds("history-loading"))
-                    })
-                    .child(self.caption(t("gpui.ui.loading_messages"))),
-            );
-        }
-        let view = cx.entity().downgrade();
-        self.list.set_scroll_handler(move |event, _, cx| {
-            // La liste garde son `RefCell` emprunté pendant ce rappel : aucune
-            // méthode de `ListState` (`item_count`, `bounds_for_item`…) n'est
-            // interrogeable ici — « RefCell already mutably borrowed ». L'état
-            // « en bas » se lit donc dans l'évènement, qui porte déjà la
-            // dernière ligne visible ; le rendu, lui, mesure au pixel.
-            if event.visible_range.end >= event.count {
-                // Revenu en bas (molette, glisser ou barre) : le point rouge
-                // « nouveaux messages plus bas » n'a plus de raison d'être.
-                let _ = view.update(cx, |this, cx| {
-                    if this.chat_new_below {
-                        this.chat_new_below = false;
-                        cx.notify();
-                    }
-                });
-            }
-            if event.is_scrolled {
-                // Le menu ⋯ de transcription est ancré au module, pas à la
-                // liste : un défilement du chat referme ce contexte flottant.
-                let _ = view.update(cx, |this, cx| {
-                    if this.transcript_end_confirm {
-                        this.cancel_transcript_end();
-                        cx.notify();
-                    }
-                });
-            }
-            if event.is_scrolled && event.visible_range.start < 2 {
-                let _ = view.update(cx, |this, cx| {
-                    if !this.preview_mode && this.history_loading.is_none() {
-                        if let Some(room) = this
-                            .preferences
-                            .active_room
-                            .clone()
-                            .filter(|room| this.timelines.get(room).is_some_and(|t| t.a_plus))
-                        {
-                            this.history_loading = Some(room.clone());
-                            this.backend.dispatch(Action::More(room));
-                            cx.notify();
-                        }
-                    }
-                });
-            }
-        });
-        let entity = cx.entity();
-        if self.preview_mode {
-            self.module_bounds.borrow_mut().retain(|key, _| {
-                ![
-                    "message-",
-                    "markdown-",
-                    "mention-",
-                    "album-",
-                    "attachment-",
-                    "bubble-",
-                    "file-",
-                    "chat-scroll-",
-                    // Les sondes de barre sont peintes comme les autres : sans
-                    // purge, une lecture entre deux frames mélange la vue de
-                    // l'ancienne taille avec les blocs de la nouvelle, et les
-                    // assertions de borne comparent deux mises en page.
-                    "scroll-",
-                ]
-                .iter()
-                .any(|prefix| key.starts_with(prefix))
-            });
-        }
-        let message_list = list(self.list.clone(), move |index, window, cx| {
-            entity.update(cx, |view, cx| view.render_message_at(index, window, cx))
-        })
-        .with_sizing_behavior(ListSizingBehavior::Auto)
-        .flex_1()
-        .min_h_0()
-        .py(px(20.));
+            .when(layer == "messages", |d| d.flex_1().min_h_0())
+            .child(element)
+            .with_animation(
+                ElementId::NamedInteger(SharedString::from(format!("thread-{layer}")), transition),
+                Animation::new(Duration::from_millis(if thread { 260 } else { 220 }))
+                    .with_easing(ease_out_quint()),
+                move |layer, delta| layer.opacity(delta).left(px(shift * (1. - delta))),
+            )
+            .into_any_element()
+    }
+
+    /// Largeur de la zone des messages, mesurée à chaque peinture : les
+    /// bulles et les médias s'y calent, au salon comme dans un fil.
+    pub(super) fn chat_width_probe(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let owner = cx.entity().downgrade();
         let previous_width = self.chat_width;
-        conversation = conversation.child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .child(self.record_bounds("chat-message-list"))
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            let width = f32::from(bounds.size.width);
-                            if (width - previous_width).abs() > 0.5 {
-                                cx.defer(move |cx| {
-                                    let _ = owner.update(cx, |this, cx| {
-                                        if (this.chat_width - width).abs() > 0.5 {
-                                            let scroll = this.list.logical_scroll_top();
-                                            this.chat_width = width;
-                                            this.refresh_list();
-                                            this.list.scroll_to(scroll);
-                                            cx.notify();
-                                        }
-                                    });
-                                });
+        canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                if (width - previous_width).abs() > 0.5 {
+                    cx.defer(move |cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            if (this.chat_width - width).abs() > 0.5 {
+                                let scroll = this.list.logical_scroll_top();
+                                this.chat_width = width;
+                                this.refresh_list();
+                                this.list.scroll_to(scroll);
+                                cx.notify();
                             }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .child(message_list)
-                // Frère absolu de la liste, jamais enfant de la zone
-                // défilante : un overlay défilant agrandirait le contenu.
-                .child(self.scroll_down_button(cx))
-                .child(self.scrollbar_over("chat", ScrollbarAxis::Vertical, &self.list)),
-        );
-        if self.active_messages().is_empty() && !self.timelines.contains_key(&room.id) {
-            conversation = conversation.child(
-                div()
-                    .p_4()
-                    .child(self.caption(t("gpui.ui.loading_messages"))),
-            );
-        }
-        if let Some(people) = self
-            .typing
-            .get(&room.id)
-            .filter(|people| !people.is_empty())
-        {
-            let typing = match people.as_slice() {
-                [name] => t_args("chat.typingOne", &[("nom", name.clone())]),
-                [a, b] => t_args("chat.typingTwo", &[("a", a.clone()), ("b", b.clone())]),
-                [a, b, c] => t_args(
-                    "chat.typingThree",
-                    &[("a", a.clone()), ("b", b.clone()), ("c", c.clone())],
-                ),
-                _ => t("chat.typingMany").to_owned(),
-            };
-            conversation = conversation.child(div().px_5().py_1().child(self.caption(typing)));
-        }
-        conversation = conversation.child(self.render_composer(window, cx));
-        conversation.into_any_element()
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn render_message_at(
@@ -844,10 +901,7 @@ impl SionApp {
                 .iter()
                 .find(|m| &m.event_id == id)
                 .and_then(threads::reply_thread),
-            (None, Some(root)) => Some(sion_matrix::DansFil {
-                also_in_room: pending.also_in_room,
-                ..threads::thread_of_root(self.active_messages(), root)
-            }),
+            (None, Some(root)) => Some(threads::thread_of_root(self.active_messages(), root)),
             (None, None) => None,
         };
         Message {
@@ -1004,12 +1058,12 @@ impl SionApp {
                 d.relative()
                     .child(self.record_bounds(&format!("message-body-{}", message.id)))
             });
-        // « Fils à part » : seule une réponse envoyée aussi dans le salon y
-        // est, avec le nom de son fil.
+        // Conversation : le nom du fil au-dessus de la réponse, dans le
+        // salon seulement (pas dans le fil ouvert).
         if let Some(thread) = message
             .thread
             .as_ref()
-            .filter(|thread| !self.threads_separate() || thread.also_in_room)
+            .filter(|_| !self.threads_separate() && self.open_thread_root().is_none())
         {
             body = body.child(self.thread_tag(&message.id, thread, cx));
         }

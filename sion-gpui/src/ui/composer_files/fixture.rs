@@ -30,6 +30,12 @@ impl SionApp {
             self.preferences.language = "en".into();
             crate::i18n::apply("en");
         }
+        self.preview_attachment_fixture(window, cx);
+    }
+
+    /// Fichiers de contrôle et commandes du harnais (`choose`, `add`, …) :
+    /// la saisie du salon comme celle d'un fil ouvert.
+    pub(in crate::ui) fn preview_attachment_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.backend.directory.join("attachment-fixtures");
         std::fs::create_dir_all(&folder).unwrap();
         let image = folder.join("été et capture.png");

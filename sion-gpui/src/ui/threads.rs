@@ -4,37 +4,49 @@
 //! - « Conversation » (par défaut) : les réponses d'un fil restent dans le
 //!   salon, à leur heure, avec le nom du fil au-dessus de la bulle ; le
 //!   message de départ porte une ligne « N réponses dans ce fil » ;
-//! - « Fils à part » : les réponses quittent le salon, le départ porte un
-//!   résumé et le fil s'ouvre dans le module Fils.
+//! - « Fils à part » : les réponses quittent le salon, le départ porte une
+//!   carte de résumé.
 //!
-//! Le module Fils (bouton de l'en-tête) liste les fils du salon et montre un
-//! fil avec sa propre saisie. Le moteur (`sion_matrix::DansFil`, `ResumeFil`)
-//! fournit la place de chaque message ; « Répondre » garde la réponse dans
-//! son fil, côté moteur.
+//! Ouvrir un fil le montre à la place du salon, dans la même carte : le fil
+//! arrive en fondu par la droite, l'en-tête devient « ‹ # salon › Fil de
+//! Camille » et la saisie du salon écrit dans le fil. Le bouton Fils de
+//! l'en-tête ouvre la liste des fils du salon dans un menu. Le moteur
+//! (`sion_matrix::DansFil`, `ResumeFil`) fournit la place de chaque message ;
+//! « Répondre » garde la réponse dans son fil, côté moteur.
 use super::*;
 use std::ops::Range;
 
 /// Longueur maximale de l'extrait du message de départ, en caractères.
 const EXTRAIT_MAX: usize = 40;
 
-/// État du module Fils : la liste, ou un fil ouvert.
+/// Fil ouvert à la place du salon, et menu des fils.
 #[derive(Default)]
 pub(super) struct ThreadPanel {
-    /// Salon et départ du fil ouvert ; `None` (ou un autre salon) : la liste.
+    /// Salon et départ du fil ouvert ; montré tant que ce salon est affiché.
     pub open: Option<(String, String)>,
     pub scroll: ScrollHandle,
     pub list_scroll: ScrollHandle,
     /// Messages du fil au dernier rendu : un message de plus (reçu ou
     /// envoyé) ramène la vue en bas, comme le salon.
     pub seen: Option<usize>,
-    /// Case « Envoyer aussi dans le salon » de la saisie du fil.
-    pub also_in_room: bool,
     /// Onglet de la liste des fils.
     pub filter: ThreadFilter,
-    /// Fichiers en cours d'envoi depuis le module.
-    pub uploads: Vec<ThreadUpload>,
-    /// Fenêtre étroite : le fil ouvert couvre la conversation.
-    pub fullscreen: bool,
+    /// Liste des fils ouverte sous le bouton Fils.
+    pub menu: bool,
+    /// Ouvertures du menu : relance son fondu.
+    pub menu_opened: u64,
+    /// Repère du fil avant son ouverture : « Nouveau » se pose avant la
+    /// première réponse plus récente d'une autre personne.
+    pub new_since: i64,
+    /// Dernier message du salon à l'ouverture du fil : ceux qui suivent sont
+    /// arrivés pendant la lecture.
+    pub room_seen: Option<String>,
+    /// Entrées et sorties de fil : relance le fondu.
+    pub transition: u64,
+    /// Sens de la dernière transition : vers le fil, ou retour au salon.
+    pub entering: bool,
+    /// Brouillons des fils, par départ (le salon garde le sien).
+    pub drafts: HashMap<String, String>,
 }
 
 /// Onglets de la liste : tous les fils, ceux qu'on suit, ceux qui ont du
@@ -55,15 +67,6 @@ impl ThreadFilter {
             _ => Self::All,
         }
     }
-}
-
-/// Fichier envoyé au fil depuis le module, affiché « Envoi… » jusqu'à la fin.
-#[derive(Clone, Debug)]
-pub(super) struct ThreadUpload {
-    pub id: String,
-    pub room: String,
-    pub root: String,
-    pub name: String,
 }
 
 /// Activité d'un fil pour soi : suivi, réponses non lues, mention non lue.
@@ -122,13 +125,7 @@ pub(super) fn thread_activity(messages: &[Message], root: &str, reads: &ThreadRe
         }
         let mentioned = mentions(reply, me);
         participated |= mentioned;
-        // « Aussi dans le salon » : lue avec le salon.
-        let seen = if thread.is_some_and(|t| t.also_in_room) {
-            marker.max(reads.room_marker)
-        } else {
-            marker
-        };
-        if reply.ts > seen {
+        if reply.ts > marker {
             unread += 1;
             mention |= mentioned;
         }
@@ -222,7 +219,6 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
             root_user: Some(message.user.clone()),
             root_text: Some(pins::plain_preview(&message.text)).filter(|text| !text.is_empty()),
             falling_back: true,
-            also_in_room: false,
         };
     }
     thread_replies(messages, root)
@@ -230,7 +226,6 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
         .next()
         .map(|thread| sion_matrix::DansFil {
             falling_back: true,
-            also_in_room: false,
             ..thread
         })
         .unwrap_or_else(|| sion_matrix::DansFil {
@@ -239,26 +234,36 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
             root_user: None,
             root_text: None,
             falling_back: true,
-            also_in_room: false,
         })
 }
 
 /// Lignes du salon : en mode « Fils à part », une ligne faite seulement de
-/// réponses de fil disparaît (elles vivent dans le module Fils), sauf celles
-/// envoyées aussi dans le salon.
+/// réponses de fil disparaît (elles vivent dans leur fil).
 pub(super) fn visible_groups(messages: &[Message], separate: bool) -> Vec<Range<usize>> {
     let mut rows = albums::groups(messages);
     if separate {
-        rows.retain(|row| {
-            !row.clone().all(|index| {
-                messages[index]
-                    .thread
-                    .as_ref()
-                    .is_some_and(|thread| !thread.also_in_room)
-            })
-        });
+        rows.retain(|row| !row.clone().all(|index| messages[index].thread.is_some()));
     }
     rows
+}
+
+/// Messages du salon arrivés après `seen` (son dernier message à
+/// l'ouverture du fil), hors les miens et hors ce fil. En « Fils à part »,
+/// les réponses des autres fils ne sont pas dans le salon.
+pub(super) fn room_news(messages: &[Message], seen: Option<&str>, root: &str, me: &str, separate: bool) -> usize {
+    let Some(start) = seen.and_then(|seen| messages.iter().position(|message| message.event_id == seen)) else {
+        return 0;
+    };
+    messages[start + 1..]
+        .iter()
+        .filter(|message| {
+            message.sender_id != me
+                && match &message.thread {
+                    None => true,
+                    Some(thread) => !separate && thread.root_id != root,
+                }
+        })
+        .count()
 }
 
 /// Fil où part une réponse à `target`, d'après les messages chargés : celui
@@ -268,7 +273,6 @@ pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
     if let Some(thread) = &target.thread {
         return Some(sion_matrix::DansFil {
             falling_back: false,
-            also_in_room: false,
             ..thread.clone()
         });
     }
@@ -281,7 +285,6 @@ pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
             root_user: Some(target.user.clone()),
             root_text: Some(pins::plain_preview(&target.text)).filter(|text| !text.is_empty()),
             falling_back: false,
-            also_in_room: false,
         })
 }
 
@@ -380,6 +383,14 @@ pub(super) fn composer_hint(language: &str, thread: &sion_matrix::DansFil) -> St
     }
 }
 
+/// Invite de la saisie quand un fil est ouvert.
+pub(super) fn composer_placeholder(language: &str, thread: &sion_matrix::DansFil) -> String {
+    match root_name(thread) {
+        Some(name) => crate::i18n::args_in(language, "gpui.threads.composerPlaceholder", &[("name", name)]),
+        None => crate::i18n::in_language(language, "gpui.threads.composerPlaceholderUnknown").to_owned(),
+    }
+}
+
 /// Partie d'une clé de sonde tirée d'un identifiant d'événement.
 fn key_of(event: &str) -> &str {
     event.trim_start_matches('$')
@@ -440,7 +451,7 @@ impl SionApp {
         })
     }
 
-    /// Retient que tout est lu dans ce fil (affiché dans le module).
+    /// Retient que tout est lu dans ce fil (affiché à la place du salon).
     pub(super) fn mark_thread_read(&mut self, room: &str, root: &str) {
         let Some(newest) = self
             .timelines
@@ -518,55 +529,157 @@ impl SionApp {
         cx.notify();
     }
 
-    /// « Joindre » de la saisie du fil : sélecteur de fichiers du système.
-    pub(super) fn pick_thread_files(&mut self) {
-        let Some((room, root)) = self.thread_panel.open.clone() else {
-            return;
-        };
-        if !self.can_write() {
-            return;
+    /// Départ du fil ouvert à la place du salon affiché.
+    pub(super) fn open_thread_root(&self) -> Option<&str> {
+        let room = self.preferences.active_room.as_deref()?;
+        self.thread_panel
+            .open
+            .as_ref()
+            .filter(|(open, _)| open == room)
+            .map(|(_, root)| root.as_str())
+    }
+
+    /// Invite de la saisie : « Répondre dans le fil de Camille… » dans un
+    /// fil, « Message #salon » sinon.
+    pub(super) fn composer_placeholder(&self) -> String {
+        if let Some(root) = self.open_thread_root() {
+            let info = thread_of_root(self.active_messages(), root);
+            return composer_placeholder(crate::i18n::language(), &info);
         }
-        if self.preview_mode {
-            // Aperçu : pas de sélecteur système, un fichier fictif.
-            self.thread_files_picked(room, root, vec![std::path::PathBuf::from("apercu/photo-du-fil.png")]);
-            return;
-        }
-        let events = self.backend.events.clone();
-        self.backend.runtime.spawn(async move {
-            if let Some(files) = rfd::AsyncFileDialog::new().pick_files().await {
-                let paths = files.iter().map(|file| file.path().to_path_buf()).collect();
-                let _ = events.send(Event::ThreadFilesPicked { room, root, paths }).await;
+        self.active_room()
+            .map(|room| t_args("chat.placeholder", &[("channel", room.name.clone())]))
+            .unwrap_or_else(|| "Message".into())
+    }
+
+    /// Garde le texte de la saisie là où il a été écrit : le brouillon du
+    /// fil ouvert, sinon celui du salon.
+    pub(super) fn stash_composer(&mut self, cx: &mut Context<Self>) {
+        let value = self.composer.read(cx).value().to_string();
+        match self.open_thread_root().map(str::to_owned) {
+            Some(root) => {
+                if value.trim().is_empty() {
+                    self.thread_panel.drafts.remove(&root);
+                } else {
+                    self.thread_panel.drafts.insert(root, value);
+                }
             }
+            None => {
+                if let Some(room) = self.preferences.active_room.clone() {
+                    self.preferences.drafts.insert(room, value);
+                }
+            }
+        }
+    }
+
+    /// Remet dans la saisie le brouillon et l'invite de la vue affichée.
+    fn restore_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = match self.open_thread_root() {
+            Some(root) => self.thread_panel.drafts.get(root).cloned(),
+            None => self
+                .preferences
+                .active_room
+                .as_ref()
+                .and_then(|room| self.preferences.drafts.get(room))
+                .cloned(),
+        }
+        .unwrap_or_default();
+        let placeholder = self.composer_placeholder();
+        self.composer.update(cx, |input, cx| {
+            input.set_value(draft, window, cx);
+            input.set_placeholder(placeholder, window, cx);
         });
     }
 
-    /// Fichiers choisis : une ligne « Envoi… » chacun, envoyés au fil.
-    pub(super) fn thread_files_picked(&mut self, room: String, root: String, paths: Vec<std::path::PathBuf>) {
-        let also_in_room = std::mem::take(&mut self.thread_panel.also_in_room);
-        for path in paths {
-            let id = uuid::Uuid::new_v4().to_string();
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            self.thread_panel.uploads.push(ThreadUpload {
-                id: id.clone(),
-                room: room.clone(),
-                root: root.clone(),
-                name,
-            });
-            if !self.preview_mode {
-                self.backend.dispatch(Action::SendThreadFile {
-                    room: room.clone(),
-                    root: root.clone(),
-                    path,
-                    id,
-                    also_in_room,
-                });
+    /// Ouvre le fil lancé par `root` à la place du salon : le salon s'efface,
+    /// le fil arrive en fondu et la saisie du salon écrit dans le fil.
+    /// `focus` : la saisie prend la main (Répondre).
+    pub(super) fn open_thread(
+        &mut self,
+        root: String,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(room) = self.preferences.active_room.clone() else {
+            return;
+        };
+        self.thread_panel.menu = false;
+        if self.open_thread_root() != Some(root.as_str()) {
+            self.stash_composer(cx);
+            let marker = self
+                .preferences
+                .thread_read_markers
+                .get(&root)
+                .copied()
+                .unwrap_or_else(|| self.room_marker(&room));
+            // En Conversation, ce qui a été lu dans le salon l'est aussi ici.
+            let new_since = if self.threads_separate() {
+                marker
+            } else {
+                marker.max(self.room_marker(&room))
+            };
+            self.thread_panel.room_seen = self
+                .active_messages()
+                .iter()
+                .rev()
+                .find(|message| !message.event_id.is_empty())
+                .map(|message| message.event_id.clone());
+            self.thread_panel.open = Some((room, root));
+            self.thread_panel.seen = None;
+            self.thread_panel.new_since = new_since;
+            self.thread_panel.transition += 1;
+            self.thread_panel.entering = true;
+            self.reply = None;
+            self.edit = None;
+            self.pin_ui.composer_target = None;
+            if self.message_menu.take().is_some() {
+                self.after_message_menu_closed();
             }
+            self.restore_composer(window, cx);
         }
-        self.thread_panel.seen = None;
+        if focus {
+            self.composer
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Revient au salon : le fil s'efface, la saisie retrouve le brouillon
+    /// du salon.
+    pub(super) fn close_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.thread_panel.open.is_none() {
+            return;
+        }
+        let here = self.open_thread_root().is_some();
+        if here {
+            self.stash_composer(cx);
+        }
+        self.thread_panel.open = None;
+        self.thread_panel.room_seen = None;
+        self.thread_panel.transition += 1;
+        self.thread_panel.entering = false;
+        if here {
+            self.reply = None;
+            self.edit = None;
+            self.pin_ui.composer_target = None;
+            if self.message_menu.take().is_some() {
+                self.after_message_menu_closed();
+            }
+            self.restore_composer(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Messages du salon arrivés depuis l'ouverture du fil (pastille « N
+    /// nouveaux messages dans # salon »).
+    pub(super) fn room_news(&self, root: &str) -> usize {
+        room_news(
+            self.active_messages(),
+            self.thread_panel.room_seen.as_deref(),
+            root,
+            self.user_id(),
+            self.threads_separate(),
+        )
     }
 
     /// Pastille d'un fil : « @ toi », « N nouvelles » ou « Suivi ».
@@ -589,11 +702,11 @@ impl SionApp {
                 .relative()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .px(px(6.))
+                .px(px(7.))
                 .py(px(1.))
                 .rounded_full()
                 .text_size(px(10.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .when(strong, |d| d.bg(p.accent).text_color(p.on_accent))
                 .when(!strong, |d| d.border_1().border_color(p.border).text_color(p.muted))
                 .when(self.preview_mode, |d| d.child(self.record_bounds(key)))
@@ -602,125 +715,45 @@ impl SionApp {
         )
     }
 
-    /// « Suivre » / « Suivi » : bascule le suivi d'un fil. Le clic ne
-    /// remonte pas à la ligne qui le porte.
+    /// « Suivre » / « Suivi » de l'en-tête du fil.
     fn follow_button(&self, root: &str, followed: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let key = format!("thread-follow-{}", key_of(root));
-        div()
-            .flex_shrink_0()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                self.control(
-                    SharedString::from(key.clone()),
-                    UiAction::FollowThread(root.to_owned(), !followed),
-                    cx,
-                )
-                .relative()
-                .whitespace_nowrap()
-                .px(px(8.))
-                .py(px(2.))
-                .rounded_full()
-                .border_1()
-                .border_color(if followed { p.accent } else { p.border })
-                .text_size(px(10.))
-                .text_color(if followed { p.accent } else { p.muted })
-                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t(if followed {
-                        "gpui.threads.unfollow"
-                    } else {
-                        "gpui.threads.follow"
-                    }))
-                    .build(window, cx)
-                })
-                .child(t(if followed {
-                    "gpui.threads.followed"
-                } else {
-                    "gpui.threads.follow"
-                })),
-            )
-            .into_any_element()
-    }
-
-    /// Ouvre le fil lancé par `root` dans le module Fils (ouvert au besoin).
-    /// `focus` : la saisie du fil prend la main (Répondre).
-    pub(super) fn open_thread(
-        &mut self,
-        root: String,
-        focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(room) = self.preferences.active_room.clone() else {
-            return;
-        };
-        let same = self
-            .thread_panel
-            .open
-            .as_ref()
-            .is_some_and(|(open_room, open_root)| open_room == &room && open_root == &root);
-        if !same {
-            self.thread_composer
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        self.thread_panel.open = Some((room, root));
-        self.thread_panel.seen = None;
-        if !self.preferences.panels.iter().any(|panel| panel == "threads") {
-            self.preferences.panels.push("threads".into());
-            self.persist();
-        }
-        if focus {
-            self.thread_composer
-                .update(cx, |input, cx| input.focus(window, cx));
-        }
-        cx.notify();
-    }
-
-    /// Envoie la saisie du module Fils dans le fil ouvert.
-    pub(super) fn send_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((room, root)) = self.thread_panel.open.clone() else {
-            return;
-        };
-        if self.preferences.active_room.as_deref() != Some(room.as_str()) {
-            return;
-        }
-        let text = self.thread_composer.read(cx).value().to_string();
-        if text.trim().is_empty() || !self.can_write() {
-            return;
-        }
-        let transaction = uuid::Uuid::new_v4().to_string();
-        self.pending.push(PendingMessage {
-            room: room.clone(),
-            transaction: transaction.clone(),
-            text: text.clone(),
-            reply: None,
-            edit: None,
-            thread: Some(root.clone()),
-            also_in_room: self.thread_panel.also_in_room,
-            error: None,
-            server_event: None,
-            created: chrono::Utc::now().timestamp_millis(),
-        });
-        self.backend.dispatch(Action::Send {
-            room: room.clone(),
-            text,
-            reply: None,
-            edit: None,
-            thread: Some(root),
-            also_in_room: std::mem::take(&mut self.thread_panel.also_in_room),
-            transaction,
-        });
-        self.thread_composer
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.mark_room_read(&room);
-        self.refresh_list();
-        cx.notify();
+        self.control(
+            SharedString::from(key.clone()),
+            UiAction::FollowThread(root.to_owned(), !followed),
+            cx,
+        )
+        .relative()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .h(px(30.))
+        .px(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(if followed { p.accent } else { p.outline_variant })
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if followed { p.accent } else { p.muted })
+        .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(t(if followed {
+                "gpui.threads.unfollow"
+            } else {
+                "gpui.threads.followHelp"
+            }))
+            .build(window, cx)
+        })
+        .child(t(if followed {
+            "gpui.threads.followed"
+        } else {
+            "gpui.threads.follow"
+        }))
+        .into_any_element()
     }
 
     /// Nom du fil au-dessus de la bulle (Conversation) ; un clic ouvre le
-    /// fil dans le module Fils.
+    /// fil.
     pub(super) fn thread_tag(
         &self,
         message_id: &str,
@@ -760,8 +793,9 @@ impl SionApp {
             }))
     }
 
-    /// Ligne sous le message de départ ; un clic ouvre le fil. En « Fils à
-    /// part », les dernières personnes qui ont répondu la précèdent.
+    /// Sous le message de départ ; un clic ouvre le fil. En « Fils à
+    /// part », une carte : les dernières personnes qui ont répondu, le
+    /// compte, la pastille d'activité et la dernière réponse.
     pub(super) fn thread_summary_line(
         &mut self,
         message_id: &str,
@@ -774,126 +808,580 @@ impl SionApp {
         let language = crate::i18n::language();
         let latest = latest_label(language, summary.latest_ts, chrono::Utc::now().timestamp_millis());
         let label = summary_label(language, summary.count, &latest, separate);
-        let mut faces = Vec::new();
-        if separate {
-            for person in summary.participants.iter().take(3) {
-                let known = self
-                    .active_messages()
-                    .iter()
-                    .rev()
-                    .find(|message| &message.sender_id == person)
-                    .map(|message| (message.avatar_url.clone(), message.user.clone()));
-                let (url, name) = known.unwrap_or((None, person.trim_start_matches('@').to_owned()));
-                faces.push(self.avatar_tile(url.as_deref(), &name, 18., true));
-            }
+        let action = UiAction::OpenThread(root_id.to_owned());
+        let key = format!("thread-summary-{message_id}");
+        let line = div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+            .mt_1()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.act(action.clone(), window, cx)
+            }));
+        if !separate {
+            return line
+                .px_1()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent)
+                .hover(|d| d.underline())
+                .child(label);
+        }
+        let mut faces = div().flex().items_center();
+        for (index, person) in summary.participants.iter().take(3).enumerate() {
+            let known = self
+                .active_messages()
+                .iter()
+                .rev()
+                .find(|message| &message.sender_id == person)
+                .map(|message| (message.avatar_url.clone(), message.user.clone()));
+            let (url, name) = known.unwrap_or((None, person.trim_start_matches('@').to_owned()));
+            faces = faces.child(
+                div()
+                    .when(index > 0, |d| d.ml(px(-5.)))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(p.card)
+                    .child(self.avatar_tile(url.as_deref(), &name, 20., true)),
+            );
         }
         let activity = self.active_thread_activity(root_id);
         let badge = self.activity_badge(&format!("thread-badge-summary-{}", key_of(root_id)), activity);
-        let action = UiAction::OpenThread(root_id.to_owned());
-        div()
-            .id(SharedString::from(format!("thread-summary-{message_id}")))
-            .relative()
-            .when(self.preview_mode, |d| {
-                d.child(self.record_bounds(&format!("thread-summary-{message_id}")))
-            })
-            .mt_1()
-            .px_1()
+        // Dernière réponse chargée : « Alex : Top, merci… ».
+        let last = thread_replies(self.active_messages(), root_id).last().map(|reply| {
+            let text = Some(pins::plain_preview(&reply.text))
+                .filter(|text| !text.is_empty())
+                .or_else(|| reply.attachments.as_ref()?.first().map(|a| a.name.clone()))
+                .unwrap_or_default();
+            (reply.user.clone(), text)
+        });
+        let hover = p.high;
+        line.min_w(px(260.))
+            .max_w(px(440.))
             .flex()
-            .items_center()
+            .flex_col()
             .gap(px(6.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.accent)
-            .cursor_pointer()
-            .hover(|d| d.underline())
-            .when(!faces.is_empty(), |d| {
-                d.child(div().flex().items_center().gap(px(2.)).children(faces))
-            })
-            .child(label)
-            .children(badge)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.act(action.clone(), window, cx)
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
+            .hover(move |d| d.bg(hover))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(faces)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .child(label),
+                    )
+                    .children(badge)
+                    .child(div().flex_1())
+                    .child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(px(14.))
+                            .text_color(p.muted),
+                    ),
+            )
+            .children(last.map(|(name, text)| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(
+                        StyledText::new(format!("{name} : {text}")).with_highlights([(
+                            0..name.len(),
+                            HighlightStyle {
+                                color: Some(p.text),
+                                font_weight: Some(FontWeight::SEMIBOLD),
+                                ..Default::default()
+                            },
+                        )]),
+                    )
             }))
     }
 
-    /// Le module Fils est dans une colonne (gauche, droite) avec un fil
-    /// ouvert dans ce salon : en fenêtre étroite, ce fil couvre la
-    /// conversation au lieu d'une colonne superposée.
-    pub(super) fn thread_covers_chat(&self) -> bool {
-        let room = self.preferences.active_room.as_deref();
-        self.preferences.panels.iter().any(|panel| panel == "threads")
-            && matches!(
-                self.preferences
-                    .panel_positions
-                    .get("threads")
-                    .map(String::as_str)
-                    .unwrap_or("right"),
-                "left" | "right"
-            )
-            && self
-                .thread_panel
-                .open
-                .as_ref()
-                .is_some_and(|(open, _)| Some(open.as_str()) == room)
-    }
-
-    /// Fil ouvert en plein espace (fenêtre étroite), dans une carte comme
-    /// la conversation.
-    pub(super) fn render_thread_fullscreen(
+    /// En-tête de la carte quand un fil est ouvert : retour, « # salon ›
+    /// Fil de Camille · 4 réponses », Suivre.
+    pub(super) fn render_thread_header(
         &mut self,
-        window: &mut Window,
+        room: &Salon,
+        root: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let Some((room, root)) = self.thread_panel.open.clone() else {
-            return div().into_any_element();
-        };
+        let language = crate::i18n::language();
+        let info = thread_of_root(self.active_messages(), root);
+        let followed = self.active_thread_activity(root).followed;
+        let loaded = thread_replies(self.active_messages(), root).count();
+        let summarized = self
+            .active_messages()
+            .iter()
+            .find(|message| message.event_id == root)
+            .and_then(|message| message.thread_summary.as_ref())
+            .map_or(0, |summary| summary.count);
+        let pending = self
+            .pending
+            .iter()
+            .filter(|pending| pending.edit.is_none() && pending.thread.as_deref() == Some(root))
+            .count();
+        let count = loaded.max(summarized) + pending;
+        let back_hover = self.hover_fill(p.high);
+        let room_icon = self.channel_icon(room, false, false);
         div()
-            .id("thread-fullscreen")
             .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
+            .pl(px(12.))
+            .pr(px(16.))
+            .py(px(9.))
+            .min_h(px(58.))
+            .flex_shrink_0()
             .flex()
-            .flex_col()
-            .pt(px(10.))
-            .rounded(px(20.))
-            .border_1()
+            .items_center()
+            .gap(px(10.))
+            .border_b_1()
             .border_color(p.border)
-            .bg(p.surface)
-            .overflow_hidden()
-            .child(self.record_bounds("thread-fullscreen"))
-            .child(self.render_thread_view(&room, &root, window, cx))
+            // Même ancre que l'en-tête du salon (bandeau d'erreur, etc.).
+            .child(self.record_bounds("header"))
+            .child(self.record_bounds("thread-header"))
+            .child(
+                self.bare_control("thread-back", UiAction::CloseThread, cx)
+                    .relative()
+                    .flex_shrink_0()
+                    .size(px(40.))
+                    .rounded(px(12.))
+                    .bg(p.high)
+                    .hover(move |d| d.bg(back_hover))
+                    .child(Icon::new(IconName::ChevronLeft).size(px(18.)))
+                    .child(self.record_bounds("thread-back"))
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("gpui.threads.back")).build(window, cx)
+                    }),
+            )
+            .child(
+                div()
+                    .id("thread-room-link")
+                    .relative()
+                    .flex_shrink_0()
+                    .max_w(px(180.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .hover(|d| d.underline())
+                    .when(self.preview_mode, |d| d.child(self.record_bounds("thread-room-link")))
+                    .child(room_icon)
+                    .child(div().min_w_0().truncate().child(room.name.clone()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.act(UiAction::CloseThread, window, cx)
+                    })),
+            )
+            .child(div().flex_shrink_0().text_color(p.outline).child("›"))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(15.))
+                    .text_color(p.text)
+                    .child(tag_label(language, &info)),
+            )
+            .when(count > 0, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(format!(
+                            "· {}",
+                            crate::i18n::args_in(language, "gpui.threads.replies", &[("count", count.to_string())])
+                        )),
+                )
+            })
+            .child(div().flex_1())
+            .child(self.follow_button(root, followed, cx))
             .into_any_element()
     }
 
-    /// Corps du module Fils : le fil ouvert dans ce salon, sinon la liste.
-    pub(super) fn render_threads_panel(
+    /// Le fil ouvert à la place des messages du salon : le départ mis en
+    /// valeur, puis les réponses avec les bulles du salon, « Nouveau »
+    /// avant la première non lue, et la pastille des messages arrivés dans
+    /// le salon pendant la lecture.
+    pub(super) fn render_thread_dive(
         &mut self,
+        room: &Salon,
+        root: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let room = self.preferences.active_room.clone().unwrap_or_default();
-        match self.thread_panel.open.clone() {
-            Some((open_room, root)) if open_room == room => {
-                self.render_thread_view(&room, &root, window, cx)
-            }
-            _ => self.render_thread_list(cx),
+        let p = self.palette;
+        let language = crate::i18n::language();
+        // Affiché : lu (écrit seulement quand le repère avance).
+        self.mark_thread_read(&room.id, root);
+        let me = self.user_id().to_owned();
+        let root_message = self
+            .active_messages()
+            .iter()
+            .find(|message| message.event_id == root)
+            .cloned();
+        let replies: Vec<Message> = thread_replies(self.active_messages(), root).cloned().collect();
+        let pending: Vec<(Message, super::chat::SendState)> = self
+            .pending
+            .iter()
+            .filter(|pending| {
+                pending.room == room.id && pending.edit.is_none() && pending.thread.as_deref() == Some(root)
+            })
+            .map(|pending| {
+                (
+                    self.pending_message(pending),
+                    super::chat::SendState {
+                        transaction: pending.transaction.clone(),
+                        text: pending.text.clone(),
+                        error: pending.error.clone(),
+                    },
+                )
+            })
+            .collect();
+        let total = replies.len() + pending.len();
+        if self.thread_panel.seen != Some(total) {
+            self.thread_panel.seen = Some(total);
+            self.thread_panel.scroll.scroll_to_bottom();
         }
+        let info = thread_of_root(self.active_messages(), root);
+        let first_new = replies
+            .iter()
+            .position(|reply| reply.ts > self.thread_panel.new_since && reply.sender_id != me);
+
+        let mut column = div().mt_auto().w_full().flex().flex_col().pt(px(14.)).pb(px(18.));
+        let root_ts = match &root_message {
+            Some(message) => {
+                column = column.child(self.thread_root_card(message, window, cx));
+                message.ts
+            }
+            None => {
+                column = column.child(
+                    div()
+                        .mx(px(20.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .rounded(px(16.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child(match info.root_text.as_deref() {
+                            Some(text) => format!("« {} »", extrait(text)),
+                            None => t("gpui.threads.rootMissing").to_owned(),
+                        }),
+                );
+                replies.first().map_or(0, |reply| reply.ts)
+            }
+        };
+        column = column.child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(25.))
+                .pt(px(14.))
+                .pb(px(10.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(if total == 0 {
+                    // Nouveau fil : rien à compter encore.
+                    t("gpui.threads.noReplies").to_owned()
+                } else {
+                    crate::i18n::args_in(language, "gpui.threads.replies", &[("count", total.to_string())])
+                        .to_uppercase()
+                })
+                .child(div().flex_1().h(px(1.)).bg(p.border)),
+        );
+        // La première réponse ne répète pas la date du départ.
+        let mut previous = Some((String::new(), root_ts));
+        for (index, message) in replies.iter().enumerate() {
+            if first_new == Some(index) {
+                column = column.child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(25.))
+                        .pt(px(14.))
+                        .pb(px(2.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.accent)
+                        .when(self.preview_mode, |d| d.child(self.record_bounds("thread-new-divider")))
+                        .child(div().flex_1().h(px(1.)).bg(p.accent.opacity(0.45)))
+                        .child(t("gpui.threads.newDivider")),
+                );
+                previous = Some((String::new(), message.ts));
+            }
+            let row = self.render_chat_message(message.clone(), previous.clone(), index == 0, None, None, window, cx);
+            column = column.child(row);
+            previous = Some((message.sender_id.clone(), message.ts));
+        }
+        for (message, state) in pending {
+            let ts = message.ts;
+            let row = self.render_chat_message(message, previous.clone(), false, None, Some(state), window, cx);
+            column = column.child(row);
+            previous = Some((me.clone(), ts));
+        }
+
+        let news = self.room_news(root);
+        let pill = (news > 0).then(|| {
+            let label = t_args(
+                "gpui.threads.roomNews",
+                &[("count", news.to_string()), ("room", room.name.clone())],
+            );
+            div()
+                .absolute()
+                .top(px(10.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    self.bare_control("thread-room-news", UiAction::CloseThread, cx)
+                        .relative()
+                        .gap(px(6.))
+                        .px(px(14.))
+                        .py(px(6.))
+                        .rounded(px(16.))
+                        .bg(p.accent_container)
+                        .text_color(p.on_accent_container)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .shadow_lg()
+                        .child(self.record_bounds("thread-room-news"))
+                        .child(Icon::new(IconName::ChevronLeft).size(px(13.)))
+                        .child(label),
+                )
+        });
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(self.record_bounds("thread-dive"))
+            // Même ancre que la liste du salon (lecteur intégré, etc.).
+            .child(self.record_bounds("chat-message-list"))
+            .when(self.preview_mode, |d| {
+                d.child(self.record_bounds(&format!("thread-view-{}", key_of(root))))
+            })
+            .child(self.chat_width_probe(cx))
+            .child(
+                div()
+                    .id("thread-dive-scroll")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.thread_panel.scroll)
+                    .child(column),
+            )
+            .children(pill)
+            .child(self.scrollbar_over("thread", ScrollbarAxis::Vertical, &self.thread_panel.scroll))
+            .into_any_element()
     }
 
-    fn render_thread_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Départ du fil, en tête de la vue : une carte avec l'auteur, l'heure,
+    /// le texte en plus grand, ses médias et ses réactions. Le clic droit
+    /// garde le menu du message.
+    fn thread_root_card(
+        &mut self,
+        message: &Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let now = chrono::Utc::now().timestamp_millis();
+        let key = format!("thread-root-{}", message.id);
+        let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
+        let has_body = !message.text.trim().is_empty()
+            || message
+                .formatted_body
+                .as_deref()
+                .is_some_and(|html| !html.trim().is_empty());
+        let body = has_body.then(|| {
+            div()
+                .min_w_0()
+                .text_size(px(15.))
+                .line_height(relative(1.5))
+                .child(self.message_body(
+                    &format!("thread-root-content-{}", message.id),
+                    &message.text,
+                    message.formatted_body.as_deref(),
+                    cx,
+                ))
+        });
+        let menu_target = Rc::new(RefCell::new(None));
+        let attachments = message
+            .attachments
+            .iter()
+            .flatten()
+            .map(|attachment| {
+                if attachment.mime_type.starts_with("image/") {
+                    let (width, height) = super::chat::thumbnail_size(attachment, 260.);
+                    return div()
+                        .relative()
+                        .pt(px(4.))
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds(&format!("thread-image-{}", attachment.id)))
+                        })
+                        .child(self.render_chat_image(
+                            message,
+                            attachment,
+                            width,
+                            height,
+                            [12.; 4],
+                            menu_target.clone(),
+                            cx,
+                        ))
+                        .into_any_element();
+                }
+                let key = format!("thread-file-{}", attachment.id);
+                self.bare_control(
+                    SharedString::from(key.clone()),
+                    UiAction::Preview(attachment.url.clone(), attachment.name.clone()),
+                    cx,
+                )
+                .relative()
+                .justify_start()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(10.))
+                .bg(p.high)
+                .text_size(px(12.))
+                .text_color(p.text)
+                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+                .child(Icon::new(IconName::Paperclip).size(px(12.)).text_color(p.muted))
+                .child(div().min_w_0().truncate().child(attachment.name.clone()))
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let reactions = self.chat_reactions(message, window, cx);
+        let card = div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .mx(px(20.))
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(14.))
+            .rounded(px(16.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
+            .when(self.is_highlighted_message(&message.event_id), |d| d.border_color(p.accent))
+            .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+            .child(avatar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .text_color(p.text)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(message.user.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(format!("{} · {}", when(message.ts, now), t("gpui.threads.rootLabel"))),
+                            ),
+                    )
+                    .children(body)
+                    .children(attachments)
+                    .children(reactions.map(|row| {
+                        div()
+                            .relative()
+                            .pt(px(4.))
+                            .when(self.preview_mode, |d| {
+                                d.child(self.record_bounds(&format!("thread-reactions-{}", message.id)))
+                            })
+                            .child(row)
+                    })),
+            );
+        self.message_context_menu(card, message.clone(), menu_target, cx)
+    }
+
+    /// Liste des fils du salon, en menu sous le bouton Fils : onglets Tous /
+    /// Suivis / Non lus, un fil par ligne, la règle du suivi en pied.
+    pub(super) fn render_threads_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.thread_panel.menu || self.open_thread_root().is_some() {
+            return div().into_any_element();
+        }
+        let Some(anchor) = self.module_bounds.borrow().get("header-threads").copied() else {
+            return div().into_any_element();
+        };
         let p = self.palette;
         let language = crate::i18n::language();
         let now = chrono::Utc::now().timestamp_millis();
+        let viewport = window.viewport_size();
+        let width = px(380.).min(viewport.width - px(16.));
+        let left = (anchor.right() - width).max(px(8.));
+        let top = anchor.bottom() + px(6.);
+        let max_height = (viewport.height - top - px(16.)).max(px(160.)).min(px(480.));
         let filter = self.thread_panel.filter;
         let entries = self.listed_threads();
         let mut tabs = div()
             .flex_shrink_0()
             .flex()
-            .gap(px(4.))
-            .px(px(10.))
-            .pb(px(6.));
+            .items_center()
+            .gap(px(6.))
+            .px(px(14.))
+            .pt(px(14.))
+            .pb(px(10.))
+            .child(
+                div()
+                    .mr(px(6.))
+                    .font_family("Sion Heading")
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(14.))
+                    .text_color(p.text)
+                    .child(t("gpui.threads.title")),
+            );
         for (key, label, value) in [
             ("all", "gpui.threads.tabAll", ThreadFilter::All),
             ("followed", "gpui.threads.tabFollowed", ThreadFilter::Followed),
@@ -904,10 +1392,10 @@ impl SionApp {
             tabs = tabs.child(
                 self.control(SharedString::from(probe.clone()), UiAction::ThreadFilter(key), cx)
                     .relative()
-                    .px(px(10.))
-                    .py(px(3.))
+                    .px(px(11.))
+                    .py(px(4.))
                     .rounded_full()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(selected, |d| d.bg(p.accent_container).text_color(p.accent))
                     // `control` porte déjà son survol.
@@ -921,12 +1409,8 @@ impl SionApp {
             .relative()
             .flex_1()
             .min_h_0()
-            .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .px(px(6.))
-            .pb(px(6.))
             .overflow_y_scroll()
             .track_scroll(&self.thread_panel.list_scroll);
         if self.preview_mode {
@@ -935,8 +1419,10 @@ impl SionApp {
         if entries.is_empty() {
             list = list.child(
                 div()
-                    .px_2()
-                    .py_3()
+                    .px(px(14.))
+                    .py(px(14.))
+                    .border_t_1()
+                    .border_color(p.border)
                     .text_size(px(12.))
                     .line_height(relative(1.4))
                     .text_color(p.muted)
@@ -952,10 +1438,10 @@ impl SionApp {
             let badge = self.activity_badge(&format!("thread-badge-row-{}", key_of(&entry.root_id)), activity);
             // Départ inconnu : pas d'initiale tirée du libellé, l'icône du fil.
             let avatar = match &entry.root_user {
-                Some(name) => self.avatar_tile(entry.root_avatar.as_deref(), name, 28., true),
+                Some(name) => self.avatar_tile(entry.root_avatar.as_deref(), name, 30., true),
                 None => div()
                     .flex_shrink_0()
-                    .size(px(28.))
+                    .size(px(30.))
                     .rounded_full()
                     .flex()
                     .items_center()
@@ -987,23 +1473,27 @@ impl SionApp {
                 head = head.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(10.))
+                        .text_size(px(11.))
                         .text_color(p.muted)
                         .child(when(ts, now)),
                 );
             }
             head = head.child(div().flex_1()).children(badge);
+            let hover = p.high;
             let row = self
                 .bare_control(SharedString::from(key.clone()), UiAction::OpenThread(entry.root_id.clone()), cx)
                 .relative()
                 .w_full()
                 .min_w_0()
+                .flex_shrink_0()
                 .justify_start()
                 .items_start()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(8.))
-                .hover(|d| d.bg(p.high))
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(10.))
+                .border_t_1()
+                .border_color(p.border)
+                .hover(move |d| d.bg(hover))
                 .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
                 .child(avatar)
                 .child(
@@ -1012,11 +1502,11 @@ impl SionApp {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap(px(3.))
                         .text_size(px(12.))
                         .child(head)
                         .children(entry.root_text.clone().filter(|text| !text.is_empty()).map(|text| {
-                            div().line_clamp(2).text_color(p.text).child(text)
+                            div().min_w_0().truncate().text_color(p.text).child(text)
                         }))
                         .child(
                             div()
@@ -1029,491 +1519,48 @@ impl SionApp {
             list = list.child(row);
         }
         div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
+            .id("threads-menu")
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(width)
+            .max_h(max_height)
             .flex()
             .flex_col()
+            .rounded(px(18.))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.outline_variant)
+            .shadow_lg()
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                // Le bouton Fils referme lui-même son menu.
+                if !anchor.contains(&event.position) {
+                    this.thread_panel.menu = false;
+                    cx.notify();
+                }
+            }))
+            .child(self.record_bounds("threads-menu"))
             .child(tabs)
             .child(list)
             .child(
                 div()
                     .flex_shrink_0()
-                    .px(px(12.))
-                    .py(px(8.))
+                    .px(px(14.))
+                    .pt(px(10.))
+                    .pb(px(12.))
                     .border_t_1()
                     .border_color(p.border)
                     .text_size(px(11.))
-                    .line_height(relative(1.4))
+                    .line_height(relative(1.45))
                     .text_color(p.muted)
                     .child(t("gpui.threads.followHint")),
             )
-            .into_any_element()
-    }
-
-    fn render_thread_view(
-        &mut self,
-        room: &str,
-        root: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette;
-        let language = crate::i18n::language();
-        // Affiché : lu (écrit seulement quand le repère avance).
-        self.mark_thread_read(room, root);
-        let followed = self.active_thread_activity(root).followed;
-        let uploads: Vec<ThreadUpload> = self
-            .thread_panel
-            .uploads
-            .iter()
-            .filter(|upload| upload.room == room && upload.root == root)
-            .cloned()
-            .collect();
-        let root_message = self
-            .active_messages()
-            .iter()
-            .find(|message| message.event_id == root)
-            .cloned();
-        let replies: Vec<Message> = thread_replies(self.active_messages(), root).cloned().collect();
-        let pending: Vec<(Message, Option<String>, String)> = self
-            .pending
-            .iter()
-            .filter(|pending| {
-                pending.room == room && pending.edit.is_none() && pending.thread.as_deref() == Some(root)
-            })
-            .map(|pending| {
-                (
-                    self.pending_message(pending),
-                    pending.error.clone(),
-                    pending.transaction.clone(),
-                )
-            })
-            .collect();
-        let total = replies.len() + pending.len() + uploads.len();
-        if self.thread_panel.seen != Some(total) {
-            self.thread_panel.seen = Some(total);
-            self.thread_panel.scroll.scroll_to_bottom();
-        }
-        let info = thread_of_root(self.active_messages(), root);
-        let room_name = self
-            .active_room()
-            .map(|room| room.name.clone())
-            .unwrap_or_default();
-
-        let header = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .px(px(6.))
-            .pb(px(6.))
-            .child(
-                self.icon_control("thread-back", IconName::ChevronLeft, UiAction::CloseThread, cx)
-                    .relative()
-                    .when(self.preview_mode, |d| d.child(self.record_bounds("thread-back")))
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("gpui.threads.back")).build(window, cx)
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(tag_label(language, &info)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(format!("# {room_name}")),
-                    ),
-            )
-            .child(self.follow_button(root, followed, cx));
-
-        let mut messages = div()
-            .id("thread-messages")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .pb(px(6.))
-            .overflow_y_scroll()
-            .track_scroll(&self.thread_panel.scroll);
-        if self.preview_mode {
-            messages = messages
-                .child(self.record_bounds(&format!("thread-view-{}", key_of(root))));
-        }
-        match &root_message {
-            Some(message) => {
-                let row = self.thread_message(message, "thread-root", None, window, cx);
-                messages = messages.child(row);
-            }
-            None => {
-                messages = messages.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .text_size(px(12.))
-                        .text_color(p.muted)
-                        .child(match info.root_text.as_deref() {
-                            Some(text) => format!("« {} »", extrait(text)),
-                            None => t("gpui.threads.rootMissing").to_owned(),
-                        }),
-                );
-            }
-        }
-        messages = messages.child(
-            div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px_3()
-                .py(px(6.))
-                .text_size(px(10.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.outline)
-                .child(
-                    crate::i18n::args_in(language, "gpui.threads.replies", &[("count", total.to_string())])
-                        .to_uppercase(),
-                )
-                .child(div().flex_1().h(px(1.)).bg(p.highest)),
-        );
-        for message in &replies {
-            let row = self.thread_message(message, "thread-message", None, window, cx);
-            messages = messages.child(row);
-        }
-        for (message, error, transaction) in &pending {
-            let state = Some((error.clone(), transaction.clone()));
-            let row = self.thread_message(message, "thread-pending", state, window, cx);
-            messages = messages.child(row);
-        }
-        for upload in &uploads {
-            let key = format!("thread-upload-{}", upload.id);
-            messages = messages.child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .mx_3()
-                    .my(px(4.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(10.))
-                    .bg(p.high)
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-                    .child(Icon::new(IconName::Paperclip).size(px(12.)))
-                    .child(div().flex_1().min_w_0().truncate().child(upload.name.clone()))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(t("gpui.attachmentSending")),
-                    ),
-            );
-        }
-
-        let can_write = self.can_write();
-        let separate = self.threads_separate();
-        let also_in_room = self.thread_panel.also_in_room;
-        let composer = div()
-            .flex_shrink_0()
-            .mx(px(8.))
-            .mb(px(if separate { 4. } else { 8. }))
-            .pl(px(4.))
-            .pr(px(4.))
-            .py(px(2.))
-            .flex()
-            .items_end()
-            .gap(px(4.))
-            .rounded(px(12.))
-            .bg(p.high)
-            .child(
-                self.icon_control(
-                    "thread-attach",
-                    IconName::Paperclip,
-                    if can_write { UiAction::ThreadAttach } else { UiAction::Noop },
-                    cx,
-                )
-                .relative()
-                .text_color(p.muted)
-                .when(self.preview_mode, |d| d.child(self.record_bounds("thread-attach")))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("gpui.threads.attach")).build(window, cx)
-                }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .relative()
-                    .child(self.record_bounds("thread-composer"))
-                    .child(
-                        Textarea::new(&self.thread_composer)
-                            .xsmall()
-                            .appearance(false)
-                            .bordered(false)
-                            .disabled(!can_write)
-                            .px(px(0.))
-                            .py(px(6.))
-                            .text_size(px(13.))
-                            .line_height(relative(1.5)),
-                    ),
-            )
-            .child(
-                self.icon_control("thread-send", IconName::Send, UiAction::SendThread, cx)
-                    .relative()
-                    .text_color(p.accent)
-                    .when(self.preview_mode, |d| d.child(self.record_bounds("thread-send"))),
-            );
-        // « Fils à part » seulement : en Conversation, tout le fil est déjà
-        // dans le salon.
-        let also = separate.then(|| {
-            self.bare_control("thread-also-in-room", UiAction::ThreadAlsoInRoom, cx)
-                .relative()
-                .flex_shrink_0()
-                .mx(px(12.))
-                .mb(px(8.))
-                .gap(px(6.))
-                .justify_start()
-                .text_size(px(11.))
-                .text_color(p.muted)
-                .when(self.preview_mode, |d| d.child(self.record_bounds("thread-also-in-room")))
-                .child(
-                    div()
-                        .size(px(14.))
-                        .flex_shrink_0()
-                        .rounded(px(4.))
-                        .border_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(also_in_room, |d| {
-                            d.bg(p.accent)
-                                .border_color(p.accent)
-                                .text_color(p.on_accent)
-                                .child(Icon::new(IconName::Check).size(px(10.)))
-                        })
-                        .when(!also_in_room, |d| d.border_color(p.outline)),
-                )
-                .child(t("gpui.threads.alsoInRoom"))
-        });
-
-        div()
-            .id("thread-view")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(messages)
-            .child(composer)
-            .children(also)
-            .into_any_element()
-    }
-
-    /// Message compact du module Fils : avatar, nom, heure, texte, images et
-    /// fichiers, réactions. `pending` : (erreur, transaction) d'un envoi.
-    fn thread_message(
-        &mut self,
-        message: &Message,
-        prefix: &str,
-        pending: Option<(Option<String>, String)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let sent = pending.is_none();
-        let p = self.palette;
-        let key = format!("{prefix}-{}", message.id);
-        let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 28., true);
-        let has_body = !message.text.trim().is_empty()
-            || message
-                .formatted_body
-                .as_deref()
-                .is_some_and(|html| !html.trim().is_empty());
-        let body = has_body.then(|| {
-            self.message_body(
-                &format!("thread-content-{}", message.id),
-                &message.text,
-                message.formatted_body.as_deref(),
-                cx,
-            )
-        });
-        let mut time = when(message.ts, chrono::Utc::now().timestamp_millis());
-        let mut status = None;
-        if let Some((error, transaction)) = pending {
-            match error {
-                None => time = format!("{time} · {}", t("gpui.attachmentSending")),
-                Some(_) => {
-                    status = Some(
-                        self.control(
-                            SharedString::from(format!("thread-retry-{transaction}")),
-                            UiAction::RetryPending(transaction),
-                            cx,
-                        )
-                        .px(px(6.))
-                        .py(px(2.))
-                        .text_size(px(11.))
-                        .text_color(p.error)
-                        .child(t("gpui.ui.retry_send")),
-                    );
-                }
-            }
-        }
-        let menu_target = Rc::new(RefCell::new(None));
-        let attachments = message
-            .attachments
-            .iter()
-            .flatten()
-            .map(|attachment| {
-                if attachment.mime_type.starts_with("image/") && sent {
-                    let (width, height) = super::chat::thumbnail_size(attachment, 220.);
-                    return div()
-                        .relative()
-                        .pt(px(2.))
-                        .when(self.preview_mode, |d| {
-                            d.child(self.record_bounds(&format!("thread-image-{}", attachment.id)))
-                        })
-                        .child(self.render_chat_image(
-                            message,
-                            attachment,
-                            width,
-                            height,
-                            [10.; 4],
-                            menu_target.clone(),
-                            cx,
-                        ))
-                        .into_any_element();
-                }
-                let key = format!("thread-file-{}", attachment.id);
-                self.bare_control(
-                    SharedString::from(key.clone()),
-                    if sent {
-                        UiAction::Preview(attachment.url.clone(), attachment.name.clone())
-                    } else {
-                        UiAction::Noop
-                    },
-                    cx,
-                )
-                .relative()
-                .justify_start()
-                .gap(px(6.))
-                .px(px(8.))
-                .py(px(5.))
-                .rounded(px(8.))
-                .bg(p.high)
-                .text_size(px(12.))
-                .text_color(p.text)
-                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-                .child(Icon::new(IconName::Paperclip).size(px(12.)).text_color(p.muted))
-                .child(div().min_w_0().truncate().child(attachment.name.clone()))
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        let reactions = if sent {
-            self.chat_reactions(message, window, cx)
-        } else {
-            None
-        };
-        let react = sent.then(|| {
-            let event = message.event_id.clone();
-            let probe = format!("thread-emoji-{event}");
-            let open = self.emoji_picker.as_ref().is_some_and(|picker| {
-                matches!(&picker.target, EmojiTarget::Reaction { event: target, .. } if target == &event)
-            });
-            self.control(
-                SharedString::from(format!("thread-react-{}", message.id)),
-                UiAction::ThreadReact(event.clone()),
-                cx,
-            )
-            .relative()
-            .flex_shrink_0()
-            .p(px(2.))
-            .rounded(px(6.))
-            .text_color(p.muted)
-            .when(open, |d| d.bg(p.secondary_container))
-            .child(self.record_bounds(&probe))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(t("gpui.threads.react")).build(window, cx)
-            })
-            .child(Icon::new(IconName::Emoji).size(px(13.)))
-        });
-        div()
-            .id(SharedString::from(key.clone()))
-            .relative()
-            .flex_shrink_0()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .px_3()
-            .py(px(6.))
-            .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-            .child(avatar)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .text_size(px(13.))
-                    .text_color(p.text)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(message.user.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .whitespace_nowrap()
-                                    .text_size(px(10.))
-                                    .text_color(p.muted)
-                                    .child(time),
-                            )
-                            .child(div().flex_1())
-                            .children(react),
-                    )
-                    .children(body)
-                    .children(attachments)
-                    .children(reactions.map(|row| {
-                        div()
-                            .relative()
-                            .pt(px(2.))
-                            .when(self.preview_mode, |d| {
-                                d.child(self.record_bounds(&format!("thread-reactions-{}", message.id)))
-                            })
-                            .child(row)
-                    }))
-                    .children(status),
+            .with_animation(
+                ElementId::NamedInteger("threads-menu".into(), self.thread_panel.menu_opened),
+                Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+                |menu, delta| menu.opacity(delta).mt(px(-8. * (1. - delta))),
             )
             .into_any_element()
     }
@@ -1524,8 +1571,9 @@ mod tests {
     // Pas de `use super::*` : la glob de `gpui` y ferait de `#[test]` la
     // macro de GPUI.
     use super::{
-        composer_hint, extrait, latest_label, reply_thread, summary_label, tag_label, thread_activity,
-        thread_entries, thread_of_root, visible_groups, ThreadActivity, ThreadReads, EXTRAIT_MAX,
+        composer_hint, composer_placeholder, extrait, latest_label, reply_thread, room_news, summary_label,
+        tag_label, thread_activity, thread_entries, thread_of_root, visible_groups, ThreadActivity,
+        ThreadReads, EXTRAIT_MAX,
     };
     use sion_matrix::{DansFil, Message, ResumeFil};
     use std::collections::BTreeMap;
@@ -1560,7 +1608,6 @@ mod tests {
             root_user: user.map(Into::into),
             root_text: Some("Salut !".into()),
             falling_back: true,
-            also_in_room: false,
         }
     }
 
@@ -1624,10 +1671,6 @@ mod tests {
         // Conversation : lire le salon lit le fil.
         assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 35, false)).unread, 1);
         assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 100, false)).unread, 0);
-        // « Aussi dans le salon » : lue avec le salon, même en Fils à part.
-        let mut aussi = messages.clone();
-        aussi[4].thread.as_mut().unwrap().also_in_room = true;
-        assert_eq!(thread_activity(&aussi, "$a", &lecture(&markers, &none, 100, true)).unread, 1);
     }
 
     #[test]
@@ -1741,10 +1784,38 @@ mod tests {
         assert_eq!(visible_groups(&messages, false).len(), 4);
         let rows = visible_groups(&messages, true);
         assert_eq!(rows, vec![0..1, 2..3]);
-        // Envoyée aussi dans le salon : elle y reste.
-        let mut aussi = messages.clone();
-        aussi[3].thread.as_mut().unwrap().also_in_room = true;
-        assert_eq!(visible_groups(&aussi, true), vec![0..1, 2..3, 3..4]);
+    }
+
+    #[test]
+    fn nouveaux_messages_du_salon_pendant_la_lecture_d_un_fil() {
+        let moi = "@moi:sion.test";
+        let mut messages = vec![
+            message("$camille", "Camille", "Salut !"),
+            message("$sam", "Sam", "ce soir ?"),
+            reponse("$a", "Alex", "$camille", 10),
+            reponse("$b", "Lou", "$autre", 20),
+            message("$lou", "Lou", "à 21 h"),
+        ];
+        let mut mien = message("$moi", "Moi", "j'arrive");
+        mien.sender_id = moi.into();
+        messages.push(mien);
+        // Ouvert après Sam : Lou (salon) compte, ma réponse et ce fil non ;
+        // la réponse à un autre fil compte en Conversation seulement.
+        assert_eq!(room_news(&messages, Some("$sam"), "$camille", moi, true), 1);
+        assert_eq!(room_news(&messages, Some("$sam"), "$camille", moi, false), 2);
+        assert_eq!(room_news(&messages, Some("$moi"), "$camille", moi, true), 0);
+        // Repère inconnu (historique rechargé) : rien plutôt qu'un faux compte.
+        assert_eq!(room_news(&messages, Some("$perdu"), "$camille", moi, true), 0);
+        assert_eq!(room_news(&messages, None, "$camille", moi, true), 0);
+    }
+
+    #[test]
+    fn invite_de_la_saisie_dans_un_fil() {
+        let fil = fil("$racine", Some("Camille"));
+        assert_eq!(composer_placeholder("fr", &fil), "Répondre dans le fil de Camille…");
+        assert_eq!(composer_placeholder("en", &fil), "Reply in Camille’s thread…");
+        let inconnu = DansFil { root_user: None, ..fil };
+        assert_eq!(composer_placeholder("fr", &inconnu), "Répondre dans ce fil…");
     }
 
     #[test]

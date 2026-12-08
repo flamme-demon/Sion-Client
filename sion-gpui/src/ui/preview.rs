@@ -932,14 +932,14 @@ impl SionApp {
         // dernière d'Alex), un message ordinaire au milieu, et une réponse
         // dont le départ n'est pas chargé. Données fictives.
         // `parity-threads-separate` : mêmes messages en affichage « Fils à
-        // part » (réponses retirées du salon, fils dans le module Fils).
+        // part » (réponses retirées du salon, résumé sous le départ).
         if matches!(
             scenario,
-            "parity-threads" | "parity-threads-en" | "parity-threads-separate"
+            "parity-threads" | "parity-threads-en" | "parity-threads-separate" | "parity-threads-dive"
         ) {
             self.notice = None;
             self.preferences.panels.clear();
-            self.preferences.threads_view = if scenario.ends_with("-separate") {
+            self.preferences.threads_view = if scenario.ends_with("-separate") || scenario.ends_with("-dive") {
                 "separate".into()
             } else {
                 "conversation".into()
@@ -977,7 +977,6 @@ impl SionApp {
                     root_user: Some("Camille".into()),
                     root_text: Some(racine.into()),
                     falling_back: repli,
-                    also_in_room: false,
                 });
                 message.reply_to = Some(sion_matrix::Reponse {
                     event_id: cible.0.into(),
@@ -1009,7 +1008,6 @@ impl SionApp {
                 root_user: None,
                 root_text: None,
                 falling_back: true,
-                also_in_room: false,
             });
             // On m'y mentionne : fil suivi, « @ toi » tant qu'il n'est pas lu.
             ancien.formatted_body = Some(format!(
@@ -1051,8 +1049,7 @@ impl SionApp {
                 width: None,
                 height: None,
             }]);
-            let mut aussi = dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci. Je le note aussi dans le salon."), depart, true);
-            aussi.thread.as_mut().unwrap().also_in_room = true;
+            let derniere = dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci, je préviens les autres."), depart, true);
             // Lu jusqu'à ma réponse : la dernière d'Alex est nouvelle en
             // « Fils à part », comme la mention du vieux fil.
             let lu = template.ts + 3 * 60_000;
@@ -1069,9 +1066,10 @@ impl SionApp {
                 capture,
                 notes,
                 suite(4, "@sam:sion.test", "Sam", "Qui est partant pour une partie ce soir ?"),
-                aussi,
+                derniere,
                 ancien,
             ];
+
         }
         // Messages en attente, peints dans le fil comme les autres bulles :
         // une modification sur son message, un envoi en cours (en réponse,
@@ -1118,7 +1116,6 @@ impl SionApp {
                     reply: reply.map(str::to_owned),
                     edit: edit.map(str::to_owned),
                     thread: None,
-                    also_in_room: false,
                     error: error.map(str::to_owned),
                     server_event: None,
                     created,
@@ -1776,11 +1773,8 @@ impl SionApp {
                 component_theme(&self.preferences, cx);
             }
             "layout-many" => {
-                // Les cinq modules historiques : le module Fils est vérifié
-                // par `check-gpui-threads.py`.
                 self.preferences.panels = crate::layout::PANELS
                     .into_iter()
-                    .filter(|key| *key != "threads")
                     .map(str::to_owned)
                     .collect();
                 for (key, zone) in [
@@ -1800,14 +1794,11 @@ impl SionApp {
             // Cinq modules dans la même colonne : 5 × 180 + 4 × 12 = 948 px
             // pour une zone de ~852 px, le cas du P0 de l'audit disposition.
             "layout-stack" => {
-                // Les cinq modules historiques : le module Fils est vérifié
-                // par `check-gpui-threads.py`.
                 self.preferences.panels = crate::layout::PANELS
                     .into_iter()
-                    .filter(|key| *key != "threads")
                     .map(str::to_owned)
                     .collect();
-                for key in crate::layout::PANELS.into_iter().filter(|key| *key != "threads") {
+                for key in crate::layout::PANELS {
                     self.preferences
                         .panel_positions
                         .insert(key.into(), "right".into());
@@ -2934,6 +2925,13 @@ impl SionApp {
             self.composer.update(cx, |input, cx| {
                 input.set_placeholder("Message #Général", window, cx)
             });
+            // `parity-threads-dive` : le fil de Camille ouvert dès le départ,
+            // comme s'il l'avait été avant le message de Sam (la pastille
+            // « 1 nouveau message dans … » le montre).
+            if scenario == "threads-dive" {
+                self.open_thread("$threads-0".into(), false, window, cx);
+                self.thread_panel.room_seen = Some("$threads-3".into());
+            }
             match scenario {
                 "rail" => self.preferences.layout.sidebar_mode = crate::layout::SidebarMode::Rail,
                 "hidden" => {
@@ -3800,6 +3798,10 @@ impl SionApp {
         }
         if scenario.starts_with("parity-composer-") || scenario.starts_with("parity-video-import") {
             self.preview_composer_files(scenario, window, cx);
+        }
+        // Une pièce jointe envoyée depuis un fil ouvert part dans ce fil.
+        if scenario == "parity-threads-separate" {
+            self.preview_attachment_fixture(window, cx);
         }
         if scenario.starts_with("parity-admin-") && self.server_admin() {
             // Admissions vivantes : découverte initiale et pastille du bouton
