@@ -333,6 +333,9 @@ pub enum Action {
         text: String,
         reply: Option<String>,
         edit: Option<String>,
+        /// Départ du fil où va le message quand il ne vise aucune réponse
+        /// (saisie du panneau de fil, nouveau fil en mode « Fils à part »).
+        thread: Option<String>,
         transaction: String,
     },
     TestSound {
@@ -2124,6 +2127,7 @@ impl Backend {
                 text,
                 reply,
                 edit,
+                thread,
                 transaction,
             } => {
                 let result = if let Some(event) = edit {
@@ -2131,6 +2135,10 @@ impl Backend {
                 } else if let Some(event) = reply {
                     self.core
                         .repondre_transaction(&room, &event, &text, Some(&transaction))
+                        .await
+                } else if let Some(root) = thread {
+                    self.core
+                        .envoyer_dans_fil_transaction(&room, &root, &text, Some(&transaction))
                         .await
                 } else {
                     self.core

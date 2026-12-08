@@ -29,6 +29,7 @@ pub(super) fn panel_title(key: &str) -> &'static str {
         "soundboard" => "soundboard.title",
         "memeboard" => "memeboard.title",
         "espaces" => "spaces.title",
+        "threads" => "gpui.threads.title",
         _ => "transcript.title",
     })
 }
@@ -224,6 +225,7 @@ impl SionApp {
             "pins" => "pins",
             "soundboard" => "soundboard",
             "memeboard" => "memeboard",
+            "threads" => "threads",
             _ => "transcription",
         };
         let title = panel_title(key);
@@ -259,6 +261,7 @@ impl SionApp {
                 .and_then(|room| self.pins.get(room))
                 .map(|rows| rows.len())
                 .unwrap_or_default(),
+            "threads" => super::threads::thread_entries(self.active_messages()).len(),
             _ => 0,
         };
         let horizontal = crate::layout::horizontal(
@@ -429,6 +432,7 @@ impl SionApp {
             "pins" => self.render_pins(window, cx),
             "soundboard" => self.render_board(false, window, cx),
             "memeboard" => self.render_board(true, window, cx),
+            "threads" => self.render_threads_panel(window, cx),
             _ => self.render_transcripts(cx),
         };
         let mut card = div()
@@ -489,6 +493,7 @@ impl SionApp {
                 "soundboard" => t_args("soundboard.soundCount", &[("count", count.to_string())]),
                 "memeboard" => t_args("memeboard.count", &[("count", count.to_string())]),
                 "members" => t_args("members.count", &[("count", count.to_string())]),
+                "threads" => t_args("gpui.threads.count", &[("count", count.to_string())]),
                 _ => t_args("chat.pinnedMessageCount", &[("count", count.to_string())]),
             })
             .into_any_element()

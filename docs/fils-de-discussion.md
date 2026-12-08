@@ -6,15 +6,33 @@ réglé par chaque personne.
 
 ## Deux affichages
 
+Réglage Paramètres › Disposition › Fils de discussion (`threads_view` dans
+les préférences GPUI) :
+
 - **Conversation** (par défaut) : les réponses d'un fil restent dans le salon,
   à leur heure, avec « Fil de Camille » au-dessus de la bulle ; le message de
-  départ porte « 4 réponses dans ce fil ». Rien n'est caché.
-- **Fils à part** (à venir) : comme Element, un résumé sous le message de
-  départ, le fil ouvert dans un panneau à droite, la liste « Fils » du salon.
+  départ porte « 4 réponses dans ce fil ». Rien n'est caché. Un clic sur l'un
+  ou l'autre ouvre le fil dans le module Fils.
+- **Fils à part** : comme Element, les réponses quittent le salon ; le départ
+  porte un résumé (dernières personnes qui ont répondu, « 4 réponses ·
+  dernière à 09:41 ») qui ouvre le fil.
 
 Le défaut est Conversation tant que les non-lus et notifications par fil
 n'existent pas : en Fils à part, une réponse arrivée dans un vieux fil ne se
 verrait qu'à son compteur.
+
+## Module Fils
+
+Bouton de l'en-tête du salon, dans les deux affichages. C'est un module comme
+les épinglés : il se place dans une zone et se règle dans la Disposition.
+
+- Liste des fils des messages chargés, le plus récemment actif en haut ; un
+  fil dont le départ n'est pas chargé y figure par ses réponses.
+- Un fil ouvert : départ, « N réponses », réponses, et sa saisie
+  « Répondre dans le fil… ». La flèche revient à la liste.
+- La saisie envoie au fil sans viser de réponse
+  (`CoeurMatrix::envoyer_dans_fil_transaction`) : `is_falling_back: true`,
+  la dernière réponse du fil (ou le départ) citée pour les clients sans fils.
 
 ## Un seul « Répondre »
 
@@ -42,17 +60,18 @@ message de fil restent dans le fil.
 
 ## GPUI
 
-- `ui/threads.rs` : nom du fil (clic → départ), résumé (clic → dernière
-  réponse), indication « Reste dans le fil de … » dans la saisie, écho local
-  déjà rangé dans son fil.
-- Aperçu `parity-threads` / `parity-threads-en`, vérifié par
+- `ui/threads.rs` : nom du fil, résumé, module Fils (liste, fil, saisie),
+  filtre des lignes du salon en Fils à part, écho local des envois au fil.
+- `PendingMessage.thread` / `Action::Send.thread` : le fil d'un envoi, connu
+  à l'envoi, gardé pour un renvoi.
+- Aperçus `parity-threads`, `parity-threads-en`, `parity-threads-separate`,
+  et le réglage dans `parity-settings`, vérifiés par
   `build-scripts/check-gpui-threads.py`.
 
 ## Étapes suivantes
 
-1. Réglage Paramètres → Disposition → Fils de discussion, et mode Fils à part :
-   réponses masquées du salon, panneau du fil avec sa saisie (« Envoyer aussi
-   dans le salon »), liste « Fils » de l'en-tête, nouveau fil depuis
-   « Répondre » sur un message ordinaire.
-2. Non-lus et notifications par fil (accusés de lecture par fil), badge
-   « Suivi ».
+1. Non-lus et notifications par fil (accusés de lecture par fil), badge
+   « Suivi », onglets Suivis / Non lus de la liste.
+2. « Envoyer aussi dans le salon » depuis la saisie du fil, pièces jointes et
+   réactions dans le module Fils.
+3. Fenêtre étroite (moins de 900 px) : le fil remplace la conversation.

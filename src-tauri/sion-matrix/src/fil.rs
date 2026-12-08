@@ -581,6 +581,20 @@ pub(crate) async fn racine_de_reponse(salon: &Room, cible: &EventId) -> Option<S
     messages::racine_de_reponse(&[brut(&ev)?], cible.as_str())
 }
 
+/// Message que cite en repli un envoi au fil `racine` : sa dernière réponse
+/// dans le cache du salon, sinon la racine elle-même (nouveau fil).
+pub(crate) async fn cible_de_repli(salon: &Room, racine: &str) -> String {
+    if let Ok((cache, _poignees)) = cache_du_salon(salon).await {
+        if let Ok(evenements) = cache.events().await {
+            let bruts: Vec<EvenementBrut> = evenements.iter().filter_map(brut).collect();
+            if let Some(dernier) = messages::dernier_du_fil(&bruts, racine) {
+                return dernier;
+            }
+        }
+    }
+    racine.to_owned()
+}
+
 /// Utilisateurs ignorés du compte (`m.ignored_user_list`).
 fn ignores(salon: &Room) -> HashSet<String> {
     salon.client().subscribe_to_ignore_user_list_changes().get().iter().map(ToString::to_string).collect()

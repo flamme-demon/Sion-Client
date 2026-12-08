@@ -211,6 +211,10 @@ pub struct Preferences {
     pub enable_gifs: bool,
     pub notification_mode: String,
     pub notification_preview: bool,
+    /// Affichage des fils de discussion (`m.thread`) : « conversation »
+    /// (réponses dans le salon, par défaut) ou « separate » (fils à part,
+    /// ouverts dans le module Fils).
+    pub threads_view: String,
     pub transcription_model: Option<String>,
     pub transcription_preset: String,
     pub transcription_language: String,
@@ -323,6 +327,7 @@ impl Default for Preferences {
             enable_gifs: false,
             notification_mode: "mentions".into(),
             notification_preview: true,
+            threads_view: "conversation".into(),
             transcription_model: None,
             transcription_preset: "parakeet-v3".into(),
             transcription_language: "auto".into(),
@@ -537,7 +542,7 @@ impl Preferences {
         self.panels.retain(|p| {
             matches!(
                 p.as_str(),
-                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription" | "threads"
             )
         });
         let mut seen = std::collections::HashSet::new();
@@ -545,13 +550,16 @@ impl Preferences {
         self.panel_positions.retain(|key, value| {
             matches!(
                 key.as_str(),
-                "members" | "pins" | "soundboard" | "memeboard" | "transcription"
+                "members" | "pins" | "soundboard" | "memeboard" | "transcription" | "threads"
             ) && matches!(value.as_str(), "left" | "right" | "top" | "bottom")
         });
         self.drafts.retain(|_, value| !value.trim().is_empty());
         self.recent_emojis
             .retain(|value| !value.is_empty() && value.len() <= 128);
         self.normalize_emojis();
+        if !matches!(self.threads_view.as_str(), "conversation" | "separate") {
+            self.threads_view = "conversation".into();
+        }
         if !matches!(
             self.notification_mode.as_str(),
             "all" | "mentions" | "minimal" | "off"

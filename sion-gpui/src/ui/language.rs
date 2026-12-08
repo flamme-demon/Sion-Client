@@ -30,6 +30,9 @@ impl SionApp {
                 cx,
             )
         });
+        self.thread_composer.update(cx, |input, cx| {
+            input.set_placeholder(t("gpui.threads.composerPlaceholder"), window, cx)
+        });
         self.members_fingerprint = 0;
         self.board_layout_keys = [0; 2];
         window.refresh();

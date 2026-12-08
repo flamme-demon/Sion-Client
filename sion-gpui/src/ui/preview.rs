@@ -931,9 +931,19 @@ impl SionApp {
         // (deux replis `is_falling_back`, une vraie réponse à Lou, la
         // dernière d'Alex), un message ordinaire au milieu, et une réponse
         // dont le départ n'est pas chargé. Données fictives.
-        if scenario == "parity-threads" || scenario == "parity-threads-en" {
+        // `parity-threads-separate` : mêmes messages en affichage « Fils à
+        // part » (réponses retirées du salon, fils dans le module Fils).
+        if matches!(
+            scenario,
+            "parity-threads" | "parity-threads-en" | "parity-threads-separate"
+        ) {
             self.notice = None;
             self.preferences.panels.clear();
+            self.preferences.threads_view = if scenario.ends_with("-separate") {
+                "separate".into()
+            } else {
+                "conversation".into()
+            };
             if scenario.ends_with("-en") {
                 self.preferences.language = "en".into();
                 crate::i18n::apply("en");
@@ -1049,6 +1059,7 @@ impl SionApp {
                     text: text.into(),
                     reply: reply.map(str::to_owned),
                     edit: edit.map(str::to_owned),
+                    thread: None,
                     error: error.map(str::to_owned),
                     server_event: None,
                     created,
@@ -1706,8 +1717,11 @@ impl SionApp {
                 component_theme(&self.preferences, cx);
             }
             "layout-many" => {
+                // Les cinq modules historiques : le module Fils est vérifié
+                // par `check-gpui-threads.py`.
                 self.preferences.panels = crate::layout::PANELS
                     .into_iter()
+                    .filter(|key| *key != "threads")
                     .map(str::to_owned)
                     .collect();
                 for (key, zone) in [
@@ -1727,11 +1741,14 @@ impl SionApp {
             // Cinq modules dans la même colonne : 5 × 180 + 4 × 12 = 948 px
             // pour une zone de ~852 px, le cas du P0 de l'audit disposition.
             "layout-stack" => {
+                // Les cinq modules historiques : le module Fils est vérifié
+                // par `check-gpui-threads.py`.
                 self.preferences.panels = crate::layout::PANELS
                     .into_iter()
+                    .filter(|key| *key != "threads")
                     .map(str::to_owned)
                     .collect();
-                for key in crate::layout::PANELS {
+                for key in crate::layout::PANELS.into_iter().filter(|key| *key != "threads") {
                     self.preferences
                         .panel_positions
                         .insert(key.into(), "right".into());

@@ -357,7 +357,19 @@ impl SionApp {
                 .child(self.panel_tab("memeboard", "Memeboard", IconName::Memeboard, cx));
         }
         header = header.child(tabs).child(div().flex_1());
+        let threads_open = self.preferences.panels.iter().any(|s| s == "threads");
         let mut actions = div().flex().items_center().gap(px(2.)).child(
+            // 16 px comme les épinglés et les membres (24 px par défaut).
+            self.control("threads", UiAction::Panel("threads"), cx)
+                .p(px(8.))
+                .child(Icon::new(IconName::MessageCircle).size(px(16.)))
+                .relative()
+                .when(self.preview_mode, |d| d.child(self.record_bounds("header-threads")))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("gpui.threads.title")).build(window, cx)
+                })
+                .when(threads_open, |d| d.bg(p.accent_container).text_color(p.accent)),
+        ).child(
             self.icon_control("pins", IconName::Pin, UiAction::Panel("pins"), cx)
                 .when(self.preferences.panels.iter().any(|s| s == "pins"), |d| {
                     d.bg(p.accent_container).text_color(p.accent)
@@ -752,6 +764,15 @@ impl SionApp {
         {
             return self.render_chat_album(range, window, cx);
         }
+        let row = index;
+        // Message qui précède à l'écran : la fin de la ligne d'avant. En
+        // « Fils à part », les réponses de fil retirées ne comptent pas.
+        let shown_before = |app: &Self, row: usize| {
+            row.checked_sub(1)
+                .and_then(|before| app.chat_rows.get(before))
+                .and_then(|range| app.active_messages().get(range.end - 1))
+                .map(|m| (m.sender_id.clone(), m.ts))
+        };
         let index = self
             .chat_rows
             .get(index)
@@ -775,21 +796,18 @@ impl SionApp {
             let message = self.pending_message(pending);
             let previous = match offset.checked_sub(1).and_then(|o| self.active_pending_rows().nth(o)) {
                 Some(before) => Some((self.user_id().to_owned(), before.created)),
-                None => self.active_messages().last().map(|m| (m.sender_id.clone(), m.ts)),
+                None => shown_before(self, self.chat_rows.len()),
             };
-            let first = self.active_messages().is_empty() && offset == 0;
+            let first = self.chat_rows.is_empty() && offset == 0;
             return self.render_chat_message(message, previous, first, None, Some(state), window, cx);
         };
-        let previous = index
-            .checked_sub(1)
-            .and_then(|i| self.active_messages().get(i))
-            .map(|m| (m.sender_id.clone(), m.ts));
-        self.render_chat_message(message, previous, index == 0, None, None, window, cx)
+        let previous = shown_before(self, row);
+        self.render_chat_message(message, previous, row == 0, None, None, window, cx)
     }
 
     /// Bulle d'un message en attente, construite comme un message reçu : mon
     /// nom et mon avatar tels que le fil les montre, la réponse citée.
-    fn pending_message(&self, pending: &PendingMessage) -> Message {
+    pub(super) fn pending_message(&self, pending: &PendingMessage) -> Message {
         let me = self.user_id().to_owned();
         let own = self.active_messages().iter().rev().find(|m| m.sender_id == me);
         let reply_to = pending.reply.as_ref().map(|id| {
@@ -804,10 +822,15 @@ impl SionApp {
                     .and_then(|m| m.attachments.as_ref()?.first().map(|a| a.name.clone())),
             }
         });
-        let thread = pending.reply.as_ref().and_then(|id| {
-            let target = self.active_messages().iter().find(|m| &m.event_id == id)?;
-            threads::reply_thread(target)
-        });
+        let thread = match (&pending.reply, &pending.thread) {
+            (Some(id), _) => self
+                .active_messages()
+                .iter()
+                .find(|m| &m.event_id == id)
+                .and_then(threads::reply_thread),
+            (None, Some(root)) => Some(threads::thread_of_root(self.active_messages(), root)),
+            (None, None) => None,
+        };
         Message {
             id: format!("pending-{}", pending.transaction),
             event_id: String::new(),
@@ -962,7 +985,7 @@ impl SionApp {
                 d.relative()
                     .child(self.record_bounds(&format!("message-body-{}", message.id)))
             });
-        if let Some(thread) = &message.thread {
+        if let Some(thread) = message.thread.as_ref().filter(|_| !self.threads_separate()) {
             body = body.child(self.thread_tag(&message.id, thread, cx));
         }
         let mut bubble = div()
@@ -1297,7 +1320,8 @@ impl SionApp {
         }
         body = body.child(bubble);
         if let Some(summary) = &message.thread_summary {
-            body = body.child(self.thread_summary_line(&message.id, summary, cx));
+            let line = self.thread_summary_line(&message.id, &message.event_id, summary, cx);
+            body = body.child(line);
         }
         if let Some(SendState {
             transaction,

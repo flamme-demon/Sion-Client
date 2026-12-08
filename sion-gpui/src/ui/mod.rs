@@ -358,6 +358,12 @@ enum UiAction {
     /// Renvoi manuel d'un message en échec, avec sa transaction d'origine.
     RetryPending(String),
     Reply(String),
+    /// Ouvre le fil lancé par ce message dans le module Fils.
+    OpenThread(String),
+    /// Module Fils : retour à la liste des fils du salon.
+    CloseThread,
+    /// Envoie la saisie du module Fils dans le fil ouvert.
+    SendThread,
     Edit(String),
     CancelReply,
     /// Flèche « aller tout en bas » : recolle la vue au dernier message, marque
@@ -730,6 +736,10 @@ struct PendingMessage {
     /// coupure garde exactement la même cible que l'envoi initial.
     reply: Option<String>,
     edit: Option<String>,
+    /// Départ du fil où va le message (`m.thread`), connu à l'envoi : le
+    /// panneau du fil l'y affiche et le mode « Fils à part » le retire du
+    /// salon. Un renvoi garde le même fil.
+    thread: Option<String>,
     error: Option<String>,
     server_event: Option<String>,
     /// Heure de l'envoi (ms) : place et regroupe la bulle comme un message.
@@ -760,6 +770,7 @@ fn retry_action(pending: &PendingMessage) -> Option<Action> {
         text: text.to_owned(),
         reply: reply.map(str::to_owned),
         edit: edit.map(str::to_owned),
+        thread: pending.thread.clone(),
         transaction: transaction.to_owned(),
     })
 }
@@ -1035,6 +1046,10 @@ pub struct SionApp {
     drop_paths: bool,
     trust: Option<EtatVerification>,
     composer: Entity<TextareaState>,
+    /// Saisie du fil ouvert dans le module Fils.
+    thread_composer: Entity<TextareaState>,
+    /// Module Fils : liste des fils du salon ou fil ouvert.
+    thread_panel: threads::ThreadPanel,
     /// Liste flottante de mentions et de smileys du composeur.
     autocomplete: autocomplete::Autocomplete,
     /// Abonnement à l'interception des touches de cette liste.
@@ -1336,6 +1351,12 @@ impl SionApp {
                 )
                 .auto_grow(1, 5)
         });
+        let thread_composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .submit_on_enter(true)
+                .placeholder(t("gpui.threads.composerPlaceholder"))
+                .auto_grow(1, 5)
+        });
         let board_sliders = [preferences.sound_volume, preferences.meme_volume].map(|volume| {
             cx.new(|_| {
                 SliderState::new()
@@ -1511,6 +1532,11 @@ impl SionApp {
                     _ => {}
                 },
             ),
+            cx.subscribe_in(&thread_composer, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { secondary: false, shift: false }) {
+                    this.act(UiAction::SendThread, window, cx);
+                }
+            }),
             cx.subscribe(&member_search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&board_search[0], |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1729,6 +1755,8 @@ impl SionApp {
             drop_paths: false,
             trust: None,
             composer,
+            thread_composer,
+            thread_panel: threads::ThreadPanel::default(),
             autocomplete: Default::default(),
             autocomplete_keys: None,
             files: Default::default(),
@@ -2489,6 +2517,7 @@ impl SionApp {
                         text,
                         reply: Some(target.event),
                         edit: None,
+                        thread: None,
                         transaction: uuid::Uuid::new_v4().to_string(),
                     });
                 } else {
@@ -2810,7 +2839,7 @@ impl SionApp {
                     .get(&timeline.salon)
                     .map(|t| t.messages.as_slice())
                     .unwrap_or(&[]);
-                let new_rows = active.then(|| albums::groups(&timeline.messages));
+                let new_rows = active.then(|| self.chat_groups(&timeline.messages));
                 let changed = new_rows.as_ref().and_then(|rows| {
                     let before: Vec<_> = self.chat_rows.iter().map(|r| &old[r.clone()]).collect();
                     let after: Vec<_> = rows.iter().map(|r| &timeline.messages[r.clone()]).collect();
@@ -3969,7 +3998,7 @@ impl SionApp {
         self.backend.save_preferences(&self.preferences);
     }
     fn refresh_list(&mut self) {
-        self.chat_rows = albums::groups(self.active_messages());
+        self.chat_rows = self.chat_groups(self.active_messages());
         #[cfg(debug_assertions)]
         self.trace_chat_rows();
         self.list.reset(self.chat_rows.len() + self.active_pending_rows().count());
@@ -4001,9 +4030,11 @@ impl SionApp {
     /// s'affiche sur le message qu'elle modifie.
     fn active_pending_rows(&self) -> impl Iterator<Item = &PendingMessage> {
         let room = self.preferences.active_room.as_deref();
-        self.pending
-            .iter()
-            .filter(move |p| Some(p.room.as_str()) == room && p.edit.is_none())
+        // Fils à part : un envoi dans un fil s'affiche dans le module Fils.
+        let separate = self.threads_separate();
+        self.pending.iter().filter(move |p| {
+            Some(p.room.as_str()) == room && p.edit.is_none() && !(separate && p.thread.is_some())
+        })
     }
     fn next_request(&mut self) -> u64 {
         self.requests += 1;
@@ -4093,7 +4124,7 @@ impl SionApp {
             input.set_value(draft, window, cx);
             input.set_placeholder(placeholder, window, cx);
         });
-        self.chat_rows = albums::groups(self.active_messages());
+        self.chat_rows = self.chat_groups(self.active_messages());
         self.list = ListState::new(self.chat_rows.len(), ListAlignment::Bottom, px(600.));
         // Salon neuf : la vue repart collée au bas, la flèche n'a rien à
         // signaler et le point rouge du salon précédent ne la suit pas.
@@ -5289,6 +5320,14 @@ impl SionApp {
                         }
                     }
                     "channel-sort" => self.preferences.channel_sort = value,
+                    "threads-view" => {
+                        self.preferences.threads_view = if value == "separate" {
+                            value
+                        } else {
+                            "conversation".into()
+                        };
+                        self.refresh_list();
+                    }
                     "theme" => {
                         self.preferences.dark = value != "sion-light";
                         self.preferences.theme_id = value;
@@ -5713,12 +5752,23 @@ impl SionApp {
                     return;
                 }
                 let transaction = uuid::Uuid::new_v4().to_string();
+                // Une réponse à un message de fil part dans ce fil (le moteur
+                // la route) : le fil est noté pour le panneau et le mode
+                // « Fils à part ».
+                let thread = self
+                    .reply
+                    .as_ref()
+                    .filter(|_| self.edit.is_none())
+                    .and_then(|reply| self.active_messages().iter().find(|m| &m.event_id == reply))
+                    .and_then(threads::reply_thread)
+                    .map(|thread| thread.root_id);
                 self.pending.push(PendingMessage {
                     room: room.clone(),
                     transaction: transaction.clone(),
                     text: text.clone(),
                     reply: self.reply.clone(),
                     edit: self.edit.clone(),
+                    thread: thread.clone(),
                     error: None,
                     server_event: None,
                     created: chrono::Utc::now().timestamp_millis(),
@@ -5728,6 +5778,7 @@ impl SionApp {
                     text,
                     reply: self.reply.take(),
                     edit: self.edit.take(),
+                    thread,
                     transaction,
                 });
                 self.pin_ui.composer_target = None;
@@ -5764,6 +5815,37 @@ impl SionApp {
                 self.backend.dispatch(action);
                 cx.notify();
             }
+            UiAction::Reply(event) if self.threads_separate() => {
+                // Fils à part : « Répondre » ouvre le fil du message, ou en
+                // lance un sur un message ordinaire, dans le module Fils.
+                let root = self
+                    .active_messages()
+                    .iter()
+                    .find(|message| message.event_id == event)
+                    .map(|target| {
+                        threads::reply_thread(target)
+                            .map(|thread| thread.root_id)
+                            .unwrap_or_else(|| event.clone())
+                    });
+                match root {
+                    Some(root) => {
+                        self.reply = None;
+                        self.open_thread(root, true, window, cx);
+                    }
+                    None => {
+                        self.reply = Some(event);
+                        self.edit = None;
+                        self.composer
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                }
+            }
+            UiAction::OpenThread(root) => self.open_thread(root, false, window, cx),
+            UiAction::CloseThread => {
+                self.thread_panel.open = None;
+                cx.notify();
+            }
+            UiAction::SendThread => self.send_thread(window, cx),
             UiAction::Reply(event) => {
                 self.remember_preview_target(&event);
                 self.close_message_preview_if_open(window);
@@ -5823,6 +5905,14 @@ impl SionApp {
                         self.close_message_preview_if_open(window);
                         self.list.scroll_to_reveal_item(row);
                         self.highlight_message(event, cx);
+                    } else if let Some(root) = self.active_messages()[index]
+                        .thread
+                        .as_ref()
+                        .map(|thread| thread.root_id.clone())
+                    {
+                        // Réponse de fil retirée du salon (Fils à part) : on
+                        // ouvre son fil.
+                        self.open_thread(root, false, window, cx);
                     }
                 } else {
                     self.open_message_preview(event, window, cx);
@@ -8227,6 +8317,17 @@ impl Render for SionApp {
                 "log": self.preview_board_shortcut_log,
             });
             interactions["onboarding"] = self.onboarding_status(cx);
+            interactions["threads"] = json!({
+                "view": self.preferences.threads_view,
+                "open": self.thread_panel.open.as_ref().map(|(_, root)| root),
+                "panel": self.preferences.panels.iter().any(|panel| panel == "threads"),
+                "composer": self.thread_composer.read(cx).value().to_string(),
+                "pending": self.pending.iter().filter(|p| p.thread.is_some()).map(|p| json!({
+                    "thread": p.thread,
+                    "reply": p.reply,
+                    "text": p.text,
+                })).collect::<Vec<_>>(),
+            });
             interactions["account"] = json!({
                 "avatar_uploading": self.avatar_uploading,
                 "name_saving": self.name_saving,
@@ -8622,6 +8723,7 @@ mod pending_retry_tests {
             text: "bonjour".into(),
             reply: Some("$parent".into()),
             edit: Some("$edite".into()),
+            thread: None,
             error: error.map(str::to_owned),
             server_event: None,
             created: 0,

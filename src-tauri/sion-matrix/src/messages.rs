@@ -441,6 +441,18 @@ pub(crate) fn racine_de_reponse(evenements: &[EvenementBrut], cible: &str) -> Op
         .then(|| cible.to_owned())
 }
 
+/// Dernier message du fil lancé par `racine`, hors supprimés : la cible de
+/// repli (`is_falling_back`) d'un message envoyé au fil sans viser de réponse.
+pub(crate) fn dernier_du_fil(evenements: &[EvenementBrut], racine: &str) -> Option<String> {
+    let supprimes = evenements_supprimes(evenements);
+    evenements
+        .iter()
+        .rev()
+        .filter(|ev| !supprimes.contains(ev.id.as_str()))
+        .find(|ev| racine_du_contenu(&ev.contenu) == Some(racine))
+        .map(|ev| ev.id.clone())
+}
+
 /// Miniature jointe au message : on demande cette petite image directement.
 fn vignette_fournie(info: &Value, ctx: &Contexte) -> Option<String> {
     if let Some(fichier) = info.get("thumbnail_file").filter(|f| f.is_object()) {
@@ -887,6 +899,20 @@ mod tests {
         let m = extraire_(&[ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" }))]);
         let json = serde_json::to_value(&m[0]).unwrap();
         assert!(json.get("thread").is_none() && json.get("threadSummary").is_none());
+    }
+
+    #[test]
+    fn dernier_du_fil_ignore_les_supprimes_et_les_autres_fils() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let alex = avec_id(ev("m.room.message", dans_le_fil("$racine", "$racine", "oui", true)), "$alex");
+        let lou = avec_id(ev("m.room.message", dans_le_fil("$racine", "$alex", "moi aussi", true)), "$lou");
+        let ailleurs = avec_id(ev("m.room.message", dans_le_fil("$autre", "$autre", "autre fil", true)), "$ailleurs");
+        let evs = [racine.clone(), alex.clone(), lou.clone(), ailleurs.clone()];
+        assert_eq!(dernier_du_fil(&evs, "$racine").as_deref(), Some("$lou"));
+        let retrait = ev("m.room.redaction", json!({ "redacts": "$lou" }));
+        let evs = [racine.clone(), alex, lou, ailleurs, retrait];
+        assert_eq!(dernier_du_fil(&evs, "$racine").as_deref(), Some("$alex"));
+        assert_eq!(dernier_du_fil(&[racine], "$racine"), None);
     }
 
     #[test]

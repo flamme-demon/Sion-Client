@@ -1270,7 +1270,25 @@
       "summary_other": "{{count}} replies in this thread",
       "latest": "last at {{time}}",
       "composerHint": "Stays in {{name}}’s thread",
-      "composerHintUnknown": "Stays in this thread"
+      "composerHintUnknown": "Stays in this thread",
+      "title": "Threads",
+      "count_one": "{{count}} thread",
+      "count_other": "{{count}} threads",
+      "replies_one": "{{count}} reply",
+      "replies_other": "{{count}} replies",
+      "latestOn": "last on {{date}}",
+      "empty": "No threads among this room’s loaded messages.",
+      "rootMissing": "First message not loaded",
+      "back": "All threads",
+      "composerPlaceholder": "Reply in thread…",
+      "settingsTitle": "Threads",
+      "settingsHint": "How Sion shows you replies made in a thread. This only changes your screen: everyone else keeps theirs, Element included.",
+      "conversationTitle": "Conversation",
+      "defaultBadge": "Default",
+      "conversationHint": "Replies arrive in the room, at their time, with the thread’s name above them. Nothing is hidden. “Reply” quotes the message in the room.",
+      "separateTitle": "Separate threads",
+      "separateHint": "Like Element: a summary under the message, and the thread opens beside the room. The room stays light. “Reply” starts a thread on the message.",
+      "settingsBoth": "In both modes, replying to a message in a thread keeps the reply in that thread, and the “Threads” button in the header lists the room’s threads."
     }
   }
 }

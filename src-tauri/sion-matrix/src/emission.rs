@@ -86,6 +86,22 @@ impl CoeurMatrix {
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
     }
 
+    /// Message envoyé au fil lancé par `racine`, sans viser de réponse :
+    /// saisie du panneau de fil, ou nouveau fil sur un message ordinaire.
+    /// Une `racine` qui est elle-même dans un fil renvoie au départ de ce fil.
+    /// Le dernier message du fil est cité en repli (`is_falling_back`) pour
+    /// les clients sans fils.
+    pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, transaction: Option<&str>) -> Resultat<String> {
+        let racine = id_evenement(racine)?;
+        let salon = self.salon(salon).await?;
+        let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
+        let racine = crate::fil::racine_de_reponse(&salon, &racine).await.unwrap_or_else(|| racine.to_string());
+        let cible = crate::fil::cible_de_repli(&salon, &racine).await;
+        log::info!("[Sion][envoi] message au fil {racine} salon={}", salon.room_id());
+        let contenu = envoi::reponse_fil(&racine, &cible, corps, true, &membres);
+        envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
+    }
+
     /// Édition d'un message (`editMessage`) — chiffrée dans un salon chiffré.
     pub async fn editer(&self, salon: &str, cible: &str, texte: &str) -> Resultat<String> {
         // Keep the SDK's deeply nested future layout inside the Matrix crate.

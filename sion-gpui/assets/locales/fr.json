@@ -1270,7 +1270,25 @@
       "summary_other": "{{count}} réponses dans ce fil",
       "latest": "dernière à {{time}}",
       "composerHint": "Reste dans le fil de {{name}}",
-      "composerHintUnknown": "Reste dans ce fil"
+      "composerHintUnknown": "Reste dans ce fil",
+      "title": "Fils",
+      "count_one": "{{count}} fil",
+      "count_other": "{{count}} fils",
+      "replies_one": "{{count}} réponse",
+      "replies_other": "{{count}} réponses",
+      "latestOn": "dernière le {{date}}",
+      "empty": "Aucun fil dans les messages chargés de ce salon.",
+      "rootMissing": "Message de départ non chargé",
+      "back": "Tous les fils",
+      "composerPlaceholder": "Répondre dans le fil…",
+      "settingsTitle": "Fils de discussion",
+      "settingsHint": "Comment Sion t’affiche les réponses faites dans un fil. Ce choix ne change que ton écran : les autres gardent le leur, Element compris.",
+      "conversationTitle": "Conversation",
+      "defaultBadge": "Par défaut",
+      "conversationHint": "Les réponses arrivent dans le salon, à leur heure, avec le nom du fil au-dessus. Rien ne se cache. « Répondre » cite le message dans le salon.",
+      "separateTitle": "Fils à part",
+      "separateHint": "Comme Element : un résumé sous le message, le fil s’ouvre à côté du salon. Le salon reste léger. « Répondre » ouvre un fil sur le message.",
+      "settingsBoth": "Dans les deux modes, répondre à un message d’un fil garde la réponse dans ce fil, et le bouton « Fils » de l’en-tête liste les fils du salon."
     }
   }
 }

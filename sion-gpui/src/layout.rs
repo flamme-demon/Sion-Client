@@ -12,12 +12,13 @@ pub const PANEL_GAP: f32 = 12.;
 pub const PANEL_MIN_COLUMN: f32 = 180.;
 /// Plancher d'une carte en rangée (`grid-auto-columns: minmax(300px, 1fr)`).
 pub const PANEL_MIN_ROW: f32 = 300.;
-pub const PANELS: [&str; 5] = [
+pub const PANELS: [&str; 6] = [
     "members",
     "soundboard",
     "memeboard",
     "transcription",
     "pins",
+    "threads",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

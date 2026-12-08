@@ -3,6 +3,80 @@ use super::settings_kit::{KitButton, Segment};
 use crate::layout::SidebarMode;
 
 impl SionApp {
+    /// Carte d'un affichage des fils : titre, badge éventuel, explication.
+    /// La carte choisie prend la couleur d'accent.
+    fn threads_view_card(
+        &self,
+        value: &'static str,
+        title: &'static str,
+        badge: Option<&'static str>,
+        hint: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let selected = self.preferences.threads_view == value;
+        let key = format!("settings-threads-{value}");
+        self.bare_control(
+            SharedString::from(key.clone()),
+            UiAction::LayoutOption("threads-view", value.into()),
+            cx,
+        )
+        .relative()
+        .flex_1()
+        .min_w(px(220.))
+        .flex_col()
+        .items_start()
+        .justify_start()
+        .gap(px(6.))
+        .p(px(12.))
+        .rounded(px(14.))
+        .border_1()
+        .border_color(if selected { p.accent } else { p.highest })
+        .bg(if selected { p.accent_container } else { p.high })
+        .child(self.record_bounds(&key))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(14.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if selected { p.accent } else { p.outline })
+                        .when(selected, |d| {
+                            d.flex().items_center().justify_center().child(
+                                div().size(px(6.)).rounded_full().bg(p.accent),
+                            )
+                        }),
+                )
+                .child(title)
+                .children(badge.map(|badge| {
+                    div()
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(p.highest)
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(p.muted)
+                        .child(badge)
+                })),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .line_height(relative(1.4))
+                .text_color(p.outline)
+                .child(hint),
+        )
+    }
+
     /// « Zone droite », « Zone basse »… : le bord d'un module ou d'un
     /// panneau, dans les lignes de la rubrique.
     fn zone_area(zone: &str) -> &'static str {
@@ -112,6 +186,34 @@ impl SionApp {
                     ],
                 ),
             ),
+        );
+
+        // ── Fils de discussion : affichage choisi par chacun ───────────────
+        body = body.child(
+            self.kit_section(Some(t("gpui.threads.settingsTitle")))
+                .child(self.kit_note(t("gpui.threads.settingsHint")).mb(px(4.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .w_full()
+                        .child(self.threads_view_card(
+                            "conversation",
+                            t("gpui.threads.conversationTitle"),
+                            Some(t("gpui.threads.defaultBadge")),
+                            t("gpui.threads.conversationHint"),
+                            cx,
+                        ))
+                        .child(self.threads_view_card(
+                            "separate",
+                            t("gpui.threads.separateTitle"),
+                            None,
+                            t("gpui.threads.separateHint"),
+                            cx,
+                        )),
+                )
+                .child(self.kit_note(t("gpui.threads.settingsBoth"))),
         );
 
         // ── Modules : nom, zone courante, ordre, interrupteur ──────────────
