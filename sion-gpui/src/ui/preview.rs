@@ -1077,6 +1077,10 @@ impl SionApp {
         // une modification sur son message, un envoi en cours (en réponse,
         // donc avec sa citation) et un envoi en échec avec ses deux boutons,
         // après un « Ok » confirmé qui porte sa coche.
+        // Éjecté du vocal par Camille : bandeau au-dessus de la saisie.
+        if scenario == "parity-voice-kicked" {
+            self.voice_kick = Some((room.clone(), super::kick_label("Camille", Some("Trop de bruit"))));
+        }
         if scenario == "chat-pending" {
             self.notice = None;
             self.preferences.panels.clear();

@@ -272,6 +272,13 @@ pub enum VoiceEvent {
     /// Témoin de départ qui n'a pas pu être publié : à garder localement pour
     /// que l'affichage cesse de montrer le fantôme.
     TemoinLocal(crate::call_witness::TemoinLocal),
+    /// Éjecté du vocal par un modérateur : la session est quittée, l'UI
+    /// garde un bandeau avec l'auteur, la raison et « Reconnecter ».
+    Kicked {
+        room: String,
+        by: String,
+        reason: Option<String>,
+    },
     /// LiveKit revoit l'identité : le cache local n'a plus lieu d'être.
     TemoinOublie {
         salon: String,
@@ -5223,9 +5230,36 @@ impl VoiceService {
             self.reset_anti_rebond();
             self.play_cue(crate::cues::Cue::Kick);
             crate::meme_overlay::arreter();
+            // Auteur et raison du bandeau, comme Tauri (`evenementsSion.ts`) :
+            // le nom envoyé avec l'éjection, sinon celui du salon.
+            let by = event.content["kicked_by_name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    details
+                        .membres
+                        .iter()
+                        .find(|m| m.user_id == event.sender)
+                        .map(|m| m.display_name.clone())
+                        .filter(|name| !name.is_empty())
+                })
+                .unwrap_or_else(|| event.sender.clone());
+            let reason = event.content["reason"]
+                .as_str()
+                .map(str::trim)
+                .filter(|reason| !reason.is_empty())
+                .map(str::to_owned);
+            log::warn!("[Sion][vocal] éjecté du vocal par {by}");
             let _transition = self.transition.lock().await;
             if self.generation.load(Ordering::Acquire) == generation + 1 {
                 self.leave_inner().await;
+                self.emit(VoiceEvent::Kicked {
+                    room: event.salon.clone(),
+                    by,
+                    reason,
+                })
+                .await;
             }
         } else {
             self.play_cue(crate::cues::Cue::MemberKicked);

@@ -374,6 +374,10 @@ enum UiAction {
     FollowThread(String, bool),
     /// Réagir à un message depuis le module Fils.
     ThreadReact(String),
+    /// Bandeau d'éjection du vocal : rejoindre le salon quitté.
+    KickReconnect,
+    /// Bandeau d'éjection du vocal : le fermer.
+    KickDismiss,
     Edit(String),
     CancelReply,
     /// Flèche « aller tout en bas » : recolle la vue au dernier message, marque
@@ -776,6 +780,15 @@ fn retry_fields(
 
 /// Renvoi d'un message en échec : même transaction (le moteur est idempotent,
 /// un doublon éventuel est fusionné), donc jamais de seconde ligne.
+/// Texte du bandeau d'éjection, comme Tauri : « Kick par Camille — raison ».
+fn kick_label(by: &str, reason: Option<&str>) -> String {
+    let label = t_args("gpui.voiceKickedBy", &[("name", by.to_owned())]);
+    match reason {
+        Some(reason) => format!("{label} — {reason}"),
+        None => label,
+    }
+}
+
 fn retry_action(pending: &PendingMessage) -> Option<Action> {
     let (room, text, reply, edit, transaction) = retry_fields(pending)?;
     Some(Action::Send {
@@ -1153,6 +1166,9 @@ pub struct SionApp {
     /// Aperçus de lien en échec récents (TTL court, comme Tauri).
     link_preview_failed: crate::image_cache::Failures,
     notice: Option<(String, Instant)>,
+    /// Éjection du vocal : (salon, « Kick par … — raison »), gardée jusqu'à
+    /// « Reconnecter », la croix ou un retour en vocal.
+    voice_kick: Option<(String, String)>,
     /// Bandeau d'erreur global. Le poser par `set_error`, qui ouvre une
     /// nouvelle génération : le même message reposé relance son minuteur.
     error: Option<String>,
@@ -1841,6 +1857,7 @@ impl SionApp {
                 crate::image_cache::PREVIEW_FAILURE_COOLDOWN,
             ),
             notice: None,
+            voice_kick: None,
             error: None,
             error_generation: 0,
             error_timer: None,
@@ -5902,6 +5919,16 @@ impl SionApp {
                 cx.notify();
             }
             UiAction::ThreadAttach => self.pick_thread_files(),
+            UiAction::KickReconnect => {
+                if let Some((room, _)) = self.voice_kick.take() {
+                    self.act(UiAction::JoinVoice(room), window, cx);
+                }
+                cx.notify();
+            }
+            UiAction::KickDismiss => {
+                self.voice_kick = None;
+                cx.notify();
+            }
             UiAction::ThreadFilter(filter) => {
                 self.thread_panel.filter = threads::ThreadFilter::from_key(filter);
                 cx.notify();
@@ -7175,6 +7202,7 @@ impl SionApp {
                     // Nouvelle session : le moteur repart sans vidéo masquée
                     // (un départ forcé ne passe pas par LeaveVoice).
                     self.hidden_shares.clear();
+                    self.voice_kick = None;
                     VoiceCommand::Join(room)
                 }
                 UiAction::LeaveVoice => {
@@ -7478,6 +7506,9 @@ impl SionApp {
             }
             VoiceEvent::Error(error) => {
                 self.set_error(error);
+            }
+            VoiceEvent::Kicked { room, by, reason } => {
+                self.voice_kick = Some((room, kick_label(&by, reason.as_deref())));
             }
             VoiceEvent::Played { event, meme } => {
                 let counts = if meme {

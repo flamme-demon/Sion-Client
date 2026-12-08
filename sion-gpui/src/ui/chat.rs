@@ -1818,6 +1818,60 @@ impl SionApp {
             .flex_col()
             .child(self.record_bounds("composer-field"));
         field = field.child(self.render_pending_files(cx));
+        // Éjection du vocal (Tauri `ChatInput.tsx`) : bandeau persistant
+        // au-dessus de la saisie, avec « Reconnecter » et la croix.
+        if let Some((_, label)) = self.voice_kick.clone() {
+            wrapper = wrapper.child(
+                div()
+                    .relative()
+                    .mb(px(6.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(16.))
+                    .bg(p.error_container)
+                    .text_color(p.text)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(self.record_bounds("voice-kick-banner"))
+                    .child(Icon::new(IconName::PhoneOff).size(px(18.)).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(relative(1.3))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id("voice-kick-reconnect")
+                            .relative()
+                            .flex_shrink_0()
+                            .px(px(14.))
+                            .py(px(7.))
+                            .rounded(px(12.))
+                            .bg(p.error)
+                            .text_color(p.on_error)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .child(self.record_bounds("voice-kick-reconnect"))
+                            .child(t("voice.reconnect"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.act(UiAction::KickReconnect, window, cx)
+                            })),
+                    )
+                    .child(
+                        self.icon_control("voice-kick-close", IconName::X, UiAction::KickDismiss, cx)
+                            .relative()
+                            .flex_shrink_0()
+                            .child(self.record_bounds("voice-kick-close")),
+                    ),
+            );
+        }
         let thread_hint = self
             .reply
             .as_ref()

@@ -1304,6 +1304,7 @@
       "attach": "Attach a file to the thread",
       "alsoInRoom": "Also send to the room",
       "react": "React"
-    }
+    },
+    "voiceKickedBy": "Kicked by {{name}}"
   }
 }

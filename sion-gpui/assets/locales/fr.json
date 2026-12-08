@@ -1304,6 +1304,7 @@
       "attach": "Joindre un fichier au fil",
       "alsoInRoom": "Envoyer aussi dans le salon",
       "react": "Réagir"
-    }
+    },
+    "voiceKickedBy": "Kick par {{name}}"
   }
 }
