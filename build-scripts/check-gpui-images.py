@@ -106,6 +106,9 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 0), Images)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ["SION_GPUI_TEST_IMAGE_ORIGIN"] = f"http://127.0.0.1:{server.server_port}"
+    # Les images viennent de la boucle locale : la garde des médias http(s)
+    # ne l'autorise qu'en aperçu de fixture (`link_fixture_allows_private`).
+    os.environ["SION_GPUI_PREVIEW_LINK_FIXTURE"] = "1"
     os.environ["SION_GPUI_TEST_BOARD_ENTRIES"] = str(ENTRY_COUNT)
     destination = ROOT / "sion-gpui/artifacts/regressions"
     destination.mkdir(parents=True, exist_ok=True)
