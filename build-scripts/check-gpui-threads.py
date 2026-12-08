@@ -442,6 +442,38 @@ def dive(window, process, log, destination):
     print(f"OK {t.scenario} : pastille du salon, départ, album et galerie, citation, retour", flush=True)
 
 
+def compact(window, process, log, destination):
+    t = Thread(window, process, log, destination)
+    f, layout = t.f, t.layout
+
+    def card(message, mine):
+        key = f"thread-summary-{message}"
+        t.reveal(key)
+        box, bubble = layout()[key], layout()[f"bubble-{message}"]
+        # Bordure d'1 px de la carte non comptée par sa sonde.
+        assert box[2] <= bubble[2] + 2, f"carte de {message} plus large que sa bulle : {box} / {bubble}"
+        if mine:
+            assert abs((box[0] + box[2]) - (bubble[0] + bubble[2])) <= 1, f"{message} : carte pas à droite"
+        else:
+            assert abs(box[0] - bubble[0]) <= 1, f"{message} : carte pas à gauche"
+        return box, bubble
+
+    # Ma capture en portrait : icône et « 2 » ; la question de Sam :
+    # « 1 réponse » ; le départ de Camille garde la carte complète.
+    portrait, image = card("threads-portrait", True)
+    assert image[2] < 120, f"vignette en portrait inattendue : {image}"
+    card("threads-court", False)
+    t.capture("cartes")
+    t.reveal("thread-summary-threads-0")
+    full, bubble = layout()["thread-summary-threads-0"], layout()["bubble-threads-0"]
+    assert abs(full[2] - bubble[2]) <= 2, f"carte complète décalée : {full} / {bubble}"
+    t.reveal("thread-summary-threads-portrait")
+    f.click("thread-summary-threads-portrait")
+    t.opened("threads-portrait", "la carte réduite n'ouvre pas le fil")
+    f.wait(lambda: "message-threads-8" in layout() and "message-threads-9" in layout(), "réponses absentes du fil")
+    print(f"OK {t.scenario} : cartes réduites sous une bulle étroite, complète sinon, ouverture", flush=True)
+
+
 def settings(window, process, log, destination):
     t = Thread(window, process, log, destination)
     f = t.f
@@ -466,6 +498,7 @@ SCENARIOS = {
     "threads-en": ("parity-threads-en", conversation),
     "threads-separate": ("parity-threads-separate", separate),
     "threads-dive": ("parity-threads-dive", dive),
+    "threads-compact": ("parity-threads-compact", compact),
     "threads-settings": ("parity-settings", settings),
 }
 

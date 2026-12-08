@@ -1398,14 +1398,20 @@ impl SionApp {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
         // Le résumé du fil, sauf sur le départ du fil ouvert. En « Fils à
-        // part », la carte prend la largeur de la bulle (180 px au moins,
-        // débordant alors du côté opposé à l'auteur) : bulle et carte
-        // forment un bloc aligné.
+        // part », la carte prend la largeur de la bulle : bulle et carte
+        // forment un bloc aligné. Sous une bulle étroite, elle se réduit à
+        // « 3 réponses » (au moins sa propre largeur, débordant alors du côté
+        // opposé à l'auteur).
+        let card = if self.threads_separate() {
+            threads::summary_card(&message, ((available_width - 54.) * 0.7 - 58.).max(1.).min(480.))
+        } else {
+            threads::SummaryCard::Full
+        };
         let summary = message
             .thread_summary
             .as_ref()
             .filter(|_| self.open_thread_root() != Some(message.event_id.as_str()))
-            .map(|summary| self.thread_summary_line(&message.id, &message.event_id, summary, cx));
+            .map(|summary| self.thread_summary_line(&message.id, &message.event_id, summary, card, cx));
         match summary {
             Some(line) if self.threads_separate() => {
                 body = body.child(
@@ -1427,7 +1433,11 @@ impl SionApp {
                                 .min_w(relative(1.))
                                 .flex()
                                 .when(mine, |d| d.justify_end())
-                                .child(line.flex_shrink_0().w_full().min_w(px(180.))),
+                                .child(if card != threads::SummaryCard::Full {
+                                    line.flex_shrink_0().min_w(relative(1.))
+                                } else {
+                                    line.flex_shrink_0().w_full().min_w(px(180.))
+                                }),
                         ),
                 );
             }

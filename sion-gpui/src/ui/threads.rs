@@ -378,6 +378,42 @@ fn summary_label(language: &str, count: usize, latest: &str, short: bool) -> Str
     format!("{count} · {latest}")
 }
 
+/// Forme de la carte du fil sous la bulle de son départ (« Fils à part »).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SummaryCard {
+    /// Visages, « 3 réponses · dernière à 16:56 », dernière réponse.
+    Full,
+    /// Sous une bulle étroite : visages et « 3 réponses ».
+    Compact,
+    /// Sous une bulle très étroite (capture de téléphone) : icône et « 3 ».
+    Mini,
+}
+
+/// Choisit la carte d'après la largeur prévue de la bulle : ≈ 6,4 px par
+/// caractère de la plus longue ligne, largeur de vignette des images, 32 px
+/// de marges. Fichiers, vidéos, sondages et aperçus de lien font toujours
+/// une bulle large.
+pub(super) fn summary_card(message: &Message, media_width: f32) -> SummaryCard {
+    if message.poll.is_some() || crate::links::first_url(&message.text).is_some() {
+        return SummaryCard::Full;
+    }
+    let longest = message.text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+    let mut width = if longest == 0 { 0. } else { longest as f32 * 6.4 + 32. };
+    for attachment in message.attachments.iter().flatten() {
+        if !attachment.mime_type.starts_with("image/") {
+            return SummaryCard::Full;
+        }
+        width = width.max(super::chat::thumbnail_size(attachment, media_width).0 + 32.);
+    }
+    if width < 150. {
+        SummaryCard::Mini
+    } else if width < 250. {
+        SummaryCard::Compact
+    } else {
+        SummaryCard::Full
+    }
+}
+
 /// Indication sous la cible d'une réponse, dans la saisie.
 pub(super) fn composer_hint(language: &str, thread: &sion_matrix::DansFil) -> String {
     match root_name(thread) {
@@ -819,6 +855,7 @@ impl SionApp {
         message_id: &str,
         root_id: &str,
         summary: &sion_matrix::ResumeFil,
+        card: SummaryCard,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.palette;
@@ -847,7 +884,12 @@ impl SionApp {
                 .child(label);
         }
         let mut faces = div().flex().items_center();
-        for (index, person) in summary.participants.iter().take(3).enumerate() {
+        let faces_shown = match card {
+            SummaryCard::Full => 3,
+            SummaryCard::Compact => 2,
+            SummaryCard::Mini => 1,
+        };
+        for (index, person) in summary.participants.iter().take(faces_shown).enumerate() {
             let known = self
                 .active_messages()
                 .iter()
@@ -883,6 +925,62 @@ impl SionApp {
             (reply.user.clone(), text)
         });
         let hover = p.high;
+        if card != SummaryCard::Full {
+            // Sous une bulle étroite : visages, « 3 réponses » (ou l'icône
+            // des fils et « 3 »), un point s'il y a du nouveau, la flèche.
+            // Le reste en infobulle.
+            let tip = match &last {
+                Some((name, text)) => format!("{label}\n{name} : {}", extrait(text)),
+                None => label.clone(),
+            };
+            let dot = (activity.unread > 0).then(|| {
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(p.accent)
+                    .when(self.preview_mode, |d| {
+                        d.child(self.record_bounds(&format!("thread-badge-summary-{}", key_of(root_id))))
+                    })
+            });
+            return line
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pl(px(6.))
+                .pr(px(8.))
+                .py(px(5.))
+                .rounded(px(12.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.border)
+                .hover(move |d| d.bg(hover))
+                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .child(faces)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .whitespace_nowrap()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.accent)
+                        .when(card == SummaryCard::Mini, |d| {
+                            d.child(Icon::new(IconName::MessageCircle).size(px(13.)))
+                                .child(summary.count.to_string())
+                        })
+                        .when(card == SummaryCard::Compact, |d| d.child(count_label.clone())),
+                )
+                .children(dot)
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(13.))
+                        .text_color(p.muted),
+                );
+        }
         line.flex()
             .flex_col()
             .gap(px(6.))
@@ -1652,6 +1750,42 @@ mod tests {
         let fil = reply_thread(&racine).unwrap();
         assert_eq!(fil.root_id, "$racine");
         assert_eq!(fil.root_user.as_deref(), Some("Camille"));
+    }
+
+    #[test]
+    fn la_carte_du_fil_se_reduit_sous_une_bulle_etroite() {
+        use super::{summary_card, SummaryCard};
+        let image = |width: i64, height: i64| {
+            let mut message = message("$m", "@moi:test", "");
+            message.attachments = Some(vec![sion_matrix::PieceJointe {
+                id: "a".into(),
+                name: "image.png".into(),
+                size: 1,
+                mime_type: "image/png".into(),
+                url: "mxc://test/a".into(),
+                thumbnail_url: None,
+                width: Some(width),
+                height: Some(height),
+            }]);
+            message
+        };
+        // Capture de téléphone : vignette de 67 px.
+        assert_eq!(summary_card(&image(300, 900), 400.), SummaryCard::Mini);
+        // Portrait moins haut : 133 px.
+        assert_eq!(summary_card(&image(600, 900), 400.), SummaryCard::Compact);
+        // Paysage : 300 px.
+        assert_eq!(summary_card(&image(640, 360), 400.), SummaryCard::Full);
+        assert_eq!(summary_card(&message("$m", "@a:test", "Ok"), 400.), SummaryCard::Mini);
+        assert_eq!(summary_card(&message("$m", "@a:test", "Partant pour ce soir ?"), 400.), SummaryCard::Compact);
+        assert_eq!(
+            summary_card(&message("$m", "@a:test", "Salut ! Quelqu’un a testé la nouvelle version ce matin ?"), 400.),
+            SummaryCard::Full
+        );
+        // Un lien (aperçu) ou un fichier : bulle large.
+        assert_eq!(summary_card(&message("$m", "@a:test", "https://sion.test"), 400.), SummaryCard::Full);
+        let mut fichier = image(10, 10);
+        fichier.attachments.as_mut().unwrap()[0].mime_type = "application/pdf".into();
+        assert_eq!(summary_card(&fichier, 400.), SummaryCard::Full);
     }
 
     #[test]

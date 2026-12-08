@@ -935,11 +935,18 @@ impl SionApp {
         // part » (réponses retirées du salon, résumé sous le départ).
         if matches!(
             scenario,
-            "parity-threads" | "parity-threads-en" | "parity-threads-separate" | "parity-threads-dive"
+            "parity-threads"
+                | "parity-threads-en"
+                | "parity-threads-separate"
+                | "parity-threads-dive"
+                | "parity-threads-compact"
         ) {
             self.notice = None;
             self.preferences.panels.clear();
-            self.preferences.threads_view = if scenario.ends_with("-separate") || scenario.ends_with("-dive") {
+            self.preferences.threads_view = if scenario.ends_with("-separate")
+                || scenario.ends_with("-dive")
+                || scenario.ends_with("-compact")
+            {
                 "separate".into()
             } else {
                 "conversation".into()
@@ -1083,6 +1090,67 @@ impl SionApp {
             .into_iter()
             .collect();
             self.preferences.thread_follow.clear();
+            // Cartes réduites : ma capture en portrait (bulle très étroite)
+            // et une question courte de Sam, chacune avec son fil.
+            let mut compact = vec![];
+            if scenario == "parity-threads-compact" {
+                let fil = |mut message: Message, root: &str, root_sender: &str, root_user: &str| {
+                    message.thread = Some(sion_matrix::DansFil {
+                        root_id: root.into(),
+                        root_sender_id: Some(root_sender.into()),
+                        root_user: Some(root_user.into()),
+                        root_text: None,
+                        falling_back: true,
+                    });
+                    message
+                };
+                let mut portrait = suite(7, &me, "Aperçu", "");
+                portrait.id = "threads-portrait".into();
+                portrait.event_id = "$threads-portrait".into();
+                let url = "mxc://sion.test/threads-portrait".to_string();
+                let bitmap = image::RgbaImage::from_fn(300, 900, |x, y| {
+                    image::Rgba([(40 + x / 5) as u8, (50 + y / 6) as u8, 110, 255])
+                });
+                self.images.insert(url.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])));
+                portrait.attachments = Some(vec![sion_matrix::PieceJointe {
+                    id: "threads-portrait".into(),
+                    name: "Image collée.png".into(),
+                    size: 210_000,
+                    mime_type: "image/png".into(),
+                    url,
+                    thumbnail_url: None,
+                    width: Some(300),
+                    height: Some(900),
+                }]);
+                portrait.thread_summary = Some(sion_matrix::ResumeFil {
+                    count: 2,
+                    participants: vec!["@lou:sion.test".into(), "@camille:sion.test".into()],
+                    latest_event_id: "$threads-9".into(),
+                    latest_ts: template.ts + 9 * 60_000,
+                });
+                let mut court = suite(10, "@sam:sion.test", "Sam", "Partant pour ce soir ?");
+                court.id = "threads-court".into();
+                court.event_id = "$threads-court".into();
+                court.thread_summary = Some(sion_matrix::ResumeFil {
+                    count: 1,
+                    participants: vec!["@alex:sion.test".into()],
+                    latest_event_id: "$threads-11".into(),
+                    latest_ts: template.ts + 11 * 60_000,
+                });
+                compact = vec![
+                    portrait,
+                    fil(
+                        suite(8, "@camille:sion.test", "Camille", "Je zoome, en petit c’est illisible."),
+                        "$threads-portrait", &me, "Aperçu",
+                    ),
+                    fil(
+                        suite(9, "@lou:sion.test", "Lou", "Et il continue en bas de la page."),
+                        "$threads-portrait", &me, "Aperçu",
+                    ),
+                    court,
+                    fil(suite(11, "@alex:sion.test", "Alex", "Moi !"), "$threads-court", "@sam:sion.test", "Sam"),
+                ];
+            }
             let album = (scenario == "parity-threads-dive").then_some(album);
             self.timelines.get_mut(&room).unwrap().messages = [
                 Some(depart_du_fil),
@@ -1098,6 +1166,7 @@ impl SionApp {
                 derniere,
                 ancien,
             ])
+            .chain(compact)
             .collect();
 
         }

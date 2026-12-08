@@ -16,9 +16,11 @@ les préférences GPUI) :
 - **Fils à part** : comme Element, les réponses quittent le salon ; le départ
   porte une carte de résumé (dernières personnes qui ont répondu, « 4
   réponses · dernière à 09:41 », la pastille « N nouvelles » ou « @ toi », la
-  dernière réponse) qui ouvre le fil. La carte a la largeur de la bulle
-  (180 px au moins, sous une image en portrait) ; « 4 réponses » reste entier,
-  la suite se coupe.
+  dernière réponse) qui ouvre le fil. La carte a la largeur de la bulle.
+  Sous une bulle étroite elle se réduit (`threads::summary_card`, d'après la
+  largeur prévue de la bulle) : « visages · 4 réponses › » sous 250 px,
+  « visage · icône 4 › » sous 150 px (capture de téléphone) ; un point
+  signale du nouveau, le détail passe en infobulle.
 
 Le défaut reste Conversation : rien n'y est caché. Fils à part s'appuie sur
 le suivi et les non-lus par fil (plus bas) pour qu'une réponse dans un vieux
@@ -136,7 +138,8 @@ message de fil restent dans le fil.
 - `PendingMessage.thread`, `Action::Send.thread`, `DraftBatch.thread` : le
   fil d'un envoi, connu à l'envoi, gardé pour un renvoi.
 - Aperçus `parity-threads`, `parity-threads-en`, `parity-threads-separate`,
-  `parity-threads-dive`, et le réglage dans `parity-settings`, vérifiés par
+  `parity-threads-dive`, `parity-threads-compact` (cartes réduites), et le
+  réglage dans `parity-settings`, vérifiés par
   `build-scripts/check-gpui-threads.py`.
 
 ## Limites
