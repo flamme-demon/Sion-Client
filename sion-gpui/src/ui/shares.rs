@@ -520,8 +520,9 @@ impl SionApp {
         bar
     }
 
-    /// Surface d'un partage : image (ou repli « masquée »), pointeurs et
-    /// clics des spectateurs, bouton plein écran au survol.
+    /// Surface d'un partage : image (ou repli « masquée ») et bouton plein
+    /// écran au survol. Les pointeurs des spectateurs n'y sont pas peints :
+    /// l'overlay du partageur les incruste déjà dans la vidéo.
     #[cfg(feature = "native-voice")]
     fn share_media(
         &self,
@@ -530,95 +531,6 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let group = SharedString::from(format!("share-media-{key}"));
-        // Dimensions de la tuile relevées au dernier rendu, et zone réelle de
-        // l'image : `ScaleDown` laisse des bandes noires si les ratios
-        // diffèrent, ce qui décalerait pointeurs et clics.
-        let (tile_w, tile_h) = self
-            .share_bounds
-            .borrow()
-            .get(key)
-            .and_then(|c| *c.borrow())
-            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
-            .unwrap_or((1., 1.));
-        let frame_sz = frame.map(|frame| frame.size(0));
-        let (fw, fh) = frame_sz
-            .map(|sz| (sz.width.0 as f32, sz.height.0 as f32))
-            .unwrap_or((0., 0.));
-        let (img_w, img_h) = if fw > 0. && fh > 0. {
-            let scale = (tile_w / fw).min(tile_h / fh).min(1.);
-            (fw * scale, fh * scale)
-        } else {
-            (tile_w, tile_h)
-        };
-        let off_x = (tile_w - img_w) / 2.;
-        let off_y = (tile_h - img_h) / 2.;
-        // Propre curseur filtré : visible nativement, inutile comme
-        // indicateur distant.
-        let local_id = self.user_id().to_owned();
-        let cursors = self
-            .cursors_for(key)
-            .filter(move |(identite, _)| identite.as_str() != local_id.as_str())
-            .map(move |(identite, curseur)| {
-                let teinte = identite.bytes().fold(0u32, |acc, octet| {
-                    acc.wrapping_mul(31).wrapping_add(octet as u32)
-                });
-                // Une teinte stable par spectateur, tirée de son identité.
-                let couleur = hsla((teinte % 360) as f32 / 360., 0.72, 0.58, 1.);
-                div()
-                    .absolute()
-                    .left(px(off_x + curseur.x.clamp(0., 1.) * img_w))
-                    .top(px(off_y + curseur.y.clamp(0., 1.) * img_h))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .size(px(9.))
-                            .rounded_full()
-                            .bg(couleur)
-                            .border_1()
-                            .border_color(rgb(0xffffff)),
-                    )
-                    .child(
-                        div()
-                            .px(px(4.))
-                            .rounded(px(4.))
-                            .bg(rgba(0x000000bb))
-                            .text_color(rgb(0xffffff))
-                            .text_size(px(9.))
-                            .child(curseur.name.clone()),
-                    )
-            });
-        let now = Instant::now();
-        let clicks = self.clicks_for(key).map(move |clic| {
-            let age = now.duration_since(clic.seen).as_secs_f32() / CLICK_TTL.as_secs_f32();
-            // Deux anneaux concentriques qui s'estompent avec l'âge du clic.
-            let alpha = ((1. - age) * 0.85).max(0.);
-            let blanc = |a: f32| gpui::Rgba {
-                r: 1.,
-                g: 1.,
-                b: 1.,
-                a,
-            };
-            div()
-                .absolute()
-                .left(px(off_x + clic.x.clamp(0., 1.) * img_w - 11.))
-                .top(px(off_y + clic.y.clamp(0., 1.) * img_h - 11.))
-                .size(px(22.))
-                .rounded_full()
-                .border_2()
-                .border_color(blanc(alpha * 0.4))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .size(px(12.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(blanc(alpha)),
-                )
-        });
         let hidden = self.hidden_shares.contains(key);
         let placeholder = self.stream_placeholder(key);
         div()
@@ -733,11 +645,9 @@ impl SionApp {
                     ),
                 }
             })
-            .children(cursors)
             .when(self.preview_mode, |d| {
                 d.child(self.record_bounds(&format!("share-media-{key}")))
             })
-            .children(clicks)
             // Plein écran posé sur la vidéo, visible au survol comme
             // `.ss-expand` dans Tauri.
             .when(!hidden, |d| {
@@ -1331,38 +1241,6 @@ fn pointer_surface_allows(
     has_frame: bool,
 ) -> bool {
     cursor_shared && !pip_open && !hidden && has_frame
-}
-
-impl SionApp {
-    /// Pointeurs qui concernent un partage donné. Correspondance stricte :
-    /// soit la cible du paquet est exactement cette clé, soit c'est l'identité
-    /// de l'émetteur qui correspond (cas où la clé varie entre piste et
-    /// participant). Les conditions `starts_with` précédentes causaient des
-    /// faux positifs quand une clé était préfixe d'une autre (ex. `@narkow`
-    /// préfixe `@narkow:sion.fr`), affichant le curseur de Narkow sur un
-    /// partage qui ne lui appartient pas.
-    pub(super) fn cursors_for(
-        &self,
-        share: &str,
-    ) -> impl Iterator<Item = (&String, &CurseurDistant)> {
-        self.cursors
-            .iter()
-            .filter_map(move |((cible, identite), curseur)| {
-                let concerne = cible == share || identite == share;
-                concerne.then_some((identite, curseur))
-            })
-    }
-
-    /// Clics reçus de spectateurs sur un partage donné, non encore expirés.
-    pub(super) fn clicks_for<'a>(
-        &'a self,
-        share: &'a str,
-    ) -> impl Iterator<Item = &'a CliqueDistant> {
-        let now = Instant::now();
-        self.clicks
-            .iter()
-            .filter(move |c| c.target == share && now.duration_since(c.seen) < CLICK_TTL)
-    }
 }
 
 impl SionApp {

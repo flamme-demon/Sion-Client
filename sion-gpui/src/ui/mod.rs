@@ -714,30 +714,6 @@ enum UiAction {
     CleanDmsCancel,
 }
 
-/// Pointeur reçu d'un spectateur, en coordonnées normalisées [0, 1] sur le
-/// partage. Périmé au bout de cinq secondes sans mise à jour, comme dans le
-/// client Tauri : une fenêtre fermée sans message de sortie ne laisse pas de
-/// flèche fantôme.
-struct CurseurDistant {
-    name: String,
-    x: f32,
-    y: f32,
-    seen: Instant,
-}
-
-const CURSOR_TTL: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Clic reçu d'un spectateur, en coordonnées normalisées [0, 1] sur le
-/// partage. Disparaît au bout de CLICK_TTL (animation de ripple).
-struct CliqueDistant {
-    target: String,
-    x: f32,
-    y: f32,
-    seen: Instant,
-}
-
-const CLICK_TTL: std::time::Duration = std::time::Duration::from_millis(800);
-
 /// État de glissement pour le déplacement de l'image agrandie.
 struct ImagePanDrag {
     start_pos: Point<Pixels>,
@@ -940,10 +916,6 @@ pub struct SionApp {
     /// Caméra agrandie dans sa surface dédiée, refermée par Échap.
     #[cfg(feature = "native-voice")]
     camera_expanded: Option<String>,
-    /// Pointeurs des spectateurs, par (cible du partage, identité).
-    cursors: HashMap<(String, String), CurseurDistant>,
-    /// Clics des spectateurs en attente d'affichage (ripple), par ordre d'arrivée.
-    clicks: Vec<CliqueDistant>,
     /// Glissement en cours pour déplacer l'image agrandie dans la visionneuse.
     image_drag: Option<ImagePanDrag>,
     /// Menu contextuel d'un espace : identifiant et position du clic droit.
@@ -1687,8 +1659,6 @@ impl SionApp {
             fullscreen_share: None,
             #[cfg(feature = "native-voice")]
             camera_expanded: None,
-            cursors: HashMap::new(),
-            clicks: Vec::new(),
             image_drag: None,
             hidden_shares: Default::default(),
             share_index: 0,
@@ -7197,43 +7167,6 @@ impl SionApp {
                 self.camera_effects_status_error = error;
                 cx.notify();
             }
-            VoiceEvent::CursorHide { identity, target } => {
-                // Ciblé quand le paquet porte la clé du partage : un spectateur
-                // qui quitte un partage garde son pointeur sur les autres.
-                // Correspondance exacte uniquement (comme cursors_for) : le
-                // starts_with précédent supprimait les curseurs d'autres partages
-                // dont la clé partageait un préfixe commun.
-                self.cursors.retain(|(cible, auteur), _| {
-                    !(auteur == &identity && (target.is_empty() || cible == &target))
-                });
-                cx.notify();
-            }
-            VoiceEvent::Cursor {
-                identity,
-                name,
-                target,
-                x,
-                y,
-            } => {
-                // Ne pas stocker son propre curseur : le viewer verrait son
-                // propre pointeur affiché en doublon par-dessus l'OS cursor.
-                if identity == self.user_id() {
-                    return;
-                }
-                let now = Instant::now();
-                self.cursors
-                    .retain(|_, cursor| now.duration_since(cursor.seen) < CURSOR_TTL);
-                self.cursors.insert(
-                    (target, identity),
-                    CurseurDistant {
-                        name,
-                        x,
-                        y,
-                        seen: now,
-                    },
-                );
-                cx.notify();
-            }
             VoiceEvent::Frames => {
                 for (key, frame) in self.backend.voice.frames.take() {
                     if self.voice.room.is_none() {
@@ -7416,34 +7349,6 @@ impl SionApp {
                 ) {
                     self.persist();
                 }
-            }
-            VoiceEvent::ViewerClick {
-                identity,
-                target,
-                x,
-                y,
-            } => {
-                // Ignorer son propre clic re-émis localement par publish_click.
-                if identity == self.user_id() {
-                    return;
-                }
-                let now = Instant::now();
-                // Purger les anciens ripples avant d'en ajouter un nouveau.
-                self.clicks
-                    .retain(|c| now.duration_since(c.seen) < CLICK_TTL);
-                self.clicks.push(CliqueDistant {
-                    target,
-                    x,
-                    y,
-                    seen: now,
-                });
-                cx.notify();
-                // Planifier un re-rendu après expiration pour effacer le ripple.
-                cx.spawn(async move |view, cx| {
-                    cx.background_executor().timer(CLICK_TTL).await;
-                    let _ = view.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
             }
         }
     }

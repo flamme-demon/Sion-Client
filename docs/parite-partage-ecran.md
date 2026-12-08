@@ -195,8 +195,11 @@ piste, pas dans l'interface.
 - [x] Bouton plein écran dans les fenêtres volantes.
 - [x] Bouton « Souris : partagée / masquée », mémorisé, désactivé par défaut en
       incrustation.
-- [x] Réception des curseurs des spectateurs (`sion-cursor`), expiration 5 s,
-      pastille colorée par identité.
+- [x] Curseurs des spectateurs : rien n'est peint chez les spectateurs.
+      Seul l'overlay du partageur les dessine, et la capture les incruste
+      dans la vidéo : un seul pointeur, celui du bureau partagé (écart
+      voulu avec Tauri, qui ajoute une pastille locale en doublon). Les
+      paquets `sion-cursor` reçus ne servent qu'à cet overlay.
 - [x] Publication de la position locale (20 envois/s max), coordonnées
       normalisées.
 - [x] Image en `ScaleDown` : jamais agrandie au-delà de la source.

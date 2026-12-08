@@ -235,26 +235,6 @@ impl VoiceSnapshot {
 pub enum VoiceEvent {
     State(VoiceSnapshot),
     Frames,
-    /// Le spectateur a quitté le partage : son pointeur disparaît.
-    CursorHide {
-        identity: String,
-        target: String,
-    },
-    /// Pointeur d'un spectateur sur un partage (coordonnées normalisées).
-    Cursor {
-        identity: String,
-        name: String,
-        target: String,
-        x: f32,
-        y: f32,
-    },
-    /// Clic d'un spectateur sur un partage (coordonnées normalisées).
-    ViewerClick {
-        identity: String,
-        target: String,
-        x: f32,
-        y: f32,
-    },
     RemoveVideo(String),
     /// Flux distant toujours publié mais suspendu par le budget d'images :
     /// l'UI retire ses pixels (y compris PiP) et garde son entrée et son choix.
@@ -4793,7 +4773,9 @@ impl VoiceService {
                             continue;
                         }
                         // `sion-cursor` : position normalisée du pointeur d'un
-                        // spectateur sur un partage, comme le client Tauri.
+                        // spectateur. Elle ne sert qu'à l'overlay du partageur,
+                        // que la capture incruste dans la vidéo : les
+                        // spectateurs ne repeignent rien par-dessus.
                         // Traité avant le filtre `mxc://`, qui ne concerne que
                         // les sons et les mèmes.
                         if topic.as_deref() == Some("sion-cursor") {
@@ -4809,12 +4791,6 @@ impl VoiceService {
                                     None,
                                     None,
                                 );
-                                service
-                                    .emit(VoiceEvent::CursorHide {
-                                        identity,
-                                        target: data["t"].as_str().unwrap_or_default().to_owned(),
-                                    })
-                                    .await;
                                 continue;
                             }
                             if let (Some(x), Some(y)) = (data["x"].as_f64(), data["y"].as_f64()) {
@@ -4836,15 +4812,6 @@ impl VoiceService {
                                     Some(&name),
                                     Some((x as f32, y as f32)),
                                 );
-                                service
-                                    .emit(VoiceEvent::Cursor {
-                                        identity,
-                                        name,
-                                        target: data["t"].as_str().unwrap_or_default().to_owned(),
-                                        x: x as f32,
-                                        y: y as f32,
-                                    })
-                                    .await;
                             }
                             continue;
                         }
@@ -4875,17 +4842,6 @@ impl VoiceService {
                                         Some(&name),
                                         Some((x as f32, y as f32)),
                                     );
-                                    service
-                                        .emit(VoiceEvent::ViewerClick {
-                                            identity,
-                                            target: data["t"]
-                                                .as_str()
-                                                .unwrap_or_default()
-                                                .to_owned(),
-                                            x: x as f32,
-                                            y: y as f32,
-                                        })
-                                        .await;
                                 }
                             }
                             continue;
