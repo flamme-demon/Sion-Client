@@ -14,6 +14,10 @@ Ce qui est ignoré, volontairement :
   les rapports de compatibilité future de cargo, qui n'ont pas de `-->` ;
 - CUDA_HOME (inoffensif, documenté) et `proc-macro-error2` (dépendance tierce).
 
+La sortie est lue en couleur ou non : en CI cargo colore (`warning` entouré de
+codes ANSI), ce qui rendait la garde aveugle jusqu'à la 2.1.0-beta.4. Les
+en-têtes avec code (`warning[E0133]: ...`) comptent comme les autres.
+
 Usage :
     python3 build-scripts/check-gpui-warnings.py --log /tmp/cargo.log
 Sortie : 0 si propre, 1 si un avertissement nous appartient, 2 si la log est
@@ -26,7 +30,10 @@ from pathlib import Path
 
 OURS = ("sion-gpui", "sion-matrix", "sion-video")
 SUMMARY = re.compile(r"^warning: `(?P<crate>[A-Za-z0-9_-]+)` .*generated (?P<count>\d+) warnings?")
-HEADER = re.compile(r"^warning: ")
+HEADER = re.compile(r"^warning(\[[A-Za-z0-9_]+\])?: ")
+# Séquences de couleur (CSI) et liens OSC 8 que cargo émet avec
+# `CARGO_TERM_COLOR=always`, comme sur les runners GitHub.
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07)")
 
 
 def blocks(lines):
@@ -71,7 +78,7 @@ def main():
         print(f"check-gpui-warnings : log illisible : {error}", file=sys.stderr)
         return 2
 
-    lines = text.splitlines()
+    lines = [ANSI.sub("", line) for line in text.splitlines()]
     found = {crate: [] for crate in OURS}
     summaries = {}
     unattributed = {crate: 0 for crate in OURS}

@@ -40,14 +40,61 @@ function Fail($message) {
     exit 1
 }
 
+# Interpreteur Python utilisable (le raccourci du Microsoft Store repond
+# a Get-Command mais echoue a l'execution).
+function Find-Python {
+    foreach ($candidate in @("python", "py", "python3")) {
+        if (-not (Get-Command $candidate -ErrorAction SilentlyContinue)) { continue }
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        $null = & $candidate --version 2>&1
+        $usable = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $previous
+        if ($usable) { return $candidate }
+    }
+    return $null
+}
+
 if (-not $SkipBuild) {
     & (Join-Path $ScriptDir "vendor-patches-ensure.ps1") -Probe "sion-gpui\vendor\gpui-pre\Cargo.toml"
+    # Comme run-gpui.sh sous Linux, la sortie cargo est relue par
+    # check-gpui-warnings.py : un avertissement de sion-gpui, sion-matrix ou
+    # sion-video fait echouer le paquet. Les lignes sont affichees au fil de
+    # l'eau puis ecrites en UTF-8 (Tee-Object ecrit en UTF-16 sous
+    # PowerShell 5.1) ; stderr ne doit pas interrompre le build (5.1 en fait
+    # une erreur avec ErrorActionPreference = Stop).
+    $CargoLog = Join-Path ([System.IO.Path]::GetTempPath()) ("sion-gpui-cargo-" + [guid]::NewGuid().ToString("N") + ".log")
+    $cargoLines = New-Object System.Collections.Generic.List[string]
     Push-Location (Join-Path $RepoDir "sion-gpui")
     try {
-        cargo build --release --locked --jobs 4 --target-dir $TargetDir
-        if ($LASTEXITCODE -ne 0) { Fail "compilation de sion-gpui echouee (code $LASTEXITCODE)" }
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        cargo build --release --locked --jobs 4 --target-dir $TargetDir 2>&1 | ForEach-Object {
+            $line = "$_"
+            Write-Host $line
+            $cargoLines.Add($line)
+        }
+        $cargoStatus = $LASTEXITCODE
+        $ErrorActionPreference = $previous
+        if ($cargoStatus -ne 0) { Fail "compilation de sion-gpui echouee (code $cargoStatus)" }
     } finally {
         Pop-Location
+    }
+    [System.IO.File]::WriteAllLines($CargoLog, $cargoLines)
+    $python = Find-Python
+    if ($python) {
+        $env:PYTHONUTF8 = "1"
+        & $python (Join-Path $ScriptDir "check-gpui-warnings.py") --log $CargoLog
+        $guardStatus = $LASTEXITCODE
+        Remove-Item $CargoLog -ErrorAction SilentlyContinue
+        if ($guardStatus -ne 0) {
+            Fail "avertissements de compilation dans sion-gpui, sion-matrix ou sion-video (liste ci-dessus)"
+        }
+    } elseif ($env:GITHUB_ACTIONS -eq "true") {
+        Fail "Python introuvable : la garde des avertissements (check-gpui-warnings.py) doit tourner en CI"
+    } else {
+        Remove-Item $CargoLog -ErrorAction SilentlyContinue
+        Write-Host "ATTENTION: Python introuvable, garde des avertissements sautee (build local)" -ForegroundColor Yellow
     }
 }
 
@@ -171,3 +218,7 @@ try {
 } finally {
     if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 }
+
+# Code de sortie explicite : sinon l'appelant lirait celui de la derniere
+# commande native (9009 du raccourci Python du Microsoft Store, par exemple).
+exit 0
