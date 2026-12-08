@@ -298,6 +298,11 @@ def separate(window, process, log, destination):
     assert rows["$threads-0"]["unread"] == 1 and rows["$threads-0"]["followed"], rows
     assert rows["$threads-ancien"]["mention"] and rows["$threads-ancien"]["followed"], rows
     before = t.threads()["markers"]["$threads-0"]
+    # La carte de résumé prend la largeur de la bulle : un seul bloc.
+    card, bubble = layout()["thread-summary-threads-0"], layout()["bubble-threads-0"]
+    # (bordure d’1 px de la carte non comptée par sa sonde)
+    assert abs(card[0] - bubble[0]) <= 1 and abs(card[2] - bubble[2]) <= 2, \
+        f"carte de résumé décalée de sa bulle : {card} / {bubble}"
     t.capture("salon")
 
     # Ouvrir le fil le lit ; « Nouveau » précède la réponse d'Alex.
@@ -411,9 +416,30 @@ def dive(window, process, log, destination):
         f"pastille mal placée : {pill} / {view}"
     time.sleep(0.6)
     t.capture("pastille")
+    # Le départ est un message comme dans le salon, sans son résumé.
+    t.reveal("message-threads-0", parent="thread-dive")
+    assert inside(layout(), "message-threads-0", "thread-root-threads-0"), "départ hors de sa carte"
+    # Deux images de Lou à la suite : un album, qui ouvre la galerie.
+    t.reveal("album-cell-threads-album", parent="thread-dive")
+    assert "album-threads-2" in layout() and inside(layout(), "album-threads-2", "thread-dive"), \
+        "les deux images du fil ne forment pas un album"
+    f.click("album-cell-threads-album", parent="thread-dive")
+    f.wait(lambda: (f.status()["gallery"] or {}).get("count") == 2, "l'album du fil n'ouvre pas la galerie")
+    t.capture("galerie")
+    f.key("Escape")
+    f.wait(lambda: f.status()["gallery"] is None, "Échap ne ferme pas la galerie")
+    assert t.threads()["open"] == "$threads-0", "fermer la galerie a fermé le fil"
+    # Une citation mène à son message dans le fil, pas dans le salon.
+    t.reveal("reply-threads-3", parent="thread-dive")
+    view = layout()["thread-dive"]
+    f.click("reply-threads-3", parent="thread-dive")
+    f.wait(lambda: f.status()["highlight"] == "$threads-2", "la citation ne vise pas son message")
+    f.wait(lambda: layout()["album-threads-2"][1] >= view[1] - 1, "la citation ne défile pas jusqu'au message")
+    assert t.threads()["open"] == "$threads-0", "la citation a quitté le fil"
+    t.capture("citation")
     f.click("thread-room-news")
     t.closed("la pastille ne ramène pas au salon")
-    print(f"OK {t.scenario} : pastille des messages du salon, retour", flush=True)
+    print(f"OK {t.scenario} : pastille du salon, départ, album et galerie, citation, retour", flush=True)
 
 
 def settings(window, process, log, destination):

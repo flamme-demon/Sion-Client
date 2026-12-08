@@ -37,6 +37,26 @@ impl SionApp {
     ) -> AnyElement {
         // Only the visible album is cloned; the full timeline remains shared.
         let messages = self.active_messages()[range.clone()].to_vec();
+        let previous = range
+            .start
+            .checked_sub(1)
+            .and_then(|i| self.active_messages().get(i))
+            .map(|m| (m.sender_id.clone(), m.ts));
+        self.render_album(messages, previous, range.start == 0, window, cx)
+    }
+
+    /// Une mosaïque d'images : `previous` est le message affiché juste
+    /// avant (auteur, heure), pour la suite d'un même auteur et la date.
+    /// Le fil ouvert s'en sert aussi : ses réponses ne se suivent pas dans
+    /// le salon.
+    pub(super) fn render_album(
+        &mut self,
+        messages: Vec<Message>,
+        previous: Option<(String, i64)>,
+        first_row: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let first = &messages[0];
         let last = messages.last().unwrap();
         let mine = first.sender_id == self.user_id();
@@ -48,15 +68,12 @@ impl SionApp {
                     .to_string()
             })
         };
-        let previous = range
-            .start
-            .checked_sub(1)
-            .and_then(|i| self.active_messages().get(i));
         let day = date(first.ts);
-        let previous_day = previous.and_then(|m| date(m.ts));
+        let previous_day = previous.as_ref().and_then(|(_, ts)| date(*ts));
         // Même règle que les messages (`chat.rs`) : même auteur, même jour.
-        let grouped =
-            previous.is_some_and(|m| m.sender_id == first.sender_id && previous_day == day);
+        let grouped = previous
+            .as_ref()
+            .is_some_and(|(sender, _)| *sender == first.sender_id && previous_day == day);
         let available = if self.chat_width > 0. {
             self.chat_width
         } else {
@@ -271,6 +288,14 @@ impl SionApp {
             }
             body = body.child(author);
         }
+        // Conversation : le nom du fil au-dessus, comme pour une bulle.
+        if let Some(thread) = first
+            .thread
+            .as_ref()
+            .filter(|_| !self.threads_separate() && self.open_thread_root().is_none())
+        {
+            body = body.child(self.thread_tag(&first.id, thread, cx));
+        }
         body = body
             .child(mosaic)
             .child(self.chat_message_actions(first, cx));
@@ -308,7 +333,7 @@ impl SionApp {
             .gap_3()
             .pt(px(if grouped {
                 4.
-            } else if range.start == 0 {
+            } else if first_row {
                 0.
             } else {
                 20.

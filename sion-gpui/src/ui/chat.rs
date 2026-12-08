@@ -1397,10 +1397,42 @@ impl SionApp {
         if self.preview_mode {
             bubble = bubble.child(self.record_bounds(&format!("bubble-{}", message.id)));
         }
-        body = body.child(bubble);
-        if let Some(summary) = &message.thread_summary {
-            let line = self.thread_summary_line(&message.id, &message.event_id, summary, cx);
-            body = body.child(line);
+        // Le résumé du fil, sauf sur le départ du fil ouvert. En « Fils à
+        // part », la carte prend la largeur de la bulle (180 px au moins,
+        // débordant alors du côté opposé à l'auteur) : bulle et carte
+        // forment un bloc aligné.
+        let summary = message
+            .thread_summary
+            .as_ref()
+            .filter(|_| self.open_thread_root() != Some(message.event_id.as_str()))
+            .map(|summary| self.thread_summary_line(&message.id, &message.event_id, summary, cx));
+        match summary {
+            Some(line) if self.threads_separate() => {
+                body = body.child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .flex_shrink_0()
+                        .when(preview, |d| d.w_full())
+                        .flex()
+                        .flex_col()
+                        .when(mine, |d| d.items_end())
+                        .when(!mine, |d| d.items_start())
+                        .child(bubble)
+                        .child(
+                            // Largeur nulle : la carte ne grandit pas le
+                            // bloc, elle prend celle de la bulle.
+                            div()
+                                .w(px(0.))
+                                .min_w(relative(1.))
+                                .flex()
+                                .when(mine, |d| d.justify_end())
+                                .child(line.flex_shrink_0().w_full().min_w(px(180.))),
+                        ),
+                );
+            }
+            Some(line) => body = body.child(bubble).child(line),
+            None => body = body.child(bubble),
         }
         if let Some(SendState {
             transaction,

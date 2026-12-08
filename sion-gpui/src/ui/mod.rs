@@ -5987,6 +5987,18 @@ impl SionApp {
                 self.chat_new_below = false;
                 cx.notify();
             }
+            UiAction::Jump(event)
+                if self.open_thread_root().is_some()
+                    && self.thread_panel.anchors.iter().any(|(_, id)| *id == event) =>
+            {
+                // Message du fil ouvert : on y défile, le salon reste caché.
+                if let Some((item, _)) = self.thread_panel.anchors.iter().find(|(_, id)| *id == event) {
+                    self.thread_panel.scroll.scroll_to_item(*item);
+                }
+                self.close_message_preview_if_open(window);
+                self.highlight_message(event, cx);
+                cx.notify();
+            }
             UiAction::Jump(event) => {
                 if let Some(index) = self
                     .active_messages()
@@ -5994,6 +6006,10 @@ impl SionApp {
                     .position(|m| m.event_id == event)
                 {
                     if let Some(row) = albums::row_for_message(&self.chat_rows, index) {
+                        // Hors du fil ouvert : retour au salon, au message.
+                        if self.open_thread_root().is_some() {
+                            self.close_thread(window, cx);
+                        }
                         self.close_message_preview_if_open(window);
                         self.list.scroll_to_reveal_item(row);
                         self.highlight_message(event, cx);

@@ -136,7 +136,12 @@ impl SionApp {
             .active_messages()
             .iter()
             .position(|m| m.event_id == event);
-        let (messages, detached) = if let Some(index) = index {
+        // Fil ouvert : ses réponses ne sont pas des lignes du salon (retirées
+        // en « Fils à part », groupées autrement en Conversation).
+        let in_thread = self.thread_album_of(event);
+        let (messages, detached) = if let Some(messages) = in_thread {
+            (messages, false)
+        } else if let Some(index) = index {
             let Some(row) = albums::row_for_message(&self.chat_rows, index) else {
                 return;
             };

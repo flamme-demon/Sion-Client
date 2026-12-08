@@ -15,8 +15,10 @@ les préférences GPUI) :
   ou l'autre ouvre le fil.
 - **Fils à part** : comme Element, les réponses quittent le salon ; le départ
   porte une carte de résumé (dernières personnes qui ont répondu, « 4
-  réponses · dernière à 09:41 », la pastille d'activité, la dernière réponse)
-  qui ouvre le fil.
+  réponses · dernière à 09:41 », la pastille « N nouvelles » ou « @ toi », la
+  dernière réponse) qui ouvre le fil. La carte a la largeur de la bulle
+  (180 px au moins, sous une image en portrait) ; « 4 réponses » reste entier,
+  la suite se coupe.
 
 Le défaut reste Conversation : rien n'y est caché. Fils à part s'appuie sur
 le suivi et les non-lus par fil (plus bas) pour qu'une réponse dans un vieux
@@ -29,11 +31,13 @@ fondu par la droite ; au retour, le salon revient par la gauche.
 
 - En-tête : flèche de retour, « # Général › Fil de Camille · 4 réponses »
   (le nom du salon ramène aussi au salon), bouton **Suivre / Suivi**.
-- Le départ en tête, dans une carte : auteur, heure, « départ du fil », texte
-  plus grand, ses médias et ses réactions ; le clic droit garde le menu du
-  message.
-- Les réponses avec les bulles du salon : images, fichiers, réactions,
-  actions au survol, menu, modification, renvoi d'un envoi en échec.
+- Le départ en tête, dans une carte « Départ du fil · date » : le même rendu
+  qu'un message du salon (images, vidéo, fichiers, sondage, aperçu de lien,
+  réactions, actions, menu), sans son résumé.
+- Les réponses avec le rendu du salon : les images qui se suivent forment un
+  album (galerie au clic), fichiers, vidéos, réactions, actions au survol,
+  menu, modification, renvoi d'un envoi en échec. Une citation cliquée défile
+  jusqu'à son message dans le fil ; hors du fil, elle ramène au salon.
   « Nouveau » précède la première réponse d'une autre personne plus récente
   que le repère du fil à l'ouverture.
 - La saisie du salon écrit dans le fil (« Répondre dans le fil de Camille… ») :
@@ -113,6 +117,8 @@ message de fil restent dans le fil.
 - `envoi::lier_au_fil` pose la relation `m.thread` sur un texte
   (`reponse_fil`) comme sur un média téléversé.
 - Une édition garde la relation d'origine, donc le fil.
+- Albums (`ui/albums.rs`) : la citation de repli d'une réponse de fil ne
+  coupe pas un album ; un album ne mélange jamais un fil et le salon.
 
 ## GPUI
 
@@ -123,6 +129,9 @@ message de fil restent dans le fil.
   fil.
 - `ui/chat.rs` : `render_chat` choisit l'en-tête et la zone des messages
   (salon ou fil), `thread_transition` pose le fondu.
+- `ThreadPanel.anchors` : rang de chaque message parmi les enfants de la zone
+  du fil (`scroll_to_item` pour une citation) ; `thread_album_of` donne à la
+  galerie l'album du fil qui contient l'image.
 - `ui/unread.rs::compter_fils` : non-lus des salons selon l'affichage.
 - `PendingMessage.thread`, `Action::Send.thread`, `DraftBatch.thread` : le
   fil d'un envoi, connu à l'envoi, gardé pour un renvoi.

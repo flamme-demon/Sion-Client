@@ -5,7 +5,9 @@ use std::ops::Range;
 fn eligible(message: &Message) -> bool {
     !message.sender_id.is_empty()
         && !message.event_id.is_empty()
-        && message.reply_to.is_none()
+        // La citation de repli d'une réponse de fil (pour les clients sans
+        // fils) n'est pas une vraie réponse : l'image reste groupable.
+        && (message.reply_to.is_none() || message.thread.as_ref().is_some_and(|thread| thread.falling_back))
         && message.poll.is_none()
         && message.edited != Some(true)
         && message
@@ -34,6 +36,8 @@ pub(super) fn groups(messages: &[Message]) -> Vec<Range<usize>> {
                 && message.text.trim().is_empty()
                 && message.formatted_body.as_ref().is_none_or(|s| s.is_empty())
                 && message.sender_id == first.sender_id
+                // Jamais un album à cheval entre un fil et le salon.
+                && message.thread.as_ref().map(|t| &t.root_id) == first.thread.as_ref().map(|t| &t.root_id)
                 && message.ts >= previous.ts
                 && message.ts.saturating_sub(previous.ts) <= 60_000
                 && message.ts.saturating_sub(first.ts) <= 180_000
@@ -190,6 +194,37 @@ mod tests {
         images[1].ts = images[0].ts + 2000;
         assert_eq!(groups(&images[..2]), vec![0..1, 1..2]);
     }
+    #[test]
+    fn thread_images_group_despite_their_fallback_quote_but_never_with_the_room() {
+        let in_thread = |mut message: Message, falling_back: bool| {
+            message.thread = Some(sion_matrix::DansFil {
+                root_id: "$root".into(),
+                root_sender_id: None,
+                root_user: None,
+                root_text: None,
+                falling_back,
+            });
+            message.reply_to = Some(sion_matrix::Reponse {
+                event_id: "$root".into(),
+                sender_id: None,
+                user: None,
+                text: None,
+                msgtype: None,
+                attachment_name: None,
+            });
+            message
+        };
+        // Deux images envoyées au fil : citation de repli, même album.
+        let images = vec![in_thread(photo(0), true), in_thread(photo(1), true)];
+        assert_eq!(groups(&images), vec![0..2]);
+        // Une vraie réponse citée reste à part.
+        let quoted = vec![in_thread(photo(0), true), in_thread(photo(1), false)];
+        assert_eq!(groups(&quoted), vec![0..1, 1..2]);
+        // Une image du fil puis une image du salon : deux lignes.
+        let mixed = vec![in_thread(photo(0), true), photo(1)];
+        assert_eq!(groups(&mixed), vec![0..1, 1..2]);
+    }
+
     fn images_base() -> i64 {
         1_790_000_000_000
     }

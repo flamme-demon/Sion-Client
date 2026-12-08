@@ -47,6 +47,9 @@ pub(super) struct ThreadPanel {
     pub entering: bool,
     /// Brouillons des fils, par départ (le salon garde le sien).
     pub drafts: HashMap<String, String>,
+    /// Rang de chaque message (départ, réponses, albums) parmi les enfants
+    /// de la zone qui défile : une citation cliquée y défile.
+    pub anchors: Vec<(usize, String)>,
 }
 
 /// Onglets de la liste : tous les fils, ceux qu'on suit, ceux qui ont du
@@ -530,6 +533,21 @@ impl SionApp {
     }
 
     /// Départ du fil ouvert à la place du salon affiché.
+    /// Fil ouvert : le départ seul, ou l'album de réponses qui contient
+    /// `event`, comme la vue du fil les groupe.
+    pub(super) fn thread_album_of(&self, event: &str) -> Option<Vec<Message>> {
+        let root = self.open_thread_root()?;
+        let messages = self.active_messages();
+        if event == root {
+            return messages.iter().find(|m| m.event_id == root).map(|m| vec![m.clone()]);
+        }
+        let replies: Vec<Message> = thread_replies(messages, root).cloned().collect();
+        let index = replies.iter().position(|m| m.event_id == event)?;
+        let groups = albums::groups(&replies);
+        let row = albums::row_for_message(&groups, index)?;
+        Some(replies[groups[row].clone()].to_vec())
+    }
+
     pub(super) fn open_thread_root(&self) -> Option<&str> {
         let room = self.preferences.active_room.as_deref()?;
         self.thread_panel
@@ -846,8 +864,16 @@ impl SionApp {
                     .child(self.avatar_tile(url.as_deref(), &name, 20., true)),
             );
         }
+        // Sur la carte, seulement ce qui demande d'y aller (nouveau, @ toi) :
+        // « Suivi » est dans l'en-tête du fil et dans le menu.
         let activity = self.active_thread_activity(root_id);
-        let badge = self.activity_badge(&format!("thread-badge-summary-{}", key_of(root_id)), activity);
+        let badge = (activity.unread > 0)
+            .then(|| self.activity_badge(&format!("thread-badge-summary-{}", key_of(root_id)), activity))
+            .flatten();
+        // « 2 réponses » toujours entier ; « · dernière à 16:56 » se coupe
+        // si la carte est étroite (sous une image en portrait).
+        let count_label = crate::i18n::args_in(language, "gpui.threads.replies", &[("count", summary.count.to_string())]);
+        let latest_label = (!latest.is_empty()).then(|| format!(" · {latest}"));
         // Dernière réponse chargée : « Alex : Top, merci… ».
         let last = thread_replies(self.active_messages(), root_id).last().map(|reply| {
             let text = Some(pins::plain_preview(&reply.text))
@@ -857,9 +883,7 @@ impl SionApp {
             (reply.user.clone(), text)
         });
         let hover = p.high;
-        line.min_w(px(260.))
-            .max_w(px(440.))
-            .flex()
+        line.flex()
             .flex_col()
             .gap(px(6.))
             .px(px(12.))
@@ -877,15 +901,17 @@ impl SionApp {
                     .child(faces)
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .flex()
+                            .items_center()
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.accent)
-                            .child(label),
+                            .child(div().flex_shrink_0().whitespace_nowrap().child(count_label))
+                            .children(latest_label.map(|latest| div().min_w_0().truncate().child(latest))),
                     )
                     .children(badge)
-                    .child(div().flex_1())
                     .child(
                         Icon::new(IconName::ChevronRight)
                             .size(px(14.))
@@ -1066,14 +1092,20 @@ impl SionApp {
             .iter()
             .position(|reply| reply.ts > self.thread_panel.new_since && reply.sender_id != me);
 
-        let mut column = div().mt_auto().w_full().flex().flex_col().pt(px(14.)).pb(px(18.));
+        // Chaque message est un enfant direct de la zone qui défile (pour
+        // `scroll_to_item`) ; l'espace du haut garde les messages en bas
+        // quand le fil est court.
+        let wrap = |element: AnyElement| div().flex_shrink_0().flex().flex_col().child(element).into_any_element();
+        let mut items: Vec<AnyElement> = vec![div().flex_grow(1.).min_h(px(14.)).into_any_element()];
+        let mut anchors: Vec<(usize, String)> = vec![];
         let root_ts = match &root_message {
             Some(message) => {
-                column = column.child(self.thread_root_card(message, window, cx));
+                anchors.push((items.len(), message.event_id.clone()));
+                items.push(wrap(self.thread_root_card(message, window, cx)));
                 message.ts
             }
             None => {
-                column = column.child(
+                items.push(wrap(
                     div()
                         .mx(px(20.))
                         .px(px(16.))
@@ -1087,12 +1119,13 @@ impl SionApp {
                         .child(match info.root_text.as_deref() {
                             Some(text) => format!("« {} »", extrait(text)),
                             None => t("gpui.threads.rootMissing").to_owned(),
-                        }),
-                );
+                        })
+                        .into_any_element(),
+                ));
                 replies.first().map_or(0, |reply| reply.ts)
             }
         };
-        column = column.child(
+        items.push(wrap(
             div()
                 .flex_shrink_0()
                 .flex()
@@ -1111,13 +1144,16 @@ impl SionApp {
                     crate::i18n::args_in(language, "gpui.threads.replies", &[("count", total.to_string())])
                         .to_uppercase()
                 })
-                .child(div().flex_1().h(px(1.)).bg(p.border)),
-        );
+                .child(div().flex_1().h(px(1.)).bg(p.border))
+                .into_any_element(),
+        ));
+        // Les images qui se suivent forment un album, comme dans le salon.
         // La première réponse ne répète pas la date du départ.
+        let groups = albums::groups(&replies);
         let mut previous = Some((String::new(), root_ts));
-        for (index, message) in replies.iter().enumerate() {
-            if first_new == Some(index) {
-                column = column.child(
+        for (row, range) in groups.iter().enumerate() {
+            if first_new.is_some_and(|new| range.contains(&new)) {
+                items.push(wrap(
                     div()
                         .relative()
                         .flex_shrink_0()
@@ -1132,20 +1168,31 @@ impl SionApp {
                         .text_color(p.accent)
                         .when(self.preview_mode, |d| d.child(self.record_bounds("thread-new-divider")))
                         .child(div().flex_1().h(px(1.)).bg(p.accent.opacity(0.45)))
-                        .child(t("gpui.threads.newDivider")),
-                );
-                previous = Some((String::new(), message.ts));
+                        .child(t("gpui.threads.newDivider"))
+                        .into_any_element(),
+                ));
+                previous = Some((String::new(), replies[range.start].ts));
             }
-            let row = self.render_chat_message(message.clone(), previous.clone(), index == 0, None, None, window, cx);
-            column = column.child(row);
-            previous = Some((message.sender_id.clone(), message.ts));
+            for message in &replies[range.clone()] {
+                anchors.push((items.len(), message.event_id.clone()));
+            }
+            let element = if range.len() > 1 {
+                self.render_album(replies[range.clone()].to_vec(), previous.clone(), row == 0, window, cx)
+            } else {
+                self.render_chat_message(replies[range.start].clone(), previous.clone(), row == 0, None, None, window, cx)
+            };
+            items.push(wrap(element));
+            let last = &replies[range.end - 1];
+            previous = Some((last.sender_id.clone(), last.ts));
         }
         for (message, state) in pending {
             let ts = message.ts;
             let row = self.render_chat_message(message, previous.clone(), false, None, Some(state), window, cx);
-            column = column.child(row);
+            items.push(wrap(row));
             previous = Some((me.clone(), ts));
         }
+        items.push(div().flex_shrink_0().h(px(18.)).into_any_element());
+        self.thread_panel.anchors = anchors;
 
         let news = self.room_news(root);
         let pill = (news > 0).then(|| {
@@ -1200,16 +1247,16 @@ impl SionApp {
                     .flex_col()
                     .overflow_y_scroll()
                     .track_scroll(&self.thread_panel.scroll)
-                    .child(column),
+                    .children(items),
             )
             .children(pill)
             .child(self.scrollbar_over("thread", ScrollbarAxis::Vertical, &self.thread_panel.scroll))
             .into_any_element()
     }
 
-    /// Départ du fil, en tête de la vue : une carte avec l'auteur, l'heure,
-    /// le texte en plus grand, ses médias et ses réactions. Le clic droit
-    /// garde le menu du message.
+    /// Départ du fil, en tête de la vue : le même rendu qu'un message du
+    /// salon (médias, vidéo, sondage, aperçu de lien, actions, menu), dans
+    /// une carte avec « Départ du fil » et sa date.
     fn thread_root_card(
         &mut self,
         message: &Message,
@@ -1219,131 +1266,36 @@ impl SionApp {
         let p = self.palette;
         let now = chrono::Utc::now().timestamp_millis();
         let key = format!("thread-root-{}", message.id);
-        let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 36., true);
-        let has_body = !message.text.trim().is_empty()
-            || message
-                .formatted_body
-                .as_deref()
-                .is_some_and(|html| !html.trim().is_empty());
-        let body = has_body.then(|| {
-            div()
-                .min_w_0()
-                .text_size(px(15.))
-                .line_height(relative(1.5))
-                .child(self.message_body(
-                    &format!("thread-root-content-{}", message.id),
-                    &message.text,
-                    message.formatted_body.as_deref(),
-                    cx,
-                ))
-        });
-        let menu_target = Rc::new(RefCell::new(None));
-        let attachments = message
-            .attachments
-            .iter()
-            .flatten()
-            .map(|attachment| {
-                if attachment.mime_type.starts_with("image/") {
-                    let (width, height) = super::chat::thumbnail_size(attachment, 260.);
-                    return div()
-                        .relative()
-                        .pt(px(4.))
-                        .when(self.preview_mode, |d| {
-                            d.child(self.record_bounds(&format!("thread-image-{}", attachment.id)))
-                        })
-                        .child(self.render_chat_image(
-                            message,
-                            attachment,
-                            width,
-                            height,
-                            [12.; 4],
-                            menu_target.clone(),
-                            cx,
-                        ))
-                        .into_any_element();
-                }
-                let key = format!("thread-file-{}", attachment.id);
-                self.bare_control(
-                    SharedString::from(key.clone()),
-                    UiAction::Preview(attachment.url.clone(), attachment.name.clone()),
-                    cx,
-                )
-                .relative()
-                .justify_start()
-                .gap(px(6.))
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(10.))
-                .bg(p.high)
-                .text_size(px(12.))
-                .text_color(p.text)
-                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-                .child(Icon::new(IconName::Paperclip).size(px(12.)).text_color(p.muted))
-                .child(div().min_w_0().truncate().child(attachment.name.clone()))
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        let reactions = self.chat_reactions(message, window, cx);
-        let card = div()
+        let label = t("gpui.threads.rootLabel");
+        let mut chars = label.chars();
+        let label: String = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        // Même jour, auteur vide : ni séparateur de date ni suite.
+        let row = self.render_chat_message(message.clone(), Some((String::new(), message.ts)), true, None, None, window, cx);
+        div()
             .id(SharedString::from(key.clone()))
             .relative()
-            .mx(px(20.))
-            .flex()
-            .items_start()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(14.))
+            .mx(px(12.))
+            .pt(px(10.))
+            .pb(px(8.))
             .rounded(px(16.))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
-            .when(self.is_highlighted_message(&message.event_id), |d| d.border_color(p.accent))
             .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
-            .child(avatar)
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .text_color(p.text)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(message.user.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .whitespace_nowrap()
-                                    .text_size(px(11.))
-                                    .text_color(p.muted)
-                                    .child(format!("{} · {}", when(message.ts, now), t("gpui.threads.rootLabel"))),
-                            ),
-                    )
-                    .children(body)
-                    .children(attachments)
-                    .children(reactions.map(|row| {
-                        div()
-                            .relative()
-                            .pt(px(4.))
-                            .when(self.preview_mode, |d| {
-                                d.child(self.record_bounds(&format!("thread-reactions-{}", message.id)))
-                            })
-                            .child(row)
-                    })),
-            );
-        self.message_context_menu(card, message.clone(), menu_target, cx)
+                    .px(px(25.))
+                    .pb(px(6.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .child(format!("{label} · {}", when(message.ts, now))),
+            )
+            .child(row)
+            .into_any_element()
     }
 
     /// Liste des fils du salon, en menu sous le bouton Fils : onglets Tous /

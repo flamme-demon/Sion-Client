@@ -1038,6 +1038,29 @@ impl SionApp {
                 width: Some(640),
                 height: Some(360),
             }]);
+            // Plongée : une seconde image de Lou, sans légende, 30 s après
+            // la capture — un album dans le fil (la citation de repli ne le
+            // coupe pas).
+            let mut album = capture.clone();
+            album.id = "threads-album".into();
+            album.event_id = "$threads-album".into();
+            album.ts = capture.ts + 30_000;
+            album.text = String::new();
+            let url = "mxc://sion.test/threads-capture-2".to_string();
+            let bitmap = image::RgbaImage::from_fn(360, 360, |x, y| {
+                image::Rgba([170, (60 + (x / 6) % 120) as u8, (80 + (y / 5) % 120) as u8, 255])
+            });
+            self.images.insert(url.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])));
+            album.attachments = Some(vec![sion_matrix::PieceJointe {
+                id: "threads-capture-2".into(),
+                name: "capture-2.png".into(),
+                size: 32_000,
+                mime_type: "image/png".into(),
+                url,
+                thumbnail_url: None,
+                width: Some(360),
+                height: Some(360),
+            }]);
             let mut notes = dans_le_fil(suite(3, &me, "Aperçu", "Super, je la propose à tout le monde."), lou, false);
             notes.attachments = Some(vec![sion_matrix::PieceJointe {
                 id: "threads-notes".into(),
@@ -1060,15 +1083,22 @@ impl SionApp {
             .into_iter()
             .collect();
             self.preferences.thread_follow.clear();
-            self.timelines.get_mut(&room).unwrap().messages = vec![
-                depart_du_fil,
-                alex,
-                capture,
-                notes,
+            let album = (scenario == "parity-threads-dive").then_some(album);
+            self.timelines.get_mut(&room).unwrap().messages = [
+                Some(depart_du_fil),
+                Some(alex),
+                Some(capture),
+                album,
+                Some(notes),
+            ]
+            .into_iter()
+            .flatten()
+            .chain([
                 suite(4, "@sam:sion.test", "Sam", "Qui est partant pour une partie ce soir ?"),
                 derniere,
                 ancien,
-            ];
+            ])
+            .collect();
 
         }
         // Messages en attente, peints dans le fil comme les autres bulles :
