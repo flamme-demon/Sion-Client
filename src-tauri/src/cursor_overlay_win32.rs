@@ -79,7 +79,8 @@ unsafe extern "system" fn overlay_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    DefWindowProcW(hwnd, message, wparam, lparam)
+    // SAFETY: forwards the arguments Windows passed to this procedure.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 fn register_class() -> Result<(), String> {
@@ -145,13 +146,16 @@ fn moniteur_par_index(index: u64) -> Option<(i32, i32, i32, i32)> {
         _rect: *mut RECT,
         param: LPARAM,
     ) -> BOOL {
-        let collecte = &mut *(param.0 as *mut Collecte);
+        // SAFETY: `param` is the `Collecte` borrowed by EnumDisplayMonitors
+        // below, alive for the whole enumeration.
+        let collecte = unsafe { &mut *(param.0 as *mut Collecte) };
         if collecte.vu == collecte.vise {
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if GetMonitorInfoW(moniteur, &mut info).as_bool() {
+            // SAFETY: `moniteur` comes from the enumeration; `info` is sized.
+            if unsafe { GetMonitorInfoW(moniteur, &mut info) }.as_bool() {
                 let r = info.rcMonitor;
                 collecte.trouve = Some((
                     r.left,

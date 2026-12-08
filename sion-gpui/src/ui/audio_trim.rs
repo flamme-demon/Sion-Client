@@ -542,7 +542,7 @@ impl Trimmer {
         self.duration
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub fn min_seconds(&self) -> f64 {
         self.min_seconds
     }

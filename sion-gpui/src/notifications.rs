@@ -1,6 +1,8 @@
 use crate::backend::Event;
 use crate::i18n::t;
-use std::{path::Path, sync::Arc};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 
 pub fn should_notify(mode: &str, direct: bool, mention: bool, reply: bool, voice: bool) -> bool {
     match mode {
@@ -71,7 +73,10 @@ pub fn should_alert(
     !context.excluded() && should_notify(mode, direct, mention, reply, voice)
 }
 
+/// Message visé par une notification. Ses champs ne sont relus que par le
+/// service Linux (clic, réponse) : ailleurs, `Service::show` refuse.
 #[derive(Clone)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Target {
     pub user: String,
     pub room: String,
@@ -85,6 +90,7 @@ pub struct Service {
 }
 
 impl Service {
+    #[cfg(target_os = "linux")]
     pub async fn show(
         &self,
         directory: &Path,
@@ -93,22 +99,26 @@ impl Service {
         body: &str,
         target: Target,
     ) -> anyhow::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            let inner = self
-                .inner
-                .get_or_try_init(|| linux::connect(directory, events))
-                .await?;
-            inner.show(title, body, target).await?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (directory, events, title, body, target);
-            anyhow::bail!(t(
-                "gpui.ui.system_notifications_are_unavailable_on_this_platform"
-            ));
-        }
+        let inner = self
+            .inner
+            .get_or_try_init(|| linux::connect(directory, events))
+            .await?;
+        inner.show(title, body, target).await?;
         Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub async fn show(
+        &self,
+        _directory: &Path,
+        _events: async_channel::Sender<Event>,
+        _title: &str,
+        _body: &str,
+        _target: Target,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!(t(
+            "gpui.ui.system_notifications_are_unavailable_on_this_platform"
+        ))
     }
 }
 

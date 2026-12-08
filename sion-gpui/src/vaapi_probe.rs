@@ -12,14 +12,12 @@ use crate::screenshare_options::{
     EncoderProbe, ShareEncoderDecision, ShareEncoderPreference, decide_share_encoder,
     share_encoder_preference,
 };
-use std::io::Read;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const CACHE_FILE: &str = "vaapi-encode-probe.txt";
 
 /// Parse the `--probe-vaapi-encode=WxH` child argument.
+#[cfg(any(test, all(target_os = "linux", feature = "native-voice")))]
 pub fn parse_probe_arg(arg: &str) -> Option<(u32, u32)> {
     let (width, height) = arg.split_once('x')?;
     let width = width.trim().parse::<u32>().ok()?;
@@ -38,11 +36,6 @@ pub fn run_probe_child(spec: &str) -> i32 {
     // SAFETY: the probe only touches its own encoder/display; it is called from
     // the dedicated child process before any GPUI thread is started.
     unsafe { webrtc_sys::sion_vaapi_h264_probe(width as i32, height as i32) }
-}
-
-#[cfg(not(all(target_os = "linux", feature = "native-voice")))]
-pub fn run_probe_child(_spec: &str) -> i32 {
-    2
 }
 
 /// Probe (or reuse a cached verdict) and combine it with `SION_SHARE_ENCODER`.
@@ -78,7 +71,11 @@ fn probe_cached(width: u32, height: u32) -> EncoderProbe {
 
 #[cfg(target_os = "linux")]
 fn run_probe_process(width: u32, height: u32) -> EncoderProbe {
+    use std::io::Read;
     use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -156,6 +153,7 @@ fn run_probe_process(_width: u32, _height: u32) -> EncoderProbe {
     EncoderProbe::NotRun
 }
 
+#[cfg(target_os = "linux")]
 fn exit_detail(status: &std::process::ExitStatus) -> String {
     if let Some(code) = status.code() {
         return format!("code {code}");
@@ -170,6 +168,7 @@ fn exit_detail(status: &std::process::ExitStatus) -> String {
     "statut inconnu".to_string()
 }
 
+#[cfg(target_os = "linux")]
 fn log_tail(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().filter(|line| !line.is_empty()).collect();
     let start = lines.len().saturating_sub(4);

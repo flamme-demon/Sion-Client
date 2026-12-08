@@ -343,6 +343,7 @@ pub fn display(key: &str) -> String {
         .join("+")
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn shortcut_id(action: &str, key: &str) -> String {
     // Sons et mèmes : l'identifiant d'événement (`$…`, parfois `:serveur`)
     // est réduit à des caractères sûrs pour la configuration du bureau.
@@ -362,6 +363,7 @@ fn shortcut_id(action: &str, key: &str) -> String {
             .collect::<String>()
     )
 }
+#[cfg(any(test, target_os = "linux"))]
 fn portal_trigger(key: &str) -> String {
     key.split('-')
         .map(|part| match part {

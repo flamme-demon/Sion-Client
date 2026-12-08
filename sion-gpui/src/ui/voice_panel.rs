@@ -1020,12 +1020,12 @@ impl VoicePanel {
         pending
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn est_reference_retire(&self, request: u64) -> bool {
         self.reference.retires.contains(&request)
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn est_reference_lecteur_retire(&self, id: u64) -> bool {
         self.reference.players_retires.contains(&id)
     }

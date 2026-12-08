@@ -22,7 +22,7 @@ pub(super) enum AddSpaceTab {
 }
 
 impl AddSpaceTab {
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Join => "join",
@@ -51,7 +51,7 @@ impl AdresseSaisie {
         matches!(self, Self::Invalide).then_some("spaces.invalidAddress")
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn id(&self) -> &'static str {
         match self {
             Self::Vide => "empty",
@@ -184,7 +184,7 @@ impl AddSpaceDialog {
         }
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn status(&self, cx: &App) -> Value {
         let mut selection: Vec<_> = self.selection.iter().cloned().collect();
         selection.sort();

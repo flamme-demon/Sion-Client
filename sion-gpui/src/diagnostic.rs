@@ -147,6 +147,8 @@ impl Diagnostic {
         let local = regular_files(&self.directory.join("CrashDumps"), "dmp")?;
         #[cfg(target_os = "linux")]
         let system = crate::diagnostic_linux::lister();
+        // Complété plus bas par l'état de la capture système (Linux).
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut state = serde_json::json!({
             "actif": self.expiry(now()) != 0, "expire_a": self.expiry(now()),
             "plateforme": std::env::consts::OS,

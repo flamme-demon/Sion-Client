@@ -2522,6 +2522,7 @@ impl SionApp {
                     self.verification_qr = Some(image);
                 }
             }
+            #[cfg(target_os = "linux")]
             Event::Notification { target, reply } => {
                 // A notification may outlive logout and a change of account.
                 if self.user_id() != target.user {
@@ -8901,6 +8902,8 @@ mod overlay_blocking_tests {
     /// La liste est écrite à la main, pas déduite de `settings_panel()` :
     /// le test doit échouer si une page change de camp par accident.
     fn pages() -> Vec<(Page, bool)> {
+        // Notifications (aperçu) ne s'ajoute qu'en debug.
+        #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut pages = vec![
             (Page::Profile, true),
             (Page::Appearance, false),

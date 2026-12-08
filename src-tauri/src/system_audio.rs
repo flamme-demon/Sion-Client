@@ -765,16 +765,15 @@ mod linux_impl {
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use super::{CHANNELS, FRAME_BYTES, SAMPLE_RATE};
-    use std::io::{Read, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
     use windows::core::{implement, Interface, Result as WResult, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Media::Audio::{
-        eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+        ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
         IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
         IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
         AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
@@ -793,9 +792,7 @@ mod windows_impl {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-    use windows::Win32::System::Threading::{
-        CreateEventW, GetCurrentProcessId, WaitForSingleObject, INFINITE,
-    };
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
     use windows::Win32::System::Variant::VT_BLOB;
 
     /// Magic device name passed to `ActivateAudioInterfaceAsync` to request
@@ -891,7 +888,7 @@ mod windows_impl {
     /// CAPTURE_RUNNING flips to false. Errors are logged and cause an early
     /// return — `start()` has already returned the WS port to the JS side
     /// at that point so silent capture failure is the worst case.
-    unsafe fn capture_thread() {
+    fn capture_thread() {
         if let Err(e) = capture_thread_inner() {
             log::error!("[Sion][sysaudio] WASAPI loopback capture failed: {e:?}");
         }
@@ -899,12 +896,14 @@ mod windows_impl {
         log::info!("[Sion][sysaudio] capture thread exited");
     }
 
-    unsafe fn capture_thread_inner() -> WResult<()> {
+    fn capture_thread_inner() -> WResult<()> {
         // STA vs MTA: WASAPI is content with MTA and we don't pump messages
         // here. Initializing once per thread is safe — `RPC_E_CHANGED_MODE`
         // would mean someone else on this thread already set a different
         // mode, but we own the thread.
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        // SAFETY: COM is initialised on this dedicated thread and released
+        // by `ComGuard` when the function returns.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
         let _com_guard = ComGuard;
 
         // Activation params: target the *current* PID and exclude its whole
@@ -913,7 +912,7 @@ mod windows_impl {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                 ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                    TargetProcessId: GetCurrentProcessId(),
+                    TargetProcessId: std::process::id(),
                     ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
                 },
             },
@@ -926,14 +925,17 @@ mod windows_impl {
         let mut prop = PROPVARIANT::default();
         // The generated Windows 0.62 structure owns no allocation here:
         // the blob borrows activation for the asynchronous API call.
-        let prop_fields = &mut *prop.Anonymous.Anonymous;
+        // SAFETY: a default PROPVARIANT is VT_EMPTY; its inner structure is
+        // the active member, rewritten below as a VT_BLOB.
+        let prop_fields = unsafe { &mut *prop.Anonymous.Anonymous };
         prop_fields.vt = VT_BLOB;
         prop_fields.Anonymous.blob.cbSize =
             std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32;
         prop_fields.Anonymous.blob.pBlobData =
             &mut activation as *mut _ as *mut u8;
 
-        let event_done = CreateEventW(None, false, false, None)?;
+        // SAFETY: plain auto-reset event, closed once the activation completes.
+        let event_done = unsafe { CreateEventW(None, false, false, None) }?;
         let result_slot: Arc<Mutex<Option<WResult<IAudioClient>>>> = Arc::new(Mutex::new(None));
         let handler = CompletionHandler {
             event: event_done,
@@ -942,14 +944,21 @@ mod windows_impl {
         let handler_iface: IActivateAudioInterfaceCompletionHandler = handler.into();
 
         let device_name: HSTRING = VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.into();
-        let _op: IActivateAudioInterfaceAsyncOperation = ActivateAudioInterfaceAsync(
-            PCWSTR::from_raw(device_name.as_ptr()),
-            &IAudioClient::IID,
-            Some(&prop),
-            &handler_iface,
-        )?;
-        WaitForSingleObject(event_done, INFINITE);
-        let _ = CloseHandle(event_done);
+        // SAFETY: `device_name`, `prop` and the `activation` blob it points at
+        // stay alive until the completion event below has fired.
+        let _op: IActivateAudioInterfaceAsyncOperation = unsafe {
+            ActivateAudioInterfaceAsync(
+                PCWSTR::from_raw(device_name.as_ptr()),
+                &IAudioClient::IID,
+                Some(&prop),
+                &handler_iface,
+            )
+        }?;
+        // SAFETY: `event_done` is the live event created above, closed once.
+        unsafe {
+            WaitForSingleObject(event_done, INFINITE);
+            let _ = CloseHandle(event_done);
+        }
 
         // CRITICAL: `prop` is a windows-rs `PROPVARIANT` whose `Drop` runs
         // `PropVariantClear`. For a VT_BLOB that frees `blob.pBlobData` via
@@ -971,7 +980,7 @@ mod windows_impl {
         // rate. The audio engine remixes the endpoint to this requested format.
         // Mono matches the mic so Opus doesn't hit the pt-111 stereo/mono
         // BUNDLE collision héritée de Chromium (même raison que le chemin Linux).
-        let mut format = WAVEFORMATEXTENSIBLE {
+        let format = WAVEFORMATEXTENSIBLE {
             Format: WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16,
                 nChannels: CHANNELS as u16,
@@ -992,18 +1001,21 @@ mod windows_impl {
         const ONE_SECOND_100NS: i64 = 10_000_000;
         let buf_dur_100ns: i64 = ONE_SECOND_100NS / 50;
 
-        audio_client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK,
-            buf_dur_100ns,
-            0,
-            &format.Format as *const _,
-            None,
-        )?;
-
-        let capture_client: IAudioCaptureClient = audio_client.GetService()?;
-
-        audio_client.Start()?;
+        // SAFETY: COM calls on the client activated above, on its own thread;
+        // `format` outlives Initialize, which copies it.
+        let capture_client: IAudioCaptureClient = unsafe {
+            audio_client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                buf_dur_100ns,
+                0,
+                &format.Format as *const _,
+                None,
+            )?;
+            let capture_client: IAudioCaptureClient = audio_client.GetService()?;
+            audio_client.Start()?;
+            capture_client
+        };
 
         // Pump samples into a rolling buffer; emit FRAME_BYTES every time we
         // accumulate enough. WASAPI hands us packets aligned to the device
@@ -1018,7 +1030,8 @@ mod windows_impl {
             loop {
                 // GetNextPacketSize signature changed in windows-rs 0.58 — it
                 // now returns Result<u32> directly instead of taking a out param.
-                let packet_size = match capture_client.GetNextPacketSize() {
+                // SAFETY: COM call on the started capture client of this thread.
+                let packet_size = match unsafe { capture_client.GetNextPacketSize() } {
                     Ok(n) => n,
                     Err(_) => break,
                 };
@@ -1028,15 +1041,18 @@ mod windows_impl {
                 let mut data: *mut u8 = std::ptr::null_mut();
                 let mut frames: u32 = 0;
                 let mut flags: u32 = 0;
-                if capture_client
-                    .GetBuffer(
+                // SAFETY: the out-pointers are live locals; the buffer is handed
+                // back with ReleaseBuffer below.
+                if unsafe {
+                    capture_client.GetBuffer(
                         &mut data as *mut _,
                         &mut frames as *mut _,
                         &mut flags as *mut _,
                         None,
                         None,
                     )
-                    .is_err()
+                }
+                .is_err()
                 {
                     break;
                 }
@@ -1047,10 +1063,13 @@ mod windows_impl {
                     // pointer.
                     staging.resize(staging.len() + byte_len, 0);
                 } else if !data.is_null() && byte_len > 0 {
-                    let slice = std::slice::from_raw_parts(data, byte_len);
+                    // SAFETY: WASAPI hands `frames` frames of CHANNELS f32
+                    // samples at `data`, readable until ReleaseBuffer.
+                    let slice = unsafe { std::slice::from_raw_parts(data, byte_len) };
                     staging.extend_from_slice(slice);
                 }
-                let _ = capture_client.ReleaseBuffer(frames);
+                // SAFETY: releases the buffer obtained by GetBuffer above.
+                let _ = unsafe { capture_client.ReleaseBuffer(frames) };
 
                 while staging.len() >= FRAME_BYTES {
                     let frame: Vec<u8> = staging.drain(..FRAME_BYTES).collect();
@@ -1061,7 +1080,8 @@ mod windows_impl {
             }
         }
 
-        let _ = audio_client.Stop();
+        // SAFETY: stops the client started above.
+        let _ = unsafe { audio_client.Stop() };
         Ok(())
     }
 
@@ -1093,7 +1113,7 @@ mod windows_impl {
         // Stop any previous capture before starting a new one.
         stop_internal();
         CAPTURE_RUNNING.store(true, Ordering::Release);
-        thread::spawn(|| unsafe { capture_thread() });
+        thread::spawn(capture_thread);
         Ok(())
     }
 

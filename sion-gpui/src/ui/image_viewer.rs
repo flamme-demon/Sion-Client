@@ -35,12 +35,12 @@ impl Gallery {
         self.images.get(self.index)
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn current_event(&self) -> Option<String> {
         self.current().map(|image| image.event.clone())
     }
 
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn current_name(&self) -> Option<String> {
         self.current().map(|image| image.name.clone())
     }

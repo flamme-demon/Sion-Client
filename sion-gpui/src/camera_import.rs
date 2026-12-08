@@ -185,6 +185,8 @@ struct WorkDir {
 impl WorkDir {
     fn create(folder: &Path) -> Result<Self, Failure> {
         let path = folder.join(format!(".camera-import-{}", uuid::Uuid::new_v4()));
+        // `mode` (0700) n'existe que sous Unix.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

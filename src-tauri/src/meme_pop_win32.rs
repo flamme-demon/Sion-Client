@@ -34,7 +34,8 @@ unsafe extern "system" fn procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    DefWindowProcW(hwnd, message, wparam, lparam)
+    // SAFETY: forwards the arguments Windows passed to this procedure.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
 fn enregistrer_classe() -> Result<(), String> {

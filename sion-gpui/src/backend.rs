@@ -595,6 +595,9 @@ pub enum Event {
     PhoneConnected {
         name: String,
     },
+    /// Clic ou réponse sur une notification système (Linux seulement :
+    /// ailleurs `notifications::Service::show` refuse d'en afficher).
+    #[cfg(target_os = "linux")]
     Notification {
         target: crate::notifications::Target,
         reply: Option<String>,

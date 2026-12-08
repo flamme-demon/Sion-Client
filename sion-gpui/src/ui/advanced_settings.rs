@@ -961,7 +961,7 @@ pub(super) enum YtdlpState {
 }
 
 impl YtdlpState {
-    #[cfg(any(debug_assertions, test))]
+    #[cfg(debug_assertions)]
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Checking => "checking",
