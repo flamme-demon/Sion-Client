@@ -963,15 +963,21 @@ impl Backend {
             notifications: Default::default(),
         });
         backend.watch();
+        Ok((backend, receiver))
+    }
+
+    /// Raccourcis globaux du démarrage. Appelé après l'installation des
+    /// journaux : sous Windows, l'enregistrement (`RegisterHotKey`) est
+    /// immédiat et ses lignes « enregistré » / « refusé » seraient perdues.
+    pub fn start_shortcuts(self: &Arc<Self>, preferences: &Preferences) {
         if preferences.global_shortcuts {
             crate::shortcuts::configure(
-                &backend.runtime,
-                backend.events.clone(),
+                &self.runtime,
+                self.events.clone(),
                 true,
                 crate::shortcuts::bindings(preferences),
             );
         }
-        Ok((backend, receiver))
     }
 
     fn watch(self: &Arc<Self>) {

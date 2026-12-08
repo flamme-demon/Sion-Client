@@ -362,6 +362,7 @@ fn main() {
     let (backend, receiver) =
         backend::Backend::new(directory, &preferences).expect("services de Sion");
     backend.diagnostic.install().expect("journaux locaux Sion");
+    backend.start_shortcuts(&preferences);
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {

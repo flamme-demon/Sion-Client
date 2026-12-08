@@ -1,5 +1,4 @@
 use crate::backend::Event;
-#[cfg(not(windows))]
 use crate::i18n::t;
 use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicU64, Ordering};
