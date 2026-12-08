@@ -3,7 +3,7 @@ use super::*;
 /// Reserve the Tauri thumbnail box before requesting any pixels. The decoded
 /// image must never change a cached virtual row's height (including bad or
 /// missing Matrix metadata). Small originals are not enlarged.
-fn thumbnail_size(attachment: &sion_matrix::PieceJointe, available: f32) -> (f32, f32) {
+pub(super) fn thumbnail_size(attachment: &sion_matrix::PieceJointe, available: f32) -> (f32, f32) {
     let max_width = available.clamp(1., 300.);
     match (attachment.width, attachment.height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => {
@@ -358,6 +358,7 @@ impl SionApp {
         }
         header = header.child(tabs).child(div().flex_1());
         let threads_open = self.preferences.panels.iter().any(|s| s == "threads");
+        let threads_unread = self.followed_threads_unread();
         let mut actions = div().flex().items_center().gap(px(2.)).child(
             // 16 px comme les épinglés et les membres (24 px par défaut).
             self.control("threads", UiAction::Panel("threads"), cx)
@@ -368,7 +369,22 @@ impl SionApp {
                 .tooltip(|window, cx| {
                     gpui_component::tooltip::Tooltip::new(t("gpui.threads.title")).build(window, cx)
                 })
-                .when(threads_open, |d| d.bg(p.accent_container).text_color(p.accent)),
+                .when(threads_open, |d| d.bg(p.accent_container).text_color(p.accent))
+                // Du nouveau dans un fil suivi : un point, comme un salon non lu.
+                .when(threads_unread, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(5.))
+                            .right(px(5.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(p.accent)
+                            .when(self.preview_mode, |d| {
+                                d.child(self.record_bounds("header-threads-unread"))
+                            }),
+                    )
+                }),
         ).child(
             self.icon_control("pins", IconName::Pin, UiAction::Panel("pins"), cx)
                 .when(self.preferences.panels.iter().any(|s| s == "pins"), |d| {
@@ -828,7 +844,10 @@ impl SionApp {
                 .iter()
                 .find(|m| &m.event_id == id)
                 .and_then(threads::reply_thread),
-            (None, Some(root)) => Some(threads::thread_of_root(self.active_messages(), root)),
+            (None, Some(root)) => Some(sion_matrix::DansFil {
+                also_in_room: pending.also_in_room,
+                ..threads::thread_of_root(self.active_messages(), root)
+            }),
             (None, None) => None,
         };
         Message {
@@ -985,7 +1004,13 @@ impl SionApp {
                 d.relative()
                     .child(self.record_bounds(&format!("message-body-{}", message.id)))
             });
-        if let Some(thread) = message.thread.as_ref().filter(|_| !self.threads_separate()) {
+        // « Fils à part » : seule une réponse envoyée aussi dans le salon y
+        // est, avec le nom de son fil.
+        if let Some(thread) = message
+            .thread
+            .as_ref()
+            .filter(|thread| !self.threads_separate() || thread.also_in_room)
+        {
             body = body.child(self.thread_tag(&message.id, thread, cx));
         }
         let mut bubble = div()

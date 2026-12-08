@@ -3,8 +3,10 @@
 module Fils, réglage de Paramètres › Disposition.
 
 `parity-threads`, `parity-threads-en` et `parity-threads-separate` : un fil
-de quatre réponses lancé par Camille, un message ordinaire de Sam au milieu,
-une réponse dont le départ n'est pas chargé (données fictives).
+de quatre réponses lancé par Camille (une réaction, une capture, un fichier,
+la dernière envoyée aussi dans le salon), un message ordinaire de Sam au
+milieu, une réponse qui me mentionne dans un fil dont le départ n'est pas
+chargé (données fictives). Les deux fils sont lus jusqu'à ma réponse.
 
 Conversation :
 - chaque réponse du fil porte « Fil de Camille » au-dessus de sa bulle, la
@@ -16,10 +18,17 @@ Conversation :
 - la flèche revient à la liste des fils, la plus récemment active en haut ;
 - Répondre à une réponse du fil, ou au départ, annonce « Reste dans le fil de
   Camille » dans la saisie ; Répondre à Sam ne l'annonce pas ;
-- « 4 réponses dans ce fil » sous le départ ouvre aussi le fil.
+- « 4 réponses dans ce fil » sous le départ ouvre aussi le fil ;
+- le module montre la capture, le fichier et la réaction ; son bouton de
+  réaction ouvre le sélecteur à côté de lui.
 
-Fils à part : les réponses quittent le salon, le résumé reste sous le départ ;
-Répondre à Sam lance un fil sur son message, l'envoi reste hors du salon.
+Fils à part : les réponses quittent le salon, sauf celle envoyée aussi dans
+le salon, qui garde le nom de son fil ; le résumé reste sous le départ avec
+« 1 nouvelle », l'en-tête a son point ; ouvrir le fil le lit ; « Suivi » se
+bascule ; Répondre à Sam lance un fil sur son message, l'envoi reste hors du
+salon, sauf coché « Envoyer aussi dans le salon » ; le trombone ajoute un
+fichier en cours d'envoi ; onglets Tous / Suivis / Non lus, « @ toi » sur le
+vieux fil ; en fenêtre étroite le fil couvre le salon et la flèche y ramène.
 
 Paramètres › Disposition : les cartes Conversation et Fils à part changent
 l'affichage enregistré.
@@ -63,15 +72,18 @@ class Thread:
                        check=True, timeout=10)
 
     def reveal(self, key, parent="chat-message-list"):
-        """Fait défiler la liste du salon jusqu'à `key`, peinte ou non."""
+        """Fait défiler la liste du salon jusqu'à `key`, peinte ou non. Pas
+        encore peinte : on remonte d'abord, puis on redescend."""
         f = self.f
-        for _ in range(120):
+        missing = 0
+        for _ in range(160):
             try:
                 b, p = f.bounds(key), f.bounds(parent)
             except KeyError:
                 p = f.bounds(parent)
                 f.point(p[0] + p[2] / 2, p[1] + p[3] / 2)
-                f.xdo("click", 4)
+                f.xdo("click", 4 if missing < 40 else 5)
+                missing += 1
                 time.sleep(.08)
                 continue
             except (FileNotFoundError, json.JSONDecodeError):
@@ -139,7 +151,22 @@ def conversation(window, process, log, destination):
     assert "thread-root-threads-0" in layout(), "départ absent du fil"
     for other in ("threads-4", "threads-6"):
         assert f"thread-message-{other}" not in layout(), f"{other} n'est pas dans ce fil"
+    # Capture, fichier et réaction dans le module.
+    f.wait(lambda: "thread-image-threads-capture" in layout(), "capture absente du fil")
+    f.wait(lambda: "thread-file-threads-notes" in layout(), "fichier absent du fil")
+    f.wait(lambda: "thread-reactions-threads-1" in layout(), "réaction absente du fil")
+    view = layout()["thread-view-threads-0"]
+    image = layout()["thread-image-threads-capture"]
+    assert view[0] <= image[0] and image[0] + image[2] <= view[0] + view[2] + 1, "capture hors du module"
     t.capture("panneau")
+    f.click("thread-emoji-$threads-1", parent="thread-view-threads-0")
+    f.wait(lambda: "emoji-popover" in layout(), "le bouton de réaction n'ouvre pas le sélecteur")
+    button, popover = layout()["thread-emoji-$threads-1"], layout()["emoji-popover"]
+    assert abs(popover[1] - (button[1] + button[3])) < 80 or abs(popover[1] + popover[3] - button[1]) < 80, \
+        f"sélecteur loin du bouton du module : {popover} / {button}"
+    t.capture("reaction")
+    f.key("Escape")
+    time.sleep(0.4)
 
     # Un envoi depuis la saisie du fil part au fil, sans viser de réponse.
     f.click("thread-composer")
@@ -178,7 +205,14 @@ def conversation(window, process, log, destination):
     t.capture("saisie-ordinaire")
     t.cancel()
 
-    # Le résumé sous le départ ouvre le fil.
+    # Le résumé sous le départ ouvre le fil. Sa sonde date d'avant le
+    # défilement : on remonte en haut pour la repeindre.
+    lst = f.bounds("chat-message-list")
+    f.point(lst[0] + lst[2] / 2, lst[1] + lst[3] / 2)
+    for _ in range(40):
+        f.xdo("click", 4)
+        time.sleep(.03)
+    time.sleep(.4)
     t.reveal("thread-summary-threads-0")
     f.click("thread-summary-threads-0")
     t.opened("threads-0", "le résumé n'ouvre pas le fil")
@@ -192,17 +226,38 @@ def separate(window, process, log, destination):
     t = Thread(window, process, log, destination)
     f, layout = t.f, t.layout
 
-    f.wait(lambda: all(f"message-threads-{i}" in layout() for i in (0, 4)), "départ ou Sam absent du salon")
+    f.wait(lambda: all(f"message-threads-{i}" in layout() for i in (0, 4, 5)),
+           "départ, Sam ou la réponse aussi dans le salon absent du salon")
     assert t.threads()["view"] == "separate"
-    for i in (1, 2, 3, 5, 6):
+    for i in (1, 2, 3, 6):
         assert f"message-threads-{i}" not in layout(), f"réponse de fil restée dans le salon : threads-{i}"
-    assert not any(k.startswith("thread-tag-") for k in layout()), "nom de fil affiché en Fils à part"
+    tags = [k for k in layout() if k.startswith("thread-tag-")]
+    assert tags == ["thread-tag-threads-5"], f"seule la réponse aussi dans le salon porte son fil : {tags}"
     f.wait(lambda: "thread-summary-threads-0" in layout(), "résumé absent sous le départ")
+    # Lu jusqu'à ma réponse : la dernière d'Alex est nouvelle, le vieux fil me mentionne.
+    f.wait(lambda: "thread-badge-summary-threads-0" in layout(), "pastille « 1 nouvelle » absente du résumé")
+    f.wait(lambda: "header-threads-unread" in layout(), "point des fils suivis absent de l'en-tête")
+    rows = {r["root"]: r for r in t.threads()["rows"]}
+    assert rows["$threads-0"]["unread"] == 1 and rows["$threads-0"]["followed"], rows
+    assert rows["$threads-ancien"]["mention"] and rows["$threads-ancien"]["followed"], rows
+    before = t.threads()["markers"]["$threads-0"]
     t.capture("salon")
 
+    # Ouvrir le fil le lit.
     f.click("thread-summary-threads-0")
     t.opened("threads-0", "le résumé n'ouvre pas le fil")
     f.wait(lambda: all(f"thread-message-{m}" in layout() for m in FIL), "réponse absente du fil")
+    f.wait(lambda: t.threads()["markers"]["$threads-0"] > before, "ouvrir le fil ne le lit pas")
+    f.wait(lambda: {r["root"]: r for r in t.threads()["rows"]}["$threads-0"]["unread"] == 0,
+           "le fil ouvert reste non lu")
+
+    # « Suivi » se bascule et s'enregistre.
+    f.click("thread-follow-threads-0")
+    f.wait(lambda: t.threads()["follow"].get("$threads-0") is False, "« Suivi » ne désactive pas le suivi")
+    f.wait(lambda: f.load("preferences.json").get("thread_follow", {}).get("$threads-0") is False,
+           "le suivi n'est pas enregistré")
+    f.click("thread-follow-threads-0")
+    f.wait(lambda: t.threads()["follow"].get("$threads-0") is True, "« Suivre » ne réactive pas le suivi")
 
     # Répondre à Sam lance un fil sur son message, la saisie du fil a la main.
     t.press_reply("threads-4")
@@ -213,11 +268,57 @@ def separate(window, process, log, destination):
     assert not any(k.startswith("message-pending-") for k in layout()), "envoi au fil affiché dans le salon"
     t.capture("nouveau-fil")
 
+    # Coché « Envoyer aussi dans le salon » : l'envoi y paraît, la case se décoche.
+    f.click("thread-also-in-room")
+    f.wait(lambda: t.threads()["also_in_room"], "la case « aussi dans le salon » ne se coche pas")
+    t.capture("aussi-coche")
+    f.click("thread-composer")
+    t.send_in_thread("Partie vers 21 h", "threads-4")
+    assert any(p["text"] == "Partie vers 21 h" and p["also_in_room"] for p in t.threads()["pending"]), \
+        "l'envoi ne porte pas « aussi dans le salon »"
+    f.wait(lambda: not t.threads()["also_in_room"], "la case reste cochée après l'envoi")
+    f.wait(lambda: any(k.startswith("message-pending-") for k in layout()),
+           "l'envoi aussi dans le salon n'y paraît pas")
+
+    # Le trombone joint un fichier au fil (fichier fictif en aperçu).
+    f.click("thread-attach")
+    f.wait(lambda: t.threads()["uploads"] == ["photo-du-fil.png"], "le trombone n'ajoute pas de fichier")
+    f.wait(lambda: any(k.startswith("thread-upload-") for k in layout()), "fichier en cours d'envoi absent du fil")
+    t.capture("fichier")
+
     # Répondre au départ d'un fil y retourne.
     t.press_reply("threads-0")
     t.opened("threads-0", "Répondre au départ n'ouvre pas son fil")
+
+    # Onglets de la liste.
+    f.click("thread-back")
+    f.wait(lambda: t.threads()["open"] is None, "la flèche ne ferme pas le fil")
+    f.wait(lambda: "thread-badge-row-threads-ancien" in layout(), "« @ toi » absent du vieux fil")
+    t.capture("liste")
+    f.click("threads-tab-unread")
+    f.wait(lambda: [r["root"] for r in t.threads()["rows"]] == ["$threads-ancien"],
+           "l'onglet Non lus doit ne garder que le vieux fil")
+    t.capture("non-lus")
+    f.click("threads-tab-followed")
+    f.wait(lambda: {r["root"] for r in t.threads()["rows"]} == {"$threads-0", "$threads-ancien"},
+           "l'onglet Suivis doit garder les deux fils suivis")
+    f.click("threads-tab-all")
+    f.wait(lambda: t.threads()["filter"] == "All", "l'onglet Tous ne revient pas")
+
+    # Fenêtre étroite : le fil couvre le salon, la flèche y ramène.
+    f.click("thread-row-threads-ancien")
+    t.opened("threads-ancien", "la liste n'ouvre pas le fil")
+    f.xdo("windowsize", window, 900, 650)
+    f.wait(lambda: t.threads()["fullscreen"], "en fenêtre étroite, le fil ne couvre pas le salon")
+    f.wait(lambda: layout()["thread-fullscreen"][2] > 500, "le fil n'occupe pas la largeur de la conversation")
+    t.capture("etroit")
+    f.click("thread-back")
+    f.wait(lambda: not t.threads()["panel"] and t.threads()["open"] is None and not t.threads()["fullscreen"],
+           "la flèche ne ramène pas au salon")
+    t.capture("etroit-salon")
     assert "could not find asset" not in log.read_text(), "Asset manquant"
-    print(f"OK {t.scenario} : réponses hors du salon, résumé, fil, nouveau fil depuis Répondre", flush=True)
+    print(f"OK {t.scenario} : salon, non-lus et suivi, aussi dans le salon, fichier, onglets, fenêtre étroite",
+          flush=True)
 
 
 def settings(window, process, log, destination):

@@ -215,6 +215,11 @@ pub struct Preferences {
     /// (réponses dans le salon, par défaut) ou « separate » (fils à part,
     /// ouverts dans le module Fils).
     pub threads_view: String,
+    /// Repère de lecture de chaque fil : départ → heure du dernier message lu.
+    pub thread_read_markers: BTreeMap<String, i64>,
+    /// Suivi choisi à la main (« Suivre », « Ne plus suivre ») ; sans choix,
+    /// on suit les fils qu'on a lancés, où l'on a répondu ou été mentionné.
+    pub thread_follow: BTreeMap<String, bool>,
     pub transcription_model: Option<String>,
     pub transcription_preset: String,
     pub transcription_language: String,
@@ -328,6 +333,8 @@ impl Default for Preferences {
             notification_mode: "mentions".into(),
             notification_preview: true,
             threads_view: "conversation".into(),
+            thread_read_markers: BTreeMap::new(),
+            thread_follow: BTreeMap::new(),
             transcription_model: None,
             transcription_preset: "parakeet-v3".into(),
             transcription_language: "auto".into(),
@@ -559,6 +566,20 @@ impl Preferences {
         self.normalize_emojis();
         if !matches!(self.threads_view.as_str(), "conversation" | "separate") {
             self.threads_view = "conversation".into();
+        }
+        // Un repère par fil vu : on garde les plus récents, la liste ne
+        // grossit pas sans fin.
+        const THREADS_KEPT: usize = 1000;
+        if self.thread_read_markers.len() > THREADS_KEPT {
+            let mut recent: Vec<(String, i64)> = std::mem::take(&mut self.thread_read_markers)
+                .into_iter()
+                .collect();
+            recent.sort_by(|a, b| b.1.cmp(&a.1));
+            recent.truncate(THREADS_KEPT);
+            self.thread_read_markers = recent.into_iter().collect();
+        }
+        while self.thread_follow.len() > THREADS_KEPT {
+            self.thread_follow.pop_first();
         }
         if !matches!(
             self.notification_mode.as_str(),

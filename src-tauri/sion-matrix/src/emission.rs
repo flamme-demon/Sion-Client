@@ -79,7 +79,7 @@ impl CoeurMatrix {
         let contenu = match crate::fil::racine_de_reponse(&salon, &cible).await {
             Some(racine) => {
                 log::info!("[Sion][envoi] réponse dans le fil {racine} salon={}", salon.room_id());
-                envoi::reponse_fil(&racine, cible.as_str(), corps, false, &membres)
+                envoi::reponse_fil(&racine, cible.as_str(), corps, false, false, &membres)
             }
             None => envoi::reponse(cible.as_str(), corps, &membres),
         };
@@ -90,16 +90,35 @@ impl CoeurMatrix {
     /// saisie du panneau de fil, ou nouveau fil sur un message ordinaire.
     /// Une `racine` qui est elle-même dans un fil renvoie au départ de ce fil.
     /// Le dernier message du fil est cité en repli (`is_falling_back`) pour
-    /// les clients sans fils.
-    pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, transaction: Option<&str>) -> Resultat<String> {
+    /// les clients sans fils. `aussi` : « envoyé aussi dans le salon »
+    /// (`envoi::AUSSI_DANS_LE_SALON`).
+    pub async fn envoyer_dans_fil_transaction(&self, salon: &str, racine: &str, corps: &str, aussi: bool, transaction: Option<&str>) -> Resultat<String> {
         let racine = id_evenement(racine)?;
         let salon = self.salon(salon).await?;
         let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
-        let racine = crate::fil::racine_de_reponse(&salon, &racine).await.unwrap_or_else(|| racine.to_string());
-        let cible = crate::fil::cible_de_repli(&salon, &racine).await;
+        let (racine, cible) = fil_et_repli(&salon, &racine).await;
         log::info!("[Sion][envoi] message au fil {racine} salon={}", salon.room_id());
-        let contenu = envoi::reponse_fil(&racine, &cible, corps, true, &membres);
+        let contenu = envoi::reponse_fil(&racine, &cible, corps, true, aussi, &membres);
         envoyer_transaction(&salon, "m.room.message", contenu, transaction).await
+    }
+
+    /// Fichier envoyé au fil lancé par `racine` (mêmes règles que
+    /// [`Self::envoyer_dans_fil_transaction`]).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn envoyer_fichier_dans_fil_transaction(
+        &self, salon: &str, racine: &str, octets: Vec<u8>, nom: &str, mime: &str,
+        infos: InfosMedia, aussi: bool, transaction: Option<&str>,
+    ) -> Resultat<String> {
+        let racine = id_evenement(racine)?;
+        let salon = self.salon(salon).await?;
+        let (racine, cible) = fil_et_repli(&salon, &racine).await;
+        let contenu = televerser(&salon, octets, nom, mime, &infos).await?;
+        let Value::Object(mut contenu) = contenu else {
+            return Err(Erreur::Autre("contenu de fichier inattendu".into()));
+        };
+        envoi::lier_au_fil(&mut contenu, &racine, &cible, true, aussi);
+        log::info!("[Sion][envoi] fichier au fil {racine} salon={}", salon.room_id());
+        envoyer_transaction(&salon, "m.room.message", Value::Object(contenu), transaction).await
     }
 
     /// Édition d'un message (`editMessage`) — chiffrée dans un salon chiffré.
@@ -227,6 +246,14 @@ impl CoeurMatrix {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         Ok(u64::from(Box::pin(client.load_or_fetch_max_upload_size()).await?))
     }
+}
+
+/// Départ du fil où va un envoi visant `racine` (le départ de son fil si
+/// c'est une réponse de fil), et la dernière réponse à citer en repli.
+async fn fil_et_repli(salon: &Room, racine: &EventId) -> (String, String) {
+    let racine = crate::fil::racine_de_reponse(salon, racine).await.unwrap_or_else(|| racine.to_string());
+    let cible = crate::fil::cible_de_repli(salon, &racine).await;
+    (racine, cible)
 }
 
 async fn televerser(salon: &Room, octets: Vec<u8>, corps: &str, mime: &str, infos: &InfosMedia) -> Resultat<Value> {

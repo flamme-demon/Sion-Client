@@ -1288,7 +1288,22 @@
       "conversationHint": "Replies arrive in the room, at their time, with the thread’s name above them. Nothing is hidden. “Reply” quotes the message in the room.",
       "separateTitle": "Separate threads",
       "separateHint": "Like Element: a summary under the message, and the thread opens beside the room. The room stays light. “Reply” starts a thread on the message.",
-      "settingsBoth": "In both modes, replying to a message in a thread keeps the reply in that thread, and the “Threads” button in the header lists the room’s threads."
+      "settingsBoth": "In both modes, replying to a message in a thread keeps the reply in that thread, and the “Threads” button in the header lists the room’s threads.",
+      "mention": "@ you",
+      "new_one": "{{count}} new",
+      "new_other": "{{count}} new",
+      "followed": "Following",
+      "follow": "Follow",
+      "unfollow": "Unfollow this thread",
+      "tabAll": "All",
+      "tabFollowed": "Following",
+      "tabUnread": "Unread",
+      "emptyFollowed": "You don't follow any thread in this room.",
+      "emptyUnread": "Nothing new in this room's threads.",
+      "followHint": "You follow a thread when you start it, reply to it or get mentioned in it. Followed threads notify you like the room does.",
+      "attach": "Attach a file to the thread",
+      "alsoInRoom": "Also send to the room",
+      "react": "React"
     }
   }
 }

@@ -977,6 +977,7 @@ impl SionApp {
                     root_user: Some("Camille".into()),
                     root_text: Some(racine.into()),
                     falling_back: repli,
+                    also_in_room: false,
                 });
                 message.reply_to = Some(sion_matrix::Reponse {
                     event_id: cible.0.into(),
@@ -1008,14 +1009,67 @@ impl SionApp {
                 root_user: None,
                 root_text: None,
                 falling_back: true,
+                also_in_room: false,
             });
+            // On m'y mentionne : fil suivi, « @ toi » tant qu'il n'est pas lu.
+            ancien.formatted_body = Some(format!(
+                "<a href=\"https://matrix.to/#/{me}\">Aperçu</a> je reprends ce vieux fil : c’est réglé chez moi."
+            ));
+            ancien.text = "Aperçu je reprends ce vieux fil : c’est réglé chez moi.".into();
+            // Une réaction, une capture et un fichier dans le fil.
+            let mut alex = dans_le_fil(suite(1, "@alex:sion.test", "Alex", "Oui, la mise à jour s’est bien passée."), depart, true);
+            alex.reactions = Some(vec![sion_matrix::Reaction {
+                emoji: "👍".into(),
+                count: 2,
+                user_ids: vec!["@lou:sion.test".into(), me.clone()],
+                event_ids: Default::default(),
+            }]);
+            let mut capture = dans_le_fil(suite(2, "@lou:sion.test", "Lou", "Chez moi aussi."), depart, true);
+            let url = "mxc://sion.test/threads-capture".to_string();
+            let bitmap = image::RgbaImage::from_fn(640, 360, |x, y| {
+                image::Rgba([(40 + (x / 8) % 120) as u8, (90 + (y / 6) % 100) as u8, 170, 255])
+            });
+            self.images.insert(url.clone(), Arc::new(RenderImage::new(vec![image::Frame::new(bitmap)])));
+            capture.attachments = Some(vec![sion_matrix::PieceJointe {
+                id: "threads-capture".into(),
+                name: "capture-version.png".into(),
+                size: 48_000,
+                mime_type: "image/png".into(),
+                url,
+                thumbnail_url: None,
+                width: Some(640),
+                height: Some(360),
+            }]);
+            let mut notes = dans_le_fil(suite(3, &me, "Aperçu", "Super, je la propose à tout le monde."), lou, false);
+            notes.attachments = Some(vec![sion_matrix::PieceJointe {
+                id: "threads-notes".into(),
+                name: "notes-de-version.pdf".into(),
+                size: 120_000,
+                mime_type: "application/pdf".into(),
+                url: "mxc://sion.test/threads-notes".into(),
+                thumbnail_url: None,
+                width: None,
+                height: None,
+            }]);
+            let mut aussi = dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci. Je le note aussi dans le salon."), depart, true);
+            aussi.thread.as_mut().unwrap().also_in_room = true;
+            // Lu jusqu'à ma réponse : la dernière d'Alex est nouvelle en
+            // « Fils à part », comme la mention du vieux fil.
+            let lu = template.ts + 3 * 60_000;
+            self.preferences.thread_read_markers = [
+                ("$threads-0".to_string(), lu),
+                ("$threads-ancien".to_string(), lu),
+            ]
+            .into_iter()
+            .collect();
+            self.preferences.thread_follow.clear();
             self.timelines.get_mut(&room).unwrap().messages = vec![
                 depart_du_fil,
-                dans_le_fil(suite(1, "@alex:sion.test", "Alex", "Oui, la mise à jour s’est bien passée."), depart, true),
-                dans_le_fil(suite(2, "@lou:sion.test", "Lou", "Chez moi aussi."), depart, true),
-                dans_le_fil(suite(3, &me, "Aperçu", "Super, je la propose à tout le monde."), lou, false),
+                alex,
+                capture,
+                notes,
                 suite(4, "@sam:sion.test", "Sam", "Qui est partant pour une partie ce soir ?"),
-                dans_le_fil(suite(5, "@alex:sion.test", "Alex", "Top, merci."), depart, true),
+                aussi,
                 ancien,
             ];
         }
@@ -1060,6 +1114,7 @@ impl SionApp {
                     reply: reply.map(str::to_owned),
                     edit: edit.map(str::to_owned),
                     thread: None,
+                    also_in_room: false,
                     error: error.map(str::to_owned),
                     server_event: None,
                     created,

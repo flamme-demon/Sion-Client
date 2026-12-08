@@ -27,6 +27,117 @@ pub(super) struct ThreadPanel {
     /// Messages du fil au dernier rendu : un message de plus (reçu ou
     /// envoyé) ramène la vue en bas, comme le salon.
     pub seen: Option<usize>,
+    /// Case « Envoyer aussi dans le salon » de la saisie du fil.
+    pub also_in_room: bool,
+    /// Onglet de la liste des fils.
+    pub filter: ThreadFilter,
+    /// Fichiers en cours d'envoi depuis le module.
+    pub uploads: Vec<ThreadUpload>,
+    /// Fenêtre étroite : le fil ouvert couvre la conversation.
+    pub fullscreen: bool,
+}
+
+/// Onglets de la liste : tous les fils, ceux qu'on suit, ceux qui ont du
+/// nouveau.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ThreadFilter {
+    #[default]
+    All,
+    Followed,
+    Unread,
+}
+
+impl ThreadFilter {
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            "followed" => Self::Followed,
+            "unread" => Self::Unread,
+            _ => Self::All,
+        }
+    }
+}
+
+/// Fichier envoyé au fil depuis le module, affiché « Envoi… » jusqu'à la fin.
+#[derive(Clone, Debug)]
+pub(super) struct ThreadUpload {
+    pub id: String,
+    pub room: String,
+    pub root: String,
+    pub name: String,
+}
+
+/// Activité d'un fil pour soi : suivi, réponses non lues, mention non lue.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ThreadActivity {
+    pub followed: bool,
+    pub unread: usize,
+    pub mention: bool,
+}
+
+/// Ce qu'il faut pour lire l'activité des fils d'un salon.
+pub(super) struct ThreadReads<'a> {
+    pub me: &'a str,
+    /// Repère de lecture de chaque fil, par départ.
+    pub markers: &'a BTreeMap<String, i64>,
+    /// Suivi choisi à la main.
+    pub follow: &'a BTreeMap<String, bool>,
+    /// Repère de lecture du salon : celui d'un fil jamais vu.
+    pub room_marker: i64,
+    /// « Fils à part » : les réponses ne se lisent pas dans le salon, seul le
+    /// repère du fil compte. En Conversation, lire le salon lit le fil.
+    pub separate: bool,
+}
+
+/// Le message mentionne-t-il `me` ? Même règle que les notifications.
+pub(super) fn mentions(message: &Message, me: &str) -> bool {
+    let local = me.split(':').next().unwrap_or_default();
+    (!local.is_empty() && message.text.contains(local))
+        || (!me.is_empty() && message.formatted_body.as_ref().is_some_and(|html| html.contains(me)))
+}
+
+/// Activité du fil lancé par `root`. On le suit si on l'a lancé, si on y a
+/// répondu ou si on y est mentionné, sauf choix contraire (« Suivre »,
+/// « Ne plus suivre »).
+pub(super) fn thread_activity(messages: &[Message], root: &str, reads: &ThreadReads<'_>) -> ThreadActivity {
+    let me = reads.me;
+    let mut participated = messages
+        .iter()
+        .find(|message| message.event_id == root)
+        .is_some_and(|message| message.sender_id == me || mentions(message, me));
+    let marker = reads.markers.get(root).copied().unwrap_or(reads.room_marker);
+    let marker = if reads.separate {
+        marker
+    } else {
+        marker.max(reads.room_marker)
+    };
+    let (mut unread, mut mention) = (0, false);
+    for reply in thread_replies(messages, root) {
+        let thread = reply.thread.as_ref();
+        if thread.is_some_and(|t| t.root_sender_id.as_deref() == Some(me)) {
+            participated = true;
+        }
+        if reply.sender_id == me {
+            participated = true;
+            continue;
+        }
+        let mentioned = mentions(reply, me);
+        participated |= mentioned;
+        // « Aussi dans le salon » : lue avec le salon.
+        let seen = if thread.is_some_and(|t| t.also_in_room) {
+            marker.max(reads.room_marker)
+        } else {
+            marker
+        };
+        if reply.ts > seen {
+            unread += 1;
+            mention |= mentioned;
+        }
+    }
+    ThreadActivity {
+        followed: reads.follow.get(root).copied().unwrap_or(participated),
+        unread,
+        mention,
+    }
 }
 
 /// Un fil du salon, pour la liste du module Fils.
@@ -111,6 +222,7 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
             root_user: Some(message.user.clone()),
             root_text: Some(pins::plain_preview(&message.text)).filter(|text| !text.is_empty()),
             falling_back: true,
+            also_in_room: false,
         };
     }
     thread_replies(messages, root)
@@ -118,6 +230,7 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
         .next()
         .map(|thread| sion_matrix::DansFil {
             falling_back: true,
+            also_in_room: false,
             ..thread
         })
         .unwrap_or_else(|| sion_matrix::DansFil {
@@ -126,15 +239,24 @@ pub(super) fn thread_of_root(messages: &[Message], root: &str) -> sion_matrix::D
             root_user: None,
             root_text: None,
             falling_back: true,
+            also_in_room: false,
         })
 }
 
 /// Lignes du salon : en mode « Fils à part », une ligne faite seulement de
-/// réponses de fil disparaît (elles vivent dans le module Fils).
+/// réponses de fil disparaît (elles vivent dans le module Fils), sauf celles
+/// envoyées aussi dans le salon.
 pub(super) fn visible_groups(messages: &[Message], separate: bool) -> Vec<Range<usize>> {
     let mut rows = albums::groups(messages);
     if separate {
-        rows.retain(|row| !row.clone().all(|index| messages[index].thread.is_some()));
+        rows.retain(|row| {
+            !row.clone().all(|index| {
+                messages[index]
+                    .thread
+                    .as_ref()
+                    .is_some_and(|thread| !thread.also_in_room)
+            })
+        });
     }
     rows
 }
@@ -146,6 +268,7 @@ pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
     if let Some(thread) = &target.thread {
         return Some(sion_matrix::DansFil {
             falling_back: false,
+            also_in_room: false,
             ..thread.clone()
         });
     }
@@ -158,6 +281,7 @@ pub(super) fn reply_thread(target: &Message) -> Option<sion_matrix::DansFil> {
             root_user: Some(target.user.clone()),
             root_text: Some(pins::plain_preview(&target.text)).filter(|text| !text.is_empty()),
             falling_back: false,
+            also_in_room: false,
         })
 }
 
@@ -271,6 +395,255 @@ impl SionApp {
         visible_groups(messages, self.threads_separate())
     }
 
+    pub(super) fn thread_reads(&self, room: &str) -> ThreadReads<'_> {
+        ThreadReads {
+            me: self.user_id(),
+            markers: &self.preferences.thread_read_markers,
+            follow: &self.preferences.thread_follow,
+            room_marker: self.room_marker(room),
+            separate: self.threads_separate(),
+        }
+    }
+
+    /// Activité d'un fil du salon ouvert.
+    pub(super) fn active_thread_activity(&self, root: &str) -> ThreadActivity {
+        let room = self.preferences.active_room.as_deref().unwrap_or_default();
+        thread_activity(self.active_messages(), root, &self.thread_reads(room))
+    }
+
+    /// Fils du salon ouvert selon l'onglet de la liste, avec leur activité.
+    pub(super) fn listed_threads(&self) -> Vec<(ThreadEntry, ThreadActivity)> {
+        let room = self.preferences.active_room.as_deref().unwrap_or_default();
+        let reads = self.thread_reads(room);
+        let filter = self.thread_panel.filter;
+        thread_entries(self.active_messages())
+            .into_iter()
+            .map(|entry| {
+                let activity = thread_activity(self.active_messages(), &entry.root_id, &reads);
+                (entry, activity)
+            })
+            .filter(|(_, activity)| match filter {
+                ThreadFilter::All => true,
+                ThreadFilter::Followed => activity.followed,
+                ThreadFilter::Unread => activity.unread > 0,
+            })
+            .collect()
+    }
+
+    /// Un fil suivi du salon ouvert a-t-il du nouveau ? (point du bouton Fils)
+    pub(super) fn followed_threads_unread(&self) -> bool {
+        let room = self.preferences.active_room.as_deref().unwrap_or_default();
+        let reads = self.thread_reads(room);
+        thread_entries(self.active_messages()).iter().any(|entry| {
+            let activity = thread_activity(self.active_messages(), &entry.root_id, &reads);
+            activity.followed && activity.unread > 0
+        })
+    }
+
+    /// Retient que tout est lu dans ce fil (affiché dans le module).
+    pub(super) fn mark_thread_read(&mut self, room: &str, root: &str) {
+        let Some(newest) = self
+            .timelines
+            .get(room)
+            .and_then(|timeline| thread_replies(&timeline.messages, root).map(|m| m.ts).max())
+        else {
+            return;
+        };
+        let marker = self
+            .preferences
+            .thread_read_markers
+            .entry(root.to_owned())
+            .or_insert(i64::MIN);
+        if *marker >= newest {
+            return;
+        }
+        *marker = newest;
+        self.persist();
+    }
+
+    /// Fils vus pour la première fois dans ce salon : leur repère part de
+    /// celui du salon, avant qu'il n'avance. Ce qui est arrivé depuis la
+    /// dernière visite reste nouveau, l'historique ne l'est pas.
+    pub(super) fn init_thread_markers(&mut self, room: &str) {
+        let marker = self.room_marker(room);
+        let Some(timeline) = self.timelines.get(room) else {
+            return;
+        };
+        let new: Vec<String> = thread_entries(&timeline.messages)
+            .into_iter()
+            .map(|entry| entry.root_id)
+            .filter(|root| !self.preferences.thread_read_markers.contains_key(root))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        for root in new {
+            self.preferences.thread_read_markers.insert(root, marker);
+        }
+        self.persist();
+    }
+
+    /// En Conversation, les réponses de fil se lisent dans le salon : avant
+    /// de passer à « Fils à part », chaque fil connu rattrape le repère de
+    /// son salon, sans quoi tout l'historique lu deviendrait nouveau.
+    pub(super) fn catch_up_thread_markers(&mut self) {
+        let mut changed = false;
+        let rooms: Vec<String> = self.timelines.keys().cloned().collect();
+        for room in rooms {
+            let marker = self.room_marker(&room);
+            let roots: Vec<String> = thread_entries(&self.timelines[&room].messages)
+                .into_iter()
+                .map(|entry| entry.root_id)
+                .collect();
+            for root in roots {
+                let entry = self
+                    .preferences
+                    .thread_read_markers
+                    .entry(root)
+                    .or_insert(i64::MIN);
+                if *entry < marker {
+                    *entry = marker;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.persist();
+        }
+    }
+
+    pub(super) fn follow_thread(&mut self, root: String, follow: bool, cx: &mut Context<Self>) {
+        self.preferences.thread_follow.insert(root, follow);
+        self.persist();
+        cx.notify();
+    }
+
+    /// « Joindre » de la saisie du fil : sélecteur de fichiers du système.
+    pub(super) fn pick_thread_files(&mut self) {
+        let Some((room, root)) = self.thread_panel.open.clone() else {
+            return;
+        };
+        if !self.can_write() {
+            return;
+        }
+        if self.preview_mode {
+            // Aperçu : pas de sélecteur système, un fichier fictif.
+            self.thread_files_picked(room, root, vec![std::path::PathBuf::from("apercu/photo-du-fil.png")]);
+            return;
+        }
+        let events = self.backend.events.clone();
+        self.backend.runtime.spawn(async move {
+            if let Some(files) = rfd::AsyncFileDialog::new().pick_files().await {
+                let paths = files.iter().map(|file| file.path().to_path_buf()).collect();
+                let _ = events.send(Event::ThreadFilesPicked { room, root, paths }).await;
+            }
+        });
+    }
+
+    /// Fichiers choisis : une ligne « Envoi… » chacun, envoyés au fil.
+    pub(super) fn thread_files_picked(&mut self, room: String, root: String, paths: Vec<std::path::PathBuf>) {
+        let also_in_room = std::mem::take(&mut self.thread_panel.also_in_room);
+        for path in paths {
+            let id = uuid::Uuid::new_v4().to_string();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            self.thread_panel.uploads.push(ThreadUpload {
+                id: id.clone(),
+                room: room.clone(),
+                root: root.clone(),
+                name,
+            });
+            if !self.preview_mode {
+                self.backend.dispatch(Action::SendThreadFile {
+                    room: room.clone(),
+                    root: root.clone(),
+                    path,
+                    id,
+                    also_in_room,
+                });
+            }
+        }
+        self.thread_panel.seen = None;
+    }
+
+    /// Pastille d'un fil : « @ toi », « N nouvelles » ou « Suivi ».
+    fn activity_badge(&self, key: &str, activity: ThreadActivity) -> Option<AnyElement> {
+        let p = self.palette;
+        let (label, strong) = if activity.mention && activity.unread > 0 {
+            (t("gpui.threads.mention").to_owned(), true)
+        } else if activity.unread > 0 {
+            (
+                t_args("gpui.threads.new", &[("count", activity.unread.to_string())]),
+                true,
+            )
+        } else if activity.followed {
+            (t("gpui.threads.followed").to_owned(), false)
+        } else {
+            return None;
+        };
+        Some(
+            div()
+                .relative()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded_full()
+                .text_size(px(10.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(strong, |d| d.bg(p.accent).text_color(p.on_accent))
+                .when(!strong, |d| d.border_1().border_color(p.border).text_color(p.muted))
+                .when(self.preview_mode, |d| d.child(self.record_bounds(key)))
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
+    /// « Suivre » / « Suivi » : bascule le suivi d'un fil. Le clic ne
+    /// remonte pas à la ligne qui le porte.
+    fn follow_button(&self, root: &str, followed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let key = format!("thread-follow-{}", key_of(root));
+        div()
+            .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                self.control(
+                    SharedString::from(key.clone()),
+                    UiAction::FollowThread(root.to_owned(), !followed),
+                    cx,
+                )
+                .relative()
+                .whitespace_nowrap()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded_full()
+                .border_1()
+                .border_color(if followed { p.accent } else { p.border })
+                .text_size(px(10.))
+                .text_color(if followed { p.accent } else { p.muted })
+                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t(if followed {
+                        "gpui.threads.unfollow"
+                    } else {
+                        "gpui.threads.follow"
+                    }))
+                    .build(window, cx)
+                })
+                .child(t(if followed {
+                    "gpui.threads.followed"
+                } else {
+                    "gpui.threads.follow"
+                })),
+            )
+            .into_any_element()
+    }
+
     /// Ouvre le fil lancé par `root` dans le module Fils (ouvert au besoin).
     /// `focus` : la saisie du fil prend la main (Répondre).
     pub(super) fn open_thread(
@@ -325,6 +698,7 @@ impl SionApp {
             reply: None,
             edit: None,
             thread: Some(root.clone()),
+            also_in_room: self.thread_panel.also_in_room,
             error: None,
             server_event: None,
             created: chrono::Utc::now().timestamp_millis(),
@@ -335,6 +709,7 @@ impl SionApp {
             reply: None,
             edit: None,
             thread: Some(root),
+            also_in_room: std::mem::take(&mut self.thread_panel.also_in_room),
             transaction,
         });
         self.thread_composer
@@ -412,6 +787,8 @@ impl SionApp {
                 faces.push(self.avatar_tile(url.as_deref(), &name, 18., true));
             }
         }
+        let activity = self.active_thread_activity(root_id);
+        let badge = self.activity_badge(&format!("thread-badge-summary-{}", key_of(root_id)), activity);
         let action = UiAction::OpenThread(root_id.to_owned());
         div()
             .id(SharedString::from(format!("thread-summary-{message_id}")))
@@ -433,9 +810,61 @@ impl SionApp {
                 d.child(div().flex().items_center().gap(px(2.)).children(faces))
             })
             .child(label)
+            .children(badge)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.act(action.clone(), window, cx)
             }))
+    }
+
+    /// Le module Fils est dans une colonne (gauche, droite) avec un fil
+    /// ouvert dans ce salon : en fenêtre étroite, ce fil couvre la
+    /// conversation au lieu d'une colonne superposée.
+    pub(super) fn thread_covers_chat(&self) -> bool {
+        let room = self.preferences.active_room.as_deref();
+        self.preferences.panels.iter().any(|panel| panel == "threads")
+            && matches!(
+                self.preferences
+                    .panel_positions
+                    .get("threads")
+                    .map(String::as_str)
+                    .unwrap_or("right"),
+                "left" | "right"
+            )
+            && self
+                .thread_panel
+                .open
+                .as_ref()
+                .is_some_and(|(open, _)| Some(open.as_str()) == room)
+    }
+
+    /// Fil ouvert en plein espace (fenêtre étroite), dans une carte comme
+    /// la conversation.
+    pub(super) fn render_thread_fullscreen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let Some((room, root)) = self.thread_panel.open.clone() else {
+            return div().into_any_element();
+        };
+        div()
+            .id("thread-fullscreen")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .pt(px(10.))
+            .rounded(px(20.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .overflow_hidden()
+            .child(self.record_bounds("thread-fullscreen"))
+            .child(self.render_thread_view(&room, &root, window, cx))
+            .into_any_element()
     }
 
     /// Corps du module Fils : le fil ouvert dans ce salon, sinon la liste.
@@ -457,7 +886,36 @@ impl SionApp {
         let p = self.palette;
         let language = crate::i18n::language();
         let now = chrono::Utc::now().timestamp_millis();
-        let entries = thread_entries(self.active_messages());
+        let filter = self.thread_panel.filter;
+        let entries = self.listed_threads();
+        let mut tabs = div()
+            .flex_shrink_0()
+            .flex()
+            .gap(px(4.))
+            .px(px(10.))
+            .pb(px(6.));
+        for (key, label, value) in [
+            ("all", "gpui.threads.tabAll", ThreadFilter::All),
+            ("followed", "gpui.threads.tabFollowed", ThreadFilter::Followed),
+            ("unread", "gpui.threads.tabUnread", ThreadFilter::Unread),
+        ] {
+            let selected = filter == value;
+            let probe = format!("threads-tab-{key}");
+            tabs = tabs.child(
+                self.control(SharedString::from(probe.clone()), UiAction::ThreadFilter(key), cx)
+                    .relative()
+                    .px(px(10.))
+                    .py(px(3.))
+                    .rounded_full()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(selected, |d| d.bg(p.accent_container).text_color(p.accent))
+                    // `control` porte déjà son survol.
+                    .when(!selected, |d| d.text_color(p.muted))
+                    .when(self.preview_mode, |d| d.child(self.record_bounds(&probe)))
+                    .child(t(label)),
+            );
+        }
         let mut list = div()
             .id("threads-list")
             .relative()
@@ -482,11 +940,16 @@ impl SionApp {
                     .text_size(px(12.))
                     .line_height(relative(1.4))
                     .text_color(p.muted)
-                    .child(t("gpui.threads.empty")),
+                    .child(t(match filter {
+                        ThreadFilter::All => "gpui.threads.empty",
+                        ThreadFilter::Followed => "gpui.threads.emptyFollowed",
+                        ThreadFilter::Unread => "gpui.threads.emptyUnread",
+                    })),
             );
         }
-        for entry in entries {
+        for (entry, activity) in entries {
             let key = format!("thread-row-{}", key_of(&entry.root_id));
+            let badge = self.activity_badge(&format!("thread-badge-row-{}", key_of(&entry.root_id)), activity);
             // Départ inconnu : pas d'initiale tirée du libellé, l'icône du fil.
             let avatar = match &entry.root_user {
                 Some(name) => self.avatar_tile(entry.root_avatar.as_deref(), name, 28., true),
@@ -529,6 +992,7 @@ impl SionApp {
                         .child(when(ts, now)),
                 );
             }
+            head = head.child(div().flex_1()).children(badge);
             let row = self
                 .bare_control(SharedString::from(key.clone()), UiAction::OpenThread(entry.root_id.clone()), cx)
                 .relative()
@@ -551,12 +1015,9 @@ impl SionApp {
                         .gap(px(2.))
                         .text_size(px(12.))
                         .child(head)
-                        .child(
-                            div()
-                                .line_clamp(2)
-                                .text_color(p.text)
-                                .child(entry.root_text.clone().unwrap_or_default()),
-                        )
+                        .children(entry.root_text.clone().filter(|text| !text.is_empty()).map(|text| {
+                            div().line_clamp(2).text_color(p.text).child(text)
+                        }))
                         .child(
                             div()
                                 .text_size(px(11.))
@@ -567,18 +1028,49 @@ impl SionApp {
                 );
             list = list.child(row);
         }
-        list.into_any_element()
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(tabs)
+            .child(list)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .text_size(px(11.))
+                    .line_height(relative(1.4))
+                    .text_color(p.muted)
+                    .child(t("gpui.threads.followHint")),
+            )
+            .into_any_element()
     }
 
     fn render_thread_view(
         &mut self,
         room: &str,
         root: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
         let language = crate::i18n::language();
+        // Affiché : lu (écrit seulement quand le repère avance).
+        self.mark_thread_read(room, root);
+        let followed = self.active_thread_activity(root).followed;
+        let uploads: Vec<ThreadUpload> = self
+            .thread_panel
+            .uploads
+            .iter()
+            .filter(|upload| upload.room == room && upload.root == root)
+            .cloned()
+            .collect();
         let root_message = self
             .active_messages()
             .iter()
@@ -599,7 +1091,7 @@ impl SionApp {
                 )
             })
             .collect();
-        let total = replies.len() + pending.len();
+        let total = replies.len() + pending.len() + uploads.len();
         if self.thread_panel.seen != Some(total) {
             self.thread_panel.seen = Some(total);
             self.thread_panel.scroll.scroll_to_bottom();
@@ -646,7 +1138,8 @@ impl SionApp {
                             .text_color(p.muted)
                             .child(format!("# {room_name}")),
                     ),
-            );
+            )
+            .child(self.follow_button(root, followed, cx));
 
         let mut messages = div()
             .id("thread-messages")
@@ -665,7 +1158,7 @@ impl SionApp {
         }
         match &root_message {
             Some(message) => {
-                let row = self.thread_message(message, "thread-root", None, cx);
+                let row = self.thread_message(message, "thread-root", None, window, cx);
                 messages = messages.child(row);
             }
             None => {
@@ -700,21 +1193,51 @@ impl SionApp {
                 .child(div().flex_1().h(px(1.)).bg(p.highest)),
         );
         for message in &replies {
-            let row = self.thread_message(message, "thread-message", None, cx);
+            let row = self.thread_message(message, "thread-message", None, window, cx);
             messages = messages.child(row);
         }
         for (message, error, transaction) in &pending {
             let state = Some((error.clone(), transaction.clone()));
-            let row = self.thread_message(message, "thread-pending", state, cx);
+            let row = self.thread_message(message, "thread-pending", state, window, cx);
             messages = messages.child(row);
+        }
+        for upload in &uploads {
+            let key = format!("thread-upload-{}", upload.id);
+            messages = messages.child(
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .mx_3()
+                    .my(px(4.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(10.))
+                    .bg(p.high)
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+                    .child(Icon::new(IconName::Paperclip).size(px(12.)))
+                    .child(div().flex_1().min_w_0().truncate().child(upload.name.clone()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .child(t("gpui.attachmentSending")),
+                    ),
+            );
         }
 
         let can_write = self.can_write();
+        let separate = self.threads_separate();
+        let also_in_room = self.thread_panel.also_in_room;
         let composer = div()
             .flex_shrink_0()
             .mx(px(8.))
-            .mb(px(8.))
-            .pl(px(10.))
+            .mb(px(if separate { 4. } else { 8. }))
+            .pl(px(4.))
             .pr(px(4.))
             .py(px(2.))
             .flex()
@@ -722,6 +1245,20 @@ impl SionApp {
             .gap(px(4.))
             .rounded(px(12.))
             .bg(p.high)
+            .child(
+                self.icon_control(
+                    "thread-attach",
+                    IconName::Paperclip,
+                    if can_write { UiAction::ThreadAttach } else { UiAction::Noop },
+                    cx,
+                )
+                .relative()
+                .text_color(p.muted)
+                .when(self.preview_mode, |d| d.child(self.record_bounds("thread-attach")))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("gpui.threads.attach")).build(window, cx)
+                }),
+            )
             .child(
                 div()
                     .flex_1()
@@ -746,6 +1283,38 @@ impl SionApp {
                     .text_color(p.accent)
                     .when(self.preview_mode, |d| d.child(self.record_bounds("thread-send"))),
             );
+        // « Fils à part » seulement : en Conversation, tout le fil est déjà
+        // dans le salon.
+        let also = separate.then(|| {
+            self.bare_control("thread-also-in-room", UiAction::ThreadAlsoInRoom, cx)
+                .relative()
+                .flex_shrink_0()
+                .mx(px(12.))
+                .mb(px(8.))
+                .gap(px(6.))
+                .justify_start()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .when(self.preview_mode, |d| d.child(self.record_bounds("thread-also-in-room")))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .border_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(also_in_room, |d| {
+                            d.bg(p.accent)
+                                .border_color(p.accent)
+                                .text_color(p.on_accent)
+                                .child(Icon::new(IconName::Check).size(px(10.)))
+                        })
+                        .when(!also_in_room, |d| d.border_color(p.outline)),
+                )
+                .child(t("gpui.threads.alsoInRoom"))
+        });
 
         div()
             .id("thread-view")
@@ -758,18 +1327,21 @@ impl SionApp {
             .child(header)
             .child(messages)
             .child(composer)
+            .children(also)
             .into_any_element()
     }
 
-    /// Message compact du module Fils : avatar, nom, heure, texte, pièces
-    /// jointes par leur nom. `pending` : (erreur, transaction) d'un envoi.
+    /// Message compact du module Fils : avatar, nom, heure, texte, images et
+    /// fichiers, réactions. `pending` : (erreur, transaction) d'un envoi.
     fn thread_message(
         &mut self,
         message: &Message,
         prefix: &str,
         pending: Option<(Option<String>, String)>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let sent = pending.is_none();
         let p = self.palette;
         let key = format!("{prefix}-{}", message.id);
         let avatar = self.avatar_tile(message.avatar_url.as_deref(), &message.user, 28., true);
@@ -807,21 +1379,84 @@ impl SionApp {
                 }
             }
         }
+        let menu_target = Rc::new(RefCell::new(None));
         let attachments = message
             .attachments
             .iter()
             .flatten()
             .map(|attachment| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .child(Icon::new(IconName::Paperclip).size(px(12.)))
-                    .child(div().min_w_0().truncate().child(attachment.name.clone()))
+                if attachment.mime_type.starts_with("image/") && sent {
+                    let (width, height) = super::chat::thumbnail_size(attachment, 220.);
+                    return div()
+                        .relative()
+                        .pt(px(2.))
+                        .when(self.preview_mode, |d| {
+                            d.child(self.record_bounds(&format!("thread-image-{}", attachment.id)))
+                        })
+                        .child(self.render_chat_image(
+                            message,
+                            attachment,
+                            width,
+                            height,
+                            [10.; 4],
+                            menu_target.clone(),
+                            cx,
+                        ))
+                        .into_any_element();
+                }
+                let key = format!("thread-file-{}", attachment.id);
+                self.bare_control(
+                    SharedString::from(key.clone()),
+                    if sent {
+                        UiAction::Preview(attachment.url.clone(), attachment.name.clone())
+                    } else {
+                        UiAction::Noop
+                    },
+                    cx,
+                )
+                .relative()
+                .justify_start()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(8.))
+                .bg(p.high)
+                .text_size(px(12.))
+                .text_color(p.text)
+                .when(self.preview_mode, |d| d.child(self.record_bounds(&key)))
+                .child(Icon::new(IconName::Paperclip).size(px(12.)).text_color(p.muted))
+                .child(div().min_w_0().truncate().child(attachment.name.clone()))
+                .into_any_element()
             })
             .collect::<Vec<_>>();
+        let reactions = if sent {
+            self.chat_reactions(message, window, cx)
+        } else {
+            None
+        };
+        let react = sent.then(|| {
+            let event = message.event_id.clone();
+            let probe = format!("thread-emoji-{event}");
+            let open = self.emoji_picker.as_ref().is_some_and(|picker| {
+                matches!(&picker.target, EmojiTarget::Reaction { event: target, .. } if target == &event)
+            });
+            self.control(
+                SharedString::from(format!("thread-react-{}", message.id)),
+                UiAction::ThreadReact(event.clone()),
+                cx,
+            )
+            .relative()
+            .flex_shrink_0()
+            .p(px(2.))
+            .rounded(px(6.))
+            .text_color(p.muted)
+            .when(open, |d| d.bg(p.secondary_container))
+            .child(self.record_bounds(&probe))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(t("gpui.threads.react")).build(window, cx)
+            })
+            .child(Icon::new(IconName::Emoji).size(px(13.)))
+        });
         div()
             .id(SharedString::from(key.clone()))
             .relative()
@@ -863,10 +1498,21 @@ impl SionApp {
                                     .text_size(px(10.))
                                     .text_color(p.muted)
                                     .child(time),
-                            ),
+                            )
+                            .child(div().flex_1())
+                            .children(react),
                     )
                     .children(body)
                     .children(attachments)
+                    .children(reactions.map(|row| {
+                        div()
+                            .relative()
+                            .pt(px(2.))
+                            .when(self.preview_mode, |d| {
+                                d.child(self.record_bounds(&format!("thread-reactions-{}", message.id)))
+                            })
+                            .child(row)
+                    }))
                     .children(status),
             )
             .into_any_element()
@@ -878,10 +1524,11 @@ mod tests {
     // Pas de `use super::*` : la glob de `gpui` y ferait de `#[test]` la
     // macro de GPUI.
     use super::{
-        composer_hint, extrait, latest_label, reply_thread, summary_label, tag_label, thread_entries,
-        thread_of_root, visible_groups, EXTRAIT_MAX,
+        composer_hint, extrait, latest_label, reply_thread, summary_label, tag_label, thread_activity,
+        thread_entries, thread_of_root, visible_groups, ThreadActivity, ThreadReads, EXTRAIT_MAX,
     };
     use sion_matrix::{DansFil, Message, ResumeFil};
+    use std::collections::BTreeMap;
 
     fn message(id: &str, user: &str, text: &str) -> Message {
         Message {
@@ -913,6 +1560,7 @@ mod tests {
             root_user: user.map(Into::into),
             root_text: Some("Salut !".into()),
             falling_back: true,
+            also_in_room: false,
         }
     }
 
@@ -921,6 +1569,65 @@ mod tests {
         m.ts = ts;
         m.thread = Some(fil(racine, Some("Camille")));
         m
+    }
+
+    fn lecture<'a>(
+        markers: &'a BTreeMap<String, i64>,
+        follow: &'a BTreeMap<String, bool>,
+        room_marker: i64,
+        separate: bool,
+    ) -> ThreadReads<'a> {
+        ThreadReads { me: "@moi:hs", markers, follow, room_marker, separate }
+    }
+
+    #[test]
+    fn on_suit_les_fils_lances_repondus_ou_mentionnes() {
+        let none = BTreeMap::new();
+        let nobody = BTreeMap::new();
+        let reads = lecture(&nobody, &none, 0, true);
+        let mut depart = message("$a", "Moi", "Salut");
+        depart.ts = 1;
+        let autres = vec![message("$b", "Camille", "Salut"), reponse("$b1", "Lou", "$b", 5)];
+        let lance = vec![depart, reponse("$a1", "Lou", "$a", 5)];
+        assert!(thread_activity(&lance, "$a", &reads).followed);
+        assert!(!thread_activity(&autres, "$b", &reads).followed);
+        let mut repondu = autres.clone();
+        repondu.push(reponse("$b2", "Moi", "$b", 6));
+        assert!(thread_activity(&repondu, "$b", &reads).followed);
+        let mut mentionne = autres.clone();
+        mentionne[1].formatted_body = Some("<a href=\"https://matrix.to/#/@moi:hs\">Moi</a> tu vois ?".into());
+        let activite = thread_activity(&mentionne, "$b", &reads);
+        assert_eq!(activite, ThreadActivity { followed: true, unread: 1, mention: true });
+        // Le choix à la main l'emporte.
+        let non = BTreeMap::from([("$a".to_string(), false)]);
+        assert!(!thread_activity(&lance, "$a", &lecture(&nobody, &non, 0, true)).followed);
+        let oui = BTreeMap::from([("$b".to_string(), true)]);
+        assert!(thread_activity(&autres, "$b", &lecture(&nobody, &oui, 0, true)).followed);
+    }
+
+    #[test]
+    fn non_lues_apres_le_repere_du_fil_sauf_les_miennes() {
+        let messages = vec![
+            message("$a", "Camille", "Salut"),
+            reponse("$a1", "Lou", "$a", 10),
+            reponse("$a2", "Moi", "$a", 20),
+            reponse("$a3", "Alex", "$a", 30),
+            reponse("$a4", "Lou", "$a", 40),
+        ];
+        let none = BTreeMap::new();
+        let nobody = BTreeMap::new();
+        let markers = BTreeMap::from([("$a".to_string(), 25)]);
+        // Fils à part : seul le repère du fil compte.
+        assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 100, true)).unread, 2);
+        // Sans repère : celui du salon.
+        assert_eq!(thread_activity(&messages, "$a", &lecture(&nobody, &none, 15, true)).unread, 2);
+        // Conversation : lire le salon lit le fil.
+        assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 35, false)).unread, 1);
+        assert_eq!(thread_activity(&messages, "$a", &lecture(&markers, &none, 100, false)).unread, 0);
+        // « Aussi dans le salon » : lue avec le salon, même en Fils à part.
+        let mut aussi = messages.clone();
+        aussi[4].thread.as_mut().unwrap().also_in_room = true;
+        assert_eq!(thread_activity(&aussi, "$a", &lecture(&markers, &none, 100, true)).unread, 1);
     }
 
     #[test]
@@ -1034,6 +1741,10 @@ mod tests {
         assert_eq!(visible_groups(&messages, false).len(), 4);
         let rows = visible_groups(&messages, true);
         assert_eq!(rows, vec![0..1, 2..3]);
+        // Envoyée aussi dans le salon : elle y reste.
+        let mut aussi = messages.clone();
+        aussi[3].thread.as_mut().unwrap().also_in_room = true;
+        assert_eq!(visible_groups(&aussi, true), vec![0..1, 2..3, 3..4]);
     }
 
     #[test]

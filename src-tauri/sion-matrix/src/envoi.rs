@@ -122,11 +122,22 @@ pub(crate) fn reponse(cible: &str, corps: &str, membres: &[Membre]) -> Value {
 /// Réponse dans un fil (`m.thread`). `repli` : la cible n'est que le dernier
 /// message du fil, citée pour les clients sans fils (`is_falling_back`), et
 /// non une vraie réponse.
-pub(crate) fn reponse_fil(racine: &str, cible: &str, corps: &str, repli: bool, membres: &[Membre]) -> Value {
+pub(crate) fn reponse_fil(racine: &str, cible: &str, corps: &str, repli: bool, aussi: bool, membres: &[Membre]) -> Value {
     let mut c = Map::new();
     c.insert("msgtype".into(), "m.text".into());
     c.insert("body".into(), corps.into());
-    c.insert(
+    lier_au_fil(&mut c, racine, cible, repli, aussi);
+    avec_mentions(c, corps, membres)
+}
+
+/// Marqueur Sion d'une réponse de fil « envoyée aussi dans le salon » : les
+/// clients Sion en affichage « Fils à part » la montrent aussi dans le salon,
+/// les autres l'ignorent et la gardent dans le fil, sans doublon.
+pub(crate) const AUSSI_DANS_LE_SALON: &str = "com.sion.thread.also_in_room";
+
+/// Relation `m.thread` d'un message (texte ou média) vers le fil `racine`.
+pub(crate) fn lier_au_fil(contenu: &mut Map<String, Value>, racine: &str, cible: &str, repli: bool, aussi: bool) {
+    contenu.insert(
         "m.relates_to".into(),
         json!({
             "rel_type": "m.thread",
@@ -135,7 +146,9 @@ pub(crate) fn reponse_fil(racine: &str, cible: &str, corps: &str, repli: bool, m
             "m.in_reply_to": { "event_id": cible }
         }),
     );
-    avec_mentions(c, corps, membres)
+    if aussi {
+        contenu.insert(AUSSI_DANS_LE_SALON.into(), true.into());
+    }
 }
 
 /// Change the text or caption without discarding media, keys or custom metadata.
@@ -376,16 +389,18 @@ mod tests {
 
     #[test]
     fn reponse_dans_un_fil() {
-        let r = reponse_fil("$racine", "$lou", "ok", false, &[]);
+        let r = reponse_fil("$racine", "$lou", "ok", false, false, &[]);
+        assert!(r.get(AUSSI_DANS_LE_SALON).is_none());
         assert_eq!(
             r["m.relates_to"],
             json!({ "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": false,
                     "m.in_reply_to": { "event_id": "$lou" } })
         );
         assert_eq!((r["msgtype"].as_str(), r["body"].as_str()), (Some("m.text"), Some("ok")));
-        let suite = reponse_fil("$racine", "$dernier", "suite", true, &[]);
+        let suite = reponse_fil("$racine", "$dernier", "suite", true, true, &[]);
         assert_eq!(suite["m.relates_to"]["is_falling_back"], true);
-        let mention = reponse_fil("$racine", "$lou", "salut @John", false, &membres());
+        assert_eq!(suite[AUSSI_DANS_LE_SALON], true);
+        let mention = reponse_fil("$racine", "$lou", "salut @John", false, false, &membres());
         assert_eq!(mention["m.mentions"], json!({ "user_ids": ["@john:hs"] }));
         assert_eq!(mention["m.relates_to"]["rel_type"], "m.thread");
     }

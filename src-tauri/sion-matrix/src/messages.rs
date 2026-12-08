@@ -194,6 +194,10 @@ pub struct DansFil {
     /// (`is_falling_back`) : `reply_to` reste rempli pour eux, mais ce n'est
     /// pas une vraie réponse.
     pub falling_back: bool,
+    /// Réponse « envoyée aussi dans le salon » (`com.sion.thread.also_in_room`) :
+    /// l'affichage « Fils à part » la garde aussi dans le salon.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub also_in_room: bool,
 }
 
 /// Résumé d'un fil, porté par son message de départ : les réponses chargées.
@@ -396,6 +400,7 @@ fn dans_fil(contenu: &Value, msgs: &[Message]) -> Option<DansFil> {
                 .or_else(|| o.attachments.as_ref()?.first().map(|a| a.name.clone()))
         }),
         falling_back: contenu.pointer("/m.relates_to/is_falling_back").and_then(Value::as_bool) == Some(true),
+        also_in_room: contenu.get(crate::envoi::AUSSI_DANS_LE_SALON).and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -846,6 +851,7 @@ mod tests {
                 root_user: Some("Alice".into()),
                 root_text: Some("salut".into()),
                 falling_back: true,
+                also_in_room: false,
             })
         );
         // Le repli reste lisible pour les clients sans fils (Tauri).
@@ -892,6 +898,20 @@ mod tests {
         let m = extraire_(&[ev("m.room.message", image)]);
         let fil = m[0].thread.as_ref().unwrap();
         assert_eq!((fil.root_id.as_str(), fil.root_user.as_deref(), fil.root_text.as_deref()), ("$ancienne", None, None));
+    }
+
+    #[test]
+    fn reponse_aussi_dans_le_salon() {
+        let racine = avec_id(ev("m.room.message", json!({ "msgtype": "m.text", "body": "salut" })), "$racine");
+        let mut contenu = dans_le_fil("$racine", "$racine", "vu", true);
+        contenu[crate::envoi::AUSSI_DANS_LE_SALON] = json!(true);
+        let aussi = avec_id(ev("m.room.message", contenu), "$aussi");
+        let seul = avec_id(ev("m.room.message", dans_le_fil("$racine", "$aussi", "ok", true)), "$seul");
+        let m = extraire_(&[racine, aussi, seul]);
+        assert!(m[1].thread.as_ref().unwrap().also_in_room);
+        assert!(!m[2].thread.as_ref().unwrap().also_in_room);
+        let json = serde_json::to_value(&m[2]).unwrap();
+        assert!(json["thread"].get("alsoInRoom").is_none());
     }
 
     #[test]

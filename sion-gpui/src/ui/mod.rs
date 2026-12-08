@@ -364,6 +364,16 @@ enum UiAction {
     CloseThread,
     /// Envoie la saisie du module Fils dans le fil ouvert.
     SendThread,
+    /// Case « Envoyer aussi dans le salon » de la saisie du fil.
+    ThreadAlsoInRoom,
+    /// Joindre des fichiers au fil ouvert.
+    ThreadAttach,
+    /// Onglet de la liste des fils : « all », « followed » ou « unread ».
+    ThreadFilter(&'static str),
+    /// Suivre (`true`) ou ne plus suivre un fil, par son départ.
+    FollowThread(String, bool),
+    /// Réagir à un message depuis le module Fils.
+    ThreadReact(String),
     Edit(String),
     CancelReply,
     /// Flèche « aller tout en bas » : recolle la vue au dernier message, marque
@@ -740,6 +750,9 @@ struct PendingMessage {
     /// panneau du fil l'y affiche et le mode « Fils à part » le retire du
     /// salon. Un renvoi garde le même fil.
     thread: Option<String>,
+    /// Envoi au fil « aussi dans le salon » : visible dans le salon même en
+    /// « Fils à part ».
+    also_in_room: bool,
     error: Option<String>,
     server_event: Option<String>,
     /// Heure de l'envoi (ms) : place et regroupe la bulle comme un message.
@@ -771,6 +784,7 @@ fn retry_action(pending: &PendingMessage) -> Option<Action> {
         reply: reply.map(str::to_owned),
         edit: edit.map(str::to_owned),
         thread: pending.thread.clone(),
+        also_in_room: pending.also_in_room,
         transaction: transaction.to_owned(),
     })
 }
@@ -2518,6 +2532,7 @@ impl SionApp {
                         reply: Some(target.event),
                         edit: None,
                         thread: None,
+                        also_in_room: false,
                         transaction: uuid::Uuid::new_v4().to_string(),
                     });
                 } else {
@@ -2865,6 +2880,9 @@ impl SionApp {
                 });
                 let salon = timeline.salon.clone();
                 self.timelines.insert(salon.clone(), timeline);
+                // Avant que le repère du salon n'avance : un fil vu pour la
+                // première fois part du repère actuel du salon.
+                self.init_thread_markers(&salon);
                 if active {
                     self.fill_history(&salon);
                     // Le repère suit la vue : ce qui arrive dans le salon
@@ -3506,6 +3524,17 @@ impl SionApp {
             Event::Notice(message) => {
                 self.notice = Some((message, Instant::now()));
             }
+            Event::ThreadFilesPicked { room, root, paths } => {
+                self.thread_files_picked(room, root, paths);
+                cx.notify();
+            }
+            Event::ThreadFileDone { id, error } => {
+                self.thread_panel.uploads.retain(|upload| upload.id != id);
+                if let Some(error) = error {
+                    self.set_error(error);
+                }
+                cx.notify();
+            }
             Event::Preferences(preferences) => {
                 self.preferences = preferences;
                 self.palette = Palette::new(&self.preferences);
@@ -3887,13 +3916,23 @@ impl SionApp {
                 .formatted_body
                 .as_ref()
                 .is_some_and(|html| html.contains(self.user_id()));
-        let reply = message.reply_to.as_ref().is_some_and(|reply| {
+        let reply_to_me = message.reply_to.as_ref().is_some_and(|reply| {
             old.is_some_and(|timeline| {
                 timeline.messages.iter().any(|previous| {
                     previous.event_id == reply.event_id && previous.sender_id == self.user_id()
                 })
             })
         });
+        // Fils : une réponse dans un fil suivi notifie comme une réponse ; la
+        // citation de repli d'un fil non suivi n'en est pas une.
+        let reply = match &message.thread {
+            Some(thread) => {
+                let reads = self.thread_reads(&timeline.salon);
+                threads::thread_activity(&timeline.messages, &thread.root_id, &reads).followed
+                    || (!thread.falling_back && reply_to_me)
+            }
+            None => reply_to_me,
+        };
         #[cfg(feature = "native-voice")]
         let voice = self.voice.room.as_ref() == Some(&timeline.salon);
         #[cfg(not(feature = "native-voice"))]
@@ -4033,7 +4072,9 @@ impl SionApp {
         // Fils à part : un envoi dans un fil s'affiche dans le module Fils.
         let separate = self.threads_separate();
         self.pending.iter().filter(move |p| {
-            Some(p.room.as_str()) == room && p.edit.is_none() && !(separate && p.thread.is_some())
+            Some(p.room.as_str()) == room
+                && p.edit.is_none()
+                && !(separate && p.thread.is_some() && !p.also_in_room)
         })
     }
     fn next_request(&mut self) -> u64 {
@@ -5326,6 +5367,8 @@ impl SionApp {
                         } else {
                             "conversation".into()
                         };
+                        // Ce qui a été lu dans le salon l'a été dans ses fils.
+                        self.catch_up_thread_markers();
                         self.refresh_list();
                     }
                     "theme" => {
@@ -5769,6 +5812,7 @@ impl SionApp {
                     reply: self.reply.clone(),
                     edit: self.edit.clone(),
                     thread: thread.clone(),
+                    also_in_room: false,
                     error: None,
                     server_event: None,
                     created: chrono::Utc::now().timestamp_millis(),
@@ -5779,6 +5823,7 @@ impl SionApp {
                     reply: self.reply.take(),
                     edit: self.edit.take(),
                     thread,
+                    also_in_room: false,
                     transaction,
                 });
                 self.pin_ui.composer_target = None;
@@ -5843,9 +5888,40 @@ impl SionApp {
             UiAction::OpenThread(root) => self.open_thread(root, false, window, cx),
             UiAction::CloseThread => {
                 self.thread_panel.open = None;
+                // Fenêtre étroite : le fil couvrait le salon, la flèche y
+                // ramène.
+                if self.thread_panel.fullscreen {
+                    self.preferences.panels.retain(|panel| panel != "threads");
+                    self.persist();
+                }
                 cx.notify();
             }
             UiAction::SendThread => self.send_thread(window, cx),
+            UiAction::ThreadAlsoInRoom => {
+                self.thread_panel.also_in_room = !self.thread_panel.also_in_room;
+                cx.notify();
+            }
+            UiAction::ThreadAttach => self.pick_thread_files(),
+            UiAction::ThreadFilter(filter) => {
+                self.thread_panel.filter = threads::ThreadFilter::from_key(filter);
+                cx.notify();
+            }
+            UiAction::FollowThread(root, follow) => self.follow_thread(root, follow, cx),
+            UiAction::ThreadReact(event) => {
+                // Le sélecteur se cale sur la sonde `emoji-reaction-…` : celle
+                // du bouton du module, pas celle du salon.
+                let anchor = self
+                    .module_bounds
+                    .borrow()
+                    .get(&format!("thread-emoji-{event}"))
+                    .copied();
+                if let Some(anchor) = anchor {
+                    self.module_bounds
+                        .borrow_mut()
+                        .insert(format!("emoji-reaction-{event}"), anchor);
+                }
+                self.act(UiAction::EmojiPicker(event), window, cx);
+            }
             UiAction::Reply(event) => {
                 self.remember_preview_target(&event);
                 self.close_message_preview_if_open(window);
@@ -8326,6 +8402,20 @@ impl Render for SionApp {
                     "thread": p.thread,
                     "reply": p.reply,
                     "text": p.text,
+                    "also_in_room": p.also_in_room,
+                })).collect::<Vec<_>>(),
+                "also_in_room": self.thread_panel.also_in_room,
+                "filter": format!("{:?}", self.thread_panel.filter),
+                "uploads": self.thread_panel.uploads.iter().map(|u| &u.name).collect::<Vec<_>>(),
+                "fullscreen": self.thread_panel.fullscreen,
+                "markers": self.preferences.thread_read_markers,
+                "follow": self.preferences.thread_follow,
+                "unread": self.followed_threads_unread(),
+                "rows": self.listed_threads().into_iter().map(|(entry, activity)| json!({
+                    "root": entry.root_id,
+                    "followed": activity.followed,
+                    "unread": activity.unread,
+                    "mention": activity.mention,
                 })).collect::<Vec<_>>(),
             });
             interactions["account"] = json!({
@@ -8724,6 +8814,7 @@ mod pending_retry_tests {
             reply: Some("$parent".into()),
             edit: Some("$edite".into()),
             thread: None,
+            also_in_room: false,
             error: error.map(str::to_owned),
             server_event: None,
             created: 0,

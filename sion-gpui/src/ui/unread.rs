@@ -39,6 +39,27 @@ pub(super) fn compte_dans_espace(salon: &Salon) -> bool {
         && salon.membership != "invite"
 }
 
+/// Ce que les fils changent au compte, quand l'affichage est « Fils à part ».
+pub(super) struct ThreadPrefs<'a> {
+    pub separate: bool,
+    pub markers: &'a BTreeMap<String, i64>,
+    pub follow: &'a BTreeMap<String, bool>,
+}
+
+static NO_THREAD_MARKERS: BTreeMap<String, i64> = BTreeMap::new();
+static NO_THREAD_FOLLOW: BTreeMap<String, bool> = BTreeMap::new();
+
+impl Default for ThreadPrefs<'static> {
+    fn default() -> Self {
+        Self {
+            separate: false,
+            markers: &NO_THREAD_MARKERS,
+            follow: &NO_THREAD_FOLLOW,
+        }
+    }
+}
+
+#[cfg(test)]
 pub(super) fn compter(
     timelines: &HashMap<String, FilSalon>,
     markers: &BTreeMap<String, i64>,
@@ -47,6 +68,24 @@ pub(super) fn compter(
     active: Option<&str>,
     rooms: &[Salon],
     admin: Option<&str>,
+) -> Unread {
+    compter_fils(timelines, markers, fallback, me, active, rooms, admin, &ThreadPrefs::default())
+}
+
+/// [`compter`] selon l'affichage des fils. En « Fils à part », une réponse de
+/// fil ne se lit pas dans le salon : elle compte si son fil est suivi et
+/// qu'elle est plus récente que le repère de ce fil, sauf « envoyée aussi
+/// dans le salon », comptée comme un message du salon.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compter_fils(
+    timelines: &HashMap<String, FilSalon>,
+    markers: &BTreeMap<String, i64>,
+    fallback: i64,
+    me: &str,
+    active: Option<&str>,
+    rooms: &[Salon],
+    admin: Option<&str>,
+    threads: &ThreadPrefs<'_>,
 ) -> Unread {
     let mut unread = Unread::default();
     // On boucle sur les salons publiés, pas sur les fils chargés : Tauri ne
@@ -69,18 +108,36 @@ pub(super) fn compter(
             continue;
         };
         let marker = markers.get(&room.id).copied().unwrap_or(fallback);
-        let count = timeline
-            .messages
-            .iter()
-            .filter(|message| {
-                message.ts > marker
-                    && message.sender_id != me
-                    // Les réponses du robot de commandes ne sont pas des
-                    // messages : une salle où il est le seul expéditeur reste
-                    // à zéro.
-                    && !crate::notifications::is_admin_bot(&message.sender_id)
-            })
-            .count();
+        let reads = super::threads::ThreadReads {
+            me,
+            markers: threads.markers,
+            follow: threads.follow,
+            room_marker: marker,
+            separate: true,
+        };
+        let mut followed: HashMap<&str, bool> = HashMap::new();
+        let mut count = 0;
+        for message in &timeline.messages {
+            // Les réponses du robot de commandes ne sont pas des messages :
+            // une salle où il est le seul expéditeur reste à zéro.
+            if message.sender_id == me || crate::notifications::is_admin_bot(&message.sender_id) {
+                continue;
+            }
+            match message.thread.as_ref().filter(|t| threads.separate && !t.also_in_room) {
+                Some(thread) => {
+                    let root = thread.root_id.as_str();
+                    let suivi = *followed.entry(root).or_insert_with(|| {
+                        super::threads::thread_activity(&timeline.messages, root, &reads).followed
+                    });
+                    let repere = threads.markers.get(root).copied().unwrap_or(marker);
+                    if suivi && message.ts > repere {
+                        count += 1;
+                    }
+                }
+                None if message.ts > marker => count += 1,
+                None => {}
+            }
+        }
         if count > 0 {
             unread.rooms.insert(room.id.clone(), count);
         }
@@ -136,24 +193,39 @@ impl SionApp {
         self.preferences.last_seen_at = seen.max(newest);
         self.persist();
     }
-    pub(super) fn unread(&self) -> Unread {
-        // Repère des salons jamais ouverts : le dernier instant où l'utilisateur
-        // a lu quelque chose, d'une session à l'autre. Au tout premier
-        // lancement il n'existe pas, et on ne compte alors que ce qui arrive
-        // après le démarrage plutôt que tout l'historique rechargé.
-        let fallback = if self.preferences.last_seen_at > 0 {
+    /// Repère des salons jamais ouverts : le dernier instant où l'utilisateur
+    /// a lu quelque chose, d'une session à l'autre. Au tout premier
+    /// lancement il n'existe pas, et on ne compte alors que ce qui arrive
+    /// après le démarrage plutôt que tout l'historique rechargé.
+    pub(super) fn read_fallback(&self) -> i64 {
+        if self.preferences.last_seen_at > 0 {
             self.preferences.last_seen_at
         } else {
             self.started_at
-        };
-        compter(
+        }
+    }
+    /// Repère de lecture d'un salon (son repère, sinon le repère commun).
+    pub(super) fn room_marker(&self, room: &str) -> i64 {
+        self.preferences
+            .read_markers
+            .get(room)
+            .copied()
+            .unwrap_or_else(|| self.read_fallback())
+    }
+    pub(super) fn unread(&self) -> Unread {
+        compter_fils(
             &self.timelines,
             &self.preferences.read_markers,
-            fallback,
+            self.read_fallback(),
             self.user_id(),
             self.preferences.active_room.as_deref(),
             &self.rooms,
             self.admin_salon(),
+            &ThreadPrefs {
+                separate: self.threads_separate(),
+                markers: &self.preferences.thread_read_markers,
+                follow: &self.preferences.thread_follow,
+            },
         )
     }
 }
@@ -296,6 +368,75 @@ mod tests {
         );
         assert_eq!(unread.room("!a"), 0);
         assert_eq!(unread.space("!espace"), 1);
+    }
+
+    #[test]
+    fn fils_a_part_ne_compte_que_les_fils_suivis() {
+        let moi = "@moi:sion.test";
+        let reponse = |ts: i64, sender: &str, racine: &str, aussi: bool| {
+            let mut m = message("!a", sender, ts);
+            m.thread = Some(sion_matrix::DansFil {
+                root_id: racine.into(),
+                root_sender_id: None,
+                root_user: None,
+                root_text: None,
+                falling_back: true,
+                also_in_room: aussi,
+            });
+            m
+        };
+        let mut racine = message("!a", moi, 1_000);
+        racine.event_id = "$suivi".into();
+        let mut autre = message("!a", "@lou:sion.test", 1_100);
+        autre.event_id = "$autre".into();
+        let mut timelines = HashMap::new();
+        timelines.insert(
+            "!a".to_string(),
+            timeline(
+                "!a",
+                vec![
+                    racine,
+                    autre,
+                    // Fil lancé par moi : suivi, compté après son repère.
+                    reponse(3_000, "@alex:sion.test", "$suivi", false),
+                    reponse(4_000, "@alex:sion.test", "$suivi", false),
+                    // Fil non suivi : jamais compté…
+                    reponse(5_000, "@alex:sion.test", "$autre", false),
+                    // … sauf envoyé aussi dans le salon.
+                    reponse(6_000, "@alex:sion.test", "$autre", true),
+                ],
+            ),
+        );
+        let markers = BTreeMap::from([("!a".to_string(), 2_000)]);
+        let fils = BTreeMap::from([("$suivi".to_string(), 3_500)]);
+        let suivi = BTreeMap::new();
+        let rooms = vec![salon("!a")];
+        let conversation = compter(&timelines, &markers, 0, moi, None, &rooms, None);
+        assert_eq!(conversation.room("!a"), 4);
+        let separe = super::compter_fils(
+            &timelines,
+            &markers,
+            0,
+            moi,
+            None,
+            &rooms,
+            None,
+            &super::ThreadPrefs { separate: true, markers: &fils, follow: &suivi },
+        );
+        assert_eq!(separe.room("!a"), 2);
+        // Suivre l'autre fil à la main fait compter sa réponse.
+        let suivi = BTreeMap::from([("$autre".to_string(), true)]);
+        let separe = super::compter_fils(
+            &timelines,
+            &markers,
+            0,
+            moi,
+            None,
+            &rooms,
+            None,
+            &super::ThreadPrefs { separate: true, markers: &fils, follow: &suivi },
+        );
+        assert_eq!(separe.room("!a"), 3);
     }
 
     #[test]

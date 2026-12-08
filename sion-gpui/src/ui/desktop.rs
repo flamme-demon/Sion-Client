@@ -500,7 +500,14 @@ impl SionApp {
                 self.render_zone("left", window, cx)
             });
         }
-        conversation = conversation.child({
+        // Fenêtre étroite : un fil ouvert dans le module Fils d'une colonne
+        // couvre toute la conversation ; sa flèche ramène au salon.
+        let thread_fullscreen = width < layout::NARROW_WIDTH && self.thread_covers_chat();
+        self.thread_panel.fullscreen = thread_fullscreen;
+        conversation = conversation.child(if thread_fullscreen {
+            let _span = frame_trace::span("thread_fullscreen");
+            self.render_thread_fullscreen(window, cx)
+        } else {
             let _span = frame_trace::span("chat");
             self.render_chat(window, cx)
         });
@@ -510,7 +517,7 @@ impl SionApp {
                 self.render_zone("right", window, cx)
             });
         }
-        if width < layout::NARROW_WIDTH {
+        if width < layout::NARROW_WIDTH && !thread_fullscreen {
             for zone in ["left", "right"] {
                 if self.has_zone(zone) {
                     conversation = conversation.child(

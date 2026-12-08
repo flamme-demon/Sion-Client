@@ -260,6 +260,64 @@ impl Backend {
         Ok(())
     }
 
+    /// Fichier choisi dans le module Fils, envoyé tel quel à ce fil : même
+    /// limite que la saisie du salon, dimensions lues pour une image.
+    pub(crate) async fn send_thread_file(
+        &self,
+        room: &str,
+        root: &str,
+        path: &std::path::Path,
+        also_in_room: bool,
+    ) -> anyhow::Result<()> {
+        let limit = self.draft_limit().await;
+        let bytes = tokio::fs::read(path).await?;
+        let mib = |size: u64| format!("{:.1}", size as f64 / (1024. * 1024.));
+        anyhow::ensure!(
+            bytes.len() as u64 <= limit,
+            "{}",
+            crate::i18n::args(
+                "gpui.attachmentLimit",
+                &[("file", mib(bytes.len() as u64)), ("size", mib(limit))]
+            )
+        );
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+        let (largeur, hauteur) = if mime.starts_with("image/") {
+            image::ImageReader::new(std::io::Cursor::new(&bytes))
+                .with_guessed_format()
+                .ok()
+                .and_then(|reader| reader.into_dimensions().ok())
+                .map_or((None, None), |(w, h)| (Some(w), Some(h)))
+        } else {
+            (None, None)
+        };
+        let infos = sion_matrix::InfosMedia {
+            largeur,
+            hauteur,
+            duree_ms: None,
+            legende: None,
+            miniature: None,
+        };
+        let transaction = format!("sion-gpui-thread-file-{}", uuid::Uuid::new_v4());
+        self.core
+            .envoyer_fichier_dans_fil_transaction(
+                room,
+                root,
+                bytes,
+                &name,
+                &mime,
+                infos,
+                also_in_room,
+                Some(&transaction),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn discard_draft_file(&self, file: &DraftFile) {
         for path in file
             .thumbnail

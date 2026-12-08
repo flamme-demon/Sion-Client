@@ -17,9 +17,9 @@ les préférences GPUI) :
   porte un résumé (dernières personnes qui ont répondu, « 4 réponses ·
   dernière à 09:41 ») qui ouvre le fil.
 
-Le défaut est Conversation tant que les non-lus et notifications par fil
-n'existent pas : en Fils à part, une réponse arrivée dans un vieux fil ne se
-verrait qu'à son compteur.
+Le défaut reste Conversation : rien n'y est caché. Fils à part s'appuie sur
+le suivi et les non-lus par fil (plus bas) pour qu'une réponse dans un vieux
+fil ne passe pas inaperçue.
 
 ## Module Fils
 
@@ -30,9 +30,52 @@ les épinglés : il se place dans une zone et se règle dans la Disposition.
   fil dont le départ n'est pas chargé y figure par ses réponses.
 - Un fil ouvert : départ, « N réponses », réponses, et sa saisie
   « Répondre dans le fil… ». La flèche revient à la liste.
+- Onglets **Tous / Suivis / Non lus** ; chaque fil porte sa pastille :
+  « @ toi » (mention non lue), « N nouvelles », ou « Suivi ».
+- Un fil ouvert : bouton **Suivre / Suivi** dans son en-tête ; images,
+  fichiers (clic : aperçu) et réactions comme dans le salon, avec un bouton
+  de réaction par message.
 - La saisie envoie au fil sans viser de réponse
   (`CoeurMatrix::envoyer_dans_fil_transaction`) : `is_falling_back: true`,
   la dernière réponse du fil (ou le départ) citée pour les clients sans fils.
+- Le trombone joint des fichiers au fil
+  (`CoeurMatrix::envoyer_fichier_dans_fil_transaction`) : même limite de
+  taille que la saisie du salon, dimensions lues pour une image. Une ligne
+  « Envoi… » par fichier jusqu'à la fin de l'envoi.
+- En Fils à part, la case **Envoyer aussi dans le salon** (décochée après
+  chaque envoi).
+- Fenêtre étroite (moins de 1100 px, `layout::NARROW_WIDTH`) : un fil ouvert
+  depuis un module placé à gauche ou à droite couvre toute la conversation ;
+  la flèche ferme le fil et le module, et ramène au salon.
+
+## Suivi et non-lus
+
+On suit un fil qu'on a lancé, où l'on a répondu ou été mentionné ; « Suivre »
+et « Ne plus suivre » l'emportent (`thread_follow`). Chaque fil a son repère
+de lecture (`thread_read_markers`, départ → heure du dernier message lu),
+avancé quand le fil est affiché. Un fil vu pour la première fois part du
+repère de son salon ; passer de Conversation à Fils à part aligne tous les
+fils sur le repère de leur salon.
+
+- **Conversation** : lire le salon lit ses fils (repère = le plus récent des
+  deux). Les compteurs du salon ne changent pas.
+- **Fils à part** : une réponse de fil compte dans les non-lus du salon
+  seulement si son fil est suivi et qu'elle est plus récente que le repère du
+  fil ; une réponse « aussi dans le salon » compte comme un message du salon.
+  Le bouton Fils de l'en-tête porte un point quand un fil suivi du salon a du
+  nouveau.
+- **Notifications** : une réponse dans un fil suivi notifie comme une réponse
+  à soi ; la citation de repli d'un fil non suivi n'en est pas une.
+
+Repères et suivi sont locaux à GPUI (préférences), comme les non-lus des
+salons : ils ne passent pas par les accusés de lecture Matrix par fil.
+
+## Envoyer aussi dans le salon
+
+Une réponse de fil marquée `"com.sion.thread.also_in_room": true` (clé Sion,
+à côté de `m.relates_to`) reste une réponse du fil pour tout le monde. Les
+clients Sion en Fils à part l'affichent aussi dans le salon, avec le nom de
+son fil ; Element et les autres l'ignorent et la gardent dans le fil.
 
 ## Un seul « Répondre »
 
@@ -56,22 +99,32 @@ message de fil restent dans le fil.
   chargées, participants du plus récent au plus ancien, dernière réponse.
   Calculé avant le plafond de 500 messages ; une réponse plus ancienne que le
   fil chargé n'est pas comptée.
+- `DansFil.also_in_room` : marqueur « aussi dans le salon »
+  (`envoi::AUSSI_DANS_LE_SALON`), absent du JSON quand il est faux.
+- `envoi::lier_au_fil` pose la relation `m.thread` (et le marqueur) sur un
+  texte (`reponse_fil`) comme sur un média téléversé.
 - Une édition garde la relation d'origine, donc le fil.
 
 ## GPUI
 
-- `ui/threads.rs` : nom du fil, résumé, module Fils (liste, fil, saisie),
-  filtre des lignes du salon en Fils à part, écho local des envois au fil.
-- `PendingMessage.thread` / `Action::Send.thread` : le fil d'un envoi, connu
-  à l'envoi, gardé pour un renvoi.
+- `ui/threads.rs` : nom du fil, résumé, module Fils (liste, onglets, fil,
+  saisie, fichiers), activité d'un fil (`thread_activity` : suivi, non lues,
+  mention), filtre des lignes du salon en Fils à part, écho local des envois
+  au fil, fil en plein espace en fenêtre étroite.
+- `ui/unread.rs::compter_fils` : non-lus des salons selon l'affichage.
+- `PendingMessage.thread` / `.also_in_room`, `Action::Send.thread` /
+  `.also_in_room` : le fil d'un envoi, connu à l'envoi, gardé pour un renvoi.
+  `Action::SendThreadFile` : un fichier envoyé au fil.
 - Aperçus `parity-threads`, `parity-threads-en`, `parity-threads-separate`,
   et le réglage dans `parity-settings`, vérifiés par
   `build-scripts/check-gpui-threads.py`.
 
-## Étapes suivantes
+## Limites
 
-1. Non-lus et notifications par fil (accusés de lecture par fil), badge
-   « Suivi », onglets Suivis / Non lus de la liste.
-2. « Envoyer aussi dans le salon » depuis la saisie du fil, pièces jointes et
-   réactions dans le module Fils.
-3. Fenêtre étroite (moins de 900 px) : le fil remplace la conversation.
+- Les fils, leurs résumés et leurs non-lus ne portent que sur les messages
+  chargés du salon : une réponse plus ancienne que le fil chargé n'est pas
+  vue.
+- Les repères de lecture des fils restent sur la machine (pas d'accusés de
+  lecture Matrix par fil).
+- Tauri n'affiche pas les fils : il voit les réponses dans le salon, avec la
+  citation de repli.
