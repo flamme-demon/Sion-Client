@@ -439,6 +439,9 @@ def exercise(window, process, log, destination, suffixe=""):
     # Le « ! » de l'invitation dans la barre des Espaces : une vraie pastille.
     pastille = layout()[f"space-invite-badge-{INVITATION}"]
     assert pastille[2] >= 14 and pastille[3] >= 14, f"pastille d'invitation écrasée : {pastille}"
+    # Et un anneau d'accent autour de l'icône, plus large qu'elle.
+    anneau, icone = layout()[f"space-invite-ring-{INVITATION}"], layout()[f"space-{INVITATION}"]
+    assert anneau[2] > icone[2] and anneau[3] > icone[3], f"anneau d'invitation absent : {anneau} / {icone}"
     # Boîtes [x, y, largeur, hauteur].
     boites = layout()
     carte = boites["space-dialog"]

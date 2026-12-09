@@ -90,6 +90,10 @@ pub struct Service {
 }
 
 impl Service {
+    /// Notifications du bureau disponibles ici (Linux seulement pour
+    /// l'instant) : une annonce qui ne peut pas s'afficher n'est pas faite.
+    pub const SUPPORTED: bool = cfg!(target_os = "linux");
+
     #[cfg(target_os = "linux")]
     pub async fn show(
         &self,

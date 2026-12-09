@@ -923,6 +923,10 @@ pub struct SionApp {
     background_sliders: [Entity<SliderState>; 7],
     startup_room_applied: bool,
     hover_epoch: u64,
+    /// Fin de la pulsation autour des invitations d'Espace en attente.
+    invite_pulse_until: Option<std::time::Instant>,
+    /// La première liste de la session a déjà fait pulser les invitations.
+    invite_pulse_primed: bool,
     hover_closing: bool,
     hover_pointer: Point<Pixels>,
     recording_shortcut: Option<&'static str>,
@@ -1597,6 +1601,10 @@ impl SionApp {
             cx.subscribe(&username, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&server, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
+                // Retour sur Sion : les invitations en attente se signalent.
+                if window.is_window_active() {
+                    this.pulse_invitations(cx);
+                }
                 if !window.is_window_active() {
                     this.hover_epoch += 1;
                     this.hovered_voice = None;
@@ -1694,6 +1702,8 @@ impl SionApp {
             audio_settings_active: false,
             audio_level: 0.,
             hover_epoch: 0,
+            invite_pulse_until: None,
+            invite_pulse_primed: false,
             hover_closing: false,
             hover_pointer: point(px(0.), px(0.)),
             recording_shortcut: None,
@@ -2622,6 +2632,7 @@ impl SionApp {
                     self.incoming_links.rooms_seen = false;
                     self.incoming_links.resolving = None;
                     self.incoming_links.awaiting = None;
+                    self.invite_pulse_primed = false;
                 }
                 if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
@@ -2753,12 +2764,10 @@ impl SionApp {
                 self.restore_composer_files();
             }
             Event::Rooms(rooms) => {
-                let invitations = spaces::new_space_invitations(&self.rooms, &rooms, &self.preferences.knocked);
                 self.rooms = rooms;
                 self.incoming_links.rooms_seen = true;
-                for space in &invitations {
-                    self.notify_space_invitation(space);
-                }
+                // Avant `accept_knock_invites`, qui vide `knocked`.
+                self.announce_space_invitations(cx);
                 // Une invitation qui répond à ma demande d'accès s'accepte
                 // d'office (les Espaces attendraient sinon un clic).
                 self.accept_knock_invites();

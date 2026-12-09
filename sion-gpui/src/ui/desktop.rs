@@ -1063,6 +1063,7 @@ impl SionApp {
             })
             .when(!horizontal, |d| d.flex_col().overflow_y_scroll());
         let rooms: Vec<_> = self.rooms.iter().filter(|r| r.is_space).cloned().collect();
+        let pulse = self.invite_pulsing();
         for space in rooms {
             let selected = self.preferences.active_space.as_ref() == Some(&space.id);
             let pending = unread.space(&space.id);
@@ -1103,12 +1104,47 @@ impl SionApp {
                 .child(self.record_bounds(&format!("space-{}", space.id)))
                 .rounded_full()
                 .child(image)
-                // Le « ! » seul ne dit rien : le survol nomme l'invitation.
+                // Le « ! » seul ne dit rien : le survol nomme l'invitation, et
+                // un anneau d'accent l'entoure tant qu'elle attend.
                 .when(space.membership == "invite", |d| {
                     let texte = t_args("gpui.spaceInvitationPending", &[("space", space.name.clone())]);
+                    let anneau = format!("space-invite-ring-{}", space.id);
                     d.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(texte.clone()).build(window, cx)
                     })
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .left(px(-3.))
+                            .size(px(46.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(p.accent)
+                            .child(self.record_bounds(&anneau)),
+                    )
+                })
+                // Retour sur Sion ou invitation qui arrive : une onde part de
+                // l'anneau et s'efface, trois fois.
+                .when(space.membership == "invite" && pulse, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .rounded_full()
+                            .border_2()
+                            .border_color(p.accent)
+                            .with_animation(
+                                SharedString::from(format!("space-invite-pulse-{}", space.id)),
+                                Animation::new(Duration::from_millis(1600)).repeat(),
+                                |onde, delta| {
+                                    let marge = 3. + 7. * delta;
+                                    onde.top(px(-marge))
+                                        .left(px(-marge))
+                                        .size(px(40. + 2. * marge))
+                                        .opacity(0.9 * (1. - delta))
+                                },
+                            ),
+                    )
                 })
                 .on_mouse_down(
                     MouseButton::Right,

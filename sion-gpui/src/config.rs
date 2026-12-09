@@ -134,6 +134,9 @@ pub struct Preferences {
     /// la demande est acceptée d'office (un Espace invité attend sinon un
     /// clic dans le rail).
     pub knocked: Vec<String>,
+    /// Invitations à un Espace déjà annoncées par une notification : une
+    /// seule fois chacune, reçue Sion ouvert ou fermé.
+    pub announced_invites: Vec<String>,
     pub draft_files: BTreeMap<String, Vec<crate::composer::DraftFile>>,
     /// Identifiant WebRTC du micro et de la sortie choisis (vide : défaut),
     /// puis leur nom, pour les retrouver si Windows change l'identifiant
@@ -288,6 +291,7 @@ impl Default for Preferences {
             panel_positions: BTreeMap::new(),
             drafts: BTreeMap::new(),
             knocked: Vec::new(),
+            announced_invites: Vec::new(),
             draft_files: BTreeMap::new(),
             input_device: String::new(),
             output_device: String::new(),

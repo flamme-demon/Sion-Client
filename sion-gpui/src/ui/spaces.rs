@@ -753,8 +753,70 @@ impl SionApp {
         self.rooms.iter().any(|room| room.id == id && room.is_space && room.membership == "invite")
     }
 
-    /// Notification du bureau pour une invitation reçue pendant la session ;
-    /// un clic ouvre sa carte.
+    /// Annonce chaque invitation d'Espace une seule fois (notification et
+    /// pulsation), puis oublie celles qui ont reçu une réponse.
+    pub(super) fn announce_space_invitations(&mut self, cx: &mut Context<Self>) {
+        // Liste vide : démarrage ou déconnexion, elle ne dit rien des invitations.
+        if self.rooms.is_empty() {
+            return;
+        }
+        let nouvelles = unannounced_space_invitations(
+            &self.rooms,
+            &self.preferences.knocked,
+            &self.preferences.announced_invites,
+        );
+        let avant = self.preferences.announced_invites.len();
+        self.preferences
+            .announced_invites
+            .retain(|id| self.rooms.iter().any(|room| &room.id == id && room.membership == "invite"));
+        let mut modifie = avant != self.preferences.announced_invites.len();
+        // Sans notifications sur cette plateforme, rien n'est marqué annoncé :
+        // l'invitation le sera le jour où elles existeront. L'anneau et la
+        // pulsation la signalent en attendant.
+        if crate::notifications::Service::SUPPORTED {
+            for space in &nouvelles {
+                self.notify_space_invitation(space);
+                self.preferences.announced_invites.push(space.id.clone());
+                modifie = true;
+            }
+        }
+        if !nouvelles.is_empty() || !self.invite_pulse_primed {
+            self.invite_pulse_primed = true;
+            self.pulse_invitations(cx);
+        }
+        if modifie {
+            self.persist();
+        }
+    }
+
+    /// Quelques pulsations autour des invitations en attente, pas une boucle :
+    /// une animation permanente redessinerait la fenêtre sans fin.
+    pub(super) fn pulse_invitations(&mut self, cx: &mut Context<Self>) {
+        if !self.rooms.iter().any(|room| room.is_space && room.membership == "invite") {
+            return;
+        }
+        let fin = std::time::Instant::now() + INVITE_PULSE;
+        self.invite_pulse_until = Some(fin);
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(INVITE_PULSE).await;
+            let _ = view.update(cx, |this, cx| {
+                if this.invite_pulse_until == Some(fin) {
+                    this.invite_pulse_until = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// La pulsation est en cours.
+    pub(super) fn invite_pulsing(&self) -> bool {
+        self.invite_pulse_until.is_some_and(|fin| fin > std::time::Instant::now())
+    }
+
+    /// Notification du bureau pour une invitation jamais annoncée ; un clic
+    /// ouvre sa carte.
     pub(super) fn notify_space_invitation(&self, space: &Salon) {
         if !crate::notifications::should_notify(&self.preferences.notification_mode, true, false, false, false) {
             return;
@@ -3401,17 +3463,17 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
     })
 }
 
-/// Invitations à un Espace apparues depuis la liste précédente. La première
-/// liste de la session n'en annonce aucune (le « ! » les montre déjà), ni une
-/// invitation qui répond à ma demande d'accès : elle s'accepte d'office.
-pub(super) fn new_space_invitations(avant: &[Salon], apres: &[Salon], demandes: &[String]) -> Vec<Salon> {
-    if avant.is_empty() {
-        return Vec::new();
-    }
-    apres
+/// Durée de la pulsation des invitations : trois battements.
+const INVITE_PULSE: Duration = Duration::from_millis(4800);
+
+/// Invitations à un Espace jamais annoncées, reçues Sion ouvert ou fermé.
+/// Une invitation qui répond à ma demande d'accès s'accepte d'office : elle
+/// ne s'annonce pas.
+pub(super) fn unannounced_space_invitations(rooms: &[Salon], demandes: &[String], annoncees: &[String]) -> Vec<Salon> {
+    rooms
         .iter()
-        .filter(|room| room.is_space && room.membership == "invite" && !demandes.contains(&room.id))
-        .filter(|room| !avant.iter().any(|old| old.id == room.id && old.membership == "invite"))
+        .filter(|room| room.is_space && room.membership == "invite")
+        .filter(|room| !demandes.contains(&room.id) && !annoncees.contains(&room.id))
         .cloned()
         .collect()
 }
@@ -3451,7 +3513,7 @@ pub(super) fn space_conservation_fixture() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        SpaceTab, identifiant_complet, new_space_invitations, space_action_name, space_candidates, space_children, space_departure_plan,
+        SpaceTab, identifiant_complet, space_action_name, unannounced_space_invitations, space_candidates, space_children, space_departure_plan,
         space_link, space_pending_invitations, space_percent_encode, space_role_label,
         space_role_level, space_servers,
     };
@@ -3460,25 +3522,23 @@ mod tests {
     use sion_matrix::{Salon, UtilisateurVocal};
 
     #[test]
-    fn seule_une_invitation_nouvelle_est_annoncee() {
+    fn chaque_invitation_est_annoncee_une_fois() {
         let mut invitation = salon("!club", "Club", true);
         invitation.membership = "invite".into();
         let espace = salon("!equipe", "Équipe", true);
-        let annoncees = |avant: &[Salon], apres: &[Salon], demandes: &[String]| {
-            new_space_invitations(avant, apres, demandes).into_iter().map(|s| s.id).collect::<Vec<_>>()
+        let annoncees = |rooms: &[Salon], demandes: &[String], deja: &[String]| {
+            unannounced_space_invitations(rooms, demandes, deja).into_iter().map(|s| s.id).collect::<Vec<_>>()
         };
-        let apres = [espace.clone(), invitation.clone()];
-        // Première liste de la session : le « ! » suffit.
-        assert!(annoncees(&[], &apres, &[]).is_empty());
-        assert_eq!(annoncees(std::slice::from_ref(&espace), &apres, &[]), vec!["!club".to_owned()]);
-        // Déjà là à la liste précédente : pas une seconde fois.
-        assert!(annoncees(&apres, &apres, &[]).is_empty());
+        let rooms = [espace.clone(), invitation.clone()];
+        // Reçue Sion fermé ou ouvert : annoncée tant qu'elle ne l'a pas été.
+        assert_eq!(annoncees(&rooms, &[], &[]), vec!["!club".to_owned()]);
+        assert!(annoncees(&rooms, &[], &["!club".to_owned()]).is_empty());
         // Réponse à ma demande d'accès : acceptée d'office, sans annonce.
-        assert!(annoncees(std::slice::from_ref(&espace), &apres, &["!club".to_owned()]).is_empty());
+        assert!(annoncees(&rooms, &["!club".to_owned()], &[]).is_empty());
         // Une invitation à un salon n'est pas celle d'un Espace.
         let mut salon_invite = salon("!salon", "Salon", false);
         salon_invite.membership = "invite".into();
-        assert!(annoncees(std::slice::from_ref(&espace), &[espace.clone(), salon_invite], &[]).is_empty());
+        assert!(annoncees(&[espace, salon_invite], &[], &[]).is_empty());
     }
 
     #[test]
