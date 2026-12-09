@@ -511,6 +511,8 @@ enum UiAction {
     /// Modale des notes de la version proposée.
     UpdateNotes,
     UpdateNotesClose,
+    /// Croix de la bulle d'annonce d'une nouvelle version.
+    UpdateBubbleClose,
     /// Page GitHub de la release, dans le navigateur.
     UpdateReleasePage,
     UpdateBeta(bool),
@@ -6750,6 +6752,10 @@ impl SionApp {
                 self.close_update_notes();
                 cx.notify();
             }
+            UiAction::UpdateBubbleClose => {
+                self.close_update_bubble();
+                cx.notify();
+            }
             UiAction::UpdateReleasePage => self.open_update_release_page(),
             UiAction::UpdateBeta(enabled) => {
                 self.set_beta_updates(enabled);
@@ -8212,6 +8218,9 @@ impl Render for SionApp {
         // jamais être masquée par le panneau qu'elle vient justement alerter.
         root = root.child(self.render_verification_banner(window, cx));
         root = root.child(self.render_downloads_panel(window, cx));
+        // Sous les menus et les modales peints ensuite : la bulle ne masque
+        // jamais ce que l'on vient d'ouvrir.
+        root = root.child(self.render_update_bubble(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
         #[cfg(feature = "native-voice")]
         {

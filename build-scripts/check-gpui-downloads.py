@@ -5,6 +5,12 @@
 un exemple de chaque état (en cours, terminé, échec, fichier disparu).
 Échap le ferme, la pastille le rouvre, les filtres trient les lignes.
 
+`update-announce` (et `-en`, `-left`, `-top`, `-right`, `-bottom`) : une version
+proposée ouvre d'elle-même la bulle d'annonce à côté du bouton, sans le
+panneau. Elle ne chevauche pas la barre des espaces, s'aligne sur le bouton
+dans les quatre positions, garde sa place sous les nouveautés ; sa croix ou
+l'ouverture du panneau la referment pour la session, le point reste.
+
 `parity-chat-attachments` : une image du chat, servie en local, ouverte puis
 « Enregistrer » deux fois. Les deux fichiers arrivent dans le dossier imposé
 (`SION_GPUI_DOWNLOAD_DIR`), le second sans écraser le premier, la pastille
@@ -135,6 +141,57 @@ def fixture(window, process, log, destination):
     print(f"OK {scenario} : états, Échap, réouverture, filtres et retrait", flush=True)
 
 
+def announce(window, process, log, destination):
+    """Bulle d'annonce : seule, ancrée au bouton, refermée pour la session."""
+    scenario = destination.name
+    profile, layout, wait, click, key, capture, entries = harness(window, process, log, destination)
+    wait(lambda: "update-bubble" in layout(), "la bulle d'annonce n'apparaît pas")
+    data = layout()
+    for name in ("update-bubble-install", "update-bubble-notes", "update-bubble-close", "downloads-badge-update"):
+        assert name in data, f"{name} absent"
+    assert "downloads-panel" not in data, "le panneau s'ouvre avec la bulle"
+    assert "update-bubble-later" not in data, "« Plus tard » est réservé au panneau"
+    bubble, rail, button = data["update-bubble"], data["espaces"], data["downloads-button"]
+    apart = (bubble[0] >= rail[0] + rail[2] or rail[0] >= bubble[0] + bubble[2]
+             or bubble[1] >= rail[1] + rail[3] or rail[1] >= bubble[1] + bubble[3])
+    assert apart, ("bulle posée sur la barre des espaces", bubble, rail)
+    if rail[2] > rail[3]:
+        # Barre horizontale : la bulle déborde sous (ou sur) le bouton.
+        assert bubble[0] < button[0] + button[2] and button[0] < bubble[0] + bubble[2], (bubble, button)
+        gap = bubble[1] - (rail[1] + rail[3]) if bubble[1] > rail[1] else rail[1] - (bubble[1] + bubble[3])
+    else:
+        # Barre verticale : bord bas aligné sur celui du bouton.
+        assert abs(bubble[1] + bubble[3] - (button[1] + button[3])) <= 1, (bubble, button)
+        gap = bubble[0] - (rail[0] + rail[2]) if bubble[0] > rail[0] else rail[0] - (bubble[0] + bubble[2])
+    assert 4 <= gap <= 12, ("bulle décollée de la barre", gap, bubble, rail)
+    capture(scenario)
+
+    if scenario == "update-announce":
+        click("update-bubble-notes")
+        wait(lambda: "update-notes-card" in layout(), "« Voir les nouveautés » n'ouvre pas les notes")
+        key("Escape")
+        wait(lambda: "update-notes-card" not in layout(), "Échap ne ferme pas les notes")
+        assert "update-bubble" in layout(), "la bulle disparaît après les nouveautés"
+        click("update-bubble-close")
+        wait(lambda: "update-bubble" not in layout(), "la croix ne ferme pas la bulle")
+        assert "downloads-badge-update" in layout(), "la croix éteint aussi le point"
+        capture(f"{scenario}-closed")
+        print(f"OK {scenario} : bulle ancrée, nouveautés, croix, point conservé", flush=True)
+    elif scenario == "update-announce-en":
+        click("downloads-button")
+        wait(lambda: "downloads-panel" in layout() and "update-bubble" not in layout(),
+             "le panneau ne remplace pas la bulle")
+        assert "downloads-update" in layout(), "carte de mise à jour absente du panneau"
+        key("Escape")
+        wait(lambda: "downloads-panel" not in layout(), "Échap ne ferme pas le panneau")
+        time.sleep(0.5)
+        assert "update-bubble" not in layout(), "la bulle revient après le panneau"
+        assert "downloads-badge-update" in layout(), "le point s'éteint sans « Plus tard »"
+        print(f"OK {scenario} : le panneau ouvert vaut annonce, le point reste", flush=True)
+    else:
+        print(f"OK {scenario} : bulle ancrée au bouton", flush=True)
+
+
 def save(window, process, log, destination):
     """Enregistrer une image du chat, deux fois, dans le dossier imposé."""
     profile, layout, wait, click, key, capture, entries = harness(window, process, log, destination)
@@ -167,12 +224,19 @@ if __name__ == "__main__":
     assert os.environ.get("SION_GPUI_HEADLESS"), "lancer via run-gpui-headless.py (Xvfb privé)"
     destination = ROOT / "sion-gpui/artifacts/downloads"
     destination.mkdir(parents=True, exist_ok=True)
-    wanted = sys.argv[1:] or ["downloads", "downloads-en", "save"]
+    announces = ["update-announce", "update-announce-en", "update-announce-left",
+                 "update-announce-top", "update-announce-right", "update-announce-bottom"]
+    wanted = sys.argv[1:] or ["downloads", "downloads-en", *announces, "save"]
     for scenario in ("downloads", "downloads-en"):
         if scenario in wanted:
             target = destination / scenario
             target.mkdir(exist_ok=True)
             ui.run_scenario(BINARY, target, scenario, exercise=fixture)
+    for scenario in announces:
+        if scenario in wanted:
+            target = destination / scenario
+            target.mkdir(exist_ok=True)
+            ui.run_scenario(BINARY, target, scenario, exercise=announce)
     if "save" in wanted:
         server = ThreadingHTTPServer(("127.0.0.1", 0), Images)
         threading.Thread(target=server.serve_forever, daemon=True).start()

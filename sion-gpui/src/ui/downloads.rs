@@ -576,6 +576,9 @@ impl SionApp {
         self.downloads.open = !self.downloads.open;
         if self.downloads.open {
             self.downloads.failed_unseen = false;
+            // La carte de la mise à jour est sous les yeux : la bulle
+            // d'annonce a fait son travail.
+            self.update.mark_announced();
         }
     }
 

@@ -1321,6 +1321,7 @@ const LAYOUT_ANCHORS: &[&str] = &[
     "channels",
     "chat",
     "chat-message-list",
+    "downloads-button",
     "global-error",
     "header",
     "main",

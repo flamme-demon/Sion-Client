@@ -810,7 +810,9 @@
       "megabytes": "{{value}} Mo",
       "notPackaged": "Mise à jour en place indisponible : ce Sion n’a été lancé ni depuis son installeur ni depuis son AppImage. « Télécharger » ouvre la page de la version.",
       "badSignature": "Signature invalide, paquet refusé",
-      "readOnly": "Dossier non modifiable :"
+      "readOnly": "Dossier non modifiable :",
+      "announceTitle": "Nouvelle version de Sion",
+      "announceHint": "Elle reste disponible dans Téléchargements."
     },
     "access": {
       "serverPlaceholder": "Serveur",

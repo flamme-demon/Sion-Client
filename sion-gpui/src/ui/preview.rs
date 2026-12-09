@@ -641,6 +641,30 @@ impl SionApp {
         // non-lus et son agrégation par espace, sans toucher au salon actif.
         // Centre de téléchargements ouvert : mise à jour proposée et un
         // exemple de chaque état (downloads.rs), données fictives.
+        // Bulle d'annonce d'une version bêta, panneau fermé (update_banner.rs) ;
+        // `-left`, `-top`, `-right` et `-bottom` déplacent la barre des espaces.
+        if let Some(variant) = scenario.strip_prefix("update-announce") {
+            if variant == "-en" {
+                self.preferences.language = "en".into();
+                self.refresh_language(window, cx);
+            }
+            if let Some(position) = ["left", "top", "right", "bottom"]
+                .into_iter()
+                .find(|position| variant == format!("-{position}"))
+            {
+                self.preferences.layout.navigation_position = position.into();
+            }
+            self.update.info = Some(crate::updater::UpdateInfo {
+                version: "2.1.0-beta.4".into(),
+                channel: "beta",
+                package_name: "Sion_Client-2.1.0-beta.4-x86_64.AppImage".into(),
+                package_url: String::new(),
+                package_size: 98_000_000,
+                signature_url: String::new(),
+                release_url: String::new(),
+                notes: "## Nouveautés\n\n- Bulle d'annonce des mises à jour".into(),
+            });
+        }
         if scenario == "downloads" || scenario == "downloads-en" {
             if scenario.ends_with("-en") {
                 self.preferences.language = "en".into();

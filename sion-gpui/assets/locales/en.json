@@ -810,7 +810,9 @@
       "megabytes": "{{value}} MB",
       "notPackaged": "In-place update unavailable: this Sion was started neither from its installer nor from its AppImage. “Download” opens the release page.",
       "badSignature": "Invalid signature, package rejected",
-      "readOnly": "Read-only folder:"
+      "readOnly": "Read-only folder:",
+      "announceTitle": "New version of Sion",
+      "announceHint": "It stays available in Downloads."
     },
     "access": {
       "serverPlaceholder": "Server",
