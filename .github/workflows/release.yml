@@ -579,9 +579,6 @@ jobs:
           fi
           python3 build-scripts/check-gpui-package.py --no-gui
 
-      - name: Cross-build sion_video.dll and run the Wine smoke test
-        run: bash build-scripts/build-gpui-video-win.sh --smoke
-
       # L'archive vérifiée ci-dessus reste interne : la release publie
       # l'AppImage, qui se met à jour en se remplaçant (updater.rs).
       - name: Build the AppImage
@@ -595,6 +592,63 @@ jobs:
             dist/gpui/sion-gpui-x86_64.AppImage
             dist/gpui/sion-gpui-x86_64.AppImage.sha256
           if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # Module vidéo Windows (sion_video.dll), cross-compilé sous Linux contre le
+  # FFmpeg statique win64. Job à part, en parallèle du paquet Linux : le job
+  # Windows n'attend que lui (~4 min) et non tout le paquet Linux (~20-30 min).
+  # Le cache FFmpeg n'est que relu ici : build-gpui-linux le construit
+  # (linux64 + win64) et l'enregistre quand il manque.
+  # -------------------------------------------------------------------------
+  build-gpui-video-win:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # Même liste que build-gpui-linux : si le cache FFmpeg manque, le
+      # FFmpeg win64 se construit ici avec les mêmes outils.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config nasm curl patchelf python3 meson \
+            ninja-build cmake xz-utils unzip wine64 \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            libc6-dev linux-libc-dev zlib1g-dev
+
+      # libclang de bindgen : la même version que le paquet Linux.
+      - name: Install clang 21
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-21 libclang-21-dev
+          echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-gnu
+
+      - name: Restore FFmpeg statique (sources + prefixe)
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/sion-gpui/ffmpeg-static
+          key: ${{ runner.os }}-ffmpeg-static-9.0.2-${{ hashFiles('build-scripts/build-ffmpeg-static.sh') }}
+          restore-keys: ${{ runner.os }}-ffmpeg-static-9.0.2-
+
+      - name: Build FFmpeg 9.0.2 statique (win64)
+        run: bash build-scripts/build-ffmpeg-static.sh win64
+
+      - name: Composants FFmpeg win64 (filtres, codecs, conteneurs, indev)
+        run: python3 build-scripts/check-ffmpeg-lite.py ~/.cache/sion-gpui/ffmpeg-static/win64/prefix
+
+      - name: Cross-build sion_video.dll and run the Wine smoke test
+        run: bash build-scripts/build-gpui-video-win.sh --smoke
 
       # Fichiers d'un même dossier : l'artefact est plat (sion_video.dll et
       # ses traces à la racine), ce que le job Windows attend.
@@ -610,11 +664,11 @@ jobs:
 
   # -------------------------------------------------------------------------
   # GPUI Windows : sion-gpui.exe (MSVC) avec les codecs NVIDIA, le module
-  # vidéo du job Linux et les DLL de transcription ; package-gpui.ps1 vérifie
-  # le contenu et produit sion-gpui-windows-x64.zip.
+  # vidéo de build-gpui-video-win et les DLL de transcription ;
+  # package-gpui.ps1 vérifie le contenu et produit sion-gpui-windows-x64.zip.
   # -------------------------------------------------------------------------
   build-gpui-windows:
-    needs: build-gpui-linux
+    needs: build-gpui-video-win
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
