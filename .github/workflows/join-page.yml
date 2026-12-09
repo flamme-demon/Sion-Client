@@ -1,0 +1,47 @@
+name: Page d'invitation
+
+# join.sionchat.fr : la page qui ouvre les liens d'invitation (web/join).
+# Domaine et HTTPS sont réglés dans Settings › Pages ; l'environnement
+# github-pages n'accepte que main.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/join/**'
+      - 'public/branding/logo.webp'
+      - 'public/branding/favicon.png'
+      - 'public/fonts/**'
+      - 'build-scripts/build-join-page.sh'
+      - '.github/workflows/join-page.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash build-scripts/build-join-page.sh _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

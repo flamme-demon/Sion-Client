@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Invitation Sion</title>
+<meta name="claude:search" content="Page d'invitation de Sion Client : elle lit un lien Matrix (salon, espace ou personne), affiche un aperçu du salon et propose de l'ouvrir dans Sion ou dans une autre application Matrix. Interface sombre aux couleurs de l'application, avec le logo du chat à capuche. Équivalent de matrix.to pour Sion.">
+<meta name="description" content="Ouvre une invitation Matrix dans Sion, ou dans l'application Matrix de ton choix.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img src="logo.webp" alt="" width="40" height="40"><span>Sion</span></a>
+  <div class="lang" role="group" aria-label="Langue">
+    <button type="button" data-lang="fr" lang="fr">FR</button>
+    <button type="button" data-lang="en" lang="en">EN</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <noscript><p class="card">Cette page a besoin de JavaScript pour lire le lien d'invitation.</p></noscript>
+
+  <section class="invite" id="invite" hidden>
+    <article class="card target" aria-live="polite">
+      <div class="head">
+        <div class="mono big" id="mono" aria-hidden="true"></div>
+        <div class="names">
+          <h1 id="name"></h1>
+          <p class="addr"><span id="addr"></span>
+            <button type="button" class="icon" id="copy-addr" data-t-label="copyAddr">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>
+            </button>
+          </p>
+        </div>
+      </div>
+      <ul class="facts" id="facts"></ul>
+      <p class="topic" id="topic" hidden></p>
+      <p class="note" id="note" hidden></p>
+
+      <div class="night" id="sion">
+        <div class="night-head">
+          <img src="logo.webp" alt="" width="52" height="52">
+          <div><strong>Sion</strong><span data-t="sionTag">Salons texte et vocaux, partage d'écran, chiffrement de bout en bout.</span></div>
+        </div>
+        <div class="actions">
+          <a class="btn primary" id="open-sion" href="#" data-t="openSion">Ouvrir dans Sion</a>
+          <button type="button" class="btn ghost" id="copy-link" data-t="copyLink">Copier le lien</button>
+        </div>
+        <p class="hint" id="open-hint" hidden data-t="openHint">Rien ne s'est ouvert ? Installe Sion, lance-le une fois, puis rouvre ce lien.</p>
+        <p class="hint" id="user-hint" hidden data-t="userHint">Dans Sion, écris à cette personne avec « Écrire à un identifiant Matrix ».</p>
+        <div class="get" data-get></div>
+      </div>
+    </article>
+
+    <aside class="card others">
+      <h2 data-t="othersTitle">Autres applications Matrix</h2>
+      <p class="lead" data-t="othersLead">Cette invitation est un lien Matrix : toute application compatible peut l'ouvrir.</p>
+      <ul class="clients" id="clients"></ul>
+      <details class="elsewhere" id="elsewhere" hidden>
+        <summary id="elsewhere-title"></summary>
+        <ul class="clients" id="clients-elsewhere"></ul>
+      </details>
+      <p class="more"><a href="https://matrix.org/ecosystem/clients/" rel="noopener" data-t="allClients">Toutes les applications Matrix sur matrix.org</a></p>
+    </aside>
+  </section>
+
+  <section class="home" id="home" hidden>
+    <div class="card welcome">
+      <h1 data-t="homeTitle">Les invitations Sion s'ouvrent ici</h1>
+      <p class="lead" data-t="homeLead">Un lien d'invitation mène à un salon, à un espace ou à une personne sur Matrix. Ouvre-le dans Sion, ou dans l'application Matrix de ton choix.</p>
+      <p class="error" id="home-error" hidden data-t="badLink">Ce lien n'est pas une invitation : il faut l'adresse d'un salon, d'un espace ou d'une personne.</p>
+      <form id="paste" autocomplete="off">
+        <label for="paste-input" data-t="pasteLabel">Lien d'invitation ou adresse</label>
+        <div class="row">
+          <input id="paste-input" name="link" type="text" inputmode="url" spellcheck="false" placeholder="https://matrix.to/#/#salon:serveur">
+          <button class="btn primary" type="submit" data-t="pasteGo">Afficher</button>
+        </div>
+      </form>
+      <p class="aside" data-t="homeHow">Dans Sion, « Copier le lien d'invitation » dans le menu d'un salon ou d'un espace donne un lien vers cette page.</p>
+    </div>
+    <div class="night showcase">
+      <img class="wordmark" src="logo.webp" alt="" width="128" height="128">
+      <h2>Sion</h2>
+      <p data-t="sionTag">Salons texte et vocaux, partage d'écran, chiffrement de bout en bout.</p>
+      <div class="get" data-get></div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p data-t="privacy">Aucun suivi : ton navigateur demande l'aperçu directement au serveur du salon.</p>
+  <p><a href="https://github.com/flamme-demon/Sion-Client" rel="noopener" data-t="source">Code source</a></p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
