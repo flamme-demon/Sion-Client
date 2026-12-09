@@ -1,7 +1,9 @@
 //! Liens d'invitation reçus du système (deep_links.rs) : navigateur, page
 //! https://join.sionchat.fr ou relancement de Sion avec un lien.
 //!
-//! - Salon ou espace déjà rejoint : Sion y va directement.
+//! - Salon ou espace déjà rejoint : Sion y va directement (un alias est
+//!   d'abord résolu par le serveur, sans rejoindre), et ferme Découvrir
+//!   s'il était resté ouvert sur un lien précédent.
 //! - Sinon, Découvrir s'ouvre avec le lien dans « Rejoindre » : rejoindre
 //!   reste un geste de l'utilisateur, jamais l'effet d'un clic sur une page.
 //! - Sans session prête (connexion, inscription en attente de validation,
@@ -24,6 +26,11 @@ pub(super) struct IncomingLinks {
     pub(super) pending: Option<PendingLink>,
     /// La liste des salons de la session est arrivée (compte vide compris).
     pub(super) rooms_seen: bool,
+    /// Lien en cours de résolution auprès du serveur : requête et lien.
+    pub(super) resolving: Option<(u64, PendingLink)>,
+    /// Salon rejoint d'après le serveur, pas encore dans la liste locale (la
+    /// première publication suit la connexion) : requête, salon et lien.
+    pub(super) awaiting: Option<(u64, String, PendingLink)>,
 }
 
 impl IncomingLinks {
@@ -39,6 +46,8 @@ impl IncomingLinks {
         Self {
             pending,
             rooms_seen: false,
+            resolving: None,
+            awaiting: None,
         }
     }
 
@@ -59,6 +68,26 @@ impl IncomingLinks {
 fn fresh(pending: &PendingLink, now: i64) -> bool {
     (now - pending.received_at) < PENDING_LIFETIME_MS
         && crate::backend::adresse_espace(&pending.link).is_ok()
+}
+
+/// Attente de la première liste de salons après la connexion.
+const AWAIT_PUBLICATION: Duration = Duration::from_secs(20);
+
+/// Salon ou espace rejoint portant cet identifiant.
+fn joined_room(rooms: &[Salon], id: &str) -> Option<Salon> {
+    rooms.iter().find(|room| room.id == id && room.membership == "join").cloned()
+}
+
+/// Une bibliothèque de sons n'est pas un salon de la liste : son lien mène à
+/// l'espace qui la porte (sa bibliothèque, sinon l'un de ses salons).
+fn library_space(rooms: &[Salon], library: &Salon) -> Option<Salon> {
+    let joined_space = |room: &&Salon| room.is_space && room.membership == "join";
+    rooms
+        .iter()
+        .filter(joined_space)
+        .find(|space| space.board_room_id.as_deref() == Some(library.id.as_str()))
+        .or_else(|| rooms.iter().filter(joined_space).find(|space| space.space_children.contains(&library.id)))
+        .cloned()
 }
 
 /// Espace où montrer le salon : les messages privés, l'espace courant s'il
@@ -148,7 +177,22 @@ impl SionApp {
     /// Ouvre le lien en attente dès que la session le permet ; appelé après
     /// chaque événement du backend et à la fin de l'assistant d'accueil.
     pub(super) fn open_pending_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let publie = self
+            .incoming_links
+            .awaiting
+            .as_ref()
+            .and_then(|(_, room, _)| joined_room(&self.rooms, room));
+        if let (Some(room), Some((_, _, pending))) = (publie, self.incoming_links.awaiting.take()) {
+            self.open_joined_link(room, &pending.link, window, cx);
+        }
         if self.incoming_links.pending.is_none() || !self.links_ready() {
+            return;
+        }
+        // L'espace de travail s'affiche dès la reconnexion, avant que la
+        // session puisse interroger le serveur : le lien attend « connecté ».
+        if self.incoming_links.pending.as_ref().is_some_and(|pending| self.needs_server(&pending.link))
+            && matches!(self.connection, EtatConnexion::Connexion)
+        {
             return;
         }
         let Some(pending) = self.incoming_links.pending.take() else {
@@ -159,39 +203,124 @@ impl SionApp {
         let Ok(address) = crate::backend::adresse_espace(&pending.link) else {
             return;
         };
-        let joined = self
-            .rooms
-            .iter()
-            .find(|room| room.id == address.adresse && room.membership == "join")
-            .cloned();
-        if let Some(room) = joined {
-            if room.is_space {
-                self.act(UiAction::Space(Some(room.id.clone())), window, cx);
-                self.log_preview_link(&pending.link, "space");
-            } else {
-                let space = space_for_room(&self.rooms, &room, self.preferences.active_space.as_deref());
-                if self.preferences.active_space != space {
-                    self.act(UiAction::Space(space), window, cx);
-                }
-                self.act(UiAction::Room(room.id.clone()), window, cx);
-                self.log_preview_link(&pending.link, "room");
-            }
-            cx.notify();
+        if let Some(room) = joined_room(&self.rooms, &address.adresse) {
+            self.open_joined_link(room, &pending.link, window, cx);
             return;
         }
-        // Pas encore membre (ou alias) : « Rejoindre » prérempli dans
-        // Découvrir ; le serveur tranchera entre salon, espace et demande.
+        // Un alias ne dit pas son salon, et la liste locale peut ne pas être
+        // encore publiée : le serveur dit où mène le lien, et
+        // `link_target_event` reprend avec la réponse. Serveur injoignable :
+        // Découvrir tout de suite, le lien y reste prérempli.
+        if self.needs_server(&pending.link) && matches!(self.connection, EtatConnexion::Connecte { .. }) {
+            let id = self.next_request();
+            self.backend.dispatch(Action::Query {
+                id,
+                kind: Query::LinkTarget,
+                room: String::new(),
+                term: pending.link.clone(),
+            });
+            self.incoming_links.resolving = Some((id, pending));
+            return;
+        }
+        self.open_link_in_discover(&pending.link, window, cx);
+    }
+
+    /// Salon ou alias absent de la liste locale : seul le serveur sait s'il
+    /// est rejoint.
+    fn needs_server(&self, link: &str) -> bool {
+        !self.preview_mode
+            && crate::backend::adresse_espace(link).is_ok_and(|address| {
+                address.adresse.starts_with(['#', '!']) && joined_room(&self.rooms, &address.adresse).is_none()
+            })
+    }
+
+    /// Réponse à la résolution d'un alias ; `true` si l'événement lui revenait.
+    pub(super) fn link_target_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (id, data, error) = match event {
+            Event::Completed { id, data } => (*id, Some(data), None),
+            Event::Failed { id: Some(id), message } => (*id, None, Some(message)),
+            _ => return false,
+        };
+        let Some((_, pending)) = self.incoming_links.resolving.take_if(|(expected, _)| *expected == id) else {
+            return false;
+        };
+        match (data, error) {
+            (Some(data), _) => log::info!(
+                "[Sion][liens] {} mène à {} ({})",
+                pending.link,
+                data["room"].as_str().unwrap_or("?"),
+                data["membership"].as_str().unwrap_or("jamais vu")
+            ),
+            (None, Some(message)) => log::warn!("[Sion][liens] {} non résolu : {message}", pending.link),
+            _ => {}
+        }
+        let rejoint = data
+            .filter(|data| data["membership"] == "join")
+            .and_then(|data| data["room"].as_str())
+            .map(str::to_owned);
+        match rejoint.as_deref().map(|room| (room, joined_room(&self.rooms, room))) {
+            Some((_, Some(room))) => self.open_joined_link(room, &pending.link, window, cx),
+            // Rejoint, mais la liste locale n'est pas encore publiée (lien
+            // qui a lancé Sion) : il s'ouvre dès qu'elle l'est.
+            Some((room, None)) => self.await_joined_link(id, room.to_owned(), pending, window, cx),
+            // Pas membre, ou serveur muet : Découvrir, où « Rejoindre »
+            // redemandera et donnera l'erreur s'il le faut.
+            None => self.open_link_in_discover(&pending.link, window, cx),
+        }
+        true
+    }
+
+    /// Attend la publication d'un salon rejoint ; Découvrir après
+    /// `AWAIT_PUBLICATION` si la liste ne vient pas.
+    fn await_joined_link(&mut self, id: u64, room: String, pending: PendingLink, window: &mut Window, cx: &mut Context<Self>) {
+        self.incoming_links.awaiting = Some((id, room, pending));
+        cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(AWAIT_PUBLICATION).await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                if let Some((_, _, pending)) = this.incoming_links.awaiting.take_if(|(attendu, _, _)| *attendu == id) {
+                    log::warn!("[Sion][liens] {} : salon toujours absent de la liste, Découvrir", pending.link);
+                    this.open_link_in_discover(&pending.link, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_joined_link(&mut self, room: Salon, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let room = if room.is_soundboard { library_space(&self.rooms, &room).unwrap_or(room) } else { room };
+        // Découvrir, resté ouvert sur un lien précédent, cacherait le salon.
+        if matches!(self.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Page(Page::Discover))) {
+            self.overlay = None;
+            self.previous_overlay = None;
+        }
+        if room.is_space {
+            self.act(UiAction::Space(Some(room.id.clone())), window, cx);
+            self.log_preview_link(link, "space");
+        } else {
+            let space = space_for_room(&self.rooms, &room, self.preferences.active_space.as_deref());
+            if self.preferences.active_space != space {
+                self.act(UiAction::Space(space), window, cx);
+            }
+            self.act(UiAction::Room(room.id.clone()), window, cx);
+            self.log_preview_link(link, "room");
+        }
+        cx.notify();
+    }
+
+    /// Pas encore membre : « Rejoindre » prérempli dans Découvrir ; le
+    /// serveur tranchera entre salon, espace et demande.
+    fn open_link_in_discover(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_page(Page::Discover, window, cx);
         if let Some(directory) = &mut self.directory {
             if directory.address_request.is_none() {
                 directory.address_result = None;
-                let link = pending.link.clone();
+                let value = link.to_owned();
                 directory
                     .address
-                    .update(cx, |input, cx| input.set_value(link, window, cx));
+                    .update(cx, |input, cx| input.set_value(value, window, cx));
             }
         }
-        self.log_preview_link(&pending.link, "discover");
+        self.log_preview_link(link, "discover");
         cx.notify();
     }
 
@@ -308,7 +437,7 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{fresh, space_for_room, IncomingLinks, PendingLink, PENDING_LIFETIME_MS};
+    use super::{fresh, library_space, space_for_room, IncomingLinks, PendingLink, PENDING_LIFETIME_MS};
     use sion_matrix::Salon;
 
     fn salon(id: &str, space: bool, children: &[&str], dm: bool) -> Salon {
@@ -335,6 +464,20 @@ mod tests {
             knock_requests: 0,
             invited_by: None,
         }
+    }
+
+    #[test]
+    fn une_bibliotheque_de_sons_mene_a_son_espace() {
+        let mut library = salon("!sons", false, &[], false);
+        library.is_soundboard = true;
+        let mut proprietaire = salon("!equipe", true, &[], false);
+        proprietaire.board_room_id = Some("!sons".into());
+        let voisin = salon("!voisin", true, &["!sons"], false);
+        let rooms = vec![voisin.clone(), proprietaire, library.clone()];
+        assert_eq!(library_space(&rooms, &library).map(|s| s.id), Some("!equipe".into()));
+        let sans_proprietaire = vec![voisin, library.clone()];
+        assert_eq!(library_space(&sans_proprietaire, &library).map(|s| s.id), Some("!voisin".into()));
+        assert_eq!(library_space(std::slice::from_ref(&library), &library), None);
     }
 
     #[test]

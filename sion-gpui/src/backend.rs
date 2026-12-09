@@ -94,6 +94,9 @@ pub enum Query {
     /// Conversations privées vides (règle du client Tauri) : seules les
     /// conversations dont je suis le dernier membre, sans participant vocal.
     CleanDms,
+    /// Où mène un lien d'invitation (`term`) : salon, espace et adhésion,
+    /// sans le rejoindre. Un alias ne se résout qu'auprès du serveur.
+    LinkTarget,
 }
 
 #[derive(Clone, Debug)]
@@ -2697,6 +2700,11 @@ impl Backend {
             }
             Query::RoomSettings => self.room_settings(room).await?,
             Query::CleanDms => json!(self.clean_dms().await?),
+            Query::LinkTarget => {
+                let adresse = espaces::adresse_espace(term).map_err(|cle| anyhow::anyhow!(t(cle)))?;
+                let apercu = self.core.apercu_acces(&adresse.adresse, adresse.via).await?;
+                json!({ "room": apercu.id, "space": apercu.espace, "membership": apercu.adhesion })
+            }
         })
     }
 

@@ -114,6 +114,16 @@ def workspace(window, process, log, destination):
                                              for l in actions.read_text().splitlines()),
            "« Rejoindre » n'envoie pas le lien reçu")
 
+    # 3 bis. Salon rejoint pendant que Découvrir est ouvert : le salon passe
+    # devant et Découvrir se ferme, sinon il le cacherait.
+    autre = next(r for r in links(f)["joined_rooms"] if r != links(f)["active_room"])
+    lien_autre = f"matrix:roomid/{autre.removeprefix('!')}?via=sion.test"
+    durations.append(launch(f.profile, lien_autre))
+    f.wait(lambda: outcomes(f)[-1] == {"link": lien_autre, "outcome": "room"},
+           "le salon rejoint ne s'ouvre pas depuis Découvrir")
+    f.wait(lambda: links(f)["active_room"] == autre and not links(f)["discover"],
+           "Découvrir reste ouvert devant le salon")
+
     # 4. Lien d'utilisateur : refusé, bandeau d'erreur, rien en attente.
     durations.append(launch(f.profile, "matrix:u/@quelquun:sionchat.fr"))
     f.wait(lambda: outcomes(f)[-1]["outcome"] == "rejected", "un lien d'utilisateur n'est pas refusé")
@@ -126,7 +136,7 @@ def workspace(window, process, log, destination):
     time.sleep(0.5)
     assert len(outcomes(f)) == count, outcomes(f)[count:]
     assert process.poll() is None, "la fenêtre s'est fermée"
-    print(f"OK liens (espace de travail) : salon, espace, Découvrir prérempli, refus, réveil ; "
+    print(f"OK liens (espace de travail) : salon, espace, Découvrir prérempli puis refermé, refus, réveil ; "
           f"second lancement {max(durations):.2f} s au plus", flush=True)
 
 

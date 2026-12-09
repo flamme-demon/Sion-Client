@@ -2014,6 +2014,10 @@ impl SionApp {
         if self.onboarding_event(&event, cx) {
             return;
         }
+        // Alias d'un lien d'invitation résolu par le serveur.
+        if self.link_target_event(&event, window, cx) {
+            return;
+        }
         // Annuaire et champ « Rejoindre » (Découvrir, assistant d'accueil).
         if self.directory_event(&event, cx) {
             return;
@@ -2613,6 +2617,8 @@ impl SionApp {
                     self.pending_onboarding = None;
                     self.login.reset_session();
                     self.incoming_links.rooms_seen = false;
+                    self.incoming_links.resolving = None;
+                    self.incoming_links.awaiting = None;
                 }
                 if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
