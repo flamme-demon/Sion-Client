@@ -132,28 +132,9 @@ async fn portal(
 ) -> anyhow::Result<()> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use futures_util::StreamExt;
-    let applications = directories::BaseDirs::new()
-        .ok_or_else(|| anyhow::anyhow!(t("gpui.ui.user_folder_unavailable")))?
-        .data_dir()
-        .join("applications");
-    std::fs::create_dir_all(&applications)?;
-    // Lancé depuis l'AppImage : l'exécutable est dans un montage temporaire,
-    // le lanceur doit viser le fichier AppImage lui-même.
-    let executable = match crate::updater::installation() {
-        Some(crate::updater::Installation::AppImage(appimage)) => appimage,
-        _ => std::env::current_exe()?,
-    };
-    let executable = executable
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('%', "%%");
-    std::fs::write(
-        applications.join("com.sion.gpui.desktop"),
-        format!(
-            "[Desktop Entry]\nType=Application\nName=Sion Client\nExec=\"{executable}\"\nTerminal=false\nCategories=Network;Chat;\n"
-        ),
-    )?;
+    // Le portail identifie Sion par son lanceur (deep_links.rs), qui déclare
+    // aussi les liens `matrix:` et `sion:`.
+    crate::deep_links::register_desktop_entry()?;
     let _ = ashpd::register_host_app("com.sion.gpui".parse()?).await;
     let portal = tokio::select! { result = GlobalShortcuts::new() => result?, _ = &mut cancel => return Ok(()) };
     let session = tokio::select! { result = portal.create_session(Default::default()) => result?, _ = &mut cancel => return Ok(()) };

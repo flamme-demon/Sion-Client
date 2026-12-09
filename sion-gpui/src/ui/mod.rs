@@ -77,6 +77,7 @@ mod transcript_summary;
 mod transcripts;
 mod unread;
 mod update_banner;
+mod incoming_links;
 mod verification_banner;
 mod voice_panel;
 
@@ -513,6 +514,8 @@ enum UiAction {
     UpdateNotesClose,
     /// Croix de la bulle d'annonce d'une nouvelle version.
     UpdateBubbleClose,
+    /// Oublie le lien d'invitation qui attend la connexion.
+    PendingLinkForget,
     /// Page GitHub de la release, dans le navigateur.
     UpdateReleasePage,
     UpdateBeta(bool),
@@ -1028,6 +1031,8 @@ pub struct SionApp {
     transcript_end_confirm: bool,
     transcript_end_room: Option<String>,
     update: update_banner::UpdateState,
+    /// Liens d'invitation reçus du système (incoming_links.rs).
+    incoming_links: incoming_links::IncomingLinks,
     /// Centre de téléchargements (downloads.rs).
     downloads: downloads::Downloads,
     /// Session visée par « Terminer » : une fin ou un changement de session
@@ -1605,7 +1610,12 @@ impl SionApp {
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
                 if view
-                    .update_in(cx, |this, window, cx| this.receive(event, window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.receive(event, window, cx);
+                        // Un lien d'invitation attend peut-être la session
+                        // que cet événement vient de rendre prête.
+                        this.open_pending_link(window, cx);
+                    })
                     .is_err()
                 {
                     break;
@@ -1754,6 +1764,10 @@ impl SionApp {
             transcript_end_confirm: false,
             transcript_end_room: None,
             update: update_banner::UpdateState::detect(),
+            incoming_links: incoming_links::IncomingLinks::load(
+                &backend.directory,
+                chrono::Utc::now().timestamp_millis(),
+            ),
             downloads: downloads::Downloads::load(&backend.directory, true),
             transcript_end_session: None,
             transcript_banner_dismissed: None,
@@ -1948,6 +1962,10 @@ impl SionApp {
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if self.receive_update(&event, cx) {
+            return;
+        }
+        if let Event::Activate { link } = event {
+            self.receive_activate(link, window, cx);
             return;
         }
         if self.login_event(&event, window, cx) {
@@ -2233,8 +2251,11 @@ impl SionApp {
             // formulaire de création de salon).
             Event::AdminRoomAvatar { .. } => {}
             Event::ChatVideo { id, result } => self.chat_video_result(id, result, window, cx),
-            // Traités par receive_update avant ce match.
-            Event::UpdateChecked { .. } | Event::UpdateProgress { .. } | Event::UpdateInstalled(_) => {}
+            // Traités par receive_update et receive_activate avant ce match.
+            Event::UpdateChecked { .. }
+            | Event::UpdateProgress { .. }
+            | Event::UpdateInstalled(_)
+            | Event::Activate { .. } => {}
             // Routés par `login_event` en tête de `receive`.
             Event::ServerProbe { .. } | Event::RegistrationToken { .. } | Event::Suspended(_) => {}
             Event::ChatVideoProgress { id, phase, percent } => self.chat_video_progress(id, phase, percent),
@@ -2591,6 +2612,7 @@ impl SionApp {
                     self.onboarding = None;
                     self.pending_onboarding = None;
                     self.login.reset_session();
+                    self.incoming_links.rooms_seen = false;
                 }
                 if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
@@ -2723,6 +2745,7 @@ impl SionApp {
             }
             Event::Rooms(rooms) => {
                 self.rooms = rooms;
+                self.incoming_links.rooms_seen = true;
                 // Une invitation qui répond à ma demande d'accès s'accepte
                 // d'office (les Espaces attendraient sinon un clic).
                 self.accept_knock_invites();
@@ -6756,6 +6779,10 @@ impl SionApp {
                 self.close_update_bubble();
                 cx.notify();
             }
+            UiAction::PendingLinkForget => {
+                self.forget_pending_link();
+                cx.notify();
+            }
             UiAction::UpdateReleasePage => self.open_update_release_page(),
             UiAction::UpdateBeta(enabled) => {
                 self.set_beta_updates(enabled);
@@ -8221,6 +8248,7 @@ impl Render for SionApp {
         // Sous les menus et les modales peints ensuite : la bulle ne masque
         // jamais ce que l'on vient d'ouvrir.
         root = root.child(self.render_update_bubble(window, cx));
+        root = root.child(self.render_pending_link_notice(window, cx));
         root = root.child(self.render_voice_hover(window, cx));
         #[cfg(feature = "native-voice")]
         {
@@ -8499,6 +8527,17 @@ impl Render for SionApp {
                 "viewer": [f32::from(self.image_viewer_scroll.offset().x), f32::from(self.image_viewer_scroll.offset().y)],
                 "overlay": sonde("overlay-content"),
                 "account": sonde("account-scroll"),
+            });
+            // Liens d'invitation (incoming_links.rs) : où l'on est, ce qui
+            // attend, et les salons et espaces rejoints que le harnais vise.
+            interactions["links"] = json!({
+                "pending": self.incoming_links.pending.as_ref().map(|pending| pending.link.clone()),
+                "active_room": self.preferences.active_room,
+                "active_space": self.preferences.active_space,
+                "discover": matches!(self.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Page(Page::Discover))),
+                "address": self.directory.as_ref().map(|d| d.address.read(cx).value().to_string()),
+                "joined_rooms": self.rooms.iter().filter(|r| r.membership == "join" && !r.is_space && !r.is_dm).map(|r| r.id.clone()).collect::<Vec<_>>(),
+                "joined_spaces": self.rooms.iter().filter(|r| r.membership == "join" && r.is_space).map(|r| r.id.clone()).collect::<Vec<_>>(),
             });
             let _ = std::fs::write(
                 self.backend.directory.join("preview-interactions.json"),

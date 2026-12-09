@@ -36,6 +36,19 @@ SetCompressorDictSize 64
 !define APP_KEY "Software\Sion Client 2"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SionClient"
 !define UNINSTALL_ROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall"
+; Liens d'invitation (sion-gpui/src/deep_links.rs) : « sion: » appartient à
+; Sion ; pour « matrix: », Sion se déclare parmi les choix possibles
+; (Paramètres › Applications par défaut) et ne prend le schéma que si aucune
+; autre application (Element, Beeper…) ne l'a déjà.
+!define CAPABILITIES "${APP_KEY}\Capabilities"
+!define MATRIX_PROGID "SionClient.matrix"
+
+!macro WriteUrlScheme KEY LABEL
+  WriteRegStr HKCU "Software\Classes\${KEY}" "" "${LABEL}"
+  WriteRegStr HKCU "Software\Classes\${KEY}" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\${KEY}\DefaultIcon" "" '"$INSTDIR\sion-gpui.ico"'
+  WriteRegStr HKCU "Software\Classes\${KEY}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+!macroend
 
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
@@ -226,6 +239,19 @@ Section "Install"
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 
+  !insertmacro WriteUrlScheme "sion" "URL:Sion"
+  !insertmacro WriteUrlScheme "${MATRIX_PROGID}" "URL:Matrix"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationName" "${PRODUCT}"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationDescription" "Voice and text chat on Matrix"
+  WriteRegStr HKCU "${CAPABILITIES}\URLAssociations" "matrix" "${MATRIX_PROGID}"
+  WriteRegStr HKCU "${CAPABILITIES}\URLAssociations" "sion" "sion"
+  WriteRegStr HKCU "Software\RegisteredApplications" "${PRODUCT}" "${CAPABILITIES}"
+  ReadRegStr $0 HKCR "matrix\shell\open\command" ""
+  ${If} $0 == ""
+  ${OrIf} $0 == '"$INSTDIR\${EXE}" "%1"'
+    !insertmacro WriteUrlScheme "matrix" "URL:Matrix"
+  ${EndIf}
+
   ${If} $UpdatePid != ""
   ${OrIf} $Relaunch == 1
     Exec '"$INSTDIR\${EXE}"'
@@ -242,6 +268,14 @@ Section "Uninstall"
   Delete "$INSTDIR\sion-gpui.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  ; « matrix: » n'est retiré que s'il mène encore à ce Sion.
+  ReadRegStr $0 HKCU "Software\Classes\matrix\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${EXE}" "%1"'
+    DeleteRegKey HKCU "Software\Classes\matrix"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\sion"
+  DeleteRegKey HKCU "Software\Classes\${MATRIX_PROGID}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${PRODUCT}"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "${APP_KEY}"
 SectionEnd

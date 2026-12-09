@@ -54,10 +54,11 @@ Type=Application
 Name=Sion Client
 Comment=Voice and text chat on Matrix
 Comment[fr]=Salons vocaux et discussions sur Matrix
-Exec=sion-gpui
+Exec=sion-gpui %U
 Icon=sion-gpui
 Terminal=false
 Categories=Network;Chat;InstantMessaging;
+MimeType=x-scheme-handler/matrix;x-scheme-handler/sion;
 StartupWMClass=com.sion.gpui
 DESKTOP
 cp "$appdir/sion-gpui.desktop" "$appdir/usr/share/applications/"

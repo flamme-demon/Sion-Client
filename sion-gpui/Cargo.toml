@@ -73,7 +73,7 @@ sion-native-audio = { path = "../src-tauri/native-audio" }
 sion-asr = { path = "../crates/sion-asr", optional = true }
 sion-inference = { path = "../crates/sion-inference" }
 sion-camera-effects = { path = "../src-tauri/camera-effects", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "io-util", "net"] }
 tempfile = "3"
 tiny-skia = "0.12"
 uuid = { version = "1", features = ["v4"] }

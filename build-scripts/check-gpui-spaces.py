@@ -237,7 +237,7 @@ def exercise(window, process, log, destination, suffixe=""):
     copie = f.load("preview-space-action.json")
     assert copie["action"] == "copy", copie
     assert copie["link"] == (
-        "https://matrix.to/#/!preview-space%3Asion.test?via=sion.test"
+        "https://join.sionchat.fr/#/!preview-space%3Asion.test?via=sion.test"
     ), copie["link"]
     # La copie de l'onglet Accès doit produire un nouvel enregistrement.
     (f.profile / "preview-space-action.json").unlink()

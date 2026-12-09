@@ -279,7 +279,7 @@ def exercise(window, process, log, destination, suffixe="", english=False):
         "copie du lien non enregistrée",
     )
     copie = f.load("preview-room-action.json")
-    lien = "https://matrix.to/#/!preview-0%3Asion.test?via=sion.test"
+    lien = "https://join.sionchat.fr/#/!preview-0%3Asion.test?via=sion.test"
     assert copie["action"] == "copy" and copie["link"] == lien, copie
     assert copie["clipboard"] == lien, ("presse-papiers relu par l'app", copie)
     externe = clipboard_x11()

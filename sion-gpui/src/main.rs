@@ -38,6 +38,7 @@ mod chat_video;
 mod clipboard_image;
 #[cfg(feature = "native-voice")]
 mod cues;
+mod deep_links;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/screenshare_options.rs"]
 // Fichier partagé avec Tauri (inclus par `#[path]`) : GPUI n'appelle que
@@ -333,8 +334,13 @@ fn main() {
         .truncate(false)
         .open(directory.join("profile.lock"))
         .expect("verrou du profil GPUI");
+    let link = deep_links::link_from_args(std::env::args());
     if _profile_lock.try_lock().is_err() {
-        eprintln!("Sion Client utilise déjà ce profil. Reviens à la fenêtre ouverte.");
+        // Sion est déjà ouvert sur ce profil : il reçoit le lien (navigateur,
+        // lanceur) ou revient simplement au premier plan.
+        if !deep_links::forward(&directory, link.as_deref()) {
+            eprintln!("Sion Client utilise déjà ce profil. Reviens à la fenêtre ouverte.");
+        }
         return;
     }
     let mut preferences = config::Preferences::load(&directory);
@@ -363,6 +369,22 @@ fn main() {
         backend::Backend::new(directory, &preferences).expect("services de Sion");
     backend.diagnostic.install().expect("journaux locaux Sion");
     backend.start_shortcuts(&preferences);
+    deep_links::listen(&backend.directory, &backend.runtime, backend.events.clone());
+    // Un profil d'essai (aperçu, harnais, SION_GPUI_DATA_DIR) ne touche jamais
+    // aux lanceurs du bureau de l'utilisateur.
+    #[cfg(target_os = "linux")]
+    if preview.is_none()
+        && std::env::var_os("SION_GPUI_DATA_DIR").is_none()
+        && std::env::var_os("SION_GPUI_HEADLESS").is_none()
+    {
+        if let Err(error) = deep_links::register_desktop_entry() {
+            log::warn!("[Sion][liens] lanceur du bureau non écrit : {error:#}");
+        }
+    }
+    if link.is_some() {
+        // Lancé par un lien : l'interface le reçoit comme un relancement.
+        let _ = backend.events.try_send(backend::Event::Activate { link });
+    }
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {

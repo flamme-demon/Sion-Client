@@ -9,6 +9,9 @@ use std::collections::HashSet;
 
 /// Borne de la saisie : un lien de partage réel tient largement dedans.
 pub const MAX_ADRESSE_OCTETS: usize = 4096;
+/// Page d'invitation de Sion (`web/join`, GitHub Pages) : même fragment que
+/// matrix.to (`#/!salon:serveur?via=…`), Sion Client proposé d'abord.
+pub const LIEN_SION: &str = "https://join.sionchat.fr/";
 /// Un lien légitime porte quelques serveurs de routage, pas une liste infinie.
 pub const MAX_VIA: usize = 32;
 /// Le recadrage produit un carré 256 px : cette borne reste volontairement
@@ -24,26 +27,41 @@ pub struct AdresseEspace {
 const INVALIDE: &str = "spaces.invalidAddress";
 
 /// Décode une adresse saisie, sans jamais contacter le lien : liens
-/// `matrix.to`, URI `matrix:`, alias `#…` ou ID opaque `!…` (v12).
+/// `matrix.to` ou de la page Sion, URI `matrix:` ou `sion:`, alias `#…` ou
+/// ID opaque `!…` (v12). Un lien vers un message ouvre son salon : la partie
+/// événement (`/$evt`, `/e/evt`) est ignorée.
 pub fn adresse_espace(entree: &str) -> Result<AdresseEspace, &'static str> {
     if entree.len() > MAX_ADRESSE_OCTETS {
         return Err(INVALIDE);
     }
     let texte = entree.trim();
-    let (adresse, via) = if let Some(reste) = texte.strip_prefix("https://matrix.to/") {
+    let page = texte
+        .strip_prefix("https://matrix.to/")
+        .or_else(|| texte.strip_prefix(LIEN_SION));
+    let uri = texte
+        .strip_prefix("matrix:")
+        .or_else(|| texte.strip_prefix("sion:"));
+    let (adresse, via) = if let Some(reste) = page {
         let (_, fragment) = reste.split_once('#').ok_or(INVALIDE)?;
         let fragment = fragment.strip_prefix('/').unwrap_or(fragment);
         let (chemin, requete) = fragment
             .split_once('?')
             .map_or((fragment, ""), |(chemin, requete)| (chemin, requete));
+        let chemin = chemin.split('/').next().unwrap_or_default();
         (decoder(chemin).ok_or(INVALIDE)?, via_requete(requete)?)
-    } else if let Some(reste) = texte.strip_prefix("matrix:") {
+    } else if let Some(reste) = uri {
         let (chemin, requete) = reste
             .split_once('?')
             .map_or((reste, ""), |(chemin, requete)| (chemin, requete));
-        let mut morceaux = chemin.splitn(2, '/');
+        let mut morceaux = chemin.split('/');
         let genre = morceaux.next().unwrap_or_default();
         let cible = decoder(morceaux.next().ok_or(INVALIDE)?).ok_or(INVALIDE)?;
+        // `matrix:roomid/x/e/evt` : seul le salon compte, et rien d'autre
+        // qu'un événement ne peut suivre.
+        match (morceaux.next(), morceaux.next(), morceaux.next()) {
+            (None, _, _) | (Some("e"), Some(_), None) => {}
+            _ => return Err(INVALIDE),
+        }
         let adresse = match genre {
             "r" => format!("#{cible}"),
             "roomid" => format!("!{cible}"),
@@ -367,6 +385,42 @@ mod tests {
             adresse("https://matrix.to/#/!x:y?via=b.example&via=a.example&via=b.example").via,
             ["b.example", "a.example"]
         );
+    }
+
+    #[test]
+    fn page_sion_schema_sion_et_liens_vers_un_message() {
+        let attendu = AdresseEspace {
+            adresse: "!78kro:sionchat.fr".into(),
+            via: vec!["sionchat.fr".into()],
+        };
+        for entree in [
+            "https://join.sionchat.fr/#/!78kro:sionchat.fr?via=sionchat.fr",
+            "https://join.sionchat.fr/#/%2178kro%3Asionchat.fr?via=sionchat.fr",
+            "https://join.sionchat.fr/#/!78kro:sionchat.fr/$evenement?via=sionchat.fr",
+            "https://matrix.to/#/!78kro:sionchat.fr/%24evenement?via=sionchat.fr",
+            "sion:roomid/78kro:sionchat.fr?via=sionchat.fr&action=join",
+            "matrix:roomid/78kro:sionchat.fr/e/evenement?via=sionchat.fr",
+            // Bouton « Ouvrir dans Sion » de join.sionchat.fr (web/join/app.js).
+            "sion:roomid/78kro%3Asionchat.fr?action=join&via=sionchat.fr",
+            "sion:roomid/78kro%3Asionchat.fr/e/evenement?action=join&via=sionchat.fr",
+        ] {
+            assert_eq!(adresse(entree), attendu, "{entree}");
+        }
+        assert_eq!(adresse("sion:r/equipe:sionchat.fr").adresse, "#equipe:sionchat.fr");
+        assert_eq!(
+            adresse("sion:r/equipe%3Asionchat.fr?action=join&via=sionchat.fr").adresse,
+            "#equipe:sionchat.fr"
+        );
+        for entree in [
+            "sion:u/@a:b",
+            "matrix:roomid/x:y/e",
+            "matrix:roomid/x:y/e/evt/plus",
+            "matrix:roomid/x:y/autre/evt",
+            "https://join.sionchat.fr/",
+            "https://join.sionchat.fr/#/",
+        ] {
+            rejet(entree);
+        }
     }
 
     #[test]

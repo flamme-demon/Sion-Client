@@ -337,7 +337,7 @@ impl SionApp {
                 }
                 self.directory_ensure(window, cx);
             }
-            OnboardingStep::Join => self.onboarding_finish(cx),
+            OnboardingStep::Join => self.onboarding_finish(window, cx),
         }
         cx.notify();
     }
@@ -372,11 +372,14 @@ impl SionApp {
         cx.notify();
     }
 
-    pub(super) fn onboarding_finish(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn onboarding_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(debug_assertions)]
         self.preview_onboarding_action(json!({ "action": "finish" }));
         self.onboarding = None;
         self.notice = Some((t("gpui.onboarding.welcomeNotice").into(), Instant::now()));
+        // Un lien d'invitation reçu avant l'inscription attendait la fin de
+        // l'assistant.
+        self.open_pending_link(window, cx);
         cx.notify();
     }
 
@@ -1504,7 +1507,7 @@ impl SionApp {
                     true,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.onboarding_finish(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.onboarding_finish(window, cx))),
             );
         (body.into_any_element(), footer.into_any_element())
     }

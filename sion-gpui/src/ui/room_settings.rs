@@ -426,7 +426,7 @@ pub(super) fn room_role_key(level: i64) -> &'static str {
     }
 }
 
-/// Lien `matrix.to` du salon, même encodage que celui des espaces.
+/// Lien d'invitation du salon (page Sion), même encodage que celui des espaces.
 pub(super) fn room_link(room: &str, servers: &[String]) -> String {
     spaces::space_link(room, servers)
 }
@@ -2379,7 +2379,7 @@ impl SionApp {
         self.room_tab_content("access", body.into_any_element())
     }
 
-    /// Lien `matrix.to` du salon, avec les serveurs de routage du compte et du
+    /// Lien d'invitation du salon, avec les serveurs de routage du compte et du
     /// vocal — le même que celui copié par « Copier le lien ».
     pub(super) fn room_invite_link(&self, room: &str) -> String {
         let salon = self.rooms.iter().find(|salon| salon.id == room);
@@ -3995,11 +3995,11 @@ mod tests {
     fn le_lien_du_salon_reprend_le_format_du_client_tauri() {
         assert_eq!(
             room_link("!preview-0:sion.test", &["sion.test".into()]),
-            "https://matrix.to/#/!preview-0%3Asion.test?via=sion.test"
+            "https://join.sionchat.fr/#/!preview-0%3Asion.test?via=sion.test"
         );
         assert_eq!(
             room_link("!a:b.test", &[]),
-            "https://matrix.to/#/!a%3Ab.test"
+            "https://join.sionchat.fr/#/!a%3Ab.test"
         );
     }
 

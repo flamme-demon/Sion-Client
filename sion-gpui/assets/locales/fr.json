@@ -1178,6 +1178,14 @@
       "waitingTitle": "Ton compte attend sa validation",
       "waitingBody": "Le compte {{address}} attend qu'un admin de {{server}} l'accepte. Tu pourras entrer dans les salons dès qu'il l'aura fait."
     },
+    "links": {
+      "unsupported": "Sion ne sait pas ouvrir ce lien : ce n’est ni un salon ni un espace.",
+      "pendingTitle": "Invitation en attente",
+      "pendingAlias": "Après ta connexion, Sion ouvrira {{address}}.",
+      "pendingRoom": "Après ta connexion, Sion ouvrira le salon partagé sur {{server}}.",
+      "pendingAny": "Après ta connexion, Sion ouvrira le salon partagé.",
+      "forget": "Oublier ce lien"
+    },
     "downloads": {
       "title": "Téléchargements",
       "runningCount": "{{count}} en cours",

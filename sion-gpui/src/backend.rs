@@ -15,7 +15,7 @@ use crate::config::{self, Preferences, SystemVault};
 mod espaces;
 /// Même décodeur que `Mutation::AddSpaceJoin` : l'UI valide pendant la
 /// saisie sans recopier les règles ni contacter le lien.
-pub(crate) use espaces::{adresse_espace, AdresseEspace};
+pub(crate) use espaces::{adresse_espace, AdresseEspace, LIEN_SION};
 
 /// Nom de cet appareil dans la liste des sessions du compte, au format du
 /// client 2.0 (`deviceDisplayName`) : « Sion Client 2.1.0 — Desktop (Linux) ».
@@ -458,6 +458,9 @@ pub enum Event {
     },
     /// `Ok` : nouvelle version en place et lancée, l'interface doit quitter.
     UpdateInstalled(Result<(), String>),
+    /// Sion relancé sur ce profil (deep_links.rs) : revenir au premier plan,
+    /// et ouvrir le lien d'invitation s'il y en a un.
+    Activate { link: Option<String> },
     /// Reprise du profil Tauri terminée : l'interface applique les réglages
     /// repris et affiche le compte rendu.
     TauriImported {

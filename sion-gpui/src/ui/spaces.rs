@@ -230,10 +230,11 @@ pub(super) fn space_percent_encode(valeur: &str) -> String {
     sortie
 }
 
-/// Lien d'invitation de Tauri (`lienEspace`) : `matrix.to` avec les serveurs
-/// de routage.
+/// Lien d'invitation : le format `matrix.to` de Tauri (`lienEspace`) avec les
+/// serveurs de routage, mais sur la page Sion (`LIEN_SION`), qui propose
+/// Sion Client d'abord puis les autres applications Matrix.
 pub(super) fn space_link(espace: &str, serveurs: &[String]) -> String {
-    let mut lien = format!("https://matrix.to/#/{}", space_percent_encode(espace));
+    let mut lien = format!("{}#/{}", crate::backend::LIEN_SION, space_percent_encode(espace));
     let via: Vec<String> = serveurs
         .iter()
         .filter(|serveur| !serveur.is_empty())
@@ -3302,15 +3303,22 @@ mod tests {
     fn le_lien_d_invitation_reprend_le_format_du_client_tauri() {
         assert_eq!(
             space_link("!espace:sion.test", &["sion.test".into()]),
-            "https://matrix.to/#/!espace%3Asion.test?via=sion.test"
+            "https://join.sionchat.fr/#/!espace%3Asion.test?via=sion.test"
         );
         assert_eq!(
             space_link("!espace:sion.test", &["a.test".into(), "b.test".into()]),
-            "https://matrix.to/#/!espace%3Asion.test?via=a.test&via=b.test"
+            "https://join.sionchat.fr/#/!espace%3Asion.test?via=a.test&via=b.test"
         );
         assert_eq!(
             space_link("!espace:sion.test", &[]),
-            "https://matrix.to/#/!espace%3Asion.test"
+            "https://join.sionchat.fr/#/!espace%3Asion.test"
+        );
+        // Le lien partagé se relit comme une adresse à rejoindre.
+        assert_eq!(
+            crate::backend::adresse_espace(&space_link("!espace:sion.test", &["a.test".into()]))
+                .unwrap()
+                .adresse,
+            "!espace:sion.test"
         );
         assert_eq!(space_percent_encode("a-b_c.d!e~f"), "a-b_c.d!e~f");
         assert_eq!(space_percent_encode("#/é"), "%23%2F%C3%A9");

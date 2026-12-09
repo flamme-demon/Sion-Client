@@ -449,6 +449,9 @@ impl SionApp {
                             .update(cx, |input, cx| input.set_value(name, window, cx));
                     }
                 }
+                // Compte accepté : un lien d'invitation reçu avant peut s'ouvrir
+                // (après l'assistant d'accueil s'il s'ouvre).
+                self.open_pending_link(window, cx);
             }
         }
         cx.notify();

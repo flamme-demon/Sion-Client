@@ -1178,6 +1178,14 @@
       "waitingTitle": "Your account is waiting for approval",
       "waitingBody": "The account {{address}} is waiting for an admin of {{server}} to accept it. You can enter the rooms as soon as they do."
     },
+    "links": {
+      "unsupported": "Sion can’t open this link: it is neither a room nor a space.",
+      "pendingTitle": "Pending invitation",
+      "pendingAlias": "Once you’re signed in, Sion will open {{address}}.",
+      "pendingRoom": "Once you’re signed in, Sion will open the room shared on {{server}}.",
+      "pendingAny": "Once you’re signed in, Sion will open the shared room.",
+      "forget": "Forget this link"
+    },
     "downloads": {
       "title": "Downloads",
       "runningCount": "{{count}} in progress",
