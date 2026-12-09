@@ -543,11 +543,16 @@ impl SionApp {
             .unwrap_or_default();
         self.space_menu = None;
         self.space_browse = None;
+        // Une invitation n'a que sa carte : les lectures de gestion d'un
+        // Espace pas encore rejoint ne donneraient qu'un refus du serveur.
+        let invitation = self.rooms.iter().any(|room| room.id == space && room.membership == "invite");
         self.space_dialog = Some(SpaceDialog::new(space, tab, nom, sujet, window, cx));
-        self.space_request(SpaceRequest::Overview);
-        self.space_request(SpaceRequest::Rooms);
-        if tab == SpaceTab::Members {
-            self.space_request(SpaceRequest::Known);
+        if !invitation {
+            self.space_request(SpaceRequest::Overview);
+            self.space_request(SpaceRequest::Rooms);
+            if tab == SpaceTab::Members {
+                self.space_request(SpaceRequest::Known);
+            }
         }
         cx.notify();
     }
@@ -741,6 +746,39 @@ impl SionApp {
             }
         }
         true
+    }
+
+    /// Espace dont j'ai reçu l'invitation, sans l'avoir encore rejoint.
+    pub(super) fn invited_space(&self, id: &str) -> bool {
+        self.rooms.iter().any(|room| room.id == id && room.is_space && room.membership == "invite")
+    }
+
+    /// Notification du bureau pour une invitation reçue pendant la session ;
+    /// un clic ouvre sa carte.
+    pub(super) fn notify_space_invitation(&self, space: &Salon) {
+        if !crate::notifications::should_notify(&self.preferences.notification_mode, true, false, false, false) {
+            return;
+        }
+        let title = t("gpui.spaceInvitationTitle").to_owned();
+        let body = match &space.invited_by {
+            Some(auteur) => t_args("gpui.spaceInvitedTo", &[("name", auteur.clone()), ("space", space.name.clone())]),
+            None => t_args("gpui.spaceInvitationTo", &[("space", space.name.clone())]),
+        };
+        let target = crate::notifications::Target {
+            user: self.user_id().into(),
+            room: space.id.clone(),
+            event: String::new(),
+        };
+        let backend = self.backend.clone();
+        self.backend.runtime.spawn(async move {
+            if let Err(error) = backend
+                .notifications
+                .show(&backend.directory, backend.events.clone(), &title, &body, target)
+                .await
+            {
+                log::warn!("Notification : {error}");
+            }
+        });
     }
 
     /// Recherche du terme saisi dans l'annuaire du serveur, à partir de
@@ -2510,7 +2548,7 @@ impl SionApp {
                 .flex_col()
                 .gap(px(1.))
                 .child(self.record_bounds("space-invite-known"))
-                .child(self.space_caption(t("spaces.knownPeople")));
+                .child(self.space_caption(t("gpui.spaceKnownPeople")));
             for (index, utilisateur) in connus.iter().enumerate() {
                 liste = liste.child(self.space_invite_row(&format!("space-invite-known-{index}"), utilisateur, &choix, cx));
             }
@@ -3363,6 +3401,21 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
     })
 }
 
+/// Invitations à un Espace apparues depuis la liste précédente. La première
+/// liste de la session n'en annonce aucune (le « ! » les montre déjà), ni une
+/// invitation qui répond à ma demande d'accès : elle s'accepte d'office.
+pub(super) fn new_space_invitations(avant: &[Salon], apres: &[Salon], demandes: &[String]) -> Vec<Salon> {
+    if avant.is_empty() {
+        return Vec::new();
+    }
+    apres
+        .iter()
+        .filter(|room| room.is_space && room.membership == "invite" && !demandes.contains(&room.id))
+        .filter(|room| !avant.iter().any(|old| old.id == room.id && old.membership == "invite"))
+        .cloned()
+        .collect()
+}
+
 /// `@pseudo:serveur`, sans espace : invitable tel quel (`^@[^\s:]+:[^\s]+$`
 /// côté Tauri).
 fn identifiant_complet(texte: &str) -> bool {
@@ -3398,13 +3451,35 @@ pub(super) fn space_conservation_fixture() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        SpaceTab, identifiant_complet, space_action_name, space_candidates, space_children, space_departure_plan,
+        SpaceTab, identifiant_complet, new_space_invitations, space_action_name, space_candidates, space_children, space_departure_plan,
         space_link, space_pending_invitations, space_percent_encode, space_role_label,
         space_role_level, space_servers,
     };
     use crate::backend::Mutation;
     use serde_json::json;
     use sion_matrix::{Salon, UtilisateurVocal};
+
+    #[test]
+    fn seule_une_invitation_nouvelle_est_annoncee() {
+        let mut invitation = salon("!club", "Club", true);
+        invitation.membership = "invite".into();
+        let espace = salon("!equipe", "Équipe", true);
+        let annoncees = |avant: &[Salon], apres: &[Salon], demandes: &[String]| {
+            new_space_invitations(avant, apres, demandes).into_iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        let apres = [espace.clone(), invitation.clone()];
+        // Première liste de la session : le « ! » suffit.
+        assert!(annoncees(&[], &apres, &[]).is_empty());
+        assert_eq!(annoncees(std::slice::from_ref(&espace), &apres, &[]), vec!["!club".to_owned()]);
+        // Déjà là à la liste précédente : pas une seconde fois.
+        assert!(annoncees(&apres, &apres, &[]).is_empty());
+        // Réponse à ma demande d'accès : acceptée d'office, sans annonce.
+        assert!(annoncees(std::slice::from_ref(&espace), &apres, &["!club".to_owned()]).is_empty());
+        // Une invitation à un salon n'est pas celle d'un Espace.
+        let mut salon_invite = salon("!salon", "Salon", false);
+        salon_invite.membership = "invite".into();
+        assert!(annoncees(std::slice::from_ref(&espace), &[espace.clone(), salon_invite], &[]).is_empty());
+    }
 
     #[test]
     fn un_identifiant_complet_s_invite_tel_quel() {

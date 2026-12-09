@@ -207,6 +207,11 @@ impl SionApp {
             self.open_joined_link(room, &pending.link, window, cx);
             return;
         }
+        // Invitation reçue à cet Espace : sa carte, pas Découvrir.
+        if self.invited_space(&address.adresse) {
+            self.open_invited_link(address.adresse, &pending.link, window, cx);
+            return;
+        }
         // Un alias ne dit pas son salon, et la liste locale peut ne pas être
         // encore publiée : le serveur dit où mène le lien, et
         // `link_target_event` reprend avec la réponse. Serveur injoignable :
@@ -263,9 +268,19 @@ impl SionApp {
             // Rejoint, mais la liste locale n'est pas encore publiée (lien
             // qui a lancé Sion) : il s'ouvre dès qu'elle l'est.
             Some((room, None)) => self.await_joined_link(id, room.to_owned(), pending, window, cx),
-            // Pas membre, ou serveur muet : Découvrir, où « Rejoindre »
-            // redemandera et donnera l'erreur s'il le faut.
-            None => self.open_link_in_discover(&pending.link, window, cx),
+            None => {
+                let invitation = data
+                    .filter(|data| data["membership"] == "invite")
+                    .and_then(|data| data["room"].as_str())
+                    .filter(|room| self.invited_space(room))
+                    .map(str::to_owned);
+                match invitation {
+                    Some(space) => self.open_invited_link(space, &pending.link, window, cx),
+                    // Pas membre, ou serveur muet : Découvrir, où « Rejoindre »
+                    // redemandera et donnera l'erreur s'il le faut.
+                    None => self.open_link_in_discover(&pending.link, window, cx),
+                }
+            }
         }
         true
     }
@@ -284,6 +299,15 @@ impl SionApp {
             });
         })
         .detach();
+    }
+
+    fn open_invited_link(&mut self, space: String, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay.as_ref().map(|o| &o.kind), Some(OverlayKind::Page(Page::Discover))) {
+            self.overlay = None;
+            self.previous_overlay = None;
+        }
+        self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
+        self.log_preview_link(link, "invitation");
     }
 
     fn open_joined_link(&mut self, room: Salon, link: &str, window: &mut Window, cx: &mut Context<Self>) {

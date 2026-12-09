@@ -111,10 +111,11 @@ def exercise(window, process, log, destination, suffixe=""):
         f.point(borne[0] + borne[2] / 2, borne[1] + borne[3] / 2)
         f.xdo("click", 3)
         time.sleep(0.6)
-        if has("space-menu-space-manage"):
+        # Première entrée commune aux Espaces rejoints et aux invitations.
+        if has("space-menu-space-share-invite"):
             return "clic droit"
         command("menu", space=espace)
-        f.wait(lambda: has("space-menu-space-manage"), "menu contextuel absent")
+        f.wait(lambda: has("space-menu-space-share-invite"), "menu contextuel absent")
         return "hook"
 
     # 0 bis. « Choisir des salons » : recommandations MSC2946 lues dans le
@@ -246,6 +247,8 @@ def exercise(window, process, log, destination, suffixe=""):
     # 3. L'invitation n'affiche pas « Membres ».
     ouvrir_menu(INVITATION)
     assert not has("space-menu-space-members"), "« Membres » proposé pour une invitation"
+    assert not has("space-menu-space-manage"), "« Gérer l'Espace » proposé pour une invitation"
+    assert has("space-menu-space-view-invitation"), "« Voir l'invitation » absent"
     capture("menu-invitation")
     fermer_menu()
 
@@ -426,8 +429,11 @@ def exercise(window, process, log, destination, suffixe=""):
 
     # 11. Invitation : carte compacte (logo, nom, auteur, description),
     # Accepter / Refuser en pleine largeur, sans onglets.
-    command("open", space=INVITATION, tab="general")
-    f.wait(lambda: has("space-accept"), "vue d'invitation absente")
+    # Un clic sur l'Espace en invitation ouvre sa carte, comme Tauri.
+    command("close")
+    f.wait(lambda: not has("space-tab-general"), "fenêtre sans droits toujours ouverte")
+    f.click(f"space-{INVITATION}")
+    f.wait(lambda: has("space-accept"), "le clic sur l'invitation n'ouvre pas sa carte")
     assert not has("space-tab-general"), "onglets affichés pour une invitation"
     assert has("space-invitation-topic"), "description de l'Espace absente"
     # Le « ! » de l'invitation dans la barre des Espaces : une vraie pastille.

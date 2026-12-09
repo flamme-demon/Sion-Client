@@ -2564,6 +2564,9 @@ impl SionApp {
                         thread: None,
                         transaction: uuid::Uuid::new_v4().to_string(),
                     });
+                } else if self.invited_space(&target.room) {
+                    window.activate_window();
+                    self.open_space_dialog(target.room, spaces::SpaceTab::General, window, cx);
                 } else {
                     window.activate_window();
                     self.select_room(target.room, window, cx);
@@ -2750,8 +2753,12 @@ impl SionApp {
                 self.restore_composer_files();
             }
             Event::Rooms(rooms) => {
+                let invitations = spaces::new_space_invitations(&self.rooms, &rooms, &self.preferences.knocked);
                 self.rooms = rooms;
                 self.incoming_links.rooms_seen = true;
+                for space in &invitations {
+                    self.notify_space_invitation(space);
+                }
                 // Une invitation qui répond à ma demande d'accès s'accepte
                 // d'office (les Espaces attendraient sinon un clic).
                 self.accept_knock_invites();
@@ -5266,6 +5273,12 @@ impl SionApp {
                     self.expanded_voice_rooms.insert(room.clone());
                 }
                 self.select_room(room, window, cx);
+            }
+            // Un Espace en invitation n'a rien à montrer avant d'être rejoint :
+            // sa carte d'invitation, sans quitter l'Espace en cours (Tauri
+            // ouvrait de même « gérer » sur l'invitation).
+            UiAction::Space(Some(space)) if self.invited_space(&space) => {
+                self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
             }
             UiAction::Space(space) => {
                 self.cancel_chat_video();

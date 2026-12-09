@@ -1103,6 +1103,13 @@ impl SionApp {
                 .child(self.record_bounds(&format!("space-{}", space.id)))
                 .rounded_full()
                 .child(image)
+                // Le « ! » seul ne dit rien : le survol nomme l'invitation.
+                .when(space.membership == "invite", |d| {
+                    let texte = t_args("gpui.spaceInvitationPending", &[("space", space.name.clone())]);
+                    d.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(texte.clone()).build(window, cx)
+                    })
+                })
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener({
@@ -1712,12 +1719,22 @@ impl SionApp {
                 t("spaces.shareInvitation"),
                 UiAction::CopyInvite(identifiant.clone()),
             ),
-            (
-                "space-manage",
-                IconName::Settings,
-                t("spaces.manageSpace"),
-                UiAction::SpaceDialog(identifiant.clone(), "general".into()),
-            ),
+            // Rien à gérer avant d'avoir rejoint : l'invitation s'ouvre.
+            if invitation {
+                (
+                    "space-view-invitation",
+                    IconName::UserPlus,
+                    t("gpui.spaceViewInvitation"),
+                    UiAction::SpaceDialog(identifiant.clone(), "general".into()),
+                )
+            } else {
+                (
+                    "space-manage",
+                    IconName::Settings,
+                    t("spaces.manageSpace"),
+                    UiAction::SpaceDialog(identifiant.clone(), "general".into()),
+                )
+            },
         ];
         if !invitation {
             entrees.push((
@@ -1748,7 +1765,7 @@ impl SionApp {
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                             this.space_menu = None;
-                            if matches!(action, UiAction::SpaceDialog(_, _)) {
+                            if matches!(action, UiAction::SpaceDialog(_, _)) && !invitation {
                                 // La fenêtre vise cet espace, pas celui qui
                                 // était actif avant le clic droit.
                                 this.act(UiAction::Space(Some(action_id.clone())), window, cx);
