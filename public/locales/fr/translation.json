@@ -1437,6 +1437,7 @@
     "searchMemberPlaceholder": "Son pseudo…",
     "searchMemberHelp": "Tape au moins deux caractères de son pseudo, puis choisis son profil. Un identifiant complet fonctionne aussi.",
     "searchingMembers": "Recherche de membres…",
+    "knownPeople": "Déjà en contact",
     "noMemberResults": "Aucun membre à inviter avec ce pseudo.",
     "memberSearchUnavailable": "La recherche est indisponible pour le moment.",
     "retrySearch": "Réessayer la recherche",

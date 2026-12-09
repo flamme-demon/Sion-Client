@@ -11,6 +11,27 @@ use crate::{Erreur, Resultat};
 
 fn brut<T>(v: serde_json::Value) -> Resultat<Raw<T>> { Ok(Raw::from_json_string(v.to_string())?) }
 
+/// createRoom répond avant que /sync apporte la création et les niveaux du
+/// salon : `power_levels()` dirait `InsufficientData`, et les niveaux lus par
+/// défaut feraient du créateur un simple membre. Attend ces deux états, au plus
+/// `delai` ; `false` si la synchro tarde encore.
+pub(crate) async fn etat_initial_recu(salon: &matrix_sdk::Room, delai: std::time::Duration) -> Resultat<bool> {
+    let attente = async {
+        loop {
+            if salon.get_state_event(StateEventType::RoomCreate, "").await?.is_some()
+                && salon.get_state_event(StateEventType::RoomPowerLevels, "").await?.is_some()
+            {
+                break Ok::<_, matrix_sdk::Error>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    };
+    match tokio::time::timeout(delai, attente).await {
+        Ok(lu) => lu.map(|()| true).map_err(Erreur::from),
+        Err(_) => Ok(false),
+    }
+}
+
 impl CoeurMatrix {
     pub async fn rejoindre_avec_via(&self, adresse: &str, via: Vec<String>) -> Resultat<String> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
@@ -68,14 +89,9 @@ impl CoeurMatrix {
 
     pub(crate) async fn verifier_gestion_espace(&self, espace: &str) -> Resultat<()> {
         let salon = self.salon(espace).await?;
-        // createRoom retourne avant que /sync fournisse les niveaux et le type.
-        tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            loop {
-                if salon.get_state_event(StateEventType::RoomCreate, "").await?.is_some()
-                    && salon.get_state_event(StateEventType::RoomPowerLevels, "").await?.is_some() { break Ok::<_, matrix_sdk::Error>(()); }
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            }
-        }).await.map_err(|_| Erreur::Autre("L'Espace est créé mais sa synchronisation tarde ; réessayez dans quelques instants".into()))??;
+        if !etat_initial_recu(&salon, std::time::Duration::from_secs(20)).await? {
+            return Err(Erreur::Autre("L'Espace est créé mais sa synchronisation tarde ; réessayez dans quelques instants".into()));
+        }
         let creation = salon.get_state_event(StateEventType::RoomCreate, "").await?;
         let est_espace = creation.as_ref().and_then(|ev| match ev {
             matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(e) => serde_json::from_str::<serde_json::Value>(e.json().get()).ok(),

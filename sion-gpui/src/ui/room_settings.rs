@@ -755,7 +755,10 @@ impl SionApp {
         let deja = match &kind {
             RoomRequest::Overview => dialog.cached(&dialog.overview).is_some(),
             RoomRequest::Conservation => dialog.cached(&dialog.conservation).is_some(),
-            RoomRequest::Directory | RoomRequest::Mutation { .. } => true,
+            // Le bouton vide `directory` avant de chercher : seul un terme
+            // déjà répondu reste en cache.
+            RoomRequest::Directory => dialog.cached(&dialog.directory).is_some(),
+            RoomRequest::Mutation { .. } => true,
         };
         if deja && !force {
             return;

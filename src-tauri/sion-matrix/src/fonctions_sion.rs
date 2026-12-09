@@ -24,6 +24,36 @@ use crate::messages::{EvenementBrut, SourceMedia};
 use crate::sion::{self, ChampVoix, Meme, MemeTeleverse, Son, VersionMembre, Voix};
 use crate::{Erreur, Resultat};
 
+/// Les écrans de gestion relisent l'état juste après l'avoir écrit : sans
+/// cette attente, ils liraient le cache d'avant /sync et afficheraient
+/// « enregistré » sur l'ancienne page. Au-delà de `delai`, l'écriture reste
+/// faite et la synchro rattrapera l'affichage.
+pub(crate) async fn attendre_etat_local(
+    salon: &Room,
+    type_: &str,
+    cle: &str,
+    evenement: &matrix_sdk::ruma::EventId,
+    delai: std::time::Duration,
+) {
+    let type_ = StateEventType::from(type_);
+    let _ = tokio::time::timeout(delai, async {
+        loop {
+            let lu = salon.get_state_event(type_.clone(), cle).await.ok().flatten();
+            let id = match &lu {
+                Some(matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(brut)) => {
+                    brut.get_field::<matrix_sdk::ruma::OwnedEventId>("event_id").ok().flatten()
+                }
+                _ => None,
+            };
+            if id.as_deref() == Some(evenement) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+}
+
 /// Partie locale de l'alias du salon de la soundboard (`SOUNDBOARD_ALIAS_LOCAL`).
 const ALIAS_SOUNDBOARD: &str = "soundboard";
 /// Pages de 100 messages au plus pour relire la soundboard (garde du JS).
@@ -564,7 +594,8 @@ impl CoeurMatrix {
 
     async fn envoyer_etat_(&self, salon: &str, type_: &str, cle: &str, contenu: Value) -> Resultat<()> {
         let salon = self.salon(salon).await?;
-        Box::pin(salon.send_state_event_raw(type_, cle, contenu).into_future()).await?;
+        let reponse = Box::pin(salon.send_state_event_raw(type_, cle, contenu).into_future()).await?;
+        attendre_etat_local(&salon, type_, cle, &reponse.event_id, std::time::Duration::from_secs(5)).await;
         Ok(())
     }
 

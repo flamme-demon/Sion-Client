@@ -94,6 +94,9 @@ pub enum Query {
     /// Conversations privées vides (règle du client Tauri) : seules les
     /// conversations dont je suis le dernier membre, sans participant vocal.
     CleanDms,
+    /// Personnes déjà côtoyées (MP, salons, Espaces), à proposer avant toute
+    /// recherche d'annuaire.
+    KnownPeople,
     /// Où mène un lien d'invitation (`term`) : salon, espace et adhésion,
     /// sans le rejoindre. Un alias ne se résout qu'auprès du serveur.
     LinkTarget,
@@ -2562,6 +2565,7 @@ impl Backend {
             Query::Directory => {
                 serde_json::to_value(self.core.rechercher_utilisateurs(term).await?)?
             }
+            Query::KnownPeople => json!({ "utilisateurs": self.core.contacts_connus().await? }),
             Query::Discover => {
                 // `serveur\nrecherche` : vide = l'annuaire de son serveur.
                 let (serveur, recherche) = discover_term(term);

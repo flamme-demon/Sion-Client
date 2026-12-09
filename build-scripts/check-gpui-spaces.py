@@ -341,6 +341,14 @@ def exercise(window, process, log, destination, suffixe=""):
     cliquer_action("space-role-0-100", parent="space-content-members")
     action = attendre_action("role", "changement de rôle non enregistré")
     assert action["fields"]["level"] == 100, action
+    # Sans rien taper : les personnes déjà côtoyées (MP, autres Espaces).
+    # Camille, déjà membre, n'est pas proposée : la première est Yanis.
+    f.wait(lambda: has("space-invite-known-0"), "suggestions de contacts absentes")
+    assert not has("space-invite-known-1"), "un membre de l'Espace est proposé"
+    f.click("space-invite-known-0", parent="space-content-members")
+    cliquer_action("space-invite-send", parent="space-content-members")
+    action = attendre_action("invite", "invitation d'un contact non enregistrée")
+    assert action["target"] == "@yanis:sion.test", action
     command("invite-search", term="Nouveau")
     f.wait(lambda: has("space-invite-result-0"), "résultat de recherche absent")
     f.click("space-invite-result-0", parent="space-content-members")
@@ -446,7 +454,7 @@ def exercise(window, process, log, destination, suffixe=""):
 
     print(
         f"OK espaces{suffixe} : menu, 6 onglets, rejoindre avec via, créer, rattacher, "
-        "retirer, bibliothèque, rôles, invitation, conservation, départ et vue invitation",
+        "retirer, bibliothèque, rôles, suggestions et invitation, conservation, départ et vue invitation",
         flush=True,
     )
 

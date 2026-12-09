@@ -88,6 +88,8 @@ pub(super) enum SpaceRequest {
     Library,
     Conservation,
     Directory,
+    /// Personnes déjà côtoyées : suggestions de l'invitation.
+    Known,
     Mutation,
 }
 
@@ -107,6 +109,12 @@ pub(super) struct SpaceDialog {
     pub directory: Option<(String, Value)>,
     /// Terme de la recherche d'annuaire qui a produit `directory`.
     pub directory_term: String,
+    /// Personnes déjà côtoyées, indépendantes de l'espace.
+    pub known: Option<Value>,
+    /// Frappe en cours dans la recherche : seule la dernière lance l'annuaire.
+    pub invite_typing: u64,
+    /// Abonnements gardés en vie avec la fenêtre.
+    _subscriptions: Vec<Subscription>,
     pub pending: HashMap<u64, SpaceRequest>,
     pub name: Entity<InputState>,
     pub description: Entity<TextareaState>,
@@ -155,6 +163,35 @@ impl SpaceDialog {
         let room_name = cx.new(|cx| InputState::new(window, cx).placeholder(t("spaces.roomName")));
         let invite_term = cx
             .new(|cx| InputState::new(window, cx).placeholder(t("spaces.searchMemberPlaceholder")));
+        // Les suggestions se filtrent à chaque frappe ; l'annuaire du serveur
+        // suit après une pause, comme Tauri, ou tout de suite sur Entrée.
+        let subscriptions = vec![cx.subscribe_in(
+            &invite_term,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary: false, .. } => this.space_invite_search(cx),
+                    InputEvent::Change => {
+                        let Some(dialog) = &mut this.space_dialog else {
+                            return;
+                        };
+                        dialog.invite_typing += 1;
+                        let frappe = dialog.invite_typing;
+                        cx.spawn(async move |view, cx| {
+                            cx.background_executor().timer(Duration::from_millis(250)).await;
+                            let _ = view.update(cx, |this, cx| {
+                                if this.space_dialog.as_ref().is_some_and(|dialog| dialog.invite_typing == frappe) {
+                                    this.space_invite_search(cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    _ => return,
+                }
+                cx.notify();
+            },
+        )];
         let conservation_days = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value("30")
@@ -174,6 +211,9 @@ impl SpaceDialog {
             conservation_preview: None,
             directory: None,
             directory_term: String::new(),
+            known: None,
+            invite_typing: 0,
+            _subscriptions: subscriptions,
             pending: HashMap::new(),
             name: name_input,
             description,
@@ -506,6 +546,9 @@ impl SionApp {
         self.space_dialog = Some(SpaceDialog::new(space, tab, nom, sujet, window, cx));
         self.space_request(SpaceRequest::Overview);
         self.space_request(SpaceRequest::Rooms);
+        if tab == SpaceTab::Members {
+            self.space_request(SpaceRequest::Known);
+        }
         cx.notify();
     }
 
@@ -554,7 +597,9 @@ impl SionApp {
             SpaceRequest::Rooms => dialog.cached(&dialog.rooms).is_some(),
             SpaceRequest::Library => dialog.cached(&dialog.library).is_some(),
             SpaceRequest::Conservation => dialog.cached(&dialog.conservation).is_some(),
-            SpaceRequest::Directory | SpaceRequest::Mutation => true,
+            SpaceRequest::Directory => dialog.cached(&dialog.directory).is_some(),
+            SpaceRequest::Known => dialog.known.is_some(),
+            SpaceRequest::Mutation => true,
         };
         if deja {
             return;
@@ -566,10 +611,12 @@ impl SionApp {
                 SpaceRequest::Rooms => space_rooms_fixture(&space),
                 SpaceRequest::Library => space_library_fixture(&space),
                 SpaceRequest::Conservation => space_conservation_fixture(),
+                SpaceRequest::Known => space_known_fixture(),
                 SpaceRequest::Directory | SpaceRequest::Mutation => Value::Null,
             };
             if let Some(dialog) = &mut self.space_dialog {
                 match kind {
+                    SpaceRequest::Known => dialog.known = Some(valeur),
                     SpaceRequest::Overview => dialog.overview = Some((space, valeur)),
                     SpaceRequest::Rooms => dialog.rooms = Some((space, valeur)),
                     SpaceRequest::Library => dialog.library = Some((space, valeur)),
@@ -586,6 +633,7 @@ impl SionApp {
             SpaceRequest::Library => Query::SpaceLibrary,
             SpaceRequest::Conservation => Query::Conservation,
             SpaceRequest::Directory => Query::Directory,
+            SpaceRequest::Known => Query::KnownPeople,
             SpaceRequest::Mutation => return,
         };
         let terme = self
@@ -656,9 +704,15 @@ impl SionApp {
                         dialog.directory = Some((espace.clone(), data));
                     }
                 }
+                SpaceRequest::Known => {
+                    if let Some(data) = data.clone() {
+                        dialog.known = Some(data);
+                    }
+                }
                 SpaceRequest::Mutation => mutation = true,
             }
-            if let Some(message) = erreur.clone() {
+            // Des suggestions manquantes n'empêchent pas la recherche.
+            if let Some(message) = erreur.clone().filter(|_| kind != SpaceRequest::Known) {
                 dialog.status = Some((message, true));
             }
         }
@@ -687,6 +741,66 @@ impl SionApp {
             }
         }
         true
+    }
+
+    /// Recherche du terme saisi dans l'annuaire du serveur, à partir de
+    /// deux caractères et une seule fois par terme.
+    fn space_invite_search(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.space_dialog else {
+            return;
+        };
+        let terme = dialog.invite_term.read(cx).value().trim().to_owned();
+        if terme.chars().count() < 2 || (terme == dialog.directory_term && dialog.cached(&dialog.directory).is_some()) {
+            return;
+        }
+        dialog.directory = None;
+        dialog.directory_term = terme;
+        self.space_request(SpaceRequest::Directory);
+        cx.notify();
+    }
+
+    /// Une personne à inviter : choisie d'un clic, envoyée par le bouton.
+    fn space_invite_row(
+        &mut self,
+        cle: &str,
+        utilisateur: &Value,
+        choix: &Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id = utilisateur["userId"].as_str().unwrap_or_default().to_owned();
+        let nom = utilisateur["displayName"].as_str().unwrap_or(&id).to_owned();
+        let avatar = utilisateur["avatarUrl"].as_str().map(str::to_owned);
+        let choisi = choix.as_ref().is_some_and(|(choix, _)| choix == &id);
+        let cible = (id.clone(), nom.clone());
+        div()
+            .id(SharedString::from(cle.to_owned()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(5.))
+            .rounded(px(9.))
+            .when(choisi, |d| d.bg(p.high))
+            .hover(|d| d.bg(p.high).cursor_pointer())
+            .child(self.record_bounds(cle))
+            .child(self.avatar_tile(avatar.as_deref(), &nom, 24., true))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(11.)).child(nom))
+                    .child(div().text_size(px(9.)).text_color(p.muted).child(id)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(dialog) = &mut this.space_dialog {
+                    dialog.invite_choice = Some(cible.clone());
+                }
+                cx.notify();
+            }))
     }
 
     /// Écrit un statut dans la ligne du bas.
@@ -1125,6 +1239,9 @@ impl SionApp {
         };
         if let Some(demande) = demande {
             self.space_request(demande);
+        }
+        if tab == SpaceTab::Members {
+            self.space_request(SpaceRequest::Known);
         }
         cx.notify();
     }
@@ -2305,7 +2422,6 @@ impl SionApp {
         choix: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
         let Some(dialog) = &self.space_dialog else {
             return div().into_any_element();
         };
@@ -2338,29 +2454,69 @@ impl SionApp {
                     .text_size(px(11.))
                     .child(Icon::new(IconName::Search).size(px(13.)))
                     .child(t("spaces.searchMember"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let terme = this
-                            .space_dialog
-                            .as_ref()
-                            .map(|dialog| dialog.invite_term.read(cx).value().trim().to_owned())
-                            .unwrap_or_default();
-                        if terme.chars().count() < 2 {
-                            return;
-                        }
-                        if let Some(dialog) = &mut this.space_dialog {
-                            dialog.directory = None;
-                            dialog.directory_term = terme;
-                        }
-                        this.space_request(SpaceRequest::Directory);
-                        let _ = window;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.space_invite_search(cx))),
             );
-        if let Some(directory) = &directory {
-            let utilisateurs = directory["utilisateurs"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+        let saisi = dialog.invite_term.read(cx).value().trim().to_owned();
+        // Résultats affichés sans frappe (vérificateur) : le terme est celui
+        // de la recherche qui les a produits.
+        let terme = if saisi.is_empty() { dialog.directory_term.clone() } else { saisi.clone() };
+        let filtre = terme.to_lowercase();
+        let moi = self.user_id().to_owned();
+        let id_de = |utilisateur: &Value| utilisateur["userId"].as_str().unwrap_or_default().to_owned();
+        let exclu = |id: &str| id.is_empty() || id == moi || deja.contains(id);
+        let connus: Vec<Value> = dialog
+            .known
+            .as_ref()
+            .and_then(|known| known["utilisateurs"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|utilisateur| !exclu(&id_de(utilisateur)))
+            .filter(|utilisateur| {
+                filtre.is_empty()
+                    || id_de(utilisateur).to_lowercase().contains(&filtre)
+                    || utilisateur["displayName"].as_str().is_some_and(|nom| nom.to_lowercase().contains(&filtre))
+            })
+            .take(if filtre.is_empty() { 8 } else { 6 })
+            .cloned()
+            .collect();
+        // Une recherche plus ancienne que la frappe ne s'affiche plus.
+        let directory = directory.filter(|_| saisi.is_empty() || saisi == dialog.directory_term);
+        let mut serveur: Vec<Value> = directory
+            .as_ref()
+            .and_then(|directory| directory["utilisateurs"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|utilisateur| {
+                let id = id_de(utilisateur);
+                !exclu(&id) && !connus.iter().any(|connu| id_de(connu) == id)
+            })
+            .take(10)
+            .cloned()
+            .collect();
+        // Un identifiant complet invite aussi quelqu'un que l'annuaire ignore.
+        if identifiant_complet(&saisi)
+            && !exclu(&saisi)
+            && !connus.iter().chain(&serveur).any(|utilisateur| id_de(utilisateur) == saisi)
+        {
+            let pseudo = saisi[1..].split(':').next().unwrap_or_default().to_owned();
+            serveur.push(json!({ "userId": saisi, "displayName": pseudo, "avatarUrl": Value::Null }));
+        }
+        let recherche = dialog.pending.values().any(|kind| *kind == SpaceRequest::Directory);
+        if !connus.is_empty() {
+            let mut liste = div()
+                .id("space-invite-known")
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(self.record_bounds("space-invite-known"))
+                .child(self.space_caption(t("spaces.knownPeople")));
+            for (index, utilisateur) in connus.iter().enumerate() {
+                liste = liste.child(self.space_invite_row(&format!("space-invite-known-{index}"), utilisateur, &choix, cx));
+            }
+            section = section.child(liste);
+        }
+        if directory.is_some() || !serveur.is_empty() {
             let mut resultats = div()
                 .id("space-invite-results")
                 .relative()
@@ -2368,56 +2524,15 @@ impl SionApp {
                 .flex_col()
                 .gap(px(1.))
                 .child(self.record_bounds("space-invite-results"));
-            if utilisateurs.is_empty() {
+            if serveur.is_empty() && connus.is_empty() {
                 resultats = resultats.child(self.space_caption(t("spaces.noMemberResults")));
             }
-            for (index, utilisateur) in utilisateurs.iter().enumerate().take(10) {
-                let id = utilisateur["userId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                if deja.contains(&id) {
-                    continue;
-                }
-                let nom = utilisateur["displayName"]
-                    .as_str()
-                    .unwrap_or(&id)
-                    .to_owned();
-                let avatar = utilisateur["avatarUrl"].as_str().map(str::to_owned);
-                let choisi = choix.as_ref().is_some_and(|(choix, _)| choix == &id);
-                let cible = (id.clone(), nom.clone());
-                resultats = resultats.child(
-                    div()
-                        .id(SharedString::from(format!("space-invite-result-{index}")))
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(5.))
-                        .rounded(px(9.))
-                        .when(choisi, |d| d.bg(p.high))
-                        .hover(|d| d.bg(p.high).cursor_pointer())
-                        .child(self.record_bounds(&format!("space-invite-result-{index}")))
-                        .child(self.avatar_tile(avatar.as_deref(), &nom, 24., true))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_size(px(11.)).child(nom))
-                                .child(div().text_size(px(9.)).text_color(p.muted).child(id)),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(dialog) = &mut this.space_dialog {
-                                dialog.invite_choice = Some(cible.clone());
-                            }
-                            cx.notify();
-                        })),
-                );
+            for (index, utilisateur) in serveur.iter().enumerate() {
+                resultats = resultats.child(self.space_invite_row(&format!("space-invite-result-{index}"), utilisateur, &choix, cx));
             }
             section = section.child(resultats);
+        } else if recherche {
+            section = section.child(self.space_caption(t("spaces.searchingMembers")));
         }
         if let Some((_, nom)) = &choix {
             section = section.child(self.space_caption(nom.clone()));
@@ -3248,6 +3363,24 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
     })
 }
 
+/// `@pseudo:serveur`, sans espace : invitable tel quel (`^@[^\s:]+:[^\s]+$`
+/// côté Tauri).
+fn identifiant_complet(texte: &str) -> bool {
+    !texte.contains(char::is_whitespace)
+        && texte
+            .strip_prefix('@')
+            .and_then(|reste| reste.split_once(':'))
+            .is_some_and(|(pseudo, serveur)| !pseudo.is_empty() && !serveur.is_empty())
+}
+
+#[cfg(debug_assertions)]
+fn space_known_fixture() -> Value {
+    json!({ "utilisateurs": [
+        { "userId": "@camille:sion.test", "displayName": "Camille", "avatarUrl": Value::Null },
+        { "userId": "@yanis:sion.test", "displayName": "Yanis", "avatarUrl": Value::Null },
+    ] })
+}
+
 #[cfg(debug_assertions)]
 pub(super) fn space_conservation_fixture() -> Value {
     json!({
@@ -3265,13 +3398,23 @@ pub(super) fn space_conservation_fixture() -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        SpaceTab, space_action_name, space_candidates, space_children, space_departure_plan,
+        SpaceTab, identifiant_complet, space_action_name, space_candidates, space_children, space_departure_plan,
         space_link, space_pending_invitations, space_percent_encode, space_role_label,
         space_role_level, space_servers,
     };
     use crate::backend::Mutation;
     use serde_json::json;
     use sion_matrix::{Salon, UtilisateurVocal};
+
+    #[test]
+    fn un_identifiant_complet_s_invite_tel_quel() {
+        for valide in ["@alice:sionchat.fr", "@a:localhost:8448"] {
+            assert!(identifiant_complet(valide), "{valide}");
+        }
+        for invalide in ["alice", "@alice", "@:sionchat.fr", "@alice:", "@al ice:sionchat.fr", "alice:sionchat.fr"] {
+            assert!(!identifiant_complet(invalide), "{invalide}");
+        }
+    }
 
     fn salon(id: &str, nom: &str, is_space: bool) -> Salon {
         Salon {

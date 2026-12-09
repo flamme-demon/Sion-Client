@@ -497,6 +497,69 @@ impl CoeurMatrix {
         Ok(ResultatAnnuaire { utilisateurs, limite })
     }
 
+    /// Personnes déjà côtoyées, à proposer avant toute recherche : les
+    /// correspondants de MP d'abord, puis les membres des salons et Espaces
+    /// rejoints, les plus souvent croisés en tête. Lu dans le cache local.
+    pub async fn contacts_connus(&self) -> Resultat<Vec<UtilisateurAnnuaire>> {
+        Box::pin(self.contacts_connus_()).await
+    }
+
+    async fn contacts_connus_(&self) -> Resultat<Vec<UtilisateurAnnuaire>> {
+        struct Contact {
+            mp: bool,
+            salons: usize,
+            nom: Option<String>,
+            avatar: Option<String>,
+        }
+        let client = self.client_actif().await?;
+        let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_owned();
+        let robot = administration::robot(moi.server_name().as_str());
+        let mut connus: HashMap<OwnedUserId, Contact> = HashMap::new();
+        for salon in client.joined_rooms() {
+            // Une grande salle publique ne fait pas des contacts, ni un
+            // salon de transcription (soi et le robot).
+            let transcription = salon
+                .room_type()
+                .is_some_and(|genre| genre.to_string() == crate::salons::TYPE_SALON_TRANSCRIPTION);
+            if transcription || salon.joined_members_count() > 500 {
+                continue;
+            }
+            let mp = salon.is_direct().await.unwrap_or(false);
+            for membre in salon.members_no_sync(RoomMemberships::JOIN).await? {
+                if membre.user_id() == moi || membre.user_id().as_str() == robot {
+                    continue;
+                }
+                let contact = connus.entry(membre.user_id().to_owned()).or_insert(Contact {
+                    mp: false,
+                    salons: 0,
+                    nom: None,
+                    avatar: None,
+                });
+                contact.mp |= mp;
+                contact.salons += 1;
+                if contact.nom.is_none() {
+                    contact.nom = membre.display_name().map(str::trim).filter(|nom| !nom.is_empty()).map(str::to_owned);
+                }
+                if contact.avatar.is_none() {
+                    contact.avatar = membre.avatar_url().and_then(|url| self.medias().url_avatar(url.as_str()));
+                }
+            }
+        }
+        let mut liste: Vec<_> = connus
+            .into_iter()
+            .map(|(id, contact)| {
+                let nom = contact.nom.unwrap_or_else(|| id.localpart().to_owned());
+                (contact.mp, contact.salons, nom.to_lowercase(), UtilisateurAnnuaire {
+                    display_name: nom,
+                    avatar_url: contact.avatar,
+                    user_id: id.to_string(),
+                })
+            })
+            .collect();
+        liste.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+        Ok(liste.into_iter().take(200).map(|(_, _, _, contact)| contact).collect())
+    }
+
     /// Membres et niveaux d'un salon, pour les écrans de gestion.
     pub async fn details_salon(&self, salon: &str) -> Resultat<DetailsSalon> {
         Box::pin(self.details_salon_(salon)).await
@@ -531,6 +594,14 @@ impl CoeurMatrix {
 
     async fn details_salon_(&self, salon: &str) -> Resultat<DetailsSalon> {
         let salon = self.salon(salon).await?;
+        // Salon rejoint dont la création n'est pas encore synchronisée : un
+        // Espace tout juste créé, que « Gérer l'Espace » ouvre aussitôt.
+        if salon.state() == matrix_sdk::RoomState::Joined
+            && salon.creators().is_none()
+            && !crate::espaces::etat_initial_recu(&salon, Duration::from_secs(15)).await?
+        {
+            return Err(Erreur::Autre("Ce salon est créé mais sa synchronisation tarde ; réessayez dans quelques instants".into()));
+        }
         let client = salon.client();
         let moi = client.user_id().map(|u| u.to_string()).unwrap_or_default();
         let niveaux = administration::niveaux(contenu_etat(&salon, StateEventType::RoomPowerLevels).await.as_ref());
@@ -1530,6 +1601,7 @@ mod tests {
         assert!(vide.utilisateurs.is_empty());
         assert!(!vide.limite);
         assert!(matches!(coeur.rechercher_utilisateurs("Alice").await, Err(Erreur::PasDeSession)));
+        assert!(matches!(coeur.contacts_connus().await, Err(Erreur::PasDeSession)));
     }
 
     #[test]
