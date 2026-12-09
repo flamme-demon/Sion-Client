@@ -71,6 +71,7 @@
     "spaceInvitedBy": "{{name}} t’invite à rejoindre cet Espace",
     "spaceKnownPeople": "Déjà en contact",
     "spaceViewInvitation": "Voir l’invitation",
+    "spaceInvitationBadge": "Invitation",
     "spaceInvitationPending": "{{space}} · invitation en attente, clique pour répondre",
     "spaceInvitationTitle": "Invitation à un Espace",
     "spaceInvitedTo": "{{name}} t’invite à rejoindre « {{space}} »",

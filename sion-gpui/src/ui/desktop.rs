@@ -1050,6 +1050,9 @@ impl SionApp {
                     .when(horizontal, |d| d.absolute().left(px(30.)))
                     .child(dm),
             );
+        // L'onde d'une invitation déborde de 24 px : la marge latérale de la
+        // barre l'accueille, sinon le défilement horizontal la couperait.
+        let invitations = self.rooms.iter().any(|room| room.is_space && room.membership == "invite");
         let mut spaces = div()
             .id("spaces-list")
             .min_w_0()
@@ -1059,11 +1062,22 @@ impl SionApp {
             .items_center()
             .gap(px(12.))
             .when(horizontal, |d| {
-                d.justify_center().overflow_x_scroll().px(px(4.)).py(px(6.))
+                d.justify_center()
+                    .overflow_x_scroll()
+                    .px(px(if invitations { 26. } else { 4. }))
+                    .py(px(6.))
             })
-            .when(!horizontal, |d| d.flex_col().overflow_y_scroll());
+            .when(!horizontal, |d| {
+                d.flex_col()
+                    .overflow_y_scroll()
+                    .when(invitations, |d| d.py(px(26.)))
+            });
         let rooms: Vec<_> = self.rooms.iter().filter(|r| r.is_space).cloned().collect();
         let pulse = self.invite_pulsing();
+        // L'étiquette, l'onde et le saut sortent de la barre, qui rogne tout
+        // ce qui dépasse : l'icône invitée se peint par-dessus, sauf quand une
+        // page ou une fenêtre non différée couvre la barre.
+        let debord = self.dock_uncovered();
         for space in rooms {
             let selected = self.preferences.active_space.as_ref() == Some(&space.id);
             let pending = unread.space(&space.id);
@@ -1093,8 +1107,9 @@ impl SionApp {
                     .into_any_element()
             };
             let selected = self.preferences.active_space.as_ref() == Some(&space.id);
-            spaces = spaces.child(
-                self.control(
+            let invitation = space.membership == "invite";
+            let bouton = self
+                .control(
                     SharedString::from(format!("space-{}", space.id)),
                     UiAction::Space(Some(space.id.clone())),
                     cx,
@@ -1106,8 +1121,11 @@ impl SionApp {
                 .child(image)
                 // Le « ! » seul ne dit rien : le survol nomme l'invitation, et
                 // un anneau d'accent l'entoure tant qu'elle attend.
-                .when(space.membership == "invite", |d| {
-                    let texte = t_args("gpui.spaceInvitationPending", &[("space", space.name.clone())]);
+                .when(invitation, |d| {
+                    let texte = t_args(
+                        "gpui.spaceInvitationPending",
+                        &[("space", space.name.clone())],
+                    );
                     let anneau = format!("space-invite-ring-{}", space.id);
                     d.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(texte.clone()).build(window, cx)
@@ -1118,30 +1136,39 @@ impl SionApp {
                             .top(px(-3.))
                             .left(px(-3.))
                             .size(px(46.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(p.accent)
-                            .child(self.record_bounds(&anneau)),
+                            // La sonde mesure l'intérieur d'une bordure : elle
+                            // va dans la boîte extérieure, l'anneau dedans.
+                            .child(self.record_bounds(&anneau))
+                            .child(
+                                div()
+                                    .size_full()
+                                    .rounded_full()
+                                    .border_3()
+                                    .border_color(p.accent),
+                            ),
                     )
                 })
-                // Retour sur Sion ou invitation qui arrive : une onde part de
-                // l'anneau et s'efface, trois fois.
-                .when(space.membership == "invite" && pulse, |d| {
+                // Retour sur Sion ou invitation qui arrive : une onde large part
+                // de l'anneau et s'efface, au rythme du rebond (variante F de
+                // la maquette choisie le 2026-12-09).
+                .when(invitation && pulse, |d| {
                     d.child(
                         div()
                             .absolute()
                             .rounded_full()
-                            .border_2()
+                            .border_3()
                             .border_color(p.accent)
                             .with_animation(
                                 SharedString::from(format!("space-invite-pulse-{}", space.id)),
-                                Animation::new(Duration::from_millis(1600)).repeat(),
+                                Animation::new(INVITE_BEAT)
+                                    .repeat()
+                                    .with_easing(|t| 1. - (1. - t) * (1. - t)),
                                 |onde, delta| {
-                                    let marge = 3. + 7. * delta;
+                                    let marge = 3. + 21. * delta;
                                     onde.top(px(-marge))
                                         .left(px(-marge))
                                         .size(px(40. + 2. * marge))
-                                        .opacity(0.9 * (1. - delta))
+                                        .opacity(1. - delta)
                                 },
                             ),
                     )
@@ -1170,10 +1197,7 @@ impl SionApp {
                     )
                 })
                 .when(pending > 0, |d| {
-                    d.child(self.unread_badge(
-                        pending,
-                        &format!("space-badge-{}", space.id),
-                    ))
+                    d.child(self.unread_badge(pending, &format!("space-badge-{}", space.id)))
                 })
                 // Demandes d'accès à l'Espace (modérateurs) : pastille en bas à
                 // droite, qui ouvre l'onglet Accès.
@@ -1219,10 +1243,39 @@ impl SionApp {
                             })),
                     )
                 })
-                // L'invitation passe après le compteur : un non-lu compte plus.
-                // Même gabarit que le compteur (16 px, coin haut droit) : sans
-                // taille, le « ! » se réduisait à un trait.
-                .when(space.membership == "invite" && pending == 0, |d| {
+                // Barre horizontale : l'étiquette « Invitation » au-dessus de
+                // l'icône dit ce qui attend. Elle suit le rebond.
+                .when(invitation && pending == 0 && horizontal, |d| {
+                    let key = format!("space-invite-badge-{}", space.id);
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(-27.))
+                            .left(px(-30.))
+                            .w(px(100.))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .relative()
+                                    .px(px(8.))
+                                    .py(px(2.))
+                                    .rounded_full()
+                                    .bg(p.accent)
+                                    .text_color(p.on_accent)
+                                    .text_size(px(10.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .whitespace_nowrap()
+                                    .child(t("gpui.spaceInvitationBadge").to_owned())
+                                    .child(self.record_bounds(&key)),
+                            ),
+                    )
+                })
+                // Barre verticale : l'étiquette couvrirait l'icône du dessus,
+                // le « ! » reste. L'invitation passe après le compteur : un
+                // non-lu compte plus. Même gabarit que le compteur (16 px,
+                // coin haut droit) : sans taille, le « ! » se réduisait à un trait.
+                .when(invitation && pending == 0 && !horizontal, |d| {
                     let key = format!("space-invite-badge-{}", space.id);
                     d.child(
                         div()
@@ -1241,8 +1294,25 @@ impl SionApp {
                             .child("!")
                             .child(self.record_bounds(&key)),
                     )
-                }),
-            );
+                });
+            // Pendant la pulsation, toute l'icône saute avec son anneau et son
+            // étiquette : le mouvement se voit du coin de l'œil.
+            let bouton = if invitation && pulse {
+                bouton
+                    .with_animation(
+                        SharedString::from(format!("space-invite-bounce-{}", space.id)),
+                        Animation::new(INVITE_BEAT).repeat(),
+                        |bouton, delta| bouton.top(px(-invite_bounce(delta))),
+                    )
+                    .into_any_element()
+            } else {
+                bouton.into_any_element()
+            };
+            spaces = if invitation && debord {
+                spaces.child(Debord::new(bouton, px(INVITE_OVERFLOW), horizontal))
+            } else {
+                spaces.child(bouton)
+            };
         }
         spaces = spaces.child(
             self.control(
@@ -1814,6 +1884,108 @@ impl SionApp {
         }
         menu.into_any_element()
     }
+}
+
+/// Hauteur libre au-dessus et au-dessous de la barre pour une invitation :
+/// l'étiquette (27 px) portée par le saut (14 px), et l'onde (24 px).
+const INVITE_OVERFLOW: f32 = 48.;
+
+/// Peint son enfant après le reste de la fenêtre, rogné comme la barre qui
+/// le contient dans le sens où elle défile, mais libre de déborder de `marge`
+/// dans l'autre (en hauteur pour la barre horizontale, sur les côtés pour le
+/// rail vertical). `deferred` seul le laisserait déborder partout : une icône
+/// défilée hors de vue se dessinerait sur les outils voisins.
+struct Debord {
+    enfant: Option<AnyElement>,
+    marge: Pixels,
+    horizontal: bool,
+}
+
+impl Debord {
+    fn new(enfant: AnyElement, marge: Pixels, horizontal: bool) -> Self {
+        Self { enfant: Some(enfant), marge, horizontal }
+    }
+}
+
+impl Element for Debord {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let enfant = self.enfant.as_mut().expect("Debord sans enfant");
+        (enfant.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let Some(enfant) = self.enfant.take() else {
+            return;
+        };
+        let barre = window.content_mask().bounds;
+        let (x, y) = if self.horizontal {
+            (px(0.), self.marge)
+        } else {
+            (self.marge, px(0.))
+        };
+        let masque = ContentMask {
+            bounds: Bounds::from_corners(
+                point(barre.origin.x - x, barre.origin.y - y),
+                point(barre.bottom_right().x + x, barre.bottom_right().y + y),
+            ),
+        };
+        let origine = window.element_offset();
+        window.defer_draw(enfant, origine, 0, Some(masque));
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+}
+
+/// Un battement de la pulsation des invitations : un rebond et une onde.
+pub(super) const INVITE_BEAT: Duration = Duration::from_millis(1200);
+
+/// Hauteur du saut de l'icône d'une invitation, en px, au moment `t` d'un
+/// battement : un grand saut puis un petit, et l'icône se pose.
+pub(super) fn invite_bounce(t: f32) -> f32 {
+    let bosse = |debut: f32, fin: f32, hauteur: f32| {
+        if (debut..=fin).contains(&t) {
+            hauteur * ((t - debut) / (fin - debut) * std::f32::consts::PI).sin()
+        } else {
+            0.
+        }
+    };
+    // `sin(π)` vaut un poil moins que zéro : l'icône ne passe pas sous le sol.
+    (bosse(0., 0.45, 14.) + bosse(0.45, 0.75, 6.)).max(0.)
 }
 
 /// Un salon proposé par « Choisir des salons » (MSC2946).
@@ -2423,9 +2595,20 @@ impl SionApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{choose_rooms, selected_join_requests, space_browse_fixture, JoinRequest};
+    use super::{choose_rooms, invite_bounce, selected_join_requests, space_browse_fixture, JoinRequest};
     use serde_json::{Value, json};
     use std::collections::HashSet;
+
+    #[test]
+    fn le_rebond_part_du_sol_et_s_y_repose() {
+        assert_eq!(invite_bounce(0.), 0.);
+        assert!(invite_bounce(0.8).abs() < f32::EPSILON && invite_bounce(1.).abs() < f32::EPSILON);
+        // Grand saut d'environ 14 px, puis un petit, sans jamais descendre.
+        let pic = (0..=100).map(|i| invite_bounce(i as f32 / 100.)).fold(0., f32::max);
+        assert!((13.5..=14.).contains(&pic), "{pic}");
+        assert!((0..=100).all(|i| invite_bounce(i as f32 / 100.) >= 0.));
+        assert!((invite_bounce(0.6) - 6.).abs() < 0.2);
+    }
 
     fn rejoints(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|id| (*id).to_owned()).collect()

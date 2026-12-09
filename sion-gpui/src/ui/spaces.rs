@@ -810,6 +810,17 @@ impl SionApp {
         cx.notify();
     }
 
+    /// Vrai quand rien de non différé ne couvre la barre d'espaces : une page,
+    /// la visionneuse ou une modale de capture se peignent dans l'arbre, et
+    /// l'icône invitée, peinte après, passerait devant.
+    pub(super) fn dock_uncovered(&self) -> bool {
+        #[cfg(feature = "native-voice")]
+        if self.camera_modal.is_some() {
+            return false;
+        }
+        self.overlay.is_none() && self.image_gallery.is_none() && self.share_options.is_none()
+    }
+
     /// La pulsation est en cours.
     pub(super) fn invite_pulsing(&self) -> bool {
         self.invite_pulse_until.is_some_and(|fin| fin > std::time::Instant::now())
@@ -3464,7 +3475,7 @@ pub(super) fn space_library_fixture(espace: &str) -> Value {
 }
 
 /// Durée de la pulsation des invitations : trois battements.
-const INVITE_PULSE: Duration = Duration::from_millis(4800);
+const INVITE_PULSE: Duration = Duration::from_millis(3 * super::desktop::INVITE_BEAT.as_millis() as u64);
 
 /// Invitations à un Espace jamais annoncées, reçues Sion ouvert ou fermé.
 /// Une invitation qui répond à ma demande d'accès s'accepte d'office : elle

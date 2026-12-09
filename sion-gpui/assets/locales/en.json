@@ -71,6 +71,7 @@
     "spaceInvitedBy": "{{name}} invited you to join this Space",
     "spaceKnownPeople": "Already in touch",
     "spaceViewInvitation": "View invitation",
+    "spaceInvitationBadge": "Invite",
     "spaceInvitationPending": "{{space}} · pending invitation, click to answer",
     "spaceInvitationTitle": "Space invitation",
     "spaceInvitedTo": "{{name}} invited you to join “{{space}}”",
