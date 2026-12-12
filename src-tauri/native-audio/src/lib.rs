@@ -123,8 +123,77 @@ pub fn clear_soundboard_audio() {
         .clear();
 }
 
-/// Dernier passage du rendu WebRTC, en ms depuis `ORIGINE_RENDU` (0 : jamais).
-static DERNIER_RENDU_MS: AtomicU64 = AtomicU64::new(0);
+/// Rythme des passages du rendu WebRTC, en ms depuis `ORIGINE_RENDU`.
+///
+/// WebRTC rend des trames de 10 ms, mais par salves : une par demande du
+/// serveur de son. Sous PulseAudio/PipeWire, sa réserve grossit pendant
+/// l'appel et les salves s'espacent (560 ms de réserve, une salve toutes les
+/// 280 ms le 11/12). Un délai fixe de 250 ms prenait alors chaque intervalle
+/// pour un arrêt : les clips changeaient de sortie plusieurs fois par seconde
+/// et ne sortaient nulle part. Le délai suit donc le plus grand écart récent.
+struct RythmeRendu {
+    /// Dernier passage (0 : jamais).
+    dernier: AtomicU64,
+    /// Plus grand écart de la fenêtre en cours et de la précédente : deux
+    /// fenêtres, sinon l'écart retomberait à zéro au début de chacune.
+    ecart: AtomicU64,
+    ecart_precedent: AtomicU64,
+    debut_fenetre: AtomicU64,
+}
+
+impl RythmeRendu {
+    /// Silence toléré quand le rendu est régulier.
+    const SILENCE_MIN_MS: u64 = 250;
+    /// Au-delà, le rendu s'était arrêté : ce n'est pas un écart entre salves.
+    const ECART_MAX_MS: u64 = 1_000;
+    /// Plus long que `ECART_MAX_MS` : chaque fenêtre voit au moins une salve.
+    const FENETRE_MS: u64 = 2_000;
+
+    const fn new() -> Self {
+        Self {
+            dernier: AtomicU64::new(0),
+            ecart: AtomicU64::new(0),
+            ecart_precedent: AtomicU64::new(0),
+            debut_fenetre: AtomicU64::new(0),
+        }
+    }
+
+    /// Appelé par le seul fil de rendu, sans verrou ni allocation.
+    fn passage(&self, maintenant: u64) {
+        let dernier = self.dernier.load(Ordering::Relaxed);
+        let ecart = maintenant.saturating_sub(dernier);
+        if dernier == 0 || ecart > Self::ECART_MAX_MS {
+            self.ecart_precedent.store(0, Ordering::Relaxed);
+            self.ecart.store(0, Ordering::Relaxed);
+            self.debut_fenetre.store(maintenant, Ordering::Relaxed);
+        } else {
+            let debut = self.debut_fenetre.load(Ordering::Relaxed);
+            if maintenant.saturating_sub(debut) >= Self::FENETRE_MS {
+                // L'ordre compte : un lecteur qui voit la fenêtre vidée voit
+                // aussi la précédente à jour.
+                self.ecart_precedent
+                    .store(self.ecart.load(Ordering::Relaxed), Ordering::Relaxed);
+                self.ecart.store(ecart, Ordering::Release);
+                self.debut_fenetre.store(maintenant, Ordering::Relaxed);
+            } else {
+                self.ecart.fetch_max(ecart, Ordering::Relaxed);
+            }
+        }
+        self.dernier.store(maintenant, Ordering::Release);
+    }
+
+    fn actif(&self, maintenant: u64) -> bool {
+        let dernier = self.dernier.load(Ordering::Acquire);
+        let ecart = self
+            .ecart
+            .load(Ordering::Acquire)
+            .max(self.ecart_precedent.load(Ordering::Relaxed));
+        dernier != 0
+            && maintenant.saturating_sub(dernier) < Self::SILENCE_MIN_MS.max(ecart * 2)
+    }
+}
+
+static RENDU: RythmeRendu = RythmeRendu::new();
 static ORIGINE_RENDU: OnceLock<Instant> = OnceLock::new();
 
 fn ms_depuis_origine() -> u64 {
@@ -138,16 +207,14 @@ fn ms_depuis_origine() -> u64 {
 /// haut-parleur muets (27/09). L'appelant se replie alors sur une sortie
 /// locale.
 pub fn rendu_actif() -> bool {
-    let dernier = DERNIER_RENDU_MS.load(Ordering::Relaxed);
-    // Trames de 10 ms : 250 ms sans passage, c'est un rendu arrêté.
-    dernier != 0 && ms_depuis_origine().saturating_sub(dernier) < 250
+    RENDU.actif(ms_depuis_origine())
 }
 
 /// Mixes the next mono frame into WebRTC's signed-16-bit-range float buffer.
 /// Called from render pre-processing, before the frame becomes the AEC render
 /// reference. The audio callback takes one short mutex and allocates nothing.
 pub fn mix_soundboard_render(samples: &mut [f32]) {
-    DERNIER_RENDU_MS.store(ms_depuis_origine(), Ordering::Relaxed);
+    RENDU.passage(ms_depuis_origine());
     let mut clips = SOUNDBOARD_CLIPS.lock().unwrap_or_else(|e| e.into_inner());
     for out in samples.iter_mut() {
         let mut mixed = if out.is_finite() { *out } else { 0.0 };
@@ -430,8 +497,68 @@ mod tests {
         let mut trame = [0.0_f32; 480];
         mix_soundboard_render(&mut trame);
         assert!(rendu_actif(), "rendu qui vient de passer");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(!rendu_actif(), "plus de passage depuis 300 ms : rendu arrêté");
+
+        let rendu = RythmeRendu::new();
+        assert!(!rendu.actif(5_000), "jamais passé");
+        for ms in (1..=3_001).step_by(10) {
+            rendu.passage(ms);
+        }
+        assert!(rendu.actif(3_001 + 249));
+        assert!(!rendu.actif(3_001 + 250), "plus de passage depuis 250 ms : rendu arrêté");
+    }
+
+    /// Salves de `periode` ms de trames, une par demande du serveur de son.
+    /// Rend l'instant de la dernière.
+    fn salves(rendu: &RythmeRendu, debut: u64, periode: u64, combien: u64) -> u64 {
+        for salve in 0..combien {
+            let instant = debut + salve * periode;
+            if salve > 1 {
+                // La boucle de lecture regarde toutes les 10 ms.
+                for ms in (instant - periode..instant).step_by(10) {
+                    assert!(rendu.actif(ms), "salves de {periode} ms : arrêt vu à {ms} ms");
+                }
+            }
+            for _ in 0..periode / 10 {
+                rendu.passage(instant);
+            }
+        }
+        debut + (combien - 1) * periode
+    }
+
+    #[test]
+    fn des_salves_espacees_ne_passent_pas_pour_un_arret() {
+        // Le rythme mesuré le 11/12 (280 ms), puis pire, sur plusieurs fenêtres.
+        for periode in [20, 240, 280, 500, 900] {
+            let rendu = RythmeRendu::new();
+            let fin = salves(&rendu, 1, periode, 60);
+            assert!(!rendu.actif(fin + 250.max(periode * 2)), "un vrai arrêt reste vu");
+        }
+    }
+
+    #[test]
+    fn la_reserve_qui_grossit_en_cours_d_appel_reste_suivie() {
+        // Chaque coupure ajoute 20 ms de réserve, donc 10 ms entre deux salves.
+        let rendu = RythmeRendu::new();
+        let mut instant = salves(&rendu, 1, 20, 200);
+        for periode in (30..=600).step_by(10) {
+            for _ in 0..3 {
+                for ms in (instant..instant + periode).step_by(10) {
+                    assert!(rendu.actif(ms), "réserve à {periode} ms : arrêt vu");
+                }
+                instant += periode;
+                rendu.passage(instant);
+            }
+        }
+    }
+
+    #[test]
+    fn apres_une_sourdine_le_delai_court_revient() {
+        let rendu = RythmeRendu::new();
+        let fin = salves(&rendu, 1, 280, 20);
+        // Sourdine de 2 s : elle ne compte pas comme un écart entre salves.
+        let fin = salves(&rendu, fin + 2_000, 20, 10);
+        assert!(rendu.actif(fin + 249));
+        assert!(!rendu.actif(fin + 250));
     }
     #[test]
     fn disabled_is_exact_passthrough_and_invalid_frames_are_untouched() {
