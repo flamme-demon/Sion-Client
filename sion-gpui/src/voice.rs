@@ -3855,6 +3855,9 @@ impl VoiceService {
             let mut video_watchdog_tick = tokio::time::interval(Duration::from_secs(2));
             video_watchdog_tick
                 .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // Relevé des vidéos envoyées : le premier tour pose la référence.
+            let mut video_stats_tick = tokio::time::interval(Duration::from_secs(30));
+            video_stats_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 let event = tokio::select! {
                     event = events.recv() => match event {
@@ -3872,6 +3875,10 @@ impl VoiceService {
                         service
                             .check_video_stalls(&event_room, &mut videos)
                             .await;
+                        continue;
+                    }
+                    _ = video_stats_tick.tick() => {
+                        service.log_video_send_stats(&event_room);
                         continue;
                     }
                 };
@@ -5906,8 +5913,49 @@ impl VoiceService {
                     log::info!(
                         "[Sion][partage] réception {key} : {per_second:.1} im/s ({frames} images en 30 s)"
                     );
+                    // Détail WebRTC hors de la boucle d'événements : la
+                    // collecte ne doit pas retarder les autres évènements.
+                    if let Some(RemoteTrack::Video(track)) = self
+                        .video_publication_for(room, &key)
+                        .and_then(|publication| publication.track())
+                    {
+                        self.runtime.spawn(async move {
+                            if let Ok(Ok(stats)) =
+                                tokio::time::timeout(Duration::from_secs(2), track.get_stats()).await
+                            {
+                                crate::video_stats::journaliser_reception(
+                                    &key,
+                                    &stats,
+                                    Instant::now(),
+                                );
+                            }
+                        });
+                    }
                 }
             }
+        }
+    }
+
+    /// Relevé des vidéos que l'on envoie (partage d'écran, caméra), une ligne
+    /// par piste toutes les 30 s : `video_stats` dit ce qui limite l'émetteur.
+    fn log_video_send_stats(&self, room: &Room) {
+        for publication in room.local_participant().track_publications().into_values() {
+            let source = match publication.source() {
+                TrackSource::Screenshare => "écran",
+                TrackSource::Camera => "caméra",
+                _ => continue,
+            };
+            let Some(LocalTrack::Video(track)) = publication.track() else {
+                continue;
+            };
+            let cle = String::from(publication.sid());
+            self.runtime.spawn(async move {
+                if let Ok(Ok(stats)) =
+                    tokio::time::timeout(Duration::from_secs(2), track.get_stats()).await
+                {
+                    crate::video_stats::journaliser_envoi(&cle, source, &stats, Instant::now());
+                }
+            });
         }
     }
 
