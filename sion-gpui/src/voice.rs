@@ -9269,6 +9269,14 @@ fn run_local_share_capture(
 ) {
     use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
     let demarrage = std::time::Instant::now();
+    // Fil dédié : sa priorité ne touche rien d'autre ; la classe GPU du
+    // processus revient à la fin du partage, quand la garde tombe.
+    let _priorite = crate::share_priority::pendant_le_partage();
+    // Temps de conversion et d'envoi d'une image, dans le rappel : le reste
+    // de `capture_frame` est l'attente de la capture elle-même (copie depuis
+    // la carte graphique sous Windows).
+    let conversion_ns = Arc::new(AtomicU64::new(0));
+    let conversion_callback = Arc::clone(&conversion_ns);
     // Le sélecteur a jusqu'à 120 s pour répondre. La piste de partage n'est
     // publiée qu'à la première image (voir `publish_share_after_first_frame`) :
     // un portail muet ne montre donc jamais de partage fantôme chez les pairs.
@@ -9349,6 +9357,7 @@ fn run_local_share_capture(
             if width < 2 || height < 2 || width > 16384 || height > 16384 {
                 return;
             }
+            let debut_conversion = std::time::Instant::now();
             let stride = frame.stride() as usize;
             if stride < width as usize * 4 || frame.data().len() < stride * height as usize {
                 return;
@@ -9374,6 +9383,10 @@ fn run_local_share_capture(
                 buffer = buffer.scale(fitted_width as i32, fitted_height as i32);
             }
             video.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
+            conversion_callback.fetch_add(
+                debut_conversion.elapsed().as_nanos() as u64,
+                Ordering::Relaxed,
+            );
             poussees_callback.fetch_add(1, Ordering::Relaxed);
         }));
         if result.is_err() {
@@ -9388,6 +9401,8 @@ fn run_local_share_capture(
     let mut fenetre = std::time::Instant::now();
     let mut demandees = 0u64;
     let mut poussees_fenetre = 0u64;
+    let mut capture_fenetre = Duration::ZERO;
+    let mut conversion_fenetre = 0u64;
     while !stop.load(Ordering::Acquire) {
         // « Appliquer » peut changer la cadence en cours de partage : la
         // période est relue à chaque tour, sans interrompre la capture.
@@ -9401,21 +9416,29 @@ fn run_local_share_capture(
         if stop.load(Ordering::Acquire) {
             break;
         }
+        let debut_capture = std::time::Instant::now();
         capturer.capture_frame();
+        capture_fenetre += debut_capture.elapsed();
         demandees += 1;
         let ecoule = fenetre.elapsed();
         if ecoule >= Duration::from_secs(10) {
             let total = poussees.load(Ordering::Relaxed);
+            let conversion = conversion_ns.load(Ordering::Relaxed);
             let secondes = ecoule.as_secs_f64().max(0.001);
+            let images = total - poussees_fenetre;
             log::info!(
-                "[Sion][partage] cadence demandée={:.1}/s obtenue={:.1}/s ({} images poussées)",
+                "[Sion][partage] cadence demandée={:.1}/s obtenue={:.1}/s ({} images poussées) ; capture {:.1} ms/image dont conversion {:.1} ms",
                 demandees as f64 / secondes,
-                (total - poussees_fenetre) as f64 / secondes,
-                total
+                images as f64 / secondes,
+                total,
+                capture_fenetre.as_secs_f64() * 1000. / demandees.max(1) as f64,
+                (conversion - conversion_fenetre) as f64 / 1e6 / images.max(1) as f64,
             );
             fenetre = std::time::Instant::now();
             demandees = 0;
             poussees_fenetre = total;
+            capture_fenetre = Duration::ZERO;
+            conversion_fenetre = conversion;
         }
     }
     log::info!("[Sion][partage] capture terminée");

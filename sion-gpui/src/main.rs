@@ -140,6 +140,8 @@ mod video_watchdog;
 #[cfg(feature = "native-voice")]
 mod video_stats;
 #[cfg(feature = "native-voice")]
+mod share_priority;
+#[cfg(feature = "native-voice")]
 mod voice;
 #[cfg(feature = "native-voice")]
 mod webrtc_log;
