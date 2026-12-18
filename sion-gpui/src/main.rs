@@ -58,6 +58,7 @@ mod deep_links;
 // que les réglages du micro et de la réception.
 #[allow(dead_code)]
 mod screenshare_options;
+mod screen_state;
 #[path = "../../src-tauri/src/link_preview_fetch.rs"]
 // Fichier partagé avec Tauri : GPUI passe par
 // `fetch_link_preview_allowing_private` (garde SSRF, `allow_private` réservé au
@@ -368,6 +369,11 @@ fn main() {
     backend.diagnostic.install().expect("journaux locaux Sion");
     backend.start_shortcuts(&preferences);
     deep_links::listen(&backend.directory, &backend.runtime, backend.events.clone());
+    // Un aperçu ou un harnais ne suit pas l'écran de la vraie session :
+    // verrouiller l'écran pendant un contrôle ne doit pas figer ses fonds.
+    if preview.is_none() && std::env::var_os("SION_GPUI_HEADLESS").is_none() {
+        screen_state::listen(&backend.runtime, backend.events.clone());
+    }
     // Un profil d'essai (aperçu, harnais, SION_GPUI_DATA_DIR) ne touche jamais
     // aux lanceurs du bureau de l'utilisateur.
     #[cfg(target_os = "linux")]

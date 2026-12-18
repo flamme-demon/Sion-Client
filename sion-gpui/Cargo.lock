@@ -9337,6 +9337,7 @@ dependencies = [
  "minisign-verify",
  "open",
  "qrcode",
+ "raw-window-handle",
  "reqwest 0.13.5",
  "rfd",
  "rusqlite",

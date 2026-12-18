@@ -1654,6 +1654,23 @@ impl VoiceService {
         }
     }
 
+    /// `rejoindre_voix` publie l'appartenance avec muet et sourd à faux. Un
+    /// micro déjà coupé en entrant (sourdine gardée d'un appel à l'autre,
+    /// retour automatique au démarrage) n'était annoncé qu'au changement
+    /// suivant : les autres voyaient un micro ouvert, le nôtre affichait muet.
+    /// La reprise après coupure fait déjà la même chose ; l'AFK, lui, part
+    /// déjà de `connect` avec l'état réel.
+    async fn announce_controls_after_join(&self) {
+        let (muted, deafened) = {
+            let controls = self.controls.lock_or_recover();
+            (controls.capture_muted(), controls.deafened)
+        };
+        if muted || deafened {
+            log::info!("[Sion][vocal] entrée dans l'appel : muet={muted} sourd={deafened} annoncés");
+            self.apply_controls().await;
+        }
+    }
+
     /// L'AFK (`sion-afk`) nous décrit : coupé pour nous-mêmes (les pistes
     /// audio ne sont plus reçues), jamais la vidéo ni nos publications. Tauri
     /// l'annonce à la connexion, à chaque bascule et par battement de 30 s.
@@ -2201,6 +2218,11 @@ impl VoiceService {
             VoiceCommand::Join(room) => {
                 let result = self.join(room.clone(), generation).await;
                 self.fin_join(&room, generation, &result).await;
+                if result.is_ok()
+                    && self.state.lock_or_recover().room.as_deref() == Some(room.as_str())
+                {
+                    self.announce_controls_after_join().await;
+                }
                 result?
             }
             VoiceCommand::RepriseAttempt(room) => {

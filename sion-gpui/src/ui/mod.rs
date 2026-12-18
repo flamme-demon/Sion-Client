@@ -898,6 +898,12 @@ pub struct SionApp {
     preview_texture_reuses: u64,
     accent_picker: Entity<gpui_component::color_picker::ColorPickerState>,
     background_players: HashMap<String, Arc<crate::media::Player>>,
+    /// Écran verrouillé ou éteint d'après `screen_state` : le fond animé
+    /// s'y arrête.
+    screen_away: bool,
+    /// Dernier état appliqué aux fonds animés, pour ne journaliser que les
+    /// changements.
+    backgrounds_playing: bool,
     background_frames: HashMap<String, Arc<RenderImage>>,
     background_requests: HashSet<String>,
     background_seen: HashSet<String>,
@@ -1627,6 +1633,9 @@ impl SionApp {
             }),
             cx.subscribe(&username, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&server, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.observe_window_visibility(window, |this, _, window, _| {
+                this.sync_background_playback(window);
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 // Retour sur Sion : les invitations en attente se signalent.
                 if window.is_window_active() {
@@ -1642,6 +1651,24 @@ impl SionApp {
                 }
             }),
         ];
+        // Windows ne prévient pas une fenêtre qu'il masque sur un autre bureau
+        // virtuel : la question est reposée toutes les 2 s, et seulement
+        // quand un fond animé existe.
+        #[cfg(windows)]
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let alive = view.update_in(cx, |this, window, _| {
+                    if !this.background_players.is_empty() {
+                        this.sync_background_playback(window);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
                 if view
@@ -1702,6 +1729,8 @@ impl SionApp {
             preview_texture_reuses: 0,
             accent_picker,
             background_players: HashMap::new(),
+            screen_away: false,
+            backgrounds_playing: true,
             background_frames: HashMap::new(),
             background_requests: HashSet::new(),
             background_seen: HashSet::new(),
@@ -2510,6 +2539,10 @@ impl SionApp {
                 config.path = path;
                 self.persist();
             }
+            Event::ScreenAway(away) => {
+                self.screen_away = away;
+                self.sync_background_playback(window);
+            }
             Event::BackgroundLoaded { key, image, player } => {
                 let current = self.preferences.layout.backgrounds.values().any(|config| {
                     crate::backgrounds::key(&config.path, config.mode == "blur") == key
@@ -2523,7 +2556,7 @@ impl SionApp {
                     if let Some(player) = player {
                         // A visible window keeps animating even when another app
                         // has keyboard focus. Visibility is independent of focus.
-                        player.set_paused(false);
+                        player.set_paused(!self.backgrounds_should_play(window));
                         self.background_players.insert(key, player);
                     }
                 } else if let Some(player) = player {
@@ -8586,6 +8619,10 @@ impl Render for SionApp {
             // Champ ajouté hors du macro : un champ de plus dans le `json!`
             // géant dépassait la limite de récursion du crate.
             interactions["blocking_overlay"] = json!(blocking_overlay);
+            // Fond animé : présentation de la fenêtre et pause qui en découle.
+            interactions["window_visible"] = json!(window.is_visible());
+            interactions["backgrounds_paused"] =
+                json!(self.background_players.values().any(|p| p.paused()));
             // Fenêtre Paramètres : rubrique affichée et page chargée (null
             // fenêtre fermée), pour les harnais.
             interactions["settings"] = json!(self.overlay.as_ref().and_then(|o| match &o.kind {

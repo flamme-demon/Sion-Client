@@ -1240,6 +1240,8 @@ pub fn format_time(seconds: f64) -> String {
 }
 
 /// « 0:00.0–0:20.0 · 20.0 s / 20 s max » et « · ● 0:03.2 » avec un curseur.
+/// Pour les traces de contrôle et les tests, comme `Trimmer::readout`.
+#[cfg(any(debug_assertions, test))]
 pub fn readout(region: Region, cursor: Option<f64>, max_seconds: f64) -> String {
     let mut text = format!(
         "{}–{} · {:.1} s / {} s max",

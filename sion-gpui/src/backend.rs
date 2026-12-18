@@ -591,6 +591,9 @@ pub enum Event {
         image: Option<Arc<gpui::RenderImage>>,
         player: Option<Arc<crate::media::Player>>,
     },
+    /// Écran verrouillé ou éteint (`true`), puis de nouveau actif, d'après
+    /// `screen_state`.
+    ScreenAway(bool),
     Qr {
         id: u64,
         user: String,

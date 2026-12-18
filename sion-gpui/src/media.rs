@@ -584,7 +584,11 @@ impl Player {
                     // a 12 fps background then wakes ~12 times a second, not 200.
                     while !stopped.load(Ordering::Acquire) && !(first && player.paused()) {
                         let wait_ms = if player.paused() {
-                            20
+                            // Un fond en pause (fenêtre cachée, écran
+                            // verrouillé) peut l'être des heures : 4 réveils
+                            // par seconde au lieu de 50, sa reprise n'a pas
+                            // à être instantanée.
+                            if player.background { 250 } else { 20 }
                         } else {
                             let position = player.raw_position_ms();
                             if position >= frame.timestamp_ms {

@@ -107,6 +107,38 @@ impl SionApp {
             )
             .into_any_element()
     }
+    /// Le fond animé ne sert qu'à l'œil : il n'est décodé que si la fenêtre
+    /// est présentée et l'écran actif. Présentée : ni réduite, ni sur un
+    /// autre bureau virtuel (`gpui::WindowVisibility`, plus le masquage de
+    /// Windows, voir `screen_state::window_cloaked`). Le focus n'y entre pas :
+    /// une fenêtre visible derrière une autre application s'anime.
+    pub(super) fn backgrounds_should_play(&self, window: &Window) -> bool {
+        Self::window_shown(window) && !self.screen_away
+    }
+
+    fn window_shown(window: &Window) -> bool {
+        window.is_visible() && !crate::screen_state::window_cloaked(window)
+    }
+
+    /// Met les fonds animés en pause ou les relance d'après
+    /// [`Self::backgrounds_should_play`]. En pause, le fil de décodage dort
+    /// et l'horloge du lecteur s'arrête : la reprise continue où elle était.
+    pub(super) fn sync_background_playback(&mut self, window: &Window) {
+        let play = self.backgrounds_should_play(window);
+        for player in self.background_players.values() {
+            player.set_paused(!play);
+        }
+        if play != self.backgrounds_playing {
+            self.backgrounds_playing = play;
+            log::info!(
+                "[Sion][fond] fond animé {} (fenêtre {}, écran {})",
+                if play { "relancé" } else { "en pause" },
+                if Self::window_shown(window) { "présentée" } else { "cachée" },
+                if self.screen_away { "verrouillé ou éteint" } else { "actif" },
+            );
+        }
+    }
+
     pub(super) fn collect_backgrounds(&mut self, window: &mut Window) {
         let stale: Vec<_> = self
             .background_players

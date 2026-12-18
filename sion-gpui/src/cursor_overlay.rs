@@ -586,6 +586,8 @@ fn now_ms() -> u64 {
 
 /// Convert premultiplied RGBA to BGRA in parallel. chunks_exact removes
 /// bounds checks while preserving the scalar (a<<24)|(r<<16)|(g<<8)|b result.
+/// Used by the X11 and winit hosts; the Win32 host converts on its own.
+#[cfg(any(not(windows), test))]
 fn repack_rgba_to_bgra_parallel(dst: &mut [u32], src: &[u8]) {
     let total = dst.len().min(src.len() / 4);
     if total == 0 {
@@ -608,6 +610,7 @@ fn repack_rgba_to_bgra_parallel(dst: &mut [u32], src: &[u8]) {
     });
 }
 
+#[cfg(any(not(windows), test))]
 fn repack_chunk(dst: &mut [u32], src: &[u8]) {
     for (d, s) in dst.iter_mut().zip(src.chunks_exact(4)) {
         let w = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
