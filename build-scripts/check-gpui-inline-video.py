@@ -110,8 +110,11 @@ def main():
         report["last_frame_seek"]=state()
         f.capture("end-paused")
         f.click("inline-pause-row")
-        f.wait(lambda:state()["ended"],"Playback did not reach its end")
-        f.click("inline-pause-row")
+        # Fin de la vidéo : retour à l'aperçu et à son ▶ rond, sans croix.
+        f.wait(lambda:state() is None,"The finished video did not go back to its poster")
+        f.wait(lambda:"video-inline-file" in f.load("preview-layout.json"),"Poster play button missing after the end")
+        f.capture("ended-poster")
+        f.click("video-inline-file")
         f.wait(lambda:playing() and state()["position"]<2000 and not state()["ended"],"Replay did not restart the finished video")
         f.click("inline-pause-row")
         f.wait(lambda:state()["paused"],"Pause after replay failed")

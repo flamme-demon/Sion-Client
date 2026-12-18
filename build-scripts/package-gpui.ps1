@@ -163,6 +163,11 @@ try {
         $source = Join-Path $RepoDir $licenseFile
         if (Test-Path $source) { Copy-Item $source (Join-Path $bundle $licenseFile) -Force }
     }
+    # Notices des modeles embarques dans le binaire (Silero VAD, detection camera).
+    foreach ($notice in @("transcription-NOTICES.txt", "camera-NOTICES.txt")) {
+        $source = Join-Path $RepoDir "src-tauri\resources\$notice"
+        if (Test-Path $source) { Copy-Item $source (Join-Path $bundle $notice) -Force }
+    }
     @(
         "@echo off",
         "rem Sion GPUI - FFmpeg est statique dans sion-gpui-libs\sion_video.dll ; aucun ffmpeg.exe requis.",

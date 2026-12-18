@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CloseIcon } from "../icons";
-import { CameraSystemPipIcon } from "./CameraPipIcons";
 
 type Rect = { x: number; y: number; width: number; height: number };
 const MARGIN = 8;
@@ -11,7 +10,7 @@ function fit(rect: Rect): Rect {
   return { width, height, x: Math.min(Math.max(MARGIN, rect.x), window.innerWidth - width - MARGIN), y: Math.min(Math.max(MARGIN, rect.y), window.innerHeight - height - MARGIN) };
 }
 
-export function CameraFloating({ name, onClose, onSystemPip, busy, children, controls }: { name: string; onClose: () => void; onSystemPip?: () => void; busy: boolean; children: ReactNode; controls?: ReactNode }) {
+export function CameraFloating({ name, onClose, children, controls }: { name: string; onClose: () => void; children: ReactNode; controls?: ReactNode }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState(() => fit({ x: window.innerWidth - 584, y: window.innerHeight - 394, width: 560, height: 370 }));
@@ -78,8 +77,7 @@ export function CameraFloating({ name, onClose, onSystemPip, busy, children, con
     <header>
       <button type="button" className="sion-camera-floating-drag" aria-label={t("camera.movePip")} title={t("camera.movePip")} onPointerDown={(event) => start(event, false)} onKeyDown={(event) => keyboard(event, false)}>{name}</button>
       {controls}
-      {onSystemPip && <button type="button" disabled={busy} aria-label={t("camera.systemPip", { name })} title={t("camera.systemPip", { name })} onClick={onSystemPip}><CameraSystemPipIcon /></button>}
-      <button type="button" disabled={busy} aria-label={t("camera.dockBack")} title={t("camera.dockBack")} onClick={onClose}><CloseIcon /></button>
+      <button type="button" aria-label={t("camera.dockBack")} title={t("camera.dockBack")} onClick={onClose}><CloseIcon /></button>
     </header>
     <div className="sion-camera-floating-video">{children}</div>
     <button type="button" className="sion-camera-floating-resize absolute" aria-label={t("camera.resizePip")} title={t("camera.resizePip")} onPointerDown={(event) => start(event, true)} onKeyDown={(event) => keyboard(event, true)}><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="M11 3 3 11M11 7l-4 4" /></svg></button>

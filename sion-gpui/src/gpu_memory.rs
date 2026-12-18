@@ -18,6 +18,39 @@ pub struct Sample {
     jemalloc_heap: Option<crate::jemalloc_heap::Heap>,
     drm_clients: Vec<Client>,
     system_cards: Vec<Card>,
+    /// Images de l'interface et atlas de GPUI (debug), relevés par la fenêtre.
+    #[cfg(debug_assertions)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ui: Option<Ui>,
+}
+/// Occupation des images : l'atlas de GPUI (textures en VRAM, tuiles vivantes)
+/// et les caches d'images décodées de l'interface (RAM).
+#[cfg(debug_assertions)]
+#[derive(Clone, Default, Serialize)]
+pub struct Ui {
+    pub atlas_textures: usize,
+    pub atlas_texture_bytes: u64,
+    pub atlas_tile_bytes: u64,
+    pub atlas_tiles: usize,
+    pub chat_images: usize,
+    pub chat_image_bytes: u64,
+    pub emoji_images: usize,
+    pub video_frames: usize,
+}
+#[cfg(debug_assertions)]
+static UI: std::sync::Mutex<Option<Ui>> = std::sync::Mutex::new(None);
+#[cfg(debug_assertions)]
+static UI_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Vrai une seule fois : la première fenêtre lance le relevé périodique.
+#[cfg(debug_assertions)]
+pub fn start_ui_watch() -> bool {
+    !UI_WATCH.swap(true, std::sync::atomic::Ordering::AcqRel)
+}
+#[cfg(debug_assertions)]
+pub fn note_ui(ui: Ui) {
+    if let Ok(mut slot) = UI.lock() {
+        *slot = Some(ui);
+    }
 }
 #[derive(Serialize)]
 struct Client {
@@ -121,6 +154,8 @@ pub fn sample() -> Sample {
         jemalloc_heap: crate::jemalloc_heap::sample(),
         drm_clients,
         system_cards,
+        #[cfg(debug_assertions)]
+        ui: UI.lock().ok().and_then(|ui| ui.clone()),
     }
 }
 

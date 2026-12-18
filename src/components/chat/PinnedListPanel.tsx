@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
@@ -107,49 +107,13 @@ export function PinnedListPanel() {
 }
 
 /**
- * Affiche d'une vidéo épinglée.
- *
- * Jamais de balise `<video>` : cette version de WebKit ne lit pas les vidéos
- * du fil, et la vignette restait noire. Quand le serveur a une vignette,
- * `mediaUrl` la désigne déjà ; sinon ffmpeg extrait une image du média, comme
- * pour les cartes du fil, mise en cache côté Rust.
+ * Affiche d'une vidéo épinglée : la vignette du serveur quand il en a une
+ * (`mediaUrl` la désigne alors), sinon un simple cadre marqué ▶.
  */
 function AfficheVideo({ pin }: { pin: PinnedSummary }) {
-  const vignette = pin.mediaUrl && pin.mediaUrl !== pin.sourceUrl ? pin.mediaUrl : null;
-  const [extraite, setExtraite] = useState<string | null>(null);
-  // Extraire une affiche télécharge le début de la vidéo — jusqu'à 12 Mo — et
-  // lance ffmpeg : seulement pour celles qui entrent à l'écran, pas pour toute
-  // la liste à l'ouverture du panneau.
-  const cadreRef = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const cadre = cadreRef.current;
-    if (!cadre || vignette) return;
-    if (typeof IntersectionObserver === "undefined") {
-      queueMicrotask(() => setVisible(true));
-      return;
-    }
-    const io = new IntersectionObserver((entrees) => {
-      if (entrees.some((e) => e.isIntersecting)) {
-        setVisible(true);
-        io.disconnect();
-      }
-    }, { rootMargin: "100px" });
-    io.observe(cadre);
-    return () => io.disconnect();
-  }, [vignette]);
-  useEffect(() => {
-    if (vignette || !visible || !pin.sourceUrl) return;
-    let vivant = true;
-    void import("../../services/voiceNativeService")
-      .then((m) => m.afficheLecteurVideo(pin.sourceUrl!))
-      .then((data) => { if (vivant) setExtraite(data); })
-      .catch(() => { /* ffmpeg absent, ou format sans image */ });
-    return () => { vivant = false; };
-  }, [vignette, visible, pin.sourceUrl]);
-  const image = vignette ?? extraite;
+  const image = pin.mediaUrl && pin.mediaUrl !== pin.sourceUrl ? pin.mediaUrl : null;
   return (
-    <div ref={cadreRef} className="sion-epingle-media" style={{ position: 'relative', overflow: 'hidden' }}>
+    <div className="sion-epingle-media" style={{ position: 'relative', overflow: 'hidden' }}>
       {image && (
         <img src={image} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}

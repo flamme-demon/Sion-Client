@@ -53,9 +53,6 @@ export function useLiveKit() {
     firstSnapshot.current = true;
     resetVoiceCues();
     setNativeCursorDisplayName(null);
-    await import("../services/cursorOverlayService")
-      .then(({ closeCursorOverlay }) => closeCursorOverlay())
-      .catch(() => {});
   }, []);
 
   /** Le moteur vit en Rust : le store reçoit la même forme `ParticipantInfo`
@@ -112,12 +109,10 @@ export function useLiveKit() {
             }).catch(() => {});
           }).catch(() => {});
         }
-        // Pairs armés pour la transcription : purge des partants + rediffusion
-        // de notre intention aux nouveaux arrivants.
-        import("../services/transcriptionService").then(({ syncArmedTranscribers, rebroadcastTranscribeArm }) => {
+        // Pairs armés pour la transcription : purge des partants.
+        import("../services/transcriptionService").then(({ syncArmedTranscribers }) => {
           if (!isCurrent()) return;
           syncArmedTranscribers(updatedParticipants.map((p) => p.identity));
-          if (fresh) rebroadcastTranscribeArm();
         }).catch(() => {});
       }
       // État voix Matrix (`sion_muted` / `sion_deafened` des call.member) :
@@ -173,9 +168,8 @@ export function useLiveKit() {
     };
     const onLocalScreenShareFailed = async (reason: string) => {
       console.warn(`[Sion][voix-native] partage d'écran interrompu : ${reason}`);
-      const [{ useAppStore }, overlay, service] = await Promise.all([
+      const [{ useAppStore }, service] = await Promise.all([
         import("../stores/useAppStore"),
-        import("../services/cursorOverlayService"),
         import("../services/voiceNativeService"),
       ]);
       useAppStore.setState({
@@ -184,10 +178,7 @@ export function useLiveKit() {
         fileError: `Partage d'écran interrompu : ${reason}`,
       });
       setTimeout(() => useAppStore.setState({ fileError: null }), 5000);
-      await Promise.allSettled([
-        overlay.closeCursorOverlay(),
-        service.setVoiceNativeScreensharing(false),
-      ]);
+      await service.setVoiceNativeScreensharing(false).catch(() => {});
     };
     const settings = useSettingsStore.getState();
     await connectNativeSession({
@@ -225,21 +216,15 @@ export function useLiveKit() {
     // attendait environ deux secondes le chargement du fichier (mesuré le
     // 16/09), alors que l'opération moteur ne prenait que 91 ms.
     void primeActionCues();
-    // L'overlay curseurs ne s'OUVRE qu'à la transition « je commence à
-    // partager ». Après un rechargement de webview en plein partage, le store
-    // front repart à zéro alors que le moteur publie toujours : cette
-    // transition n'a jamais lieu, et plus aucun curseur de viewer n'apparaît
-    // sur notre écran jusqu'au relancement manuel du partage (constaté le
-    // 16/09). On interroge donc la vérité terrain du moteur.
+    // Après un rechargement de webview en plein partage, le store front repart
+    // à zéro alors que le moteur publie toujours : on interroge la vérité
+    // terrain du moteur.
     void getVoiceNativeStatus()
       .then(async (status) => {
         if (closed || !status?.screenshare_published) return;
         const { useAppStore } = await import("../stores/useAppStore");
         if (closed) return;
         useAppStore.setState({ isScreenSharing: true });
-        const { openCursorOverlay } = await import("../services/cursorOverlayService");
-        if (closed) return;
-        await openCursorOverlay();
       })
       .catch(() => {});
     // Heartbeat AFK natif : tout état manqué ou rassis chez les pairs se

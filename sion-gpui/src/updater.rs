@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const REPO: &str = "flamme-demon/Sion-Client";
-/// `plugins.updater.pubkey` de src-tauri/tauri.conf.json (vérifié par test).
+/// Clé publique des paquets signés par la release : la même que celle des
+/// clients Tauri 2.0 bureau, qui vérifient avec elle les paquets GPUI qu'on
+/// leur propose. Ne jamais la changer sans nouvelle clé côté release.
 const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4NDcxOUE2QzVBOUI0M0IKUldRN3RLbkZwaGxIeUh3emF2bVJIYmN0UTZHVUUrdGFPNi9VNzdVMVI4a3ZrQitTcEZvcWhlSWwK";
 const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: usize = 4096;
@@ -582,10 +584,13 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_key_is_the_tauri_update_key() {
-        let config: Value =
-            serde_json::from_str(include_str!("../../src-tauri/tauri.conf.json")).unwrap();
-        assert_eq!(config["plugins"]["updater"]["pubkey"], PUBLIC_KEY);
+    fn the_embedded_key_is_the_release_update_key() {
+        // Identifiant minisign de la clé de la release (C84719A6C5A9B43B),
+        // celle qu'embarquent aussi les clients Tauri 2.0 bureau.
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(PUBLIC_KEY)
+            .unwrap();
+        assert!(String::from_utf8(decoded).unwrap().contains("C84719A6C5A9B43B"));
         decode_public_key(PUBLIC_KEY).unwrap();
     }
 

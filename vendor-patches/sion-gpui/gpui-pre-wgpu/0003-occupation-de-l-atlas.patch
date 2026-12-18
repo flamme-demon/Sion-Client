@@ -1,0 +1,50 @@
+diff --git a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
+index 875d818..16a2fe5 100644
+--- a/src/wgpu_atlas.rs
++++ b/src/wgpu_atlas.rs
+@@ -143,14 +143,28 @@ impl PlatformAtlas for WgpuAtlas {
+     fn upload_diagnostics(&self) -> Option<gpui::AtlasUploadDiagnostics> {
+         let lock = self.0.lock();
+         let storage = &lock.backend.storage;
+-        let live_textures = [
+-            &storage.monochrome_textures,
+-            &storage.subpixel_textures,
+-            &storage.polychrome_textures,
+-        ]
+-        .iter()
+-        .map(|list| list.textures.iter().filter(|texture| texture.is_some()).count())
+-        .sum();
++        let textures = || {
++            [
++                &storage.monochrome_textures,
++                &storage.subpixel_textures,
++                &storage.polychrome_textures,
++            ]
++            .into_iter()
++            .flat_map(|list| list.textures.iter().flatten())
++        };
++        let live_textures = textures().count();
++        let bytes = |texture: &WgpuAtlasTexture, area: i32| {
++            area.max(0) as u64 * u64::from(texture.bytes_per_pixel())
++        };
++        let texture_bytes = textures()
++            .map(|texture| {
++                let size = texture.allocator.size();
++                bytes(texture, size.width * size.height)
++            })
++            .sum();
++        let tile_bytes = textures()
++            .map(|texture| bytes(texture, texture.allocator.allocated_space()))
++            .sum();
+         Some(gpui::AtlasUploadDiagnostics {
+             pending_uploads: lock.backend.pending_uploads.len(),
+             pending_bytes: lock
+@@ -161,6 +175,8 @@ impl PlatformAtlas for WgpuAtlas {
+                 .sum(),
+             live_keys: lock.live_keys(),
+             live_textures,
++            texture_bytes,
++            tile_bytes,
+         })
+     }
+ }

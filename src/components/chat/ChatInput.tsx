@@ -10,7 +10,6 @@ import { useSettingsStore } from "../../stores/useSettingsStore";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import * as matrixService from "../../services/matrixService";
 import { EMOJI_DATA } from "../../utils/emojiData";
-import { readClipboardFiles } from "../../utils/clipboardImage";
 import { EmojiGridPanel } from "./EmojiGridPanel";
 import { LargeMessageModal } from "./LargeMessageModal";
 import { jEcris, jArrete } from "../../services/frappe";
@@ -406,21 +405,7 @@ export function ChatInput() {
         }
       }
     }
-    if (added) {
-      e.preventDefault();
-      return;
-    }
-    // Les fichiers copiés dans l'explorateur et les captures peuvent être
-    // absents de `items`. Les URI de fichiers ne sont pas du texte à envoyer.
-    const uris = e.clipboardData.getData("text/uri-list");
-    const hasFileUris = uris.split(/\r?\n/).some((uri) => uri.startsWith("file://"));
-    const hasText = e.clipboardData.getData("text/plain").length > 0;
-    if (!hasText || hasFileUris) e.preventDefault();
-    void readClipboardFiles().then((files) => {
-      // Une lecture native peut finir après un changement de salon.
-      if (useAppStore.getState().activeChannel !== activeChannel) return;
-      for (const file of files) void addPendingFile(file);
-    });
+    if (added) e.preventDefault();
   };
 
   const handleChange = (value: string, position?: number) => {
@@ -960,7 +945,6 @@ export function ChatInput() {
         {!isMobile && <div className="sion-saisie-actions">
           {!editingMessage && <>
             <button type="button" aria-label={t("chat.mention")} title={t("chat.mention")} disabled={!canSend} onMouseDown={(e) => e.preventDefault()} onClick={() => inserer("@")}>@</button>
-            <AttachButton action="video" disabled={!canSend} />
             <AttachButton action="file" disabled={!canSend} />
             <AttachButton action="poll" disabled={!canSend} />
           </>}

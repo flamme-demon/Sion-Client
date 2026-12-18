@@ -139,10 +139,6 @@ async function cleanupActiveSession() {
 export async function cleanupVoiceOnKick() {
   await cleanupActiveSession();
   await disconnectNativeSession();
-  // L'overlay de curseurs (partage local) ne se ferme pas tout seul.
-  import("../services/cursorOverlayService").then(({ closeCursorOverlay }) => {
-    closeCursorOverlay().catch(() => {});
-  }).catch(() => {});
   useAppStore.getState().disconnectVoice();
 }
 

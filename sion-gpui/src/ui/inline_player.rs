@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct InlinePlayer {
     pub detached: bool,
+    /// Son seul : lu dans la carte du message, sans image ni mini-lecteur.
+    pub audio: bool,
     pub id: u64,
     pub room: String,
     pub event: String,
@@ -34,6 +36,8 @@ pub(super) enum SeekDrag {
         bounds: Bounds<Pixels>,
         duration: u64,
         position: u64,
+        /// La barre de la fenêtre du lecteur, pas celle du fil.
+        popup: bool,
     },
     Volume {
         bounds: Bounds<Pixels>,
@@ -42,6 +46,18 @@ pub(super) enum SeekDrag {
 
 fn fraction(position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
     ((f32::from(position.x - bounds.left())) / f32::from(bounds.size.width).max(1.)).clamp(0., 1.)
+}
+/// Pastille ronde des barres (position, volume) : elle glisse dans la piste,
+/// sans en déborder au début ni à la fin.
+fn media_knob(fraction: f32, color: Hsla) -> Div {
+    div()
+        .absolute()
+        .top(px(4.))
+        .left(relative(fraction))
+        .ml(px(-12. * fraction))
+        .size(px(12.))
+        .rounded_full()
+        .bg(color)
 }
 fn time(ms: u64) -> String {
     let seconds = ms / 1000;
@@ -107,6 +123,10 @@ fn controls(width: f32, height: f32, duration: u64) -> Controls {
         counter_width: counter_width * scale,
     }
 }
+/// La fenêtre du lecteur n'a un cadre d'image que pour une vidéo.
+pub(super) fn popup_has_video(player: &crate::media::Player) -> bool {
+    player.info.width > 0 && player.info.height > 0
+}
 pub(super) fn video_height(width: f32, attachment: &sion_matrix::PieceJointe) -> f32 {
     match (attachment.width, attachment.height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => (width * h as f32 / w as f32).clamp(120., 340.),
@@ -127,6 +147,7 @@ impl SionApp {
         attachment: String,
         url: String,
         name: String,
+        audio: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -153,6 +174,7 @@ impl SionApp {
         let request = self.next_request();
         self.inline = Some(InlinePlayer {
             detached,
+            audio,
             id: request,
             room,
             event,
@@ -179,6 +201,22 @@ impl SionApp {
         });
         #[cfg(debug_assertions)]
         if self.preview_mode {
+            // Fichiers locaux du scénario des sons, servis comme le cache.
+            if let Some(file) = url.strip_prefix("mxc://sion.test/fixture/") {
+                let path = self.backend.directory.join(file);
+                if path.is_file() {
+                    self.receive(
+                        Event::OpenFile {
+                            request,
+                            path,
+                            name,
+                        },
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+            }
             let path = self.backend.directory.join("inline-fixture.mkv");
             if path.is_file() && url == "mxc://sion.test/inline-video" {
                 self.receive(
@@ -278,6 +316,12 @@ impl SionApp {
         let Some(player) = p.player.as_ref().filter(|player| player.id == id) else {
             return;
         };
+        // Vidéo finie : retour à l'aperçu et à son ▶ rond, sans croix ni
+        // mini-lecteur qui traînent (un son, lui, revient à 0:00 dans sa carte).
+        if !p.audio && player.ended() && self.inline_drag.is_none() {
+            self.stop_inline(window);
+            return;
+        }
         if let Some(mut next) = player.take_frame() {
             if let Some(old) = &p.image {
                 if !Arc::get_mut(&mut next).is_some_and(|next| window.reuse_image(old, next)) {
@@ -342,6 +386,15 @@ impl SionApp {
                 let _ = player.audio.set_gain(self.preferences.video_volume);
             }
         }
+        // Un seul volume pour les sons et vidéos : la fenêtre du lecteur suit.
+        self.player_gain = self.preferences.video_volume;
+        if let Some(Overlay {
+            kind: OverlayKind::Player(player),
+            ..
+        }) = &self.overlay
+        {
+            let _ = player.audio.set_gain(self.player_gain);
+        }
         self.persist();
     }
     pub(super) fn mute_inline(&mut self) {
@@ -353,7 +406,7 @@ impl SionApp {
         self.volume_inline(gain);
     }
     pub(super) fn fullscreen_inline(&mut self, window: &mut Window) {
-        if let Some(p) = &mut self.inline {
+        if let Some(p) = self.inline.as_mut().filter(|p| !p.audio) {
             p.fullscreen = !p.fullscreen;
             if p.fullscreen {
                 p.restore_fullscreen = !window.is_fullscreen();
@@ -395,10 +448,13 @@ impl SionApp {
                 bounds,
                 duration,
                 position: target,
+                popup,
             }) => {
                 *target = (fraction(position, *bounds) * *duration as f32) as u64;
-                let target = *target;
-                self.hover_inline(Some(target), window, cx);
+                let (target, popup) = (*target, *popup);
+                if !popup {
+                    self.hover_inline(Some(target), window, cx);
+                }
                 cx.notify();
             }
             Some(SeekDrag::Volume { bounds }) => {
@@ -413,8 +469,14 @@ impl SionApp {
         let Some(drag) = self.inline_drag.take() else {
             return;
         };
-        if let SeekDrag::Seek { position, .. } = drag {
-            self.seek_inline(position);
+        match drag {
+            SeekDrag::Seek {
+                position,
+                popup: true,
+                ..
+            } => self.seek_popup(position, window),
+            SeekDrag::Seek { position, .. } => self.seek_inline(position),
+            SeekDrag::Volume { .. } => {}
         }
         self.hover_inline(None, window, cx);
         cx.notify();
@@ -423,7 +485,10 @@ impl SionApp {
         // Half-second thumbnails, one debounced, cancellable decode at a time.
         let target = target.map(|p| p / 500 * 500);
         let request = self.next_request();
-        let Some(p) = &mut self.inline else { return };
+        // Un son n'a pas de vignette à montrer au survol de la barre.
+        let Some(p) = self.inline.as_mut().filter(|p| !p.audio) else {
+            return;
+        };
         if p.hover == target {
             return;
         }
@@ -566,6 +631,7 @@ impl SionApp {
             attachment: p.attachment.clone(),
             url: p.url.clone(),
             name: p.name.clone(),
+            audio: p.audio,
         };
         let mut surface = div()
             .id(SharedString::from(format!("inline-surface-{mode}")))
@@ -663,6 +729,7 @@ impl SionApp {
         let Some(player) = player else {
             return surface.into_any_element();
         };
+        let accent = self.palette.accent;
         let duration = player.info.duration_ms;
         let position = match self.inline_drag {
             Some(SeekDrag::Seek { position, .. }) => position,
@@ -701,7 +768,7 @@ impl SionApp {
                     .h(px(3. * g.scale))
                     .w(relative(fraction))
                     .rounded_full()
-                    .bg(rgb(0xa8c7fa)),
+                    .bg(accent),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -714,6 +781,7 @@ impl SionApp {
                             bounds,
                             duration,
                             position: 0,
+                            popup: false,
                         });
                         this.inline_pointer(event.position, window, cx);
                     }
@@ -744,11 +812,11 @@ impl SionApp {
         seek = seek.child(
             div()
                 .absolute()
-                .left(px((width - 2. * g.margin) * fraction - 4.5 * g.scale))
+                .left(px((width - 2. * g.margin - 9. * g.scale) * fraction))
                 .top(px(0.5 * g.scale))
                 .size(px(9. * g.scale))
                 .rounded_full()
-                .bg(rgb(0xa8c7fa)),
+                .bg(accent),
         );
         if let Some(target) = hover {
             let mut tooltip = div()
@@ -777,6 +845,7 @@ impl SionApp {
         }
         let volume_key = format!("inline-volume-{mode}");
         let volume_bounds = volume_key.clone();
+        let volume_fraction = (self.preferences.video_volume / 1.5).clamp(0., 1.);
         let volume = div()
             .id(SharedString::from(volume_key.clone()))
             .relative()
@@ -802,13 +871,20 @@ impl SionApp {
                     .left_0()
                     .top(px(g.button / 2. - 1.5 * g.scale))
                     .h(px(3. * g.scale))
-                    .w(relative(self.preferences.video_volume / 1.5))
+                    .w(relative(volume_fraction))
                     .rounded_full()
-                    .bg(rgb(if self.preferences.video_volume > 1. {
-                        0xa8c7fa
-                    } else {
-                        0xffffff
-                    })),
+                    .bg(accent),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(
+                        (g.gauge.unwrap_or(0.) - 9. * g.scale).max(0.) * volume_fraction
+                    ))
+                    .top(px(g.button / 2. - 4.5 * g.scale))
+                    .size(px(9. * g.scale))
+                    .rounded_full()
+                    .bg(accent),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -921,12 +997,577 @@ impl SionApp {
             );
         surface.child(controls).into_any_element()
     }
+    /// Recherche dans la fenêtre du lecteur : le fichier est rouvert à la
+    /// position voulue, comme le faisaient les boutons ±10 s.
+    pub(super) fn seek_popup(&mut self, position: u64, window: &mut Window) {
+        let Some(Overlay {
+            kind: OverlayKind::Player(player),
+            ..
+        }) = &self.overlay
+        else {
+            return;
+        };
+        let offset = position.min(player.info.duration_ms.saturating_sub(1));
+        let path = player.path.clone();
+        self.stop_player(window);
+        self.start_player_gain(path, offset, self.player_gain);
+    }
+    /// Barre de position des lecteurs du fil et de la fenêtre : piste fine,
+    /// remplissage et pastille à l'accent, glissable. `start` : clic sur la
+    /// barre d'un son encore jamais lancé, qui lance la lecture.
+    #[allow(clippy::too_many_arguments)]
+    fn media_seek_bar(
+        &self,
+        key: String,
+        fraction: f32,
+        duration: u64,
+        popup: bool,
+        start: Option<UiAction>,
+        track: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let accent = self.palette.accent;
+        let bounds_key = key.clone();
+        div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .flex_1()
+            .min_w(px(40.))
+            .h(px(20.))
+            .cursor_pointer()
+            .child(self.record_bounds(&key))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(8.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(track),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(8.))
+                    .h(px(4.))
+                    .w(relative(fraction))
+                    .rounded_full()
+                    .bg(accent),
+            )
+            .child(media_knob(fraction, accent))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    if let Some(action) = start.clone() {
+                        this.act(action, window, cx);
+                        return;
+                    }
+                    let bounds = this.module_bounds.borrow().get(&bounds_key).copied();
+                    if let Some(bounds) = bounds.filter(|_| duration > 0) {
+                        this.inline_drag = Some(SeekDrag::Seek {
+                            bounds,
+                            duration,
+                            position: 0,
+                            popup,
+                        });
+                        this.inline_pointer(event.position, window, cx);
+                    }
+                }),
+            )
+    }
+    /// Jauge du volume partagé par les sons et les vidéos (0 à 150 %).
+    fn media_volume_gauge(
+        &self,
+        key: String,
+        width: f32,
+        track: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let gain = self.preferences.video_volume;
+        let fraction = (gain / 1.5).clamp(0., 1.);
+        let accent = self.palette.accent;
+        let bounds_key = key.clone();
+        div()
+            .id(SharedString::from(key.clone()))
+            .relative()
+            .w(px(width))
+            .h(px(20.))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .child(self.record_bounds(&key))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(8.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(track),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(8.))
+                    .h(px(4.))
+                    .w(relative(fraction))
+                    .rounded_full()
+                    .bg(accent),
+            )
+            .child(media_knob(fraction, accent))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    let bounds = this.module_bounds.borrow().get(&bounds_key).copied();
+                    if let Some(bounds) = bounds {
+                        this.inline_drag = Some(SeekDrag::Volume { bounds });
+                        this.inline_pointer(event.position, window, cx);
+                    }
+                }),
+            )
+    }
+    /// Bouton rond à l'accent : lecture, pause, ou attente du téléchargement.
+    fn media_round_button(
+        &self,
+        key: String,
+        playing: bool,
+        loading: bool,
+        action: UiAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let label = if playing {
+            t("chat.pause")
+        } else {
+            t("chat.play")
+        };
+        let mut button = div()
+            .id(SharedString::from(key.clone()))
+            .size(px(40.))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(p.accent)
+            .text_color(p.on_accent)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.88))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.focus.focus(window, cx);
+                this.act(action.clone(), window, cx)
+            }))
+            .child(if loading {
+                gpui_component::spinner::Spinner::new()
+                    .color(p.on_accent)
+                    .into_any_element()
+            } else {
+                Icon::new(if playing {
+                    IconName::Pause
+                } else {
+                    IconName::Play
+                })
+                .size(px(18.))
+                .into_any_element()
+            });
+        if self.preview_mode {
+            button = button.child(self.record_bounds(&key));
+        }
+        button
+    }
+    /// Haut-parleur : coupe le son ou remet le volume d'avant.
+    fn media_mute_button(&self, key: String, color: Hsla, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut button = div()
+            .id(SharedString::from(key.clone()))
+            .size(px(28.))
+            .flex_shrink_0()
+            .rounded(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(color)
+            .cursor_pointer()
+            .hover(|s| s.bg(rgba(0xffffff1a)))
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(t("chat.volume")).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.act(UiAction::InlineMute, window, cx)
+            }))
+            .child(
+                Icon::new(if self.preferences.video_volume == 0. {
+                    IconName::VolumeOff
+                } else {
+                    IconName::Volume2
+                })
+                .size(px(16.)),
+            );
+        if self.preview_mode {
+            button = button.child(self.record_bounds(&key));
+        }
+        button
+    }
+    /// Carte d'un son dans le fil : ▶ rond, nom, barre, temps et volume.
+    /// La lecture passe par le lecteur intégré des vidéos : un seul média à
+    /// la fois, arrêt au changement de salon, volume partagé.
+    pub(super) fn render_audio_card(
+        &mut self,
+        room: &str,
+        event: &str,
+        attachment: &sion_matrix::PieceJointe,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let id = attachment.id.clone();
+        let active = self
+            .inline
+            .as_ref()
+            .filter(|i| i.audio && i.room == room && i.event == event && i.attachment == id);
+        let loading = active.is_some_and(|i| i.request.is_some());
+        let failed = active.is_some_and(|i| i.error.is_some());
+        let player = active.and_then(|i| i.player.clone());
+        let playing = player
+            .as_ref()
+            .is_some_and(|pl| !pl.paused() && !pl.ended());
+        let duration = player
+            .as_ref()
+            .map(|pl| pl.info.duration_ms)
+            .unwrap_or_default();
+        let position = match (&player, &self.inline_drag) {
+            (
+                Some(_),
+                Some(SeekDrag::Seek {
+                    position,
+                    popup: false,
+                    ..
+                }),
+            ) => *position,
+            // Fin du son : retour au début, prêt à être relancé.
+            (Some(pl), _) if pl.ended() => 0,
+            (Some(pl), _) => pl.position_ms(),
+            _ => 0,
+        };
+        let fraction = if duration > 0 {
+            (position as f32 / duration as f32).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let start = UiAction::InlinePlay {
+            room: room.into(),
+            event: event.into(),
+            attachment: id.clone(),
+            url: attachment.url.clone(),
+            name: attachment.name.clone(),
+            audio: true,
+        };
+        let toggle = if player.is_some() {
+            UiAction::InlinePause
+        } else if loading {
+            UiAction::InlineClose
+        } else {
+            start.clone()
+        };
+        let time_text = if loading {
+            t("chat.videoDownloading").to_owned()
+        } else if duration > 0 {
+            format!("{} / {}", time(position), time(duration))
+        } else {
+            time(position)
+        };
+        // Carte étroite : le curseur de volume cède la place, le haut-parleur reste.
+        let gauge = (width >= 330.)
+            .then(|| self.media_volume_gauge(format!("audio-volume-{id}"), 72., p.highest, cx));
+        let seek = self.media_seek_bar(
+            format!("audio-seek-{id}"),
+            fraction,
+            duration,
+            false,
+            (player.is_none() && !loading).then(|| start.clone()),
+            p.highest,
+            cx,
+        );
+        div()
+            .id(SharedString::from(format!("audio-{id}")))
+            .relative()
+            .flex_shrink_0()
+            .w(px(width))
+            .rounded(px(12.))
+            .p_3()
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(self.media_round_button(
+                        format!("audio-play-{id}"),
+                        playing,
+                        loading,
+                        toggle,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_ellipsis().child(attachment.name.clone()))
+                            .child(
+                                self.caption(format!(
+                                    "{} · {}",
+                                    attachment.mime_type,
+                                    super::chat::format_bytes(attachment.size.max(0) as u64)
+                                ))
+                                .text_ellipsis(),
+                            ),
+                    )
+                    .child(self.icon_button(
+                        SharedString::from(format!("save-{id}")),
+                        IconName::Download,
+                        UiAction::Save(attachment.url.clone(), attachment.name.clone()),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(seek)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .whitespace_nowrap()
+                            .child(time_text),
+                    )
+                    .child(self.media_mute_button(format!("audio-mute-{id}"), p.muted, cx))
+                    .children(gauge),
+            )
+            .when(failed, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.error)
+                        .child(t("chat.audioPlayFailed")),
+                )
+            })
+    }
+    /// Fenêtre du lecteur (fichier ouvert hors du fil) : la vidéo et sa bande
+    /// de contrôles, celle du fil ; un son seul n'a que la rangée de la carte
+    /// d'un son, sans cadre noir.
+    pub(super) fn render_popup_player(
+        &mut self,
+        player: Arc<crate::media::Player>,
+        video_height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = self.popup_player_body(player, video_height, cx);
+        // La fenêtre masque la racine : glisser la barre ou la jauge doit se
+        // suivre et se relâcher ici aussi.
+        div()
+            .w_full()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.inline_pointer(event.position, window, cx)
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, window, cx| this.inline_release(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, window, cx| this.inline_release(window, cx)),
+            )
+            .child(body)
+            .into_any_element()
+    }
+    fn popup_player_body(
+        &mut self,
+        player: Arc<crate::media::Player>,
+        video_height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let duration = player.info.duration_ms;
+        let position = match &self.inline_drag {
+            Some(SeekDrag::Seek {
+                position,
+                popup: true,
+                ..
+            }) => *position,
+            _ if player.ended() => 0,
+            _ => player.position_ms(),
+        };
+        let fraction = if duration > 0 {
+            (position as f32 / duration as f32).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let playing = !player.paused() && !player.ended();
+        let counter = format!("{} / {}", time(position), time(duration));
+        if !popup_has_video(&player) {
+            let seek = self.media_seek_bar(
+                "player-seek".into(),
+                fraction,
+                duration,
+                true,
+                None,
+                p.highest,
+                cx,
+            );
+            return div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(self.media_round_button(
+                    "player-pause".into(),
+                    playing,
+                    false,
+                    UiAction::PlayerPause,
+                    cx,
+                ))
+                .child(seek)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .whitespace_nowrap()
+                        .child(counter),
+                )
+                .child(self.media_mute_button("player-mute".into(), p.muted, cx))
+                .child(self.media_volume_gauge("player-volume".into(), 96., p.highest, cx))
+                .into_any_element();
+        }
+        let image = self.player_image.clone();
+        let seek = self.media_seek_bar(
+            "player-seek".into(),
+            fraction,
+            duration,
+            true,
+            None,
+            rgba(0xffffff4d).into(),
+            cx,
+        );
+        div()
+            .id("player-surface")
+            .relative()
+            .w_full()
+            .h(px(video_height))
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(rgb(0x08090d))
+            .text_color(rgb(0xffffff))
+            .cursor_pointer()
+            .on_click(
+                cx.listener(|this, _, window, cx| this.act(UiAction::PlayerPause, window, cx)),
+            )
+            .children(
+                self.preview_mode
+                    .then(|| self.record_bounds("player-surface")),
+            )
+            .children(image.map(|image| {
+                img(image)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(96.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(rgba(0x00000000), 0.),
+                        linear_color_stop(rgba(0x000000cc), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .id("player-controls")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .px_3()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    // Rangée : dans la colonne, `flex_1` écraserait la hauteur.
+                    .child(div().w_full().flex().child(seek))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.player_button(
+                                "player-pause",
+                                if playing {
+                                    IconName::Pause
+                                } else {
+                                    IconName::Play
+                                },
+                                if playing {
+                                    t("chat.pause")
+                                } else {
+                                    t("chat.play")
+                                },
+                                UiAction::PlayerPause,
+                                32.,
+                                cx,
+                            ))
+                            .child(self.media_mute_button(
+                                "player-mute".into(),
+                                rgb(0xffffff).into(),
+                                cx,
+                            ))
+                            .child(self.media_volume_gauge(
+                                "player-volume".into(),
+                                72.,
+                                rgba(0xffffff4d).into(),
+                                cx,
+                            ))
+                            .child(div().ml_2().text_xs().whitespace_nowrap().child(counter)),
+                    ),
+            )
+            .into_any_element()
+    }
     pub(super) fn render_inline_floating(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(p) = &self.inline else {
+        // Un son se joue dans sa carte : ni plein écran ni mini-lecteur.
+        let Some(p) = self.inline.as_ref().filter(|p| !p.audio) else {
             return div().into_any_element();
         };
         if p.fullscreen {
@@ -968,9 +1609,23 @@ fn fraction_at(position: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
 
 #[cfg(debug_assertions)]
 impl SionApp {
+    pub(super) fn popup_status(&self) -> Value {
+        match &self.overlay {
+            Some(Overlay {
+                kind: OverlayKind::Player(player),
+                title,
+                ..
+            }) => json!({
+                "title":title,"video":popup_has_video(player),"paused":player.paused(),
+                "ended":player.ended(),"position":player.position_ms(),
+                "duration":player.info.duration_ms,"gain":self.player_gain,
+            }),
+            _ => Value::Null,
+        }
+    }
     pub(super) fn inline_status(&self) -> Value {
         self.inline.as_ref().map(|p|json!({
-            "id":p.id,"room":p.room,"event":p.event,"request":p.request,"error":p.error,
+            "id":p.id,"audio":p.audio,"room":p.room,"event":p.event,"request":p.request,"error":p.error,
             "paused":p.player.as_ref().map(|p|p.paused()),"ended":p.player.as_ref().map(|p|p.ended()),
             "position":p.player.as_ref().map(|p|p.position_ms()),"duration":p.player.as_ref().map(|p|p.info.duration_ms),
             "player_id":p.player.as_ref().map(|p|p.id),"native":p.player.as_ref().map(|p|p.native_decoding()),

@@ -1,8 +1,16 @@
 use super::*;
 use crate::{
-    chat_video::{Imported, Info, Step},
+    chat_video::{FetchedSource, Imported, Info, Step},
     ytdlp::{Browser, BrowserAccess},
 };
+
+/// Extrait le plus court que le découpeur de la vidéo du chat accepte.
+const CHAT_VIDEO_MIN_SECONDS: f64 = 1.0;
+/// Hauteur de l'écran du découpeur : la vidéo s'y adapte sans déformation.
+const CHAT_VIDEO_SCREEN_HEIGHT: f32 = 240.;
+/// Largeur du dialogue pendant le découpage (sinon 500 px) : une piste plus
+/// large rend les poignées plus précises sur une vidéo longue.
+const CHAT_VIDEO_TRIM_WIDTH: f32 = 600.;
 
 /// Consentement local à cette boîte de dialogue et à cette URL exacte. Le
 /// choix ne survit ni à une modification d'URL, ni à la fermeture, ni à un
@@ -29,6 +37,8 @@ enum RequestKind {
     ProbeBrowser,
     Download,
     DownloadBrowser,
+    Fetch,
+    Finish,
     Other,
 }
 
@@ -43,9 +53,10 @@ pub(super) struct VideoImport {
     room: String,
     owner: String,
     url: Entity<InputState>,
-    start: Entity<InputState>,
-    end: Entity<InputState>,
     profile: Entity<InputState>,
+    /// Vidéo téléchargée en entier, ouverte dans le découpeur. La lâcher
+    /// (fermeture, changement de salon ou de compte) la supprime.
+    source: Option<FetchedSource>,
     retry: Option<BrowserRetry>,
     probe_browser: bool,
     pending: Option<PendingRequest>,
@@ -87,7 +98,76 @@ impl SionApp {
             if let Some(id) = video.request {
                 self.backend.dispatch(Action::CancelChatVideo(id));
             }
+            if video.source.is_some() {
+                // La lecture lâche le fichier avant sa suppression (Windows
+                // refuse d'effacer un fichier ouvert).
+                self.stop_import_audition("close");
+                self.clear_import_trim();
+            }
+            drop(video);
         }
+    }
+
+    /// Le dialogue montre le découpeur sur la vidéo téléchargée.
+    pub(super) fn chat_video_trimming(&self) -> bool {
+        self.chat_video
+            .as_ref()
+            .is_some_and(|video| video.source.is_some())
+    }
+
+    /// Ouvre le découpeur des mèmes sur la vidéo entière : toute la vidéo est
+    /// sélectionnée, lecture, images et forme d'onde comme pour un mème.
+    fn open_chat_video_trimmer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, duration)) = self
+            .chat_video
+            .as_ref()
+            .and_then(|video| video.source.as_ref())
+            .map(|source| (source.path().to_path_buf(), source.duration))
+        else {
+            return;
+        };
+        self.stop_import_audition("source");
+        self.clear_import_trim();
+        self.import_trim = Some(audio_trim::Trimmer::new(
+            duration,
+            CHAT_VIDEO_MIN_SECONDS.min(duration),
+            duration,
+        ));
+        self.ensure_trim_inputs(window, cx);
+        self.start_import_trim_peaks(path.clone(), duration, window, cx);
+        self.start_import_trim_frames(path, duration, window, cx);
+        self.refresh_meme_still(window, cx);
+        // « Importer », qui avait le focus, disparaît avec le découpeur : sans
+        // focus rendu à la fenêtre, Échap ne fermerait plus la boîte.
+        self.focus.focus(window, cx);
+    }
+
+    /// « Joindre » : l'extrait choisi (rien n'est coupé quand toute la vidéo
+    /// reste sélectionnée), converti si la limite du serveur l'exige.
+    pub(super) fn attach_chat_video(&mut self, cx: &Context<Self>) {
+        let _ = cx;
+        let Some(video) = &self.chat_video else {
+            return;
+        };
+        if video.request.is_some() {
+            return;
+        }
+        let (Some(source), Some(trim)) = (&video.source, &self.import_trim) else {
+            return;
+        };
+        let region = trim.region();
+        let full = region.start <= 0.05 && region.end >= source.duration - 0.05;
+        let step = Step::Finish {
+            source: source.path().to_path_buf(),
+            range: (!full).then_some((region.start, region.end)),
+            title: video
+                .info
+                .as_ref()
+                .map(|info| info.title.clone())
+                .unwrap_or_default(),
+        };
+        self.stop_import_audition("attach");
+        self.start_chat_video(step);
     }
     pub(super) fn sync_chat_video(&mut self) {
         if self.chat_video.as_ref().is_some_and(|v| {
@@ -120,8 +200,6 @@ impl SionApp {
         self.close_emoji_picker(window, cx);
         let url =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("extAudio.urlPlaceholder")));
-        let start = cx.new(|cx| InputState::new(window, cx).placeholder("1:30"));
-        let end = cx.new(|cx| InputState::new(window, cx).placeholder("1:55"));
         let profile = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("extVideo.browserProfilePlaceholder"))
         });
@@ -213,9 +291,6 @@ impl SionApp {
                 }
             },
         ));
-        for input in [&start, &end] {
-            subscriptions.push(cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()));
-        }
         url.update(cx, |input, cx| input.focus(window, cx));
         self.overlay = Some(Overlay {
             kind: OverlayKind::ChatVideo,
@@ -233,9 +308,8 @@ impl SionApp {
             room,
             owner: self.user_id().into(),
             url,
-            start,
-            end,
             profile,
+            source: None,
             retry: None,
             probe_browser: false,
             pending: None,
@@ -276,7 +350,10 @@ impl SionApp {
             Step::Detect => "detect",
             Step::Install => "install",
             Step::Probe { .. } | Step::ProbeBrowser { .. } => "probe",
-            Step::Download { .. } | Step::DownloadBrowser { .. } => "download",
+            Step::Download { .. } | Step::DownloadBrowser { .. } | Step::Fetch { .. } => {
+                "download"
+            }
+            Step::Finish { .. } => "prepare",
         };
         video.probe_browser = matches!(&step, Step::ProbeBrowser { .. });
         video.pending = Some(match &step {
@@ -296,6 +373,14 @@ impl SionApp {
                 kind: RequestKind::DownloadBrowser,
                 url: url.clone(),
             },
+            Step::Fetch { url, .. } => PendingRequest {
+                kind: RequestKind::Fetch,
+                url: url.clone(),
+            },
+            Step::Finish { .. } => PendingRequest {
+                kind: RequestKind::Finish,
+                url: String::new(),
+            },
             Step::Detect | Step::Install => PendingRequest {
                 kind: RequestKind::Other,
                 url: String::new(),
@@ -307,22 +392,29 @@ impl SionApp {
             step,
         });
     }
+    /// « Importer » : la vidéo entière est téléchargée puis ouverte dans le
+    /// découpeur, toute sélectionnée ; l'utilisateur garde un passage ou la
+    /// joint telle quelle.
     pub(super) fn download_chat_video(&mut self, cx: &Context<Self>) {
+        self.download_chat_video_as(false, cx);
+    }
+
+    /// Import automatique : la meilleure qualité sous la limite, jointe sans
+    /// passer par le découpeur (une vidéo longue n'est jamais choisie seule,
+    /// voir `Info::auto_pick`).
+    fn download_chat_video_direct(&mut self, cx: &Context<Self>) {
+        self.download_chat_video_as(true, cx);
+    }
+
+    fn download_chat_video_as(&mut self, direct: bool, cx: &Context<Self>) {
         let Some(video) = &mut self.chat_video else {
             return;
         };
-        if video.request.is_some() {
+        if video.request.is_some() || video.source.is_some() {
             return;
         }
         let (Some(info), Some(height)) = (&video.info, video.height) else {
             return;
-        };
-        let range = match info.range(&video.start.read(cx).value(), &video.end.read(cx).value()) {
-            Ok(range) => range,
-            Err(error) => {
-                video.error = Some(error.to_string());
-                return;
-            }
         };
         let raw = video.url.read(cx).value().trim().to_owned();
         let canonical = crate::video_browser::instagram_video_url(&raw).ok();
@@ -337,11 +429,31 @@ impl SionApp {
                         .is_some_and(|canonical| authorized.url == canonical)
             })
             .map(|authorized| authorized.access.clone());
+        if !direct {
+            let browser = match (authorized, canonical) {
+                (Some(browser), Some(url)) => Some((browser, url)),
+                _ => None,
+            };
+            let step = match browser {
+                Some((browser, url)) => Step::Fetch {
+                    url,
+                    height,
+                    browser: Some(browser),
+                },
+                None => Step::Fetch {
+                    url: raw,
+                    height,
+                    browser: None,
+                },
+            };
+            self.start_chat_video(step);
+            return;
+        }
         let step = match (authorized, canonical) {
             (Some(browser), Some(url)) => Step::DownloadBrowser {
                 url,
                 height,
-                range,
+                range: None,
                 title: info.title.clone(),
                 duration: info.duration,
                 browser,
@@ -349,7 +461,7 @@ impl SionApp {
             _ => Step::Download {
                 url: raw,
                 height,
-                range,
+                range: None,
                 title: info.title.clone(),
                 duration: info.duration,
             },
@@ -644,6 +756,10 @@ impl SionApp {
                 video.height = info.preferred(video.limit);
                 video.info = Some(info);
             }
+            Ok(Imported::Source(source)) => {
+                video.source = Some(source);
+                self.open_chat_video_trimmer(window, cx);
+            }
             Ok(Imported::File(file)) => {
                 let room = video.room.clone();
                 let file = file.adopt();
@@ -658,7 +774,7 @@ impl SionApp {
             if let Some(video) = &mut self.chat_video {
                 video.height = Some(height);
             }
-            self.download_chat_video(cx);
+            self.download_chat_video_direct(cx);
         }
         if resume_auto {
             self.auto_import_chat_video(cx);
@@ -817,17 +933,12 @@ impl SionApp {
             )
         });
         let retry_visible = retry.is_some() && (error.is_some() || info.is_none());
-        let range = info.as_ref().and_then(|i| {
-            i.range(&video.start.read(cx).value(), &video.end.read(cx).value())
-                .ok()
-                .flatten()
-        });
-        let inputs = [
-            video.url.clone(),
-            video.start.clone(),
-            video.end.clone(),
-            video.profile.clone(),
-        ];
+        let source = video
+            .source
+            .as_ref()
+            .map(|source| (source.duration, source.size));
+        let trimming = source.is_some();
+        let inputs = [video.url.clone(), video.profile.clone()];
         let address_empty = inputs[0].read(cx).value().trim().is_empty();
         let field = |index: usize, id: &'static str, disabled: bool| {
             div()
@@ -847,7 +958,11 @@ impl SionApp {
                         // Pendant la détection de yt-dlp (1 à 2 s au premier
                         // lancement), le lien se colle déjà : il est sondé
                         // dès qu'elle répond.
-                        .disabled(disabled || (busy && !matches!(phase, "probe" | "detect")))
+                        .disabled(
+                            disabled
+                                || trimming
+                                || (busy && !matches!(phase, "probe" | "detect")),
+                        )
                         .text_size(px(13.)),
                 )
                 .child(self.record_bounds(id))
@@ -863,7 +978,55 @@ impl SionApp {
             .gap(px(12.))
             .px(px(20.))
             .py(px(16.));
-        if ready == Some(false) {
+        if let (Some((duration, size)), Some(info)) = (source, &info) {
+            // Vidéo téléchargée : écran, puis le découpeur des mèmes. Tout
+            // est sélectionné au départ : « Joindre » envoie la vidéo entière.
+            content = content
+                .child(div().text_size(px(12.)).text_color(p.muted).child(format!(
+                    "{} · {}",
+                    info.title,
+                    format_duration(duration)
+                )))
+                .child(self.render_trim_screen(
+                    relative(1.),
+                    px(CHAT_VIDEO_SCREEN_HEIGHT),
+                    "video-trim-screen",
+                ))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(t("gpui.videoTrimHint")),
+                )
+                .child(self.render_sound_trimmer(busy, cx));
+            if let Some(trim) = &self.import_trim {
+                let region = trim.region();
+                let estimate = if duration > 0. {
+                    (size as f64 * region.length() / duration).round() as u64
+                } else {
+                    size
+                };
+                let text = if estimate > limit {
+                    t_args(
+                        "gpui.videoExcerptCompress",
+                        &[
+                            ("size", format_size(estimate)),
+                            ("limit", format_size(limit)),
+                        ],
+                    )
+                } else {
+                    t_args("gpui.videoExcerptAsIs", &[("size", format_size(estimate))])
+                };
+                content = content.child(
+                    div()
+                        .relative()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(text)
+                        .child(self.record_bounds("video-excerpt-size")),
+                );
+            }
+        } else if ready == Some(false) {
             content = content
                 .child(
                     div()
@@ -924,24 +1087,7 @@ impl SionApp {
                             &[("browser", browser.label().to_owned())],
                         )));
                 }
-                if info.duration > 300. {
-                    content = content
-                        .child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
-                            "extAudio.longHint",
-                            &[("dur", format_duration(info.duration))],
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(div().text_size(px(12.)).child(t("extAudio.start")))
-                                .child(field(1, "video-start", false))
-                                .child(div().text_size(px(12.)).child(t("extAudio.end")))
-                                .child(field(2, "video-end", false)),
-                        );
-                }
-                if range.is_some() {
+                if height.is_some() {
                     let full = info
                         .options
                         .iter()
@@ -954,7 +1100,7 @@ impl SionApp {
                             .text_size(px(11.))
                             .text_color(p.muted)
                             .child(t_args(
-                                "extVideo.fullDownload",
+                                "gpui.videoFullThenTrim",
                                 &[(
                                     "size",
                                     if full == 0 {
@@ -970,9 +1116,7 @@ impl SionApp {
                 let mut options = div().flex().flex_col().gap(px(4.));
                 for format in &info.options {
                     let selected = Some(format.height) == height;
-                    let estimate = range
-                        .map(|(s, e)| (format.size as f64 * (e - s) / info.duration).round() as u64)
-                        .unwrap_or(format.size);
+                    let estimate = format.size;
                     let badge = if estimate == 0 {
                         t("extVideo.recodeIfTooBig").to_owned()
                     } else if estimate > limit {
@@ -1118,7 +1262,7 @@ impl SionApp {
                                     .text_size(px(11.))
                                     .child(t("extVideo.browserProfileLabel")),
                             )
-                            .child(field(3, "video-browser-profile", busy)),
+                            .child(field(1, "video-browser-profile", busy)),
                     )
                     .child(
                         div()
@@ -1135,10 +1279,11 @@ impl SionApp {
             }
             content = content.child(panel.child(self.record_bounds("video-browser-panel")));
         }
-        if matches!(phase, "download" | "convert" | "install") {
+        if matches!(phase, "download" | "convert" | "install" | "prepare") {
             let label = match phase {
                 "convert" => t("extVideo.phaseConvert"),
                 "install" => t("extAudio.install"),
+                "prepare" => t("gpui.videoPhasePrepare"),
                 _ => t("extVideo.phaseDownload"),
             };
             content = content
@@ -1265,7 +1410,8 @@ impl SionApp {
         // « Importer » n'apparaît qu'avec quelque chose à importer : une
         // analyse affichée, un import en cours ou, en automatique, un échec
         // ordinaire à relancer. Le panneau de connexion a ses propres choix.
-        let import_visible = ready != Some(false)
+        let import_visible = !trimming
+            && ready != Some(false)
             && (info.is_some()
                 || matches!(phase, "download" | "convert")
                 || (auto && error.is_some() && !retry_visible && !address_empty));
@@ -1310,6 +1456,22 @@ impl SionApp {
                         false,
                         cx,
                     ))
+                    .when(trimming, |d| {
+                        // L'extrait choisi part dans le brouillon ; rien n'est
+                        // envoyé avant « Envoyer ».
+                        d.child(self.video_button(
+                            "video-attach",
+                            if matches!(phase, "prepare" | "convert") {
+                                t("gpui.videoAttaching")
+                            } else {
+                                t("gpui.videoAttach")
+                            },
+                            UiAction::VideoAttach,
+                            !busy,
+                            true,
+                            cx,
+                        ))
+                    })
                     .when(import_visible, |d| {
                         // Sans analyse affichée, le bouton relance la sonde
                         // automatique : c'est le même geste que coller un lien.
@@ -1348,7 +1510,7 @@ impl SionApp {
             div()
                 .id("video-import-dialog")
                 .relative()
-                .w(px(500.))
+                .w(px(if trimming { CHAT_VIDEO_TRIM_WIDTH } else { 500. }))
                 .max_w_full()
                 .max_h(window.viewport_size().height - px(32.))
                 .min_h_0()
@@ -1379,8 +1541,11 @@ impl SionApp {
     pub(super) fn chat_video_status(&self, window: &Window, cx: &App) -> Value {
         self.chat_video.as_ref().map(|v| json!({
             "url": v.url.read(cx).value().to_string(),
-            "start": v.start.read(cx).value().to_string(),
-            "end": v.end.read(cx).value().to_string(),
+            "source": v.source.as_ref().map(|source| json!({
+                "path": source.path(),
+                "duration": source.duration,
+                "size": source.size,
+            })),
             "room": v.room,
             "owner": v.owner,
             "request": v.request,
@@ -1400,8 +1565,6 @@ impl SionApp {
             "profile_set": !v.profile.read(cx).value().trim().is_empty(),
             "focus": {
                 "url": v.url.read(cx).focus_handle(cx).is_focused(window),
-                "start": v.start.read(cx).focus_handle(cx).is_focused(window),
-                "end": v.end.read(cx).focus_handle(cx).is_focused(window),
                 "profile": v.profile.read(cx).focus_handle(cx).is_focused(window),
             },
             "changes": v.changes,

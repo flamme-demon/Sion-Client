@@ -180,6 +180,21 @@ def exercise(window, process, log, destination, suffixe=""):
             time.sleep(0.05)
     capture("browse")
 
+    # Salon sur demande : pas de case, un bouton qui envoie la demande avec le
+    # `via` du lien ; un salon privé n'est qu'une mention.
+    assert not has("choose-joined-!preview-demande:sion.test"), "salon sur demande marqué rejoint"
+    f.wait(lambda: has("choose-invite-only-!preview-prive:sion.test"), "mention « Sur invitation » absente")
+    demande = f.profile / "preview-choose-knock.json"
+    demande.unlink(missing_ok=True)
+    f.click("choose-knock-!preview-demande:sion.test")
+    f.wait(lambda: demande.exists(), "demande d'accès non envoyée")
+    payload = json.loads(demande.read_text())
+    assert payload == {"room": "!preview-demande:sion.test", "via": ["sion.test"]}, payload
+    f.wait(
+        lambda: "!preview-demande:sion.test" in f.load("preferences.json").get("knocked", []),
+        "demande non mémorisée",
+    )
+
     # « Rejoindre la sélection » porte le `via` du lien `m.space.child` :
     # même adhésion que `rejoindreAvecVia(r.room_id, r.via)` de Tauri.
     f.click("choose-room-!preview-nouveau:sion.test")
@@ -452,10 +467,15 @@ def exercise(window, process, log, destination, suffixe=""):
     assert refuser[1] > accepter[1], "Refuser n'est pas sous Accepter"
     assert refuser[1] + refuser[3] <= carte[1] + carte[3], "Refuser déborde de la carte"
     capture("invitation")
+    entree = f.profile / "preview-space-entry.json"
+    entree.unlink(missing_ok=True)
     cliquer_action("space-accept")
     action = attendre_action("join", "acceptation non enregistrée")
     assert action["target"] == INVITATION, action
     assert action["fields"]["via"] == ["sion.test"], action
+    # Accepter fait entrer dans l'Espace : ses salons communs suivent.
+    f.wait(lambda: entree.exists(), "salons communs non rejoints après l'acceptation")
+    assert json.loads(entree.read_text())["space"] == INVITATION
     command("open", space=INVITATION, tab="general")
     f.wait(lambda: has("space-decline"), "vue d'invitation absente au second passage")
     cliquer_action("space-decline")

@@ -11,4 +11,4 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 tiny-skia = "0.12"
-tract-onnx = { version = "=0.23.8", default-features = false }
+tract-onnx = { version = "=0.23.11", default-features = false }

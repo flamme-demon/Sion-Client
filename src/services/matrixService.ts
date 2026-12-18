@@ -1207,49 +1207,17 @@ export async function redactMessage(roomId: string, eventId: string) {
 
 export async function sendFileMessage(roomId: string, file: File, legende?: string) {
   if (moteurRust()) {
-    let sortant = file;
-    const infos: { largeur?: number; hauteur?: number; dureeMs?: number; legende?: string; miniature?: File } = { legende };
-    if (file.type.startsWith("video/")) {
-      const { prepareVideoForSend } = await import("./videoPrepare");
-      const prepare = await prepareVideoForSend(file);
-      sortant = prepare.file;
-      if (prepare.width > 0 && prepare.height > 0) {
-        infos.largeur = prepare.width;
-        infos.hauteur = prepare.height;
-      }
-      if (prepare.durationMs > 0) infos.dureeMs = prepare.durationMs;
-      infos.miniature = prepare.thumbnail;
-    }
-    return { event_id: await core.envoyerFichier(roomId, sortant, infos) };
+    // Une vidéo part telle quelle : l'APK ne la réencode pas (le client
+    // bureau GPUI, si).
+    return { event_id: await core.envoyerFichier(roomId, file, { legende }) };
   }
   if (!matrixClient) throw new Error("Matrix client not initialized");
 
   const isImage = file.type.startsWith("image/");
-  let isVideo = file.type.startsWith("video/");
+  const isVideo = file.type.startsWith("video/");
   const isAudio = file.type.startsWith("audio/");
 
-  // Une vidéo est normalisée AVANT le téléversement : WebM VP9 + Opus. Sans
-  // ça, chaque destinataire convertissait le fichier chez lui, encodage
-  // logiciel de plusieurs minutes compris — et ne voyait rien du tout s'il
-  // n'avait pas ffmpeg. `prepareVideoForSend` lève `FfmpegMissingError` quand
-  // l'outil manque : l'envoi échoue alors franchement, et l'interface propose
-  // l'installation, plutôt que de publier une vidéo que personne ne lira.
-  let outgoing = file;
-  let videoInfo: Record<string, unknown> = {};
-  if (isVideo) {
-    const { prepareVideoForSend } = await import("./videoPrepare");
-    const prepared = await prepareVideoForSend(file);
-    outgoing = prepared.file;
-    isVideo = true;
-    if (prepared.width > 0 && prepared.height > 0) {
-      videoInfo = { w: prepared.width, h: prepared.height };
-    }
-    if (prepared.durationMs > 0) {
-      videoInfo.duration = prepared.durationMs;
-    }
-  }
-
-  const contentUri = await uploadFile(outgoing);
+  const contentUri = await uploadFile(file);
 
   let msgtype = "m.file";
   if (isImage) msgtype = "m.image";
@@ -1258,13 +1226,12 @@ export async function sendFileMessage(roomId: string, file: File, legende?: stri
 
   const content: Record<string, unknown> = {
     msgtype,
-    body: legende?.trim() ? legende : outgoing.name,
-    ...(legende?.trim() ? { filename: outgoing.name } : {}),
+    body: legende?.trim() ? legende : file.name,
+    ...(legende?.trim() ? { filename: file.name } : {}),
     url: contentUri,
     info: {
-      mimetype: outgoing.type,
-      size: outgoing.size,
-      ...videoInfo,
+      mimetype: file.type,
+      size: file.size,
     },
   };
 
@@ -1305,51 +1272,6 @@ export async function sendImageUrl(roomId: string, imageUrl: string): Promise<vo
     url: mxcUrl,
     info: { mimetype: "image/gif", size: blob.size },
   });
-}
-
-/** Publish one transcribed utterance into the room. Custom event type —
- *  never rendered as a chat message (extractMessagesFromRoom only maps
- *  m.room.message); the transcript panel consumes it instead. Encrypted
- *  automatically by the SDK when the room is. `session` ties the segment to
- *  its transcription session (uuid). */
-export async function sendTranscriptSegment(roomId: string, text: string, t0: number, t1: number, session?: string): Promise<void> {
-  if (moteurRust()) {
-    await core.envoyerEvenement(roomId, "com.sion.transcript", { text, t0, t1, v: 1, ...(session ? { session } : {}) });
-    return;
-  }
-  if (!matrixClient) throw new Error("Matrix client not initialized");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await matrixClient.sendEvent(roomId, "com.sion.transcript" as any, { text, t0, t1, v: 1, ...(session ? { session } : {}) });
-}
-
-/** Publish a transcription-session lifecycle event: start (uuid + date, sent
- *  by the participant whose arming reached the ≥2 threshold) or end (any
- *  participant may end the session for everyone). Durable in room history —
- *  this is the anchor of the future transcript-history browser. */
-/** Post a meeting summary as a regular chat message, tagged with the
- *  transcription session it covers so the history view can find it back. */
-export async function sendSummaryMessage(roomId: string, body: string, sessionId?: string): Promise<void> {
-  if (moteurRust()) {
-    await core.envoyerEvenement(roomId, "m.room.message", { msgtype: "m.text", body, ...(sessionId ? { "com.sion.transcript.summary_of": sessionId } : {}) });
-    return;
-  }
-  if (!matrixClient) throw new Error("Matrix client not initialized");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await matrixClient.sendEvent(roomId, "m.room.message" as any, {
-    msgtype: "m.text",
-    body,
-    ...(sessionId ? { "com.sion.transcript.summary_of": sessionId } : {}),
-  });
-}
-
-export async function sendTranscriptSession(roomId: string, action: "start" | "end", id: string, ts: number): Promise<void> {
-  if (moteurRust()) {
-    await core.envoyerEvenement(roomId, "com.sion.transcript.session", { action, id, ts, v: 1 });
-    return;
-  }
-  if (!matrixClient) throw new Error("Matrix client not initialized");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await matrixClient.sendEvent(roomId, "com.sion.transcript.session" as any, { action, id, ts, v: 1 });
 }
 
 /** Reload transcript history from the room timeline — segments and session
@@ -1395,7 +1317,7 @@ export async function backfillTranscript(roomId: string, sinceTs: number, maxPag
       continue;
     }
     if (type === "m.room.message") {
-      // Session-tagged meeting summary — see sendSummaryMessage.
+      // Session-tagged meeting summary, posted by a desktop client.
       const c = ev.getContent?.();
       const body = typeof c?.body === "string" ? c.body : "";
       const sid = c?.["com.sion.transcript.summary_of"];

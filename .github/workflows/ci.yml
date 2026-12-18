@@ -52,6 +52,11 @@ jobs:
       - name: Unit tests (vitest)
         run: bun run test
 
+      - name: Translation keys used by GPUI
+        # GPUI lit aussi `public/locales` : une clé (ou une section entière)
+        # retirée du front parce qu'il ne s'en sert plus peut manquer à GPUI.
+        run: python3 build-scripts/check-gpui-translations.py
+
   test-rust:
     runs-on: ubuntu-24.04
     steps:
@@ -66,7 +71,8 @@ jobs:
           python3 build-scripts/vendor-patches.py outdated || echo "::warning::Newer upstream releases: run vendor-patches.py update"
 
       - name: Install system dependencies
-        # WRY (WebKitGTK), native audio and X11/Wayland overlay windows.
+        # The Android app's Rust code is unit-tested on the Linux host, where
+        # Tauri builds against WebKitGTK; libwebrtc links the audio/X11 libs.
         # Media regression tests generate and decode fixtures with ffmpeg.
         run: |
           sudo apt-get update

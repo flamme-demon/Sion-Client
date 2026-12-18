@@ -100,6 +100,10 @@ cp "$repo_dir/sion-gpui/assets/fonts/Outfit-OFL.txt" "$repo_dir/sion-gpui/assets
   "$repo_dir/sion-gpui/assets/fonts/NOTO-OFL.txt" "$repo_dir/sion-gpui/assets/fonts/NOTO-EMOJI-LICENSE.txt" "$gpui_bundle/"
 cp "$repo_dir/sion-gpui/assets/EMOJIBASE-LICENSE" "$gpui_bundle/EMOJIBASE-LICENSE"
 cp "$repo_dir/LICENSE-MIT" "$repo_dir/LICENSE-APACHE" "$gpui_bundle/"
+# Modèles embarqués dans le binaire (Silero VAD, détection caméra) : leurs
+# notices voyagent avec lui, comme le faisait l'AppImage du Tauri bureau.
+cp "$repo_dir/src-tauri/resources/transcription-NOTICES.txt" \
+  "$repo_dir/src-tauri/resources/camera-NOTICES.txt" "$gpui_bundle/"
 cat > "$gpui_bundle/lancer.sh" <<'SH'
 #!/usr/bin/env sh
 set -eu

@@ -502,7 +502,7 @@ impl SionApp {
         }
         conversation = conversation.child({
             let _span = frame_trace::span("chat");
-            self.render_chat(window, cx)
+            self.render_chat_or_library(window, cx)
         });
         if width >= layout::NARROW_WIDTH && self.has_zone("right") {
             conversation = conversation.child({
@@ -872,14 +872,10 @@ impl SionApp {
             .flex()
             .flex_col()
             .gap(px(2.));
-        let admin_id = self.admin_room().map(str::to_owned);
-        let mut rooms = self.sidebar_rooms();
-        let admin_room = admin_id
-            .as_ref()
-            .and_then(|id| rooms.iter().position(|room| &room.id == id))
-            .map(|index| rooms.remove(index));
-        // En-tête fixe : le salon d'admin reste au-dessus du « + », hors du
-        // défilement de la liste, comme dans le client Tauri.
+        let rooms = self.sidebar_rooms();
+        // En-tête fixe : le « + » reste hors du défilement de la liste. Le
+        // salon d'administration n'y est plus épinglé (il s'ouvre depuis la
+        // fenêtre Administration).
         let unread = self.unread();
         let mut header = div()
             .flex()
@@ -888,9 +884,6 @@ impl SionApp {
             .gap(px(2.))
             .px(px(6.))
             .pt(px(4.));
-        if let Some(room) = &admin_room {
-            header = header.child(self.compact_room(room, unread.room(&room.id), cx));
-        }
         if !dm && space.is_some() {
             header = header.child(
                 // Tauri : un carré de la taille d'un salon, bordure pleine et
@@ -914,6 +907,27 @@ impl SionApp {
                 .items_center()
                 .justify_center()
                 .child(Icon::new(IconName::Plus).size(px(22.))),
+            );
+        } else if !dm {
+            // Accueil : le « + » ouvre Découvrir, l'annuaire public.
+            header = header.child(
+                self.control("compact-discover", UiAction::Page(Page::Discover), cx)
+                    .relative()
+                    .child(self.record_bounds("compact-discover"))
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("gpui.ui.discover_channels"))
+                            .build(window, cx)
+                    })
+                    .w(px(44.))
+                    .h(px(44.))
+                    .my(px(4.))
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Plus).size(px(22.))),
             );
         }
         for room in rooms {
@@ -1037,6 +1051,45 @@ impl SionApp {
                     cx.stop_propagation();
                 }),
             );
+        // Accueil : les salons rangés dans aucun Espace rejoint. Le bouton
+        // n'existe que s'il y en a ; sans Espace actif, c'est lui qui est
+        // sélectionné. Sa pastille additionne leurs non-lus, comme celle
+        // d'un Espace.
+        let home = self.has_home_rooms().then(|| {
+            let selected = self.preferences.active_space.is_none();
+            self.control("home", UiAction::Space(None), cx)
+                .relative()
+                .size(px(40.))
+                .child(self.record_bounds("home"))
+                .rounded_full()
+                .bg(if selected {
+                    p.high.blend(p.accent.opacity(0.12))
+                } else {
+                    p.high
+                })
+                .child(Icon::new(IconName::House).size(px(22.)))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("gpui.home.tooltip")).build(window, cx)
+                })
+                .when(selected, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(px(-5.))
+                            .left(px(12.))
+                            .w(px(16.))
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(p.accent)
+                            .child(self.record_bounds("home-selected")),
+                    )
+                })
+                .when(unread.home > 0, |d| {
+                    d.child(self.unread_badge(unread.home, "home-badge"))
+                })
+        });
+        // La largeur réservée à gauche (`tools_width`, 122 px au moins) loge
+        // la poignée, la maison et le bouton MP.
         let left = div()
             .relative()
             .flex()
@@ -1047,7 +1100,11 @@ impl SionApp {
             .child(drag)
             .child(
                 div()
-                    .when(horizontal, |d| d.absolute().left(px(30.)))
+                    .flex()
+                    .items_center()
+                    .when(horizontal, |d| d.absolute().left(px(30.)).gap(px(12.)))
+                    .when(!horizontal, |d| d.flex_col().gap(px(10.)))
+                    .children(home)
                     .child(dm),
             );
         // L'onde d'une invitation déborde de 24 px : la marge latérale de la
@@ -1430,6 +1487,9 @@ pub(super) struct DropTarget {
 /// Bornes relues au rendu pour placer une autre surface (`module_bounds`).
 /// Chacune n'est peinte qu'une fois par frame.
 const LAYOUT_ANCHORS: &[&str] = &[
+    "library-stage",
+    "soundboard",
+    "memeboard",
     "board-trim-overview",
     "channels",
     "chat",
@@ -1489,6 +1549,7 @@ pub(super) fn bounds_probe_inset(
                         ),
                     };
                     let anchor = LAYOUT_ANCHORS.contains(&key.as_str());
+                    let board = matches!(key.as_str(), "soundboard" | "memeboard");
                     let _previous = bounds.borrow_mut().insert(key, area);
                     // Le panneau Compte, les bannières, les cartes de survol et
                     // les listes déroulantes se placent au rendu d'après ces
@@ -1500,7 +1561,9 @@ pub(super) fn bounds_probe_inset(
                     // Seules les ancres comptent : une clé de sonde peinte à
                     // deux endroits d'une même frame (avatar vocal du rail et
                     // de la liste) alternerait sans fin.
-                    if anchor && _previous.is_some_and(|previous| previous != area) {
+                    let first_board = board && _previous.is_none();
+                    if first_board || (anchor && _previous.is_some_and(|previous| previous != area))
+                    {
                         window.defer(cx, |window, _| window.refresh());
                     }
                     #[cfg(debug_assertions)]
@@ -2004,6 +2067,42 @@ pub(super) struct ChooseRoom {
     /// Serveurs de routage `content.via` du même lien : sans eux, un salon
     /// fédéré n'est pas joignable.
     pub via: Vec<String>,
+    /// Ce que la fenêtre propose d'après la règle d'accès du salon.
+    pub access: RoomAccess,
+    /// Ouvert aux membres de cet Espace (public, ou restreint à cet Espace) :
+    /// rejoint d'office à l'entrée dans l'Espace.
+    pub common: bool,
+}
+
+/// Règle d'accès d'un salon proposé par « Choisir des salons ».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RoomAccess {
+    /// Se rejoint par la sélection.
+    Open,
+    /// `knock`, ou `knock_restricted` hors de cet Espace : une demande.
+    OnRequest,
+    /// `invite` (ou règle inconnue fermée) : seulement sur invitation.
+    InviteOnly,
+}
+
+/// Règle d'accès d'une entrée de hiérarchie (MSC2946 : `join_rule` et
+/// `allowed_room_ids` sont des champs du salon enfant). Une règle absente
+/// reste ouverte : le serveur tranchera, comme avant ce classement.
+pub(super) fn room_access(room: &Value, espace: &str) -> (RoomAccess, bool) {
+    let autorise = room
+        .get("allowed_room_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(espace)));
+    match room.get("join_rule").and_then(Value::as_str) {
+        None => (RoomAccess::Open, false),
+        Some("public") => (RoomAccess::Open, true),
+        Some("restricted" | "knock_restricted") if autorise => (RoomAccess::Open, true),
+        // Restreint à un autre salon ou Espace : le serveur peut l'admettre,
+        // mais il n'appartient pas à celui-ci.
+        Some("restricted") => (RoomAccess::Open, false),
+        Some("knock" | "knock_restricted") => (RoomAccess::OnRequest, false),
+        Some(_) => (RoomAccess::InviteOnly, false),
+    }
 }
 
 /// Une adhésion à demander au moteur, serveurs de routage compris.
@@ -2115,6 +2214,7 @@ pub(super) fn choose_rooms(
         {
             continue;
         }
+        let (access, common) = room_access(room, espace);
         liste.push(ChooseRoom {
             id: id.to_owned(),
             name,
@@ -2130,6 +2230,8 @@ pub(super) fn choose_rooms(
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             via,
+            access,
+            common,
         });
     }
     liste.sort_by(|a, b| {
@@ -2154,7 +2256,12 @@ pub(super) fn selected_join_requests(
 ) -> Vec<JoinRequest> {
     choose_rooms(hierarchie, espace, rejoints, "")
         .into_iter()
-        .filter(|salle| !salle.space && !salle.joined && selection.contains(&salle.id))
+        .filter(|salle| {
+            !salle.space
+                && !salle.joined
+                && salle.access == RoomAccess::Open
+                && selection.contains(&salle.id)
+        })
         .map(|salle| JoinRequest {
             room: salle.id,
             name: salle.name,
@@ -2185,6 +2292,8 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
                     lien("!preview-2:sion.test", json!(["sion.test"]), false),
                     lien("!preview-archive:sion.test", json!(["sion.test"]), false),
                     lien("!preview-novia:sion.test", json!([]), true),
+                    lien("!preview-demande:sion.test", json!(["sion.test"]), false),
+                    lien("!preview-prive:sion.test", json!(["sion.test"]), false),
                 ],
             },
             {
@@ -2197,6 +2306,7 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
             },
             {
                 "room_id": "!preview-1:sion.test",
+                "join_rule": "public",
                 "name": "Annonces",
                 "topic": "Community Space: #ManjaroLinux:matrix.org | Website: https://manjaro.org | Forum: https://forum.manjaro.org",
                 "avatar_url": Value::Null,
@@ -2204,6 +2314,8 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
             },
             {
                 "room_id": "!preview-nouveau:sion.test",
+                "join_rule": "restricted",
+                "allowed_room_ids": [espace],
                 "name": "Nouveau salon",
                 "topic": "À découvrir",
                 "avatar_url": Value::Null,
@@ -2211,6 +2323,8 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
             },
             {
                 "room_id": "!preview-2:sion.test",
+                "join_rule": "restricted",
+                "allowed_room_ids": [espace],
                 "name": "Développement",
                 "topic": "Compilation et parité",
                 "avatar_url": Value::Null,
@@ -2226,6 +2340,21 @@ pub(super) fn space_browse_fixture(espace: &str) -> Value {
             {
                 "room_id": "!preview-novia:sion.test",
                 "name": "Sans serveur",
+                "avatar_url": Value::Null,
+                "children_state": [],
+            },
+            {
+                "room_id": "!preview-demande:sion.test",
+                "name": "Sur demande",
+                "topic": "On y entre sur demande",
+                "join_rule": "knock",
+                "avatar_url": Value::Null,
+                "children_state": [],
+            },
+            {
+                "room_id": "!preview-prive:sion.test",
+                "name": "Privé",
+                "join_rule": "invite",
                 "avatar_url": Value::Null,
                 "children_state": [],
             },
@@ -2321,7 +2450,10 @@ impl SionApp {
         for salle in &salons {
             let id = salle.id.as_str();
             let rejoint = salle.joined;
-            let choisi = self.space_selection.contains(id);
+            // Seul un salon ouvert se coche : sur demande ou sur invitation,
+            // la jointure échouerait.
+            let selectionnable = !rejoint && salle.access == RoomAccess::Open;
+            let choisi = selectionnable && self.space_selection.contains(id);
             let cle = salle.id.clone();
             let avatar = salle
                 .avatar_url
@@ -2362,7 +2494,7 @@ impl SionApp {
                 .py(px(12.))
                 .rounded(px(12.))
                 .child(self.record_bounds(&format!("choose-room-{id}")))
-                .bg(if choisi && !rejoint {
+                .bg(if choisi {
                     // color-mix(in srgb, primary 12%, surface-container-high)
                     let a: gpui::Rgba = p.accent.into();
                     let h: gpui::Rgba = p.high.into();
@@ -2376,8 +2508,8 @@ impl SionApp {
                 } else {
                     p.high
                 })
-                .when(!rejoint, |d| d.hover(|d| d.bg(p.highest).cursor_pointer()))
-                .when(!rejoint, |d| {
+                .when(selectionnable, |d| d.hover(|d| d.bg(p.highest).cursor_pointer()))
+                .when(selectionnable, |d| {
                     d.on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -2406,6 +2538,7 @@ impl SionApp {
                         })
                         .bg(if choisi || rejoint { p.accent } else { p.high })
                         .when(rejoint, |d| d.opacity(0.5))
+                        .when(!rejoint && !selectionnable, |d| d.opacity(0.35))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -2471,6 +2604,39 @@ impl SionApp {
                             .text_color(p.muted)
                             .child(self.record_bounds(&format!("choose-joined-{id}")))
                             .child(t("gpui.ui.already_joined")),
+                    );
+                } else if salle.access == RoomAccess::OnRequest {
+                    let envoi = self.space_knock_requests.values().any(|salon| salon == id);
+                    let envoyee = self.preferences.knocked.iter().any(|salon| salon == id);
+                    let libelle = if envoi {
+                        t("gpui.access.sending")
+                    } else if envoyee {
+                        t("gpui.access.pending")
+                    } else {
+                        t("gpui.access.knock")
+                    };
+                    let bouton = self.directory_row_button(
+                        format!("choose-knock-{id}"),
+                        libelle,
+                        !envoi && !envoyee,
+                        cx,
+                    );
+                    let cible = (salle.id.clone(), salle.via.clone());
+                    ligne = ligne.child(if envoi || envoyee {
+                        bouton
+                    } else {
+                        bouton.on_click(cx.listener(move |this, _, _, cx| {
+                            this.browse_knock(cible.0.clone(), cible.1.clone(), cx);
+                        }))
+                    });
+                } else if salle.access == RoomAccess::InviteOnly {
+                    ligne = ligne.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(p.muted)
+                            .child(self.record_bounds(&format!("choose-invite-only-{id}")))
+                            .child(t("gpui.access.ruleInvite")),
                     );
                 } else if salle.suggested {
                     ligne = ligne.child(
@@ -2689,6 +2855,8 @@ mod tests {
                 "!preview-nouveau:sion.test",
                 "!preview-archive:sion.test",
                 "!preview-2:sion.test",
+                "!preview-prive:sion.test",
+                "!preview-demande:sion.test",
             ],
             "sous-espace, puis recommandés, puis alphabétique"
         );
@@ -2830,7 +2998,16 @@ mod tests {
             .find(|room| room["room_id"] == "!preview-space:sion.test")
             .unwrap();
         let liens = racine["children_state"].as_array().unwrap();
-        assert_eq!(liens.len(), 6);
+        assert_eq!(liens.len(), 8);
+        // Un salon sur demande et un salon privé, pour les libellés de règle.
+        let regle = |id: &str| {
+            rooms
+                .iter()
+                .find(|room| room["room_id"] == id)
+                .and_then(|room| room["join_rule"].as_str())
+        };
+        assert_eq!(regle("!preview-demande:sion.test"), Some("knock"));
+        assert_eq!(regle("!preview-prive:sion.test"), Some("invite"));
         assert!(liens.iter().any(|lien| lien["content"]["via"]
             .as_array()
             .unwrap()

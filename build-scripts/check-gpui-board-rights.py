@@ -66,7 +66,14 @@ def exercise(window, process, log, destination):
            "La corbeille n'ouvre pas la confirmation")
     time.sleep(.6)
     f.capture(f"{panel}-suppression")
-    layout = f.load("preview-layout.json")
+    # La sonde « dialog » est purgée puis repeinte à chaque frame. Mesurer
+    # les trois rectangles sur une même publication complète de la trace.
+    def confirmation_ready():
+        nonlocal layout
+        layout = f.load("preview-layout.json")
+        return all(k in layout for k in ("dialog", "submit-form", "cancel-form"))
+
+    f.wait(confirmation_ready, "Rectangles de confirmation incomplets")
     dialog, submit, cancel = layout["dialog"], layout["submit-form"], layout["cancel-form"]
     gap = dialog[1] + dialog[3] - (submit[1] + submit[3])
     assert gap <= 28, ("Vide sous les boutons de la confirmation", gap, dialog, submit)

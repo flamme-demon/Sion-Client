@@ -18,3 +18,8 @@ composition Unicode par rustybuzz, puis affichés comme textures. Cela garde
 les réactions en couleur sur les moteurs de texte qui substituent des
 glyphes monochromes ou ne prennent pas en charge la police bitmap. Aucun
 téléchargement d’emoji n’est nécessaire à l’exécution.
+
+`DejaVuSans-Bold.ttf` (licence libre de Bitstream Vera, domaine public pour
+les ajouts DejaVu) est intégrée par `cursor_overlay.rs` pour l'étiquette du
+nom sous chaque pointeur distant. Elle venait de l'overlay du client Tauri
+bureau, retiré en décembre 2026.

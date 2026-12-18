@@ -50,11 +50,6 @@ pub async fn voice_native_camera_background_import(
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let ffmpeg_path = request
-        .headers()
-        .get("x-sion-ffmpeg-path")
-        .and_then(|h| h.to_str().ok())
-        .map(str::to_owned);
     if !["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].contains(&extension.as_str()) {
         return Err("Choisis une image, un GIF ou une vidéo MP4/WebM.".into());
     }
@@ -78,69 +73,7 @@ pub async fn voice_native_camera_background_import(
         if !target.is_file() {
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             let result = if animated {
-                #[cfg(not(target_os = "android"))]
-                {
-                    let ffmpeg = crate::resolve_ffmpeg(
-                        ffmpeg_path.as_deref(),
-                        crate::managed_ffmpeg_path(&app)
-                            .as_ref()
-                            .and_then(|p| p.to_str()),
-                    );
-                    let status = (|| {
-                        let mut child = crate::hidden_command(&ffmpeg)
-                            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
-                            .arg(&path)
-                            .args([
-                                "-t",
-                                "6",
-                                "-an",
-                                "-vf",
-                                "fps=10,scale=320:320:force_original_aspect_ratio=decrease",
-                                "-loop",
-                                "0",
-                            ])
-                            .arg(&target)
-                            .stdin(std::process::Stdio::null())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .spawn()
-                            .map_err(|e| e.to_string())?;
-                        let started = std::time::Instant::now();
-                        loop {
-                            match child.try_wait() {
-                                Ok(Some(status)) => return Ok(status),
-                                Ok(None)
-                                    if started.elapsed() < std::time::Duration::from_secs(30) =>
-                                {
-                                    std::thread::sleep(std::time::Duration::from_millis(50))
-                                }
-                                result => {
-                                    let _ = child.kill();
-                                    let _ = child.wait();
-                                    return Err(result
-                                        .err()
-                                        .map(|e| e.to_string())
-                                        .unwrap_or_else(|| {
-                                            "La conversion du fond vidéo a pris trop de temps."
-                                                .into()
-                                        }));
-                                }
-                            }
-                        }
-                    })();
-                    status.and_then(|s| {
-                        if s.success() {
-                            Ok(())
-                        } else {
-                            Err("Cette vidéo ne peut pas servir de fond.".into())
-                        }
-                    })
-                }
-                #[cfg(target_os = "android")]
-                {
-                    let _ = &ffmpeg_path;
-                    crate::camera_capture::normaliser_video(&path, &target)
-                }
+                crate::camera_capture::normaliser_video(&path, &target)
             } else {
                 Ok(())
             };

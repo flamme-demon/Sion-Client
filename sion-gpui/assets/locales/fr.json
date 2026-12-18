@@ -72,6 +72,11 @@
     "spaceKnownPeople": "Déjà en contact",
     "spaceViewInvitation": "Voir l’invitation",
     "spaceInvitationBadge": "Invitation",
+    "home": {
+      "title": "Accueil",
+      "subtitle": "Salons hors Espace",
+      "tooltip": "Accueil · salons hors Espace"
+    },
     "spaceInvitationPending": "{{space}} · invitation en attente, clique pour répondre",
     "spaceInvitationTitle": "Invitation à un Espace",
     "spaceInvitedTo": "{{name}} t’invite à rejoindre « {{space}} »",
@@ -661,17 +666,24 @@
     "ytdlpUpdateRetry": "Mettre à jour yt-dlp et réessayer",
     "urlSoundTooLarge": "Piste audio trop lourde (40 Mo maximum) : le média entier est téléchargé, une plage ne réduit pas ce téléchargement. Utilise un lien plus court.",
     "urlSoundEstimate": "Piste audio entière : ≈ {{size}}, téléchargée puis découpée sur cet appareil (40 Mo maximum).",
-    "trimOverviewHint": "Vue d’ensemble — clique pour positionner, glisse la zone",
-    "trimZoomHint": "Zoom ({{start}}–{{end}}) — clique pour placer le curseur (●), ▶ Lire / ⏸ Pause pour le caler à l’oreille, puis fixe le début/la fin · ou glisse les bords",
-    "trimPlay": "▶ Lire (curseur)",
+    "trimPlay": "▶ Lire",
     "trimPause": "⏸ Pause",
-    "trimPlaySelection": "▶ Sélection",
-    "trimPlaySelectionHint": "Écouter la sélection sans l’encoder",
-    "trimFixStart": "⇤ Fixer le début",
-    "trimFixEnd": "Fixer la fin ⇥",
-    "trimFixStartHint": "Caler le début sur le curseur",
-    "trimFixEndHint": "Caler la fin sur le curseur",
-    "trimFixNeedsCursor": "Clique dans la forme d’onde d’abord",
+    "trimPlayHint": "Lire du curseur à la fin de la sélection (Espace)",
+    "trimSetStart": "⇤ Début ici",
+    "trimSetEnd": "Fin ici ⇥",
+    "trimSetStartHint": "Le début se cale sur le curseur (touche I)",
+    "trimSetEndHint": "La fin se cale sur le curseur (touche O)",
+    "trimZoomInHint": "Zoomer (touche +) : depuis toute la source, droit sur la sélection ou le dernier zoom",
+    "trimZoomOutHint": "Dézoomer (touche −)",
+    "trimZoomAll": "Tout voir",
+    "trimZoomAllHint": "Toute la source ; décocher revient au dernier zoom (touche 0)",
+    "trimSnap": "Caler aux silences",
+    "trimSnapHint": "Les bords s’aimantent aux silences détectés (zones plus claires)",
+    "trimLock": "Longueur fixe",
+    "trimLockHint": "Glisser hors de la sélection la déplace au lieu d’en tirer une nouvelle",
+    "trimStartLabel": "Début",
+    "trimEndLabel": "Fin",
+    "trimKeysHint": "← → : curseur (Maj : 1 s) · molette : zoom (Maj : défiler) · maintenir une poignée : loupe",
     "trimDecodeFailed": "Impossible de décoder cet audio",
     "advanced": {
       "cacheHint": "Supprime les médias téléchargés pour la lecture. Les imports en cours, la session, les modèles, les fonds et les sons personnalisés sont conservés.",
@@ -726,6 +738,13 @@
     "videoFormatsUnavailable": "Aucun format vidéo disponible pour ce lien.",
     "videoCannotFit": "La vidéo reste trop lourde pour le serveur. Choisis un extrait plus court ou une résolution inférieure.",
     "videoNoFile": "Aucun fichier vidéo utilisable n’a été produit.",
+    "videoFullThenTrim": "La vidéo est téléchargée en entier ({{size}}), puis tu choisis le passage à garder.",
+    "videoTrimHint": "Lis la vidéo et ajuste la sélection. Par défaut, toute la vidéo est jointe.",
+    "videoExcerptAsIs": "Extrait : ~{{size}} · envoyé tel quel",
+    "videoExcerptCompress": "Extrait : ~{{size}} · compressé en AV1 vers {{limit}} max.",
+    "videoPhasePrepare": "Préparation de l’extrait",
+    "videoAttach": "Joindre",
+    "videoAttaching": "Préparation…",
     "megabytes": "Mo",
     "kilobytes": "Ko",
     "adminOpenRoom": "Ouvrir le salon d’administration",
@@ -1234,6 +1253,10 @@
       "change": "Changer…",
       "reset": "Par défaut"
     },
+    "boardLibrary": {
+      "browse": "Parcourir",
+      "back": "Retour au salon"
+    },
     "boardShortcuts": {
       "toggleSoundboard": "Couper la soundboard",
       "toggleMemeboard": "Couper la memeboard",
@@ -1324,6 +1347,10 @@
       "followHelp": "Suivre ce fil : ses nouvelles réponses te sont signalées",
       "noReplies": "Aucune réponse pour l’instant"
     },
-    "voiceKickedBy": "Kick par {{name}}"
+    "voiceKickedBy": "Kick par {{name}}",
+    "spaces": {
+      "autoJoined_one": "1 salon de « {{name}} » rejoint",
+      "autoJoined_other": "{{count}} salons de « {{name}} » rejoints"
+    }
   }
 }

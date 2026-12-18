@@ -1,10 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { useTranscriptStore } from "../../stores/useTranscriptStore";
-import { armTranscription, disarmTranscription, endSessionForAll, summarizeMeeting } from "../../services/transcriptionService";
 import { backfillTranscript } from "../../services/matrixService";
 import { scopeTranscriptEntries } from "../../utils/transcriptScope";
 import "./TextPanel.css";
@@ -28,20 +26,14 @@ const NO_ENTRIES: never[] = [];
 const NO_SESSIONS: never[] = [];
 const NO_SUMMARIES: Record<string, { text: string; ts: number }> = {};
 
-/** Meeting transcript — right side panel (MemberPanel-style column),
- *  organized around the session lifecycle: the "Direct" tab shows ONE
- *  primary action matching the current state (start / join invitation /
- *  waiting / recording), and the summary/export artifacts only surface
- *  once a session is over. The "Historique" tab lists past sessions
- *  (durable Matrix events, visible to every room member). */
+/** Meeting transcript — right side panel (MemberPanel-style column). The
+ *  transcription and summary engines run in the desktop client (GPUI):
+ *  this app shows everyone's transcript, which arrives over Matrix, and
+ *  exports it. The "Historique" tab lists past sessions (durable Matrix
+ *  events, visible to every room member). */
 export function TranscriptPanel() {
   const { t } = useTranslation();
   // Le panneau latéral porte le titre et la fermeture.
-  const engineState = useTranscriptStore((s) => s.state);
-  const engineError = useTranscriptStore((s) => s.error);
-  const downloadPct = useTranscriptStore((s) => s.downloadPct);
-  const summaryState = useTranscriptStore((s) => s.summaryState);
-  const summaryPct = useTranscriptStore((s) => s.summaryPct);
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const armedPeers = useTranscriptStore((s) => s.armedPeers);
   const allEntries = useTranscriptStore((s) => (connectedVoice ? s.entries[connectedVoice] : undefined) ?? NO_ENTRIES);
@@ -53,33 +45,9 @@ export function TranscriptPanel() {
   const [viewedId, setViewedId] = useState<string | null>(null);
   const [histLoading, setHistLoading] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [exported, setExported] = useState(false);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
-  const actionsRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Le menu doit sortir du module : une bande de 100 px ne peut pas le contenir.
-  useLayoutEffect(() => {
-    const menu = menuRef.current, bouton = actionsRef.current;
-    if (!menuOpen || !menu || !bouton) return;
-    const r = bouton.getBoundingClientRect();
-    const largeur = menu.offsetWidth, hauteur = menu.offsetHeight;
-    menu.style.left = `${Math.max(8, Math.min(r.right - largeur, window.innerWidth - largeur - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(r.bottom + 4 + hauteur <= window.innerHeight - 8 ? r.bottom + 4 : r.top - hauteur - 4, window.innerHeight - hauteur - 8))}px`;
-    menu.querySelector<HTMLButtonElement>("button")?.focus();
-    const fermer = () => setMenuOpen(false);
-    window.addEventListener("resize", fermer);
-    const defilement = (e: Event) => { if (!(e.target instanceof Node) || !menu.contains(e.target)) fermer(); };
-    window.addEventListener("scroll", defilement, true);
-    return () => {
-      window.removeEventListener("resize", fermer);
-      window.removeEventListener("scroll", defilement, true);
-      if (bouton.isConnected && (menu.contains(document.activeElement) || document.activeElement === document.body)) bouton.focus();
-    };
-  }, [menuOpen]);
 
   const viewedSession = viewedId ? history.find((h) => h.id === viewedId) || null : null;
   // One pass over the entries instead of one filter per listed session.
@@ -128,7 +96,6 @@ export function TranscriptPanel() {
   useEffect(() => {
     setTab("live");
     setViewedId(null);
-    setMenuOpen(false);
   }, [connectedVoice]);
 
   // A past session reads top-down; don't auto-stick to the bottom.
@@ -142,16 +109,8 @@ export function TranscriptPanel() {
 
   if (!connectedVoice) return null;
 
-  const busy = engineState === "starting";
-  const armed = engineState === "armed";
-  const running = engineState === "on" || busy;
   const sessionActive = !!session && !session.endedAt;
-  const summaryBusy = summaryState !== "idle";
-  // The local engines live in the Rust backend — web/mobile builds still SEE
-  // everyone's transcript (it arrives over Matrix) but can't feed/summarize.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const canTranscribe = typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined";
-  const micCount = armedPeers.length + (running || armed ? 1 : 0);
+  const micCount = armedPeers.length;
 
   const openHistoryTab = () => {
     setTab("history");
@@ -162,29 +121,6 @@ export function TranscriptPanel() {
     backfillTranscript(connectedVoice, Date.now() - 30 * 24 * 3600 * 1000, 40)
       .catch((err) => console.warn("[Sion][transcribe] history backfill failed:", err))
       .finally(() => setHistLoading(false));
-  };
-
-  const handleArm = () => {
-    armTranscription(connectedVoice).catch((err) => {
-      console.error("[Sion][transcribe] arm failed:", err);
-      useTranscriptStore.getState().setState("error", String(err?.message || err));
-    });
-  };
-
-  const handleStopMine = () => disarmTranscription(connectedVoice);
-
-  const handleEndForAll = () => {
-    endSessionForAll(connectedVoice).catch((err) => {
-      console.error("[Sion][transcribe] end-for-all failed:", err);
-    });
-  };
-
-  const handleSummarize = () => {
-    setSummaryError(null);
-    summarizeMeeting(connectedVoice, viewedSession?.id).catch((err) => {
-      console.error("[Sion][summary] failed:", err);
-      setSummaryError(String(err?.message || err));
-    });
   };
 
   const handleExport = async () => {
@@ -203,26 +139,9 @@ export function TranscriptPanel() {
     }
   };
 
-
-  const primaryBtn = (label: string, onClick: () => void, opts?: { disabled?: boolean }) => (
+  const smallBtn = (label: string, onClick: () => void, opts?: { disabled?: boolean; title?: string; grow?: boolean }) => (
     <button
       type="button"
-      onClick={onClick}
-      disabled={opts?.disabled}
-      style={{
-        width: '100%', padding: '9px 12px', borderRadius: 10, border: 'none',
-        fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-        cursor: opts?.disabled ? 'default' : 'pointer',
-        opacity: opts?.disabled ? 0.55 : 1,
-        background: 'var(--color-primary)', color: 'var(--color-on-primary)',
-      }}
-    >{label}</button>
-  );
-
-  const smallBtn = (label: string, onClick: () => void, opts?: { danger?: boolean; disabled?: boolean; title?: string; grow?: boolean; menu?: boolean }) => (
-    <button
-      type="button"
-      role={opts?.menu ? "menuitem" : undefined}
       onClick={onClick}
       disabled={opts?.disabled}
       title={opts?.title}
@@ -233,8 +152,8 @@ export function TranscriptPanel() {
         fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
         cursor: opts?.disabled ? 'default' : 'pointer',
         opacity: opts?.disabled ? 0.55 : 1,
-        background: opts?.danger ? 'var(--color-error-container)' : 'var(--color-surface-container-highest)',
-        color: opts?.danger ? 'var(--color-error)' : 'var(--color-on-surface)',
+        background: 'var(--color-surface-container-highest)',
+        color: 'var(--color-on-surface)',
         transition: 'background 150ms',
       }}
     >{label}</button>
@@ -255,24 +174,12 @@ export function TranscriptPanel() {
         () => setShowSummary((v) => !v),
       )}
       <div style={{ display: 'flex', gap: 6 }}>
-        {canTranscribe && smallBtn(
-          summaryState === "downloading"
-            ? `${t("transcript.summaryDownloading", { defaultValue: "Téléchargement IA…" })} ${summaryPct ?? 0}%`
-            : summaryState === "running"
-              ? t("transcript.summarizing", { defaultValue: "Résumé en cours…" })
-              : t("transcript.summarize", { defaultValue: "Résumer" }),
-          handleSummarize,
-          { grow: true, disabled: summaryBusy || !entries.length, title: t("transcript.summarizeHint", { defaultValue: "Génère un compte-rendu (IA locale) et le poste dans le chat" }) },
-        )}
         {smallBtn(
           exported ? "✓" : t("transcript.export", { defaultValue: "Exporter .md" }),
           handleExport,
           { grow: true, disabled: !entries.length, title: t("transcript.exportHint", { defaultValue: "Envoie le transcript en .md dans le chat" }) },
         )}
       </div>
-      {summaryError && (
-        <div style={{ fontSize: 11, color: 'var(--color-error)' }}>{summaryError}</div>
-      )}
     </div>
   );
 
@@ -327,7 +234,7 @@ export function TranscriptPanel() {
       </div>
 
       {tab === "live" ? (
-          /* State zone — one primary action per lifecycle state. */
+          /* State zone: the live session, or who wants to start one. */
           <div className="sion-transcript-etat">
             {sessionActive ? (
               <div className="sion-transcript-session-active" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
@@ -336,62 +243,10 @@ export function TranscriptPanel() {
                   {t("transcript.sessionSince", { time: fmtTime(session!.ts), defaultValue: "Session depuis {{time}}" })}
                   <span style={{ display: 'block', fontSize: 10, color: 'var(--color-on-surface-variant)' }}>
                     {t("transcript.micCount", { count: micCount, defaultValue: "{{count}} micros actifs" })}
-                    {!running && !armed ? ` · ${t("transcript.notTranscribing", { defaultValue: "votre micro n'est pas transcrit" })}` : ""}
+                    {` · ${t("transcript.notTranscribing", { defaultValue: "votre micro n'est pas transcrit" })}`}
                   </span>
                 </span>
-                {canTranscribe && (
-                  <button
-                    type="button"
-                    ref={actionsRef}
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                    onClick={() => setMenuOpen((v) => !v)}
-                    title={t("transcript.sessionActions", { defaultValue: "Actions de session" })}
-                    style={{ border: 'none', background: 'transparent', color: 'var(--color-on-surface-variant)', cursor: 'pointer', fontSize: 16, padding: '0 4px', lineHeight: 1 }}
-                  >⋯</button>
-                )}
-                {menuOpen && (
-                  createPortal(<>
-                    <div style={{ position: 'fixed', inset: 0, zIndex: 1000 }} onClick={() => setMenuOpen(false)} />
-                    <div ref={menuRef} role="menu" aria-label={t("transcript.sessionActions", { defaultValue: "Actions de session" })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") { e.stopPropagation(); setMenuOpen(false); }
-                        if (e.key === "Tab") setMenuOpen(false);
-                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                          e.preventDefault();
-                          const boutons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
-                          const index = boutons.indexOf(document.activeElement as HTMLButtonElement);
-                          boutons[(index + (e.key === "ArrowDown" ? 1 : -1) + boutons.length) % boutons.length]?.focus();
-                        }
-                      }} style={{
-                      position: 'fixed', zIndex: 1001,
-                      background: 'var(--color-surface-container-high)', borderRadius: 10,
-                      boxShadow: '0 4px 16px rgba(0,0,0,0.35)', padding: 4, minWidth: 180,
-                      display: 'flex', flexDirection: 'column', gap: 2,
-                    }}>
-                      {smallBtn(
-                        running
-                          ? t("transcript.stopMine", { defaultValue: "Arrêter mon micro" })
-                          : t("transcript.startMine", { defaultValue: "Transcrire mon micro" }),
-                        () => { setMenuOpen(false); if (running) handleStopMine(); else handleArm(); },
-                        { disabled: busy, menu: true },
-                      )}
-                      {smallBtn(
-                        t("transcript.endForAll", { defaultValue: "Terminer pour tous" }),
-                        () => { setMenuOpen(false); handleEndForAll(); },
-                        { danger: true, menu: true, title: t("transcript.endForAllHint", { defaultValue: "Met fin à la session de transcription pour tous les participants" }) },
-                      )}
-                    </div>
-                  </>, document.body)
-                )}
               </div>
-            ) : armed ? (
-              <>
-                <div style={{ fontSize: 12, lineHeight: 1.45, padding: '8px 10px', borderRadius: 8, background: 'var(--color-surface-container-high)', color: 'var(--color-on-surface-variant)' }}>
-                  {t("transcript.waitingPeer", { defaultValue: "La transcription démarrera quand un 2e participant cliquera « Participer »." })}
-                </div>
-                {smallBtn(t("transcript.cancel", { defaultValue: "Annuler" }), handleStopMine, { danger: true })}
-              </>
             ) : (
               <>
                 {armedPeers.length > 0 && (
@@ -405,27 +260,7 @@ export function TranscriptPanel() {
                     })}
                   </div>
                 )}
-                {canTranscribe && primaryBtn(
-                  armedPeers.length > 0
-                    ? t("transcript.joinInvite", { defaultValue: "Rejoindre la transcription" })
-                    : t("transcript.start", { defaultValue: "Démarrer la transcription" }),
-                  handleArm,
-                  { disabled: busy },
-                )}
-                {canTranscribe && armedPeers.length === 0 && (
-                  <div style={{ fontSize: 10, color: 'var(--color-on-surface-variant)', lineHeight: 1.4 }}>
-                    {t("transcript.startHint", { defaultValue: "Démarre dès que deux participants l'ont activée — chacun transcrit sa propre voix, localement." })}
-                  </div>
-                )}
               </>
-            )}
-            {downloadPct != null && downloadPct < 100 && (
-              <div style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>
-                {t("transcript.downloading", { defaultValue: "téléchargement du modèle…" })} {downloadPct}%
-              </div>
-            )}
-            {engineState === "error" && engineError && (
-              <div style={{ fontSize: 11, color: 'var(--color-error)' }}>{engineError}</div>
             )}
           </div>
 

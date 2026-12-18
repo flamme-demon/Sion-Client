@@ -11,11 +11,9 @@ import {
   type SoundEntry,
 } from "../../services/soundboardService";
 import { AudioTrimmer } from "./AudioTrimmer";
-import { ExternalAudioImport } from "./ExternalAudioImport";
 import { EmojiGridPanel } from "./EmojiGridPanel";
 import { trimToClip } from "../../services/audioTrim";
 import { TTS_MODEL_LABELS } from "../../services/ttsService";
-import { SUR_ANDROID } from "../../utils/plateforme";
 import {
   FOND_IMPORT_BOARD as FOND,
   CARTE_IMPORT_BOARD as CARTE,
@@ -46,10 +44,8 @@ interface Props {
 export function SoundboardUploadModal({ existingCategories, maxSize, onClose, onUploaded, editing = null }: Props) {
   const { t } = useTranslation();
   const titreId = useId();
-  const titreLienId = useId();
   const categoriesId = useId();
   const [file, setFile] = useState<File | null>(null);
-  const [mode, setMode] = useState<"file" | "url">("file");
   const [label, setLabel] = useState(editing?.label || "");
   const [category, setCategory] = useState(editing?.category || "");
   const [emoji, setEmoji] = useState(editing?.emoji || "");
@@ -171,9 +167,8 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
     >
       <div
         role="dialog"
-        aria-modal={mode !== "url"}
+        aria-modal="true"
         aria-labelledby={titreId}
-        inert={mode === "url"}
         style={{ ...CARTE, width: 560, maxHeight: 'calc(100dvh - 32px)', overflow: 'hidden' }}
       >
         <div id={titreId} className="sion-titre" style={{ flexShrink: 0, fontSize: 16, fontWeight: 700 }}>
@@ -189,11 +184,6 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
                   <button type="button" style={styleBouton(false)} onClick={() => fileInputRef.current?.click()}>
                     {t("soundboard.modeFile")}
                   </button>
-                  {!SUR_ANDROID && (
-                    <button type="button" style={styleBouton(false)} onClick={() => { setShowEmojiPicker(false); setMode("url"); }}>
-                      {t("soundboard.modeUrl")}
-                    </button>
-                  )}
                   {file && (
                     <span title={file.name} style={{ minWidth: 0, fontSize: 12, color: 'var(--color-on-surface-variant)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {file.name}
@@ -351,19 +341,6 @@ export function SoundboardUploadModal({ existingCategories, maxSize, onClose, on
         </>
       )}
 
-      {mode === "url" && (
-        <div style={{ ...FOND, zIndex: 10003 }}>
-          <div role="dialog" aria-modal="true" aria-labelledby={titreLienId} style={{ ...CARTE, width: 500, maxHeight: 'calc(100dvh - 32px)', overflow: 'hidden' }}>
-            <div id={titreLienId} className="sion-titre" style={{ flexShrink: 0, fontSize: 16, fontWeight: 700 }}>{t("soundboard.importLinkTitle")}</div>
-            <div className="sion-board-import-corps" style={{ minHeight: 0, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-              <ExternalAudioImport onImported={(f, title) => { handleFile(f); if (title && !label) setLabel(title); setMode("file"); }} />
-            </div>
-            <div className="sion-board-import-actions" style={{ display: 'flex', flexShrink: 0, justifyContent: 'flex-end' }}>
-              <button type="button" style={styleBouton(false)} onClick={() => setMode("file")}>{t("auth.cancel")}</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>,
     document.body,
   );

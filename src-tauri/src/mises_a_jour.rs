@@ -12,7 +12,6 @@ use std::{
 use tauri::{Emitter, Manager};
 
 const REPO: &str = "flamme-demon/Sion-Client";
-#[cfg(target_os = "android")]
 const MAX_APK_SIZE: u64 = 512 * 1024 * 1024;
 
 #[derive(Default)]
@@ -21,13 +20,7 @@ pub struct UpdateState {
     pending: Mutex<Option<Pending>>,
 }
 struct Pending {
-    #[cfg(not(target_os = "android"))]
-    tag: String,
     path: PathBuf,
-    #[cfg(not(target_os = "android"))]
-    update: tauri_plugin_updater::Update,
-    #[cfg(not(target_os = "android"))]
-    digest: Vec<u8>,
 }
 struct Busy<'a>(&'a AtomicBool);
 impl Drop for Busy<'_> {
@@ -105,21 +98,7 @@ pub async fn update_download(
 ) -> Result<String, String> {
     let _busy = state.begin()?;
     let version = validate_tag(&tag, &app.package_info().version)?;
-    #[cfg(target_os = "android")]
     let _ = version;
-    #[cfg(target_os = "linux")]
-    {
-        let path = PathBuf::from(
-            app.env()
-                .appimage
-                .ok_or("L'installation automatique nécessite la version AppImage de Sion.")?,
-        );
-        let parent = path.parent().ok_or("Dossier de l'AppImage introuvable.")?;
-        let probe = parent.join(format!(".sion-update-probe-{}", std::process::id()));
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&probe)
-            .map_err(|_| "Le dossier de l'AppImage est protégé. Télécharge la mise à jour manuellement ou déplace Sion dans un dossier personnel.".to_string())?;
-        std::fs::remove_file(probe).map_err(|e| e.to_string())?;
-    }
     let client = reqwest::Client::builder()
         .user_agent("Sion-Client-updater")
         .connect_timeout(Duration::from_secs(20))
@@ -165,56 +144,6 @@ pub async fn update_download(
             last_event = Instant::now();
         }
     };
-    #[cfg(not(target_os = "android"))]
-    let pending = {
-        use tauri_plugin_updater::UpdaterExt;
-        let manifest = release
-            .assets
-            .iter()
-            .find(|a| a.name == "updater.json")
-            .ok_or("Cette ancienne release nécessite un téléchargement manuel.")?;
-        let endpoint = check_asset_url(&tag, manifest)?;
-        let update = app
-            .updater_builder()
-            .endpoints(vec![endpoint])
-            .map_err(|e| e.to_string())?
-            .timeout(Duration::from_secs(600))
-            .build()
-            .map_err(|e| e.to_string())?
-            .check()
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Aucune mise à jour compatible disponible.")?;
-        if update.version != version.to_string() {
-            return Err("Version incohérente dans le manifeste de mise à jour.".into());
-        }
-        let asset = release
-            .assets
-            .iter()
-            .find(|a| {
-                reqwest::Url::parse(&a.browser_download_url).ok().as_ref()
-                    == Some(&update.download_url)
-            })
-            .ok_or("Le paquet signé ne figure pas dans la release Sion.")?;
-        check_asset_url(&tag, asset)?;
-        // Tauri verifies the signature before we stage anything installable.
-        let bytes = update
-            .download(&mut progress, || {})
-            .await
-            .map_err(|e| e.to_string())?;
-        let path = folder.join("package.bin");
-        use sha2::Digest;
-        let digest = sha2::Sha256::digest(&bytes).to_vec();
-        std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
-        Pending {
-            tag: tag.clone(),
-            path,
-            update,
-            digest,
-        }
-    };
-    #[cfg(target_os = "android")]
     let pending = {
         use std::io::Write;
         if std::env::consts::ARCH != "aarch64" {
@@ -278,41 +207,6 @@ pub async fn update_download(
     Ok(path)
 }
 
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub async fn update_install(app: tauri::AppHandle, tag: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<UpdateState>();
-        let _busy = state.begin()?;
-        let guard = state.pending.lock().map_err(|e| e.to_string())?;
-        let pending = guard
-            .as_ref()
-            .filter(|p| p.tag == tag)
-            .ok_or("Télécharge d'abord cette mise à jour.")?;
-        let bytes = std::fs::read(&pending.path).map_err(|e| e.to_string())?;
-        use sha2::Digest;
-        if sha2::Sha256::digest(&bytes).to_vec() != pending.digest {
-            return Err("Le paquet téléchargé a été modifié. Télécharge-le à nouveau.".into());
-        }
-        #[cfg(target_os = "linux")]
-        {
-            // Keep a recoverable copy even if the machine loses power mid-update.
-            let path = PathBuf::from(app.env().appimage.ok_or("AppImage introuvable.")?);
-            let backup = path.with_extension("AppImage.previous");
-            std::fs::copy(path, backup)
-                .map_err(|e| format!("Sauvegarde de l'AppImage impossible : {e}"))?;
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-            let _ = app.save_window_state(StateFlags::all());
-        }
-        pending.update.install(bytes).map_err(|e| e.to_string())?;
-        app.restart();
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
 
 #[cfg(test)]
 mod tests {

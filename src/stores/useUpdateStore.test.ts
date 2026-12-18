@@ -2,6 +2,7 @@ import type { UpdateInfo } from "../services/updateService";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   check: vi.fn(), invoke: vi.fn(), listen: vi.fn(), unlisten: vi.fn(), open: vi.fn(),
+  installUpdate: vi.fn(), updateInstallState: vi.fn(),
   settings: { experimentalUpdates: false }, app: { connectedVoiceChannel: null as string | null },
 }));
 vi.mock("../services/updateService", () => ({ checkForUpdate: mocks.check }));
@@ -17,8 +18,19 @@ beforeEach(() => {
   mocks.settings.experimentalUpdates = true; mocks.app.connectedVoiceChannel = null;
   mocks.listen.mockResolvedValue(mocks.unlisten);
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  // L'installation intégrée passe par le pont de l'APK.
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15)");
+  mocks.installUpdate.mockReturnValue("installing"); mocks.updateInstallState.mockReturnValue("installing");
+  Object.defineProperty(window, "__SION__", {
+    value: { installUpdate: mocks.installUpdate, updateInstallState: mocks.updateInstallState }, configurable: true,
+  });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 });
-afterEach(() => { delete window.__TAURI_INTERNALS__; });
+afterEach(() => {
+  delete window.__TAURI_INTERNALS__;
+  delete (window as { __SION__?: unknown }).__SION__;
+  vi.useRealTimers(); vi.restoreAllMocks();
+});
 describe("update lifecycle", () => {
   it("stages a download without installing, then installs only on request", async () => {
     const { useUpdateStore: store } = await import("./useUpdateStore");
@@ -28,14 +40,15 @@ describe("update lifecycle", () => {
     expect(mocks.invoke.mock.calls.map((call) => call[0])).toEqual(["update_download"]);
     expect(mocks.unlisten).toHaveBeenCalledOnce();
     await store.getState().install();
-    expect(mocks.invoke).toHaveBeenLastCalledWith("update_install", { tag: update.tag });
+    expect(mocks.installUpdate).toHaveBeenCalledExactlyOnceWith("/cache/package.bin", update.version);
+    expect(mocks.invoke).toHaveBeenCalledOnce();
   });
   it("installs on explicit request during a voice call", async () => {
     const { useUpdateStore: store } = await import("./useUpdateStore");
     store.setState({ update, stagedPath: "/cache/package.bin", status: "ready" });
     mocks.app.connectedVoiceChannel = "!call:example.com";
     await store.getState().install();
-    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("update_install", { tag: update.tag });
+    expect(mocks.installUpdate).toHaveBeenCalledExactlyOnceWith("/cache/package.bin", update.version);
     expect(store.getState().status).toBe("installing");
   });
   it("clears an experimental package after opting out, even offline", async () => {
@@ -49,11 +62,19 @@ describe("update lifecycle", () => {
   it("keeps installation available for retry after an installer failure", async () => {
     const { useUpdateStore: store } = await import("./useUpdateStore");
     store.setState({ update, stagedPath: "/cache/package.bin", status: "ready" });
-    mocks.invoke.mockRejectedValueOnce(new Error("permission denied"));
+    mocks.installUpdate.mockReturnValueOnce("error:permission denied");
     await store.getState().install();
     expect(store.getState().status).toBe("error"); expect(store.getState().stagedPath).toBeTruthy();
-    mocks.invoke.mockResolvedValueOnce(undefined); await store.getState().install();
-    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    await store.getState().install();
+    expect(mocks.installUpdate).toHaveBeenCalledTimes(2);
+  });
+  it("n'installe rien hors de l'APK : le bureau se met à jour par GPUI", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    const { useUpdateStore: store } = await import("./useUpdateStore");
+    store.setState({ update, stagedPath: "/cache/package.bin", status: "ready" });
+    await store.getState().install();
+    expect(store.getState().status).toBe("error");
+    expect(mocks.installUpdate).not.toHaveBeenCalled(); expect(mocks.invoke).not.toHaveBeenCalled();
   });
   it("ignores a stale check after changing channel", async () => {
     const { useUpdateStore: store } = await import("./useUpdateStore");

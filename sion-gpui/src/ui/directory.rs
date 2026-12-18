@@ -498,6 +498,7 @@ impl SionApp {
                         self.remember_knock(&room);
                     }
                 }
+                self.enter_joined_space(data, cx);
             }
             if let Some(directory) = &mut self.directory {
                 directory.address_result = Some(result);
@@ -517,8 +518,21 @@ impl SionApp {
         if state == JoinState::Knocked {
             self.remember_knock(&room);
         }
+        if let Ok(data) = &result {
+            self.enter_joined_space(data, cx);
+        }
         cx.notify();
         true
+    }
+
+    /// Un Espace vient d'être rejoint par le lien ou l'annuaire (pas une
+    /// demande, pas une adhésion déjà faite) : ses salons communs suivent.
+    fn enter_joined_space(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if data["space"] == true && data["knocked"] != true && data["already"] != true {
+            if let Some(space) = data["room"].as_str() {
+                self.start_space_entry(space.to_owned(), cx);
+            }
+        }
     }
 
     /// Note une demande d'accès envoyée : l'invitation qui y répondra sera
@@ -555,6 +569,8 @@ impl SionApp {
         }
         for room in invites {
             let id = self.next_request();
+            // Espace admis : ses salons communs suivent l'adhésion.
+            self.space_entry_after.insert(id, room.clone());
             self.backend.dispatch(Action::Mutate {
                 id,
                 kind: Mutation::Join,
@@ -622,7 +638,7 @@ impl SionApp {
     /// pour qu'une liste de dix entrées ne fasse pas dix aplats bleus.
     /// Inactif (Rejoint, Demande envoyée, Envoi…) : libellé atténué, sans
     /// contour.
-    fn directory_row_button(
+    pub(super) fn directory_row_button(
         &self,
         id: String,
         label: impl Into<SharedString>,

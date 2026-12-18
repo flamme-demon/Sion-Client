@@ -1,9 +1,7 @@
 // Room cues and action feedback use cached decoding and native output
 // both in and outside calls. No fallback plays through the webview.
-import { useSettingsStore, type VoiceSoundCfg } from "../stores/useSettingsStore";
+import { useSettingsStore } from "../stores/useSettingsStore";
 import { useAppStore } from "../stores/useAppStore";
-import { getSharedAudioContext } from "./audioContext";
-import { audioBufferToNativePcm } from "./nativeAudioPcm";
 import { playNativePcm, tonePcm, type NativePlayback } from "./nativeAudioPlayback";
 
 type Cue = "join" | "leave" | "timeout" | "poke" | "kick" | "memberKicked" | "mute" | "unmute" | "deafen" | "undeafen";
@@ -21,51 +19,6 @@ const FILE_VOLUME = 0.7;
 const SYNTH_PEAK = 0.16;
 const GATED = new Set<Cue>(["join", "leave", "timeout"]);
 const ACTION_FEEDBACK = new Set<Cue>(["mute", "unmute", "deafen", "undeafen"]);
-function overrideFor(cue: Cue): VoiceSoundCfg | null {
-  const cfg = useSettingsStore.getState().voiceSounds[cue];
-  return cfg?.path ? cfg : null;
-}
-const bufferCache = new Map<string, Promise<AudioBuffer | null>>();
-function bufferForPath(path: string): Promise<AudioBuffer | null> {
-  const cached = bufferCache.get(path);
-  if (cached) return cached;
-  const loading: Promise<AudioBuffer | null> = (async () => {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const b64 = await invoke<string>("read_file_b64", { path });
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    return await getSharedAudioContext().decodeAudioData(bytes.buffer);
-  })().catch(() => {
-    if (bufferCache.get(path) === loading) bufferCache.delete(path);
-    return null;
-  });
-  bufferCache.set(path, loading);
-  return loading;
-}
-const customPcmCache = new Map<string, { start: number; end: number; pcm: string }>();
-function pruneCustomCueCaches() {
-  const paths = new Set(CUES.map((cue) => overrideFor(cue)?.path).filter((path) => path != null));
-  for (const path of bufferCache.keys()) if (!paths.has(path)) bufferCache.delete(path);
-  for (const path of customPcmCache.keys()) if (!paths.has(path)) customPcmCache.delete(path);
-}
-async function customPcmFor(cfg: VoiceSoundCfg): Promise<string | null> {
-  pruneCustomCueCaches();
-  const cached = customPcmCache.get(cfg.path);
-  if (cached?.start === cfg.start && cached.end === cfg.end) return cached.pcm;
-  const loading = bufferForPath(cfg.path);
-  const buffer = await loading;
-  if (!buffer) return null;
-  const start = Math.max(0, Math.min(cfg.start, buffer.duration));
-  const end = cfg.end > start ? Math.min(cfg.end, buffer.duration) : buffer.duration;
-  const { bytesToB64 } = await import("./voiceNativeService");
-  const pcm = bytesToB64(audioBufferToNativePcm(buffer, start, end));
-  // Keep one trim per configured file. A removed in-flight decode cannot
-  // repopulate the cache after a later settings change.
-  if (bufferCache.get(cfg.path) === loading && CUES.some((cue) => {
-    const current = overrideFor(cue);
-    return current?.path === cfg.path && current.start === cfg.start && current.end === cfg.end;
-  })) customPcmCache.set(cfg.path, { start: cfg.start, end: cfg.end, pcm });
-  return pcm;
-}
 const nativePcmCache = new Map<Cue, Promise<string | null>>();
 function nativePcmFor(cue: Cue): Promise<string | null> {
   const cached = nativePcmCache.get(cue);
@@ -148,7 +101,6 @@ async function playDefault(cue: Cue, request: CueRequest) {
   startPlayback(cue, pcm || SYNTH[cue](), pcm ? FILE_VOLUME : 1, request);
 }
 function play(cue: Cue, participant?: ParticipantCue) {
-  pruneCustomCueCaches();
   const settings = useSettingsStore.getState();
   if (GATED.has(cue) && !settings.voiceChannelSounds) return;
   const action = ACTION_FEEDBACK.has(cue);
@@ -163,13 +115,7 @@ function play(cue: Cue, participant?: ParticipantCue) {
     participant,
   };
   void logCue(`${cue} #${request.id}: demandé${participant ? ` pour ${participant.identity} dans ${request.room}` : " manuellement"}`);
-  const custom = overrideFor(cue);
-  if (custom) {
-    void customPcmFor(custom).then((pcm) => {
-      if (pcm) startPlayback(cue, pcm, Math.max(0, custom.gain), request);
-      else void playDefault(cue, request);
-    });
-  } else void playDefault(cue, request);
+  void playDefault(cue, request);
 }
 
 const SYNTH: Record<Cue, () => string> = {
@@ -276,13 +222,10 @@ export function resetVoiceCues() {
   bouncedBack.clear();
 }
 
-/** Preload every cue, including custom files. */
+/** Preload every cue. */
 export async function primeActionCues(): Promise<void> {
-  pruneCustomCueCaches();
   await Promise.all(CUES.map(async (cue) => {
-    const custom = overrideFor(cue);
-    if (custom) await customPcmFor(custom);
-    else await nativePcmFor(cue);
+    await nativePcmFor(cue);
     SYNTH[cue]();
   }));
 }
@@ -348,6 +291,11 @@ const BOUNCE_DUP_MS = 3000;
 let jouer: (cue: Cue, participant?: ParticipantCue) => void = play;
 export function remplacerLecturePourTests(f: ((cue: Cue) => void) | null): void {
   jouer = f ?? play;
+}
+
+/** Tests : oublie les sons embarqués déjà décodés. */
+export function viderSonsDecodesPourTests(): void {
+  nativePcmCache.clear();
 }
 
 /** Un pair vient d'apparaître dans la liste des participants. */

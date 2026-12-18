@@ -38,7 +38,11 @@ def show(f, name):
 def admin(authorized):
     def exercise(window, process, log, destination):
         f = feedback.Fixture(window, process, log, destination)
-        controls = ("header-admin", "rail-admin", "channel-row-!preview-admin:sion.test")
+        controls = ("header-admin", "rail-admin")
+        # Le salon d'administration ne figure plus dans le rail : il s'ouvre
+        # depuis la fenêtre Administration.
+        admin_row = "channel-row-!preview-admin:sion.test"
+        admin_icon = "compact-icon-!preview-admin:sion.test"
         if not authorized:
             assert not f.status()["server_admin"]
             assert all(name not in f.load("preview-layout.json") for name in controls)
@@ -46,6 +50,7 @@ def admin(authorized):
             print("OK non-admin : outils d’administration absents", flush=True)
             return
         f.wait(lambda: all(name in f.load("preview-layout.json") for name in controls), "Accès admin absent")
+        assert admin_row not in f.load("preview-layout.json"), "Salon admin encore listé dans le rail"
         f.click("header-admin")
         f.wait(lambda: f.status()["admin_open"], "Le bouton de l’en-tête ne s’ouvre pas")
         f.key("Escape")
@@ -56,12 +61,13 @@ def admin(authorized):
         f.wait(lambda: f.load("preferences.json")["active_room"] == "!preview-admin:sion.test" and not f.status()["admin_open"], "Salon admin non ouvert dans le chat")
         f.click("space-!preview-secondary:sion.test")
         f.wait(lambda: f.load("preferences.json")["active_space"] == "!preview-secondary:sion.test", "Espace non changé")
-        f.wait(lambda: controls[2] in f.load("preview-layout.json"), "Le salon admin disparaît hors de son espace")
+        assert admin_row not in f.load("preview-layout.json"), "Salon admin listé hors de son espace"
         f.key("ctrl+b")
-        f.wait(lambda: "compact-icon-!preview-admin:sion.test" in f.load("preview-layout.json"), "Salon admin absent en réduit")
+        f.wait(lambda: "compact-browse" in f.load("preview-layout.json"), "Rail réduit absent")
+        assert admin_icon not in f.load("preview-layout.json"), "Salon admin épinglé en réduit"
         assert "rail-admin" in f.load("preview-layout.json")
         f.capture("admin-outside-space-compact")
-        print("OK admin : deux boutons, ouverture du salon, autre espace et mode réduit", flush=True)
+        print("OK admin : deux boutons, salon ouvert depuis Administration, absent du rail large et réduit", flush=True)
     return exercise
 
 

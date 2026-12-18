@@ -4,8 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ChatInput } from "./ChatInput";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
-const contexte = vi.hoisted(() => ({ mobile: false, autorise: true, android: false, lirePressePapiers: vi.fn() }));
-vi.mock("../../utils/clipboardImage", () => ({ readClipboardFiles: contexte.lirePressePapiers }));
+const contexte = vi.hoisted(() => ({ mobile: false, autorise: true, android: false }));
 vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useIsMobile", () => ({ useIsMobile: () => contexte.mobile }));
@@ -18,7 +17,6 @@ vi.mock("../../services/matrixService", () => ({ canSendMessage: () => contexte.
 vi.mock("./FilePreview", () => ({ FilePreview: () => null }));
 vi.mock("./EmojiGridPanel", () => ({ EmojiGridPanel: () => null }));
 vi.mock("./PollCreateModal", () => ({ PollCreateModal: ({ roomId, onClose }: { roomId: string; onClose: () => void }) => <div data-poll-room={roomId}><button onClick={onClose}>poll-close</button></div> }));
-vi.mock("./ExternalVideoImport", () => ({ ExternalVideoImport: ({ onImported, onClose }: { onImported: (file: File) => void; onClose: () => void }) => <div data-video-import><button onClick={() => onImported(new File(["video"], "extrait.mp4", { type: "video/mp4" }))}>video-import</button><button onClick={onClose}>video-close</button></div> }));
 vi.mock("./LargeMessageModal", () => ({ LargeMessageModal: () => null }));
 const vue = montage();
 const envoyer = vi.fn().mockResolvedValue(undefined);
@@ -27,7 +25,6 @@ const envoyerFichier = vi.fn().mockResolvedValue(undefined);
 const editer = vi.fn().mockResolvedValue(undefined);
 beforeEach(() => {
   contexte.mobile = false; contexte.autorise = true; contexte.android = false; envoyer.mockReset().mockResolvedValue(undefined); joindre.mockClear();
-  contexte.lirePressePapiers.mockReset().mockResolvedValue([]);
   envoyerFichier.mockClear();
   editer.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0));
@@ -77,7 +74,7 @@ it("la saisie précède la rangée d'actions sur deux lignes", async () => {
   expect(vue.container.querySelector('.sion-saisie-ligne [aria-label="chat.attachFile"]')).toBeNull();
   expect(vue.container.querySelector('.sion-saisie-ligne [aria-label="chat.gifTab"]')).toBeNull();
   expect(vue.container.querySelector('.sion-saisie-ligne [aria-label="chat.emojiTab"]')).not.toBeNull();
-  expect(actions.querySelector('[aria-label="extVideo.menuItem"]')).not.toBeNull();
+  expect(actions.querySelector('[aria-label="extVideo.menuItem"]')).toBeNull();
   expect(actions.querySelector('[aria-label="poll.menuItem"]')).not.toBeNull();
   expect(vue.container.querySelector('[aria-label="chat.insertLink"]')).toBeNull();
 });
@@ -168,17 +165,6 @@ it("@ insère une mention et propose les membres", async () => {
   expect(vue.container.querySelector("textarea")!.value).toBe("@");
   expect(vue.container.textContent).toContain("Bob");
 });
-it("la vidéo ouvre l'importeur existant et ajoute le fichier au brouillon", async () => {
-  await vue.render(<ChatInput />);
-  await saisir("Mon extrait");
-  await vue.click('[aria-label="extVideo.menuItem"]');
-  expect(vue.container.querySelector('[data-video-import]')).not.toBeNull();
-  await vue.click('[data-video-import] button');
-  expect(joindre).toHaveBeenCalledWith(expect.objectContaining({ name: "extrait.mp4", type: "video/mp4" }));
-  expect(vue.container.querySelector('[data-video-import]')).toBeNull();
-  expect(vue.container.querySelector("textarea")!.value).toBe("Mon extrait");
-  expect(envoyer).not.toHaveBeenCalled();
-});
 it("le sondage ouvre sa fenêtre pour le salon courant et se ferme", async () => {
   await vue.render(<ChatInput />);
   await vue.click('[aria-label="poll.menuItem"]');
@@ -199,14 +185,13 @@ it("un salon en lecture seule désactive la saisie et les nouvelles actions", as
   await vue.render(<ChatInput />);
   expect(vue.container.querySelector("textarea")!.disabled).toBe(true);
   expect(vue.container.querySelector<HTMLButtonElement>('[aria-label="chat.mention"]')!.disabled).toBe(true);
-  for (const label of ["extVideo.menuItem", "chat.attachFile", "poll.menuItem"]) {
+  for (const label of ["chat.attachFile", "poll.menuItem"]) {
     expect(vue.container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true);
     await vue.click(`[aria-label="${label}"]`);
   }
-  expect(vue.container.querySelector('[data-video-import], [data-poll-room]')).toBeNull();
+  expect(vue.container.querySelector('[data-poll-room]')).toBeNull();
 });
-it("Android ne propose pas l'import vidéo par yt-dlp, même en largeur desktop", async () => {
-  contexte.android = true;
+it("ne propose pas d'import vidéo par lien, même en largeur desktop", async () => {
   await vue.render(<ChatInput />);
   expect(vue.container.querySelector('[aria-label="extVideo.menuItem"]')).toBeNull();
   expect(vue.container.querySelector('[aria-label="poll.menuItem"]')).not.toBeNull();
@@ -232,42 +217,20 @@ async function coller({ texte = "", uris = "", files = [] }: { texte?: string; u
   return event;
 }
 
-it("colle les images de l’explorateur dans le brouillon sans insérer leurs chemins ni envoyer", async () => {
-  const files = [new File(["image"], "photo.png", { type: "image/png" }), new File(["gif"], "anim.gif", { type: "image/gif" })];
-  contexte.lirePressePapiers.mockResolvedValue(files);
+it("joint les images collées au brouillon, sans insérer de texte", async () => {
   await vue.render(<ChatInput />);
   await saisir("Mes photos");
-  const event = await coller({ texte: "file:///tmp/photo.png", uris: "file:///tmp/photo.png\r\nfile:///tmp/anim.gif\r\n" });
-  expect(event.defaultPrevented).toBe(true);
+  const images = [new File(["image"], "photo.png", { type: "image/png" }), new File(["gif"], "anim.gif", { type: "image/gif" })];
+  expect((await coller({ files: images })).defaultPrevented).toBe(true);
   expect(joindre.mock.calls.map(([file]) => file.name)).toEqual(["photo.png", "anim.gif"]);
   expect(vue.container.querySelector("textarea")!.value).toBe("Mes photos");
   expect(envoyer).not.toHaveBeenCalled();
-});
-
-it("privilégie les fichiers du navigateur pour éviter des images en double", async () => {
-  await vue.render(<ChatInput />);
-  const image = new File(["image"], "capture.png", { type: "image/png" });
-  expect((await coller({ files: [image] })).defaultPrevented).toBe(true);
-  expect(joindre).toHaveBeenCalledExactlyOnceWith(image);
-  expect(contexte.lirePressePapiers).not.toHaveBeenCalled();
 });
 
 it("laisse le collage normal du texte et des liens", async () => {
   await vue.render(<ChatInput />);
   const event = await coller({ texte: "https://example.test/image.png", uris: "https://example.test/image.png" });
   expect(event.defaultPrevented).toBe(false);
-  expect(joindre).not.toHaveBeenCalled();
-});
-
-it("ne colle pas dans un autre salon si la lecture du presse-papiers finit après la navigation", async () => {
-  let terminer!: (files: File[]) => void;
-  contexte.lirePressePapiers.mockImplementation(() => new Promise<File[]>((resolve) => { terminer = resolve; }));
-  await vue.render(<ChatInput />);
-  await coller();
-  await act(async () => {
-    useAppStore.setState({ activeChannel: "!autre-salon" });
-    terminer([new File(["image"], "capture.png", { type: "image/png" })]);
-  });
   expect(joindre).not.toHaveBeenCalled();
 });
 

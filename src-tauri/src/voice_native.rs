@@ -201,35 +201,26 @@ fn emit_status(app: &tauri::AppHandle<TauriRuntime>, status: &VoiceNativeStatus)
     let _ = app.emit("voice-native-status", status);
 }
 
-#[cfg(target_os = "android")]
 static ANDROID_VOICE_APP: OnceLock<tauri::AppHandle<TauriRuntime>> = OnceLock::new();
-#[cfg(target_os = "android")]
 static ANDROID_VOICE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-#[cfg(target_os = "android")]
 static ANDROID_NEXT_VOICE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-#[cfg(target_os = "android")]
 static ANDROID_CALL_LIFECYCLE: Mutex<()> = Mutex::new(());
-#[cfg(target_os = "android")]
 struct AndroidControlWork {
     token: u64,
     revision: std::sync::atomic::AtomicU64,
     worker: std::sync::atomic::AtomicBool,
 }
-#[cfg(target_os = "android")]
 static ANDROID_CONTROL_WORK: Mutex<Option<std::sync::Arc<AndroidControlWork>>> = Mutex::new(None);
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_voice_token() -> u64 {
     ANDROID_VOICE_TOKEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_voice_muted(token: u64) -> bool {
     let inner = manager().lock().unwrap_or_else(|e| e.into_inner());
     token == 0 || token != android_voice_token() || inner.muted
 }
 
-#[cfg(target_os = "android")]
 pub(crate) fn android_set_interrupted(token: u64, interrupted: bool) {
     let _guard = manager().lock().unwrap_or_else(|e| e.into_inner());
     if token != 0 && token == android_voice_token() {
@@ -238,7 +229,6 @@ pub(crate) fn android_set_interrupted(token: u64, interrupted: bool) {
 }
 
 /// Apply hardware actions without requiring a running WebView or creating a second voice engine.
-#[cfg(target_os = "android")]
 pub(crate) fn android_headset_action(token: u64, action: i32) {
     if token == 0 || token != android_voice_token() { return; }
     let Some(app) = ANDROID_VOICE_APP.get().cloned() else { return };
@@ -317,7 +307,6 @@ pub(crate) fn android_headset_action(token: u64, action: i32) {
 /// Speech onset threshold: typical RMS is 0.005-0.01 with AGC,
 /// 0.002-0.005 without AGC, and around 0.001 for whispers.
 pub use crate::speaking::RmsSpeakingDetector;
-
 
 // ---------------------------------------------------------------------------
 // Participants
@@ -655,9 +644,7 @@ fn store_engine(engine: Option<LiveKitEngine>) {
 /// Reset the manager on explicit disconnect or dead-session cleanup.
 /// Match frontend mute/deafen resets so leaving muted does not silently mute the next join.
 fn reset_manager_to_disconnected() {
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
-    #[cfg(target_os = "android")]
     { *ANDROID_CONTROL_WORK.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     sion_native_audio::set_device_interrupted(false);
     sion_native_audio::set_device_capture_allowed(true);
@@ -875,299 +862,6 @@ fn apply_afk_state(
     true
 }
 
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-#[derive(Deserialize)]
-struct NativeCursorPayload {
-    x: Option<f32>,
-    y: Option<f32>,
-    click: Option<bool>,
-    expire: Option<bool>,
-    t: Option<String>,
-    /// Matrix display name resolved by the sender. Older clients omit it;
-    /// fall back to the registry and then the Matrix localpart.
-    n: Option<String>,
-}
-
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-/// Whether the target is the local sion:lecteur video surface. Its identifier
-/// is shared across machines, so publishing cursor packets to it would display
-/// a private player's cursor on everyone else's player. Ignore such targets.
-fn cible_locale(cible: &str) -> bool {
-    cible.starts_with("sion:")
-}
-
-/// Publish local cursor position directly from the native Windows video surface.
-/// It covers WebView2 and receives mouse events; bypassing two Tauri IPC trips
-/// keeps cursor updates responsive. Also echo locally because LiveKit
-/// does not return our own data-channel packets.
-#[cfg(all(feature = "native-voice", target_os = "windows"))]
-pub fn publier_curseur_local(app: &tauri::AppHandle<TauriRuntime>, cible: &str, x: f32, y: f32) {
-    if cible_locale(cible) {
-        return;
-    }
-    let identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    let Some(identity) = identity else { return };
-    let nom = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&identity)
-        .map(|p| p.name.clone());
-    let charge = serde_json::json!({
-        "x": x,
-        "y": y,
-        "t": cible,
-        "n": nom,
-        "ts": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
-    let Ok(octets) = serde_json::to_vec(&charge) else {
-        return;
-    };
-    let _ = with_engine_shared(app, "curseur natif", |e| {
-        e.publish_data(TOPIC_CURSOR, octets.clone(), false)
-    });
-    // Draw our own cursor locally; the data channel does not echo it back.
-    let nom_affiche = cursor_display_name(charge["n"].as_str(), None, &identity);
-    crate::native_video_surface::on_viewer_cursor_packet(
-        cible,
-        &identity,
-        &nom_affiche,
-        false,
-        x,
-        y,
-        false,
-    );
-}
-
-/// Publish native cursor clicks directly. The Windows surface covers the DOM
-/// canvas, so its click handler cannot supply the sharer's click ripple.
-#[cfg(all(feature = "native-voice", target_os = "windows"))]
-pub fn publier_clic_local(app: &tauri::AppHandle<TauriRuntime>, cible: &str, x: f32, y: f32) {
-    if cible_locale(cible) {
-        return;
-    }
-    let identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    let Some(identity) = identity else { return };
-    let nom = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&identity)
-        .map(|p| p.name.clone());
-    let charge = serde_json::json!({
-        "x": x,
-        "y": y,
-        "t": cible,
-        "n": nom,
-        "click": true,
-        "ts": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
-    });
-    let Ok(octets) = serde_json::to_vec(&charge) else {
-        return;
-    };
-    let _ = with_engine_shared(app, "clic natif", |e| {
-        e.publish_data(TOPIC_CURSOR_CLICK, octets.clone(), true)
-    });
-    let nom_affiche = cursor_display_name(charge["n"].as_str(), None, &identity);
-    crate::native_video_surface::on_viewer_cursor_packet(
-        cible,
-        &identity,
-        &nom_affiche,
-        true,
-        x,
-        y,
-        false,
-    );
-}
-
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn cursor_display_name(
-    payload_name: Option<&str>,
-    participant_name: Option<&str>,
-    sender: &str,
-) -> String {
-    for candidate in [payload_name, participant_name].into_iter().flatten() {
-        let clean = candidate.trim();
-        if !clean.is_empty() && !(clean.starts_with('@') && clean.contains(':')) {
-            return clean.chars().take(64).collect();
-        }
-    }
-    sender
-        .strip_prefix('@')
-        .unwrap_or(sender)
-        .split(':')
-        .next()
-        .filter(|name| !name.is_empty())
-        .unwrap_or(sender)
-        .chars()
-        .take(64)
-        .collect()
-}
-
-/// Forward other viewers' cursors to the embedded native video surface.
-/// Native painting covers the DOM overlay; the JPEG fallback still lets the DOM draw them.
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn forward_cursor_to_viewer_surface(topic: Option<&str>, payload_b64: &str, sender: Option<&str>) {
-    use base64::Engine as _;
-    let Some(sender) = sender else { return };
-    let Some(target) = crate::native_video_surface::viewer_targets() else {
-        return;
-    };
-    let self_identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    // Include our own cursor via the local echo in voice_native_publish_data.
-    // The native surface covers the DOM layer, and LiveKit does not echo our packets.
-    let _ = &self_identity;
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload_b64) else {
-        return;
-    };
-    let Ok(payload) = serde_json::from_slice::<NativeCursorPayload>(&bytes) else {
-        return;
-    };
-    let Some(target_identity) = payload.t.as_deref() else {
-        return;
-    };
-    // Ignore older clients targeting sion:lecteur: it is a private player, not a shared stream.
-    if cible_locale(target_identity) {
-        return;
-    }
-    // Silently drop targets not displayed here. If no bounds exist during React
-    // mounting, keep the packet for the surface that will appear shortly.
-    if !target.is_empty() && !target.contains(target_identity) {
-        return;
-    }
-    let participant_name = participants_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(sender)
-        .map(|p| p.name.clone());
-    let name = cursor_display_name(payload.n.as_deref(), participant_name.as_deref(), sender);
-    if topic == Some(TOPIC_CURSOR_CLICK) && payload.click == Some(true) {
-        crate::native_video_surface::on_viewer_cursor_packet(
-            target_identity,
-            sender,
-            &name,
-            true,
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            false,
-        );
-    } else if topic == Some(TOPIC_CURSOR) {
-        crate::native_video_surface::on_viewer_cursor_packet(
-            target_identity,
-            sender,
-            &name,
-            false,
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            payload.expire == Some(true),
-        );
-    }
-}
-
-/// Forward data-channel cursors directly to the native sharer overlay.
-/// Keep the generic frontend event for other viewers' own interfaces.
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-fn forward_cursor_to_overlay(topic: Option<&str>, payload_b64: &str, sender: &str) {
-    if !crate::cursor_overlay::cursor_overlay_is_open()
-        || !matches!(topic, Some(TOPIC_CURSOR) | Some(TOPIC_CURSOR_CLICK))
-    {
-        return;
-    }
-    use base64::Engine as _;
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload_b64) else {
-        return;
-    };
-    let Ok(payload) = serde_json::from_slice::<NativeCursorPayload>(&bytes) else {
-        return;
-    };
-    let self_identity = manager()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .identity
-        .clone();
-    // Hide without a target means stop pointing at every share, so clear the overlay.
-    // Position updates without a target remain ambiguous and are ignored.
-    let untargeted_expire =
-        topic == Some(TOPIC_CURSOR) && payload.expire == Some(true) && payload.t.is_none();
-    if payload.t.as_deref() != self_identity.as_deref() && !untargeted_expire {
-        // Log only the first three occurrences; otherwise this could emit 60 logs per second.
-        static MISMATCH_LOGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if MISMATCH_LOGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3 {
-            log::info!(
-                "[Sion][Cursor] rx {} ignoré : cible {:?} != soi {:?}",
-                sender,
-                payload.t,
-                self_identity
-            );
-        }
-        return;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0);
-    // Log the first accepted cursor update to distinguish target filtering from painting failures.
-    static FORWARD_LOGGED: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-    if !FORWARD_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        log::info!(
-            "[Sion][Cursor] rx → overlay : sender={} x={:?} y={:?} t={:?} (soi={:?})",
-            sender,
-            payload.x,
-            payload.y,
-            payload.t,
-            self_identity
-        );
-    }
-    if topic == Some(TOPIC_CURSOR_CLICK) && payload.click == Some(true) {
-        crate::cursor_overlay::cursor_overlay_push_click(
-            // Derive both pointer and click-ripple colors from the same LiveKit identity.
-            // A different display name would otherwise yield a different color.
-            sender.to_string(),
-            payload.x.unwrap_or(0.0),
-            payload.y.unwrap_or(0.0),
-            now + 800,
-        );
-    } else if topic == Some(TOPIC_CURSOR) {
-        if payload.expire == Some(true) {
-            crate::cursor_overlay::cursor_overlay_clear(sender.to_string());
-        } else if let (Some(x), Some(y)) = (payload.x, payload.y) {
-            let participant_name = participants_map()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(sender)
-                .map(|p| p.name.clone());
-            let name =
-                cursor_display_name(payload.n.as_deref(), participant_name.as_deref(), sender);
-            crate::cursor_overlay::cursor_overlay_push(
-                sender.to_string(),
-                name,
-                x,
-                y,
-                // Expire idle cursors after five seconds. Live traffic refreshes the deadline;
-                // WaitUntil schedules cleanup when a viewer switches windows without sending leave.
-                now + 5_000,
-            );
-        }
-    }
-}
-
 /// Decode base64 sion-soundboard and set the sender badge. Extend its deadline
 /// to now plus normalized duration without shortening a longer sound still playing.
 /// Return the chosen duration in milliseconds; pure logic.
@@ -1329,23 +1023,6 @@ fn spawn_forward_task(
                                 if let Some(sender) = sender {
                                     show_soundboard_badge(&app, sender, payload_b64);
                                 }
-                            }
-                            #[cfg(not(target_os = "android"))]
-                            if let Some(sender) = sender {
-                                forward_cursor_to_overlay(topic.as_deref(), payload_b64, sender);
-                            }
-                            // Paint other viewers' cursors in our displayed native surface; it covers the DOM overlay.
-                            // Rust filters packets by the displayed share target.
-                            #[cfg(all(feature = "native-voice", not(target_os = "android")))]
-                            if matches!(
-                                topic.as_deref(),
-                                Some(TOPIC_CURSOR) | Some(TOPIC_CURSOR_CLICK)
-                            ) {
-                                forward_cursor_to_viewer_surface(
-                                    topic.as_deref(),
-                                    payload_b64,
-                                    sender.as_deref(),
-                                );
                             }
                             // Relay generic data events to frontend dispatchers.
                             let _ = app.emit("voice-native-data", &ev);
@@ -1650,12 +1327,6 @@ pub fn voice_native_start_microphone_test(
                 audio
                     .start_recording()
                     .map_err(|e| format!("démarrage du test micro: {e}"))?;
-                #[cfg(target_os = "linux")]
-                crate::route_native_microphone(if device_id.is_empty() {
-                    None
-                } else {
-                    Some(device.name.as_str())
-                })?;
                 *audio_test_holder()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(audio);
@@ -1761,9 +1432,9 @@ pub fn voice_native_test_speaker(output_device: String) -> Result<(), String> {
                 samples.push((phase.sin() * fade * 9_000.0) as i16);
             }
         }
-        // When alone in a call, WebRTC rendering is inactive; use local output for the melody.
+        // Alone in a call, WebRTC rendering is inactive, and Android has no
+        // local output besides it: the melody is skipped.
         if !hors_appel && !sion_native_audio::rendu_actif() {
-            crate::cue_playback::jouer_clip_local(samples, 1.0);
             return Ok(());
         }
         if webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, 1.0) {
@@ -1973,12 +1644,9 @@ fn connect_impl(
 ) -> Result<VoiceNativeStatus, String> {
     #[cfg(target_os = "android")]
     crate::android_natif::verifier_permission_micro()?;
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
     // Android routes the paired input/output through AudioManager, using the default ADM.
-    #[cfg(target_os = "android")]
     let input_device = { let _ = input_device; None::<String> };
-    #[cfg(target_os = "android")]
     let output_device = { let _ = output_device; None::<String> };
     let processing = processing.unwrap_or_default();
     let audio_quality = audio_quality.unwrap_or_default();
@@ -2020,7 +1688,7 @@ fn connect_impl(
         inner.room_name = None;
         let status = snapshot(&inner);
         emit_status(&app, &status);
-        return Err("Voix native non compilée : relancer avec --features native-voice (cf. build-scripts/run-native.sh)".into());
+        return Err("Voix native non compilée : construire avec --features native-voice (fonction par défaut de l'APK)".into());
     }
 
     #[cfg(feature = "native-voice")]
@@ -2059,7 +1727,6 @@ fn connect_impl(
             }
             emit_participants(&app);
             let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
-            #[cfg(target_os = "android")]
             {
                 let _ = ANDROID_VOICE_APP.set(app.clone());
                 let token = ANDROID_NEXT_VOICE_TOKEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -2090,13 +1757,11 @@ fn connect_impl(
 
 #[tauri::command]
 pub fn voice_native_disconnect(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
     disconnect_impl(app)
 }
 
 fn disconnect_impl(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
     #[cfg(feature = "native-voice")]
     {
@@ -2126,11 +1791,8 @@ fn disconnect_impl(app: tauri::AppHandle<TauriRuntime>) -> VoiceNativeStatus {
 
 /// On Android app termination, close voice without windows or events
 /// so the SFU receives a clean departure before process exit.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn couper_voix_native() {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(target_os = "android")]
     ANDROID_VOICE_TOKEN.store(0, std::sync::atomic::Ordering::Release);
     #[cfg(feature = "native-voice")]
     {
@@ -2160,31 +1822,6 @@ pub(crate) fn en_sourdine() -> bool {
 pub(crate) fn rendu_local_dans_vocal() -> bool {
     let inner = manager().lock().unwrap_or_else(|e| e.into_inner());
     inner.state != VoiceConnectionState::Disconnected && !inner.deafened && sion_native_audio::rendu_actif()
-}
-
-/// Play peer soundboard or meme audio: discard while deafened and mix into WebRTC
-/// rendering during calls so AEC sees it. Outside calls, use local preview output.
-pub(crate) fn jouer_clip_de_pair(
-    app: &tauri::AppHandle<TauriRuntime>,
-    samples: Vec<i16>,
-    gain: f32,
-) {
-    if samples.is_empty() || en_sourdine() {
-        return;
-    }
-    #[cfg(feature = "native-voice")]
-    {
-        // Clip queuing needs no engine checkout. Briefly removing it would make concurrent
-        // cursor commands mistake the session for dead. Wait for an existing borrow off the UI thread.
-        if wait_for_engine(holder_is_connected) && sion_native_audio::rendu_actif() {
-            if !webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, gain) {
-                log::warn!("[Sion][voix-native] clip de pair refusé");
-            }
-            return;
-        }
-    }
-    let _ = app;
-    crate::cue_playback::jouer_clip_local(samples, gain);
 }
 
 /// Mix mono 48 kHz soundboard clips before WebRTC APM reverse analysis
@@ -2229,10 +1866,9 @@ pub fn voice_native_play_soundboard(
             .chunks_exact(2)
             .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
             .collect();
-        // Deafen stops subscribed audio and therefore WebRTC rendering. Play local
-        // feedback through separate output; with the microphone muted, no AEC reference is needed.
+        // Deafen stops subscribed audio and therefore WebRTC rendering. Android
+        // has no local output besides it: the feedback is skipped.
         if sourdine {
-            crate::cue_playback::jouer_clip_local(samples, gain);
             return Ok(());
         }
         // Queue clips without checking out the engine; concurrent commands must not see
@@ -2241,10 +1877,8 @@ pub fn voice_native_play_soundboard(
         if !wait_for_engine(holder_has_engine) {
             return Err("pas de moteur natif".into());
         }
-        // When alone, WebRTC rendering is inactive. Use local output as while deafened;
-        // there is no remote peer to receive an echo.
+        // When alone, WebRTC rendering is inactive: skipped, as while deafened.
         if !sion_native_audio::rendu_actif() {
-            crate::cue_playback::jouer_clip_local(samples, gain);
             return Ok(());
         }
         if webrtc_sys::sion_audio::ffi::queue_soundboard_audio(&samples, gain) {
@@ -2260,9 +1894,7 @@ pub fn voice_native_set_muted(
     app: tauri::AppHandle<TauriRuntime>,
     muted: bool,
 ) -> VoiceNativeStatus {
-    #[cfg(target_os = "android")]
     let _android_lifecycle = ANDROID_CALL_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(target_os = "android")]
     let android_intent = {
         let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
         let previous = inner.muted;
@@ -2295,11 +1927,6 @@ pub fn voice_native_set_muted(
         }
     }
     let mut inner = manager().lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(not(target_os = "android"))]
-    if applied {
-        inner.muted = muted;
-    }
-    #[cfg(target_os = "android")]
     if !applied && android_intent.0.as_ref().is_none_or(|w|
         w.token == android_voice_token() && Some(w.revision.load(std::sync::atomic::Ordering::Acquire)) == android_intent.1
     ) {
@@ -2736,61 +2363,33 @@ pub fn voice_native_camera_available() -> bool {
 }
 
 #[tauri::command]
-pub async fn voice_native_camera_devices(
-    app: tauri::AppHandle<TauriRuntime>,
-    ffmpeg_path: Option<String>,
-) -> Result<serde_json::Value, String> {
+pub async fn voice_native_camera_devices() -> Result<serde_json::Value, String> {
     #[cfg(feature = "native-voice")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(not(target_os = "android"))]
-            let ffmpeg = crate::resolve_ffmpeg(
-                ffmpeg_path.as_deref(),
-                crate::managed_ffmpeg_path(&app)
-                    .as_ref()
-                    .and_then(|p| p.to_str()),
-            );
-            #[cfg(target_os = "android")]
-            let ffmpeg = String::new();
-            let _ = (&app, &ffmpeg_path);
-            serde_json::to_value(crate::camera_capture::devices(&ffmpeg)?)
-                .map_err(|e| e.to_string())
+            serde_json::to_value(crate::camera_capture::devices()?).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?;
     }
     #[allow(unreachable_code)]
-    {
-        let _ = (app, ffmpeg_path);
-        Err("Caméra native indisponible.".into())
-    }
+    Err("Caméra native indisponible.".into())
 }
 
 #[tauri::command]
 pub async fn voice_native_camera_preview(
     app: tauri::AppHandle<TauriRuntime>,
     device_id: String,
-    ffmpeg_path: Option<String>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(feature = "native-voice")]
     {
         return tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(not(target_os = "android"))]
-            let ffmpeg = crate::resolve_ffmpeg(
-                ffmpeg_path.as_deref(),
-                crate::managed_ffmpeg_path(&app)
-                    .as_ref()
-                    .and_then(|p| p.to_str()),
-            );
-            #[cfg(target_os = "android")]
-            let ffmpeg = String::new();
-            let _ = &ffmpeg_path;
-            let device = crate::camera_capture::devices(&ffmpeg)?
+            let device = crate::camera_capture::devices()?
                 .into_iter()
                 .find(|d| d.id == device_id)
                 .ok_or("Cette caméra n'est plus disponible.")?;
             with_engine_shared(&app, "aperçu caméra", |e| {
-                serde_json::to_value(e.preview_camera(device, &ffmpeg)?).map_err(|e| e.to_string())
+                serde_json::to_value(e.preview_camera(device)?).map_err(|e| e.to_string())
             })
         })
         .await
@@ -2798,7 +2397,7 @@ pub async fn voice_native_camera_preview(
     }
     #[allow(unreachable_code)]
     {
-        let _ = (app, device_id, ffmpeg_path);
+        let _ = (app, device_id);
         Err("Caméra native indisponible.".into())
     }
 }
@@ -2873,20 +2472,6 @@ pub fn voice_native_publish_data(
         let res = with_engine_shared(&app, "publish data natif", |e| {
             e.publish_data(&topic, payload, reliable)
         });
-        // Echo our own badge and cursor locally because LiveKit does not return sender packets.
-        // The native video surface covers the DOM cursor layer. The forwarding helper
-        // does nothing without a native surface, leaving the JPEG fallback to the DOM.
-        #[cfg(not(target_os = "android"))]
-        if res.is_ok() && (topic == TOPIC_CURSOR || topic == TOPIC_CURSOR_CLICK) {
-            let identity = manager()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .identity
-                .clone();
-            if let Some(identity) = identity {
-                forward_cursor_to_viewer_surface(Some(&topic), &payload_b64, Some(&identity));
-            }
-        }
         // Apply our badge locally; only peers receive the transmitted packet.
         if res.is_ok() && (topic == TOPIC_SOUNDBOARD || topic == TOPIC_MEMEBOARD) {
             let identity = manager()
@@ -3537,27 +3122,6 @@ mod tests {
             assert_eq!(TOPIC_SOUNDBOARD, "sion-soundboard");
             assert_eq!(TOPIC_CURSOR, "sion-cursor");
             assert_eq!(TOPIC_CURSOR_CLICK, "sion-cursor-click");
-        }
-
-        #[cfg(not(target_os = "android"))]
-        #[test]
-        fn cursor_name_prefere_pseudo_et_replie_sur_localpart() {
-            assert_eq!(
-                super::cursor_display_name(
-                    Some("Picsou"),
-                    Some("@picsou:example.org:device"),
-                    "@picsou:example.org:device",
-                ),
-                "Picsou"
-            );
-            assert_eq!(
-                super::cursor_display_name(
-                    None,
-                    Some("@picsou:example.org:device"),
-                    "@picsou:example.org:device",
-                ),
-                "picsou"
-            );
         }
 
         #[test]

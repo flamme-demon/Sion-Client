@@ -786,9 +786,10 @@ impl SionApp {
             // Tauri enchaîne sur « Gérer l'Espace » après la création.
             self.open_space_dialog(space, spaces::SpaceTab::General, window, cx);
         } else {
-            // Tauri remplace la vue par « Parcourir les salons » après
-            // l'adhésion (`GestionEspaces.tsx:123-127`).
-            self.act(UiAction::SpaceBrowse(space), window, cx);
+            // Les salons communs sont rejoints d'office ; « Parcourir les
+            // salons » ne s'ouvre que s'il reste un salon sur demande ou un
+            // échec (Tauri l'ouvrait toujours, `GestionEspaces.tsx:123-127`).
+            self.start_space_entry(space, cx);
         }
     }
 

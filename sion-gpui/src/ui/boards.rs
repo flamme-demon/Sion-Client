@@ -97,6 +97,38 @@ struct BoardCard {
     can_delete: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Grid {
+    Strip,
+    Bottom,
+    Side,
+    Library,
+}
+
+/// La rangée d'outils se dédouble quand les onglets et le volume ne tiennent
+/// plus à côté du champ de recherche et du sélecteur de catégories.
+pub(super) const NARROW_STRIP: f32 = 530.;
+
+fn strip_size(width: f32, height: f32) -> (usize, f32, f32) {
+    let available = (height - if width < NARROW_STRIP { 124. } else { 88. }).max(0.);
+    let rows = ((available + 8.) / 82.).floor().max(1.);
+    let card_height = ((available + 8.) / rows - 8.).clamp(38., 98.);
+    let columns = ((width - 14.) / 198.).floor().max(1.);
+    (rows as usize, card_height, (width - 14.) / columns)
+}
+
+#[cfg(test)]
+mod tests_board_strip {
+    use super::strip_size;
+
+    #[test]
+    fn complete_cards_fit_below_the_toolbar() {
+        assert_eq!(strip_size(298., 166.), (1, 42., 284.));
+        assert_eq!(strip_size(560., 162.), (1, 74., 273.));
+        assert_eq!(strip_size(560., 278.), (2, 91., 273.));
+    }
+}
+
 /// Niveau de puissance dans le salon propriétaire des boards (`board`), jamais
 /// celui du salon actif. `None` quand le salon est inconnu : la modération
 /// reste alors masquée plutôt que d'emprunter les droits du salon actif.
@@ -145,22 +177,8 @@ impl SionApp {
             .child(label)
     }
 
-    pub(super) fn render_board(
-        &mut self,
-        meme: bool,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette;
+    fn board_entries(&self, meme: bool, cx: &App) -> (Vec<BoardCard>, Vec<String>) {
         let index = usize::from(meme);
-        let panel = if meme { "memeboard" } else { "soundboard" };
-        let zone = self
-            .preferences
-            .panel_positions
-            .get(panel)
-            .map(String::as_str)
-            .unwrap_or("right");
-        let horizontal = crate::layout::horizontal(zone);
         let query = self.board_search[index]
             .read(cx)
             .value()
@@ -259,6 +277,44 @@ impl SionApp {
                     .then(a.label.cmp(&b.label))
             });
         }
+        (entries, paths)
+    }
+
+    pub(super) fn render_library_grid(
+        &mut self,
+        meme: bool,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (entries, _) = self.board_entries(meme, cx);
+        self.board_grid(meme, entries, width, Grid::Library, cx)
+    }
+
+    pub(super) fn render_board(
+        &mut self,
+        meme: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        let index = usize::from(meme);
+        let panel = if meme { "memeboard" } else { "soundboard" };
+        let zone = self
+            .preferences
+            .panel_positions
+            .get(panel)
+            .map(String::as_str)
+            .unwrap_or("right");
+        let width = self
+            .module_bounds
+            .borrow()
+            .get(panel)
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or(self.preferences.layout.size(zone) - 2.);
+        let narrow = zone == "top" && width < NARROW_STRIP;
+        let horizontal = crate::layout::horizontal(zone);
+        let selected = self.board_category[index].clone();
+        let (entries, paths) = self.board_entries(meme, cx);
         let mut filters = div()
             .id(SharedString::from(format!("{panel}-filters")))
             .flex()
@@ -423,7 +479,7 @@ impl SionApp {
             .items_center()
             .gap(px(6.));
         if horizontal {
-            if !meme && self.board_can_upload {
+            if !narrow && !meme && self.board_can_upload {
                 tools = tools.child(self.board_tabs(true, cx));
             }
             let mut category_items = vec![
@@ -445,7 +501,13 @@ impl SionApp {
                 )
             }));
             tools = tools
-                .child(div().w(px(240.)).min_w(px(128.)).child(search))
+                .child(
+                    div()
+                        .w(px(240.))
+                        .min_w(px(128.))
+                        .when(narrow, |d| d.flex_1())
+                        .child(search),
+                )
                 .child(self.labeled_menu(
                     format!("{panel}-category"),
                     if self.board_top[index] {
@@ -470,24 +532,91 @@ impl SionApp {
                 .pb(px(if meme { 12. } else { 8. }))
                 .child(search);
         }
-        let width = self
-            .module_bounds
-            .borrow()
-            .get(panel)
-            .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or(self.preferences.layout.size(zone) - 2.);
+        let mut body = div().flex_1().min_h_0().min_w_0().flex().flex_col();
+        if !meme && !horizontal && self.board_can_upload {
+            body = body.child(self.board_tabs(false, cx));
+        }
+        if !meme && self.board_voice_tab && self.board_can_upload {
+            // Voix garde ses onglets, sans les outils réservés aux sons.
+            if horizontal {
+                body = body.child(
+                    div()
+                        .px(px(10.))
+                        .pt(px(4.))
+                        .child(self.board_tabs(true, cx)),
+                );
+            }
+            return body
+                .child(self.render_voice_library(width, cx))
+                .into_any_element();
+        }
+        let layout = match zone {
+            "top" => Grid::Strip,
+            "bottom" => Grid::Bottom,
+            _ => Grid::Side,
+        };
+        let grid = self.board_grid(meme, entries, width, layout, cx);
+        if horizontal {
+            body = body.px(px(10.)).pb(px(8.)).gap(px(4.));
+            let mut row = div().flex().items_center().gap(px(8.));
+            if narrow {
+                if !meme && self.board_can_upload {
+                    row = row.child(self.board_tabs(true, cx));
+                }
+                body = body
+                    .child(row.child(div().flex_1().child(volume)))
+                    .child(tools);
+            } else {
+                body = body.child(
+                    row.child(tools.flex_1())
+                        .child(div().w(px(140.)).child(volume)),
+                );
+            }
+            body = body.child(grid);
+        } else {
+            body = body.child(tools).child(filters);
+            if !anchor.is_empty() && !children.is_empty() && !self.board_top[index] {
+                body = body.child(subfilters);
+            }
+            body = body.child(grid).child(
+                div()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .bg(p.card)
+                    .rounded_b(px(20.))
+                    .child(volume),
+            );
+        }
+        body.into_any_element()
+    }
+
+    fn board_grid(
+        &mut self,
+        meme: bool,
+        entries: Vec<BoardCard>,
+        width: f32,
+        layout: Grid,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let index = usize::from(meme);
+        let panel = if meme { "memeboard" } else { "soundboard" };
+        let p = self.palette;
         let available = (width - 32.).max(100.);
         let columns = if meme {
             ((available + 10.) / 122.).floor().max(1.)
+        } else if layout == Grid::Library {
+            ((available + 10.) / 178.).floor().max(1.)
         } else {
             2.
         };
-        let card_width = if horizontal {
+        let card_width = if layout == Grid::Bottom {
             210.
         } else {
             (available - 10. * (columns - 1.)) / columns
         };
-        let grid = if entries.is_empty() {
+        if entries.is_empty() {
             div()
                 .flex_1()
                 .min_h_0()
@@ -502,7 +631,9 @@ impl SionApp {
                     t("gpui.ui.no_media_in_this_selection")
                 })
                 .into_any_element()
-        } else if horizontal {
+        } else if layout == Grid::Strip {
+            self.top_board_strip(meme, entries, width, cx)
+        } else if layout == Grid::Bottom {
             div()
                 .id(SharedString::from(format!("{panel}-grid")))
                 .flex_1()
@@ -514,9 +645,9 @@ impl SionApp {
                 .items_start()
                 .pt(px(4.))
                 .children(
-                    entries
-                        .iter()
-                        .map(|entry| self.render_board_card(entry, meme, true, card_width, cx)),
+                    entries.iter().map(|entry| {
+                        self.render_board_card(entry, meme, Some(82.), card_width, cx)
+                    }),
                 )
                 .into_any_element()
         } else {
@@ -526,6 +657,7 @@ impl SionApp {
             let rows = entries.len().div_ceil(columns);
             let mut signature = std::collections::hash_map::DefaultHasher::new();
             entries.hash(&mut signature);
+            columns.hash(&mut signature);
             card_width.to_bits().hash(&mut signature);
             self.preferences.font_size.to_bits().hash(&mut signature);
             let signature = signature.finish();
@@ -544,7 +676,7 @@ impl SionApp {
                             .gap(px(10.))
                             .pb(px(if row + 1 < rows { 10. } else { 0. }))
                             .children(entries.iter().skip(row * columns).take(columns).map(
-                                |entry| this.render_board_card(entry, meme, false, card_width, cx),
+                                |entry| this.render_board_card(entry, meme, None, card_width, cx),
                             ))
                             .into_any_element()
                     })
@@ -583,73 +715,97 @@ impl SionApp {
                         )),
                 )
                 .into_any_element()
-        };
-        let mut body = div().flex_1().min_h_0().min_w_0().flex().flex_col();
-        if !meme && !horizontal && self.board_can_upload {
-            body = body.child(self.board_tabs(false, cx));
         }
-        if !meme && self.board_voice_tab && self.board_can_upload {
-            // En zone haute/basse, la barre d'onglets est montée par `tools`,
-            // qui vient après cette sortie : sans elle, Voix ouverte n'offre
-            // plus aucun retour vers Sons. On ne monte que la barre, jamais
-            // les outils Sons (recherche, catégories, volume).
-            if horizontal {
-                // Même gouttière que la rangée `tools` (body horizontal :
-                // px 10), sans monter ses outils.
-                body = body.child(div().px(px(10.)).pt(px(4.)).child(
-                    self.board_tabs(true, cx),
-                ));
-            }
-            return body
-                .child(self.render_voice_library(width, cx))
-                .into_any_element();
-        }
-        if horizontal {
-            body = body
-                .px(px(10.))
-                .pb(px(8.))
-                .gap(px(4.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(tools.flex_1())
-                        .child(div().w(px(140.)).child(volume)),
-                )
-                .child(grid);
-        } else {
-            body = body.child(tools).child(filters);
-            if !anchor.is_empty() && !children.is_empty() && !self.board_top[index] {
-                body = body.child(subfilters);
-            }
-            body = body.child(grid).child(
-                // GPUI découpe au rectangle, pas au galbe : un pied de carte
-                // qui peint son fond déborde sur les coins arrondis du module.
-                // On lui donne le même rayon bas que la carte.
-                div()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .border_t_1()
-                    .border_color(p.border)
-                    .bg(p.card)
-                    .rounded_b(px(20.))
-                    .child(volume),
-            );
-        }
-        body.into_any_element()
+    }
+
+    /// La bande reste utilisable pendant l'animation, sans construire des
+    /// centaines de vignettes et de menus contextuels à chaque frame.
+    fn top_board_strip(
+        &self,
+        meme: bool,
+        entries: Vec<BoardCard>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let panel = if meme { "memeboard" } else { "soundboard" };
+        let height = self
+            .module_bounds
+            .borrow()
+            .get(panel)
+            .map_or(164., |b| f32::from(b.size.height));
+        let (rows, card_height, stride) = strip_size(width, height);
+        let height = (card_height + 8.) * rows as f32 - 8.;
+        let scroll = self.scroll_handle(&format!("strip-{panel}"));
+        let handle: gpui_component::VirtualListScrollHandle = scroll.clone().into();
+        let band = gpui_component::h_virtual_list(
+            cx.entity(),
+            SharedString::from(format!("{panel}-grid")),
+            Rc::new(vec![
+                size(px(stride), px(height));
+                entries.len().div_ceil(rows)
+            ]),
+            move |this, range, _, cx| {
+                range
+                    .map(|index| {
+                        div()
+                            .w(px(stride))
+                            .h(px(height))
+                            .pr(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .children(entries.iter().skip(index * rows).take(rows).map(|entry| {
+                                this.render_board_card(
+                                    entry,
+                                    meme,
+                                    Some(card_height),
+                                    stride - 8.,
+                                    cx,
+                                )
+                            }))
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&handle)
+        .w_full()
+        .h(px(height));
+        div()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .on_scroll(move |event, window, cx| {
+                let delta = event.delta.pixel_delta(px(20.));
+                if delta.x.abs() < px(0.1) {
+                    let offset = scroll.offset();
+                    if let Some(x) = panels::band_wheel_offset(
+                        f32::from(offset.x),
+                        f32::from(scroll.max_offset().x),
+                        f32::from(delta.y),
+                    ) {
+                        scroll.set_offset(point(px(x), offset.y));
+                        cx.stop_propagation();
+                        window.refresh();
+                    }
+                }
+            })
+            .child(band)
+            .into_any_element()
     }
 
     fn render_board_card(
         &self,
         entry: &BoardCard,
         meme: bool,
-        horizontal: bool,
+        strip_height: Option<f32>,
         card_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
         let panel = if meme { "memeboard" } else { "soundboard" };
+        let horizontal = strip_height.is_some();
+        let height = strip_height.unwrap_or(82.);
         let enabled = if meme {
             self.preferences.memeboard_enabled
         } else {
@@ -676,9 +832,11 @@ impl SionApp {
             .flex()
             .items_center()
             .justify_center()
-            .when(!meme, |d| d.size(px(38.)).text_size(px(20.)))
+            .when(!meme, |d| {
+                d.size(px((height - 10.).min(38.))).text_size(px(20.))
+            })
             .when(meme, |d| {
-                d.when(horizontal, |d| d.size(px(64.)))
+                d.when(horizontal, |d| d.size(px((height - 16.).clamp(24., 64.))))
                     .when(!horizontal, |d| {
                         d.w_full().h(px((card_width - 12.).max(40.)))
                     })
@@ -715,14 +873,14 @@ impl SionApp {
         }
         let mut description = div()
             .min_w_0()
-            .when(horizontal, |d| d.flex_1())
+            .when(horizontal, |d| d.flex_1().overflow_hidden())
             .child(
                 div()
                     .font_family("Sion Heading")
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(12.))
                     .line_height(relative(1.3))
-                    .line_clamp(2)
+                    .line_clamp(if height < 68. { 1 } else { 2 })
                     .child(if meme {
                         format!("🎬 {}", entry.label)
                     } else {
@@ -781,7 +939,7 @@ impl SionApp {
             .flex_shrink_0()
             .min_w_0()
             .p(px(if horizontal {
-                8.
+                if height < 60. { 4. } else { 8. }
             } else if meme {
                 6.
             } else {
@@ -794,7 +952,7 @@ impl SionApp {
             .hover(|d| d.bg(p.high))
             .flex()
             .gap(px(if meme { 6. } else { 8. }))
-            .when(horizontal, |d| d.h(px(82.)).items_center())
+            .when(horizontal, |d| d.h(px(height)).items_center())
             .when(!horizontal, |d| {
                 d.flex_col().max_h(px(if meme {
                     card_width + 52.
@@ -943,7 +1101,17 @@ impl SionApp {
             .then(|| self.backend.directory.join("preview-layout.json"));
         #[cfg(not(debug_assertions))]
         let trace: Option<std::path::PathBuf> = None;
-        card.child(self.record_bounds(&format!("board-card-{id}")))
+        let probe = if !horizontal
+            && self
+                .board_library
+                .as_ref()
+                .is_some_and(|lib| lib.is_open(meme))
+        {
+            "library-card"
+        } else {
+            "board-card"
+        };
+        card.child(self.record_bounds(&format!("{probe}-{id}")))
             .context_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(220.)).max_w(px(320.));
                 for item in &items {

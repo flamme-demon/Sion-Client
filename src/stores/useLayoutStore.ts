@@ -29,11 +29,11 @@ export type SidebarSide = "left" | "right";
 /** Ordre du cycle Ctrl+B : déployé → rail → masqué → déployé. */
 const SIDEBAR_MODE_CYCLE: readonly SidebarMode[] = ["full", "rail", "hidden"];
 
-export const PANNEAU_IDS = ["members", "soundboard", "memeboard", "transcript", "pinned"] as const;
+const PANNEAU_IDS = ["members", "soundboard", "memeboard", "transcript", "pinned"] as const;
 export type PanneauId = typeof PANNEAU_IDS[number];
 /** La navigation reste toujours accessible, avec une géométrie compacte. */
 export type ModuleId = PanneauId | "espaces";
-export const ZONES_PANNEAUX = ["left", "right", "top", "bottom"] as const;
+const ZONES_PANNEAUX = ["left", "right", "top", "bottom"] as const;
 export type ZonePanneau = typeof ZONES_PANNEAUX[number];
 export const PANNEAUX_BAS_DEFAULT_HEIGHT = 280;
 export const PANNEAUX_BAS_MIN_HEIGHT = 100;
@@ -73,28 +73,6 @@ const SHARE_FLOATING_DEFAULT = { x: -1, y: -1, w: 440, h: 300 };
 
 const clampWidth = (w: number) => Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, w));
 
-/** Portée d'un fond d'image : le chat, le menu des salons, ou un panneau latéral. */
-export type BackgroundScope = "chat" | "channels" | PanneauId;
-
-/** Fond d'image d'un panneau : chemin local + opacité. L'image est posée SOUS
- *  le fond du thème, donc le contraste du texte ne dépend pas du fond.
- *  `mode` : `veil` (voile de surface sur l'image, par défaut) ou `blur`
- *  (image pleine dans un calque flouté — la lisibilité vient du flou).
- *  `anchor` : zone de l'image conservée quand elle est recadrée (image plus
- *  grande que le panneau, `cover`) — `mc` (centre) par défaut. */
-export type BgAnchor = "tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br";
-
-export interface PanelBackgroundCfg {
-  path: string;
-  opacity: number;
-  mode?: "veil" | "blur";
-  anchor?: BgAnchor;
-  /** Obsolète, conservé pour les états déjà enregistrés. Un fond animé n'est
-   *  plus une vidéo : `prepare_background_video` en tire un WebP animé, donc
-   *  une image, qui passe par le même chemin CSS que les fonds fixes. */
-  video?: boolean;
-}
-
 interface LayoutState {
   sidebarWidth: number;
   sidebarMode: SidebarMode;
@@ -111,7 +89,6 @@ interface LayoutState {
   shareViewMaxVh: number;
   shareDock: ShareDock;
   shareFloating: { x: number; y: number; w: number; h: number };
-  panelBackgrounds: Partial<Record<BackgroundScope, PanelBackgroundCfg>>;
   setSidebarWidth: (raw: number) => void;
   setSidebarMode: (mode: SidebarMode) => void;
   toggleSidebar: () => void;
@@ -126,7 +103,6 @@ interface LayoutState {
   commencerDeplacement: (id: ModuleId | null) => void;
   deplacerEspaces: (zone: ZonePanneau) => void;
   setLargeurPanneau: (px: number, zone?: ZonePanneau) => void;
-  setPanelBackground: (scope: BackgroundScope, cfg: PanelBackgroundCfg | null) => void;
   setShareViewMaxVh: (vh: number) => void;
   resetShareViewMaxVh: () => void;
   setShareDock: (dock: ShareDock) => void;
@@ -154,8 +130,6 @@ function preferences(persisted: unknown) {
     largeurPanneauGauche: largeurPanneau(s.largeurPanneauGauche),
     hauteurPanneauxBas: borne(s.hauteurPanneauxBas, PANNEAUX_BAS_MIN_HEIGHT, PANNEAUX_BAS_MAX_HEIGHT, PANNEAUX_BAS_DEFAULT_HEIGHT),
     hauteurPanneauxHaut: borne(s.hauteurPanneauxHaut, PANNEAUX_BAS_MIN_HEIGHT, PANNEAUX_BAS_MAX_HEIGHT, PANNEAUX_BAS_DEFAULT_HEIGHT),
-    panelBackgrounds: Object.fromEntries(Object.entries(s.panelBackgrounds ?? {}).filter(([id, cfg]) =>
-      (id === "chat" || id === "channels" || estPanneau(id)) && cfg && typeof cfg.path === "string")),
     shareViewMaxVh: borne(s.shareViewMaxVh, SHARE_VIEW_MIN_VH, SHARE_VIEW_MAX_VH, SHARE_VIEW_DEFAULT_VH),
     shareDock: s.shareDock === "floating" ? "floating" as ShareDock : "inline" as ShareDock,
     shareFloating: {
@@ -195,13 +169,6 @@ export const useLayoutStore = create<LayoutState>()(
       setSidebarSide: (side) => set({ sidebarSide: side }),
       toggleSidebarSide: () =>
         set((s) => ({ sidebarSide: s.sidebarSide === "left" ? ("right" as SidebarSide) : ("left" as SidebarSide) })),
-      setPanelBackground: (scope, cfg) =>
-        set((s) => {
-          const next = { ...s.panelBackgrounds };
-          if (cfg) next[scope] = cfg;
-          else delete next[scope];
-          return { panelBackgrounds: next };
-        }),
       ouvrirPanneau: (id) => set((s) => {
         const panneaux = s.panneaux.includes(id) ? s.panneaux : [...s.panneaux, id];
         persistSoundboardAtLaunch(panneaux.includes("soundboard"));

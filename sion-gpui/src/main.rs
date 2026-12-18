@@ -10,6 +10,15 @@ use gpui_component::Root;
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+// Réglage de jemalloc lu à son démarrage. Par défaut, il prend 4 arènes par
+// cœur (64 sur 16 threads) : chacune garde ses métadonnées et ses pages
+// entamées. Mesuré sur le même aperçu : 29 → 23 Mo résidents, métadonnées
+// 10 → 5 Mo, sans écart entre 1, 2 et 4 arènes. `_RJEM_MALLOC_CONF` passe
+// après ce réglage et reste le moyen d'essayer autre chose.
+#[cfg(target_os = "linux")]
+#[unsafe(export_name = "_rjem_malloc_conf")]
+static MALLOC_CONF: &[u8; 10] = b"narenas:4\0";
+
 mod admin;
 mod assets;
 mod audio_controls;
@@ -19,6 +28,10 @@ mod backend;
 mod backgrounds;
 mod browser_presence;
 mod cache;
+#[cfg(feature = "native-voice")]
+mod capture_egl;
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod cosmic_fallback;
 mod call_witness;
 #[cfg(feature = "native-voice")]
 mod camera;
@@ -41,10 +54,8 @@ mod cues;
 mod deep_links;
 #[cfg(feature = "native-voice")]
 #[path = "../../src-tauri/src/screenshare_options.rs"]
-// Fichier partagé avec Tauri (inclus par `#[path]`) : GPUI n'appelle que
-// `screenshare_publish_options_for` (verdict de sonde explicite) ; le reste
-// (`screenshare_publish_options`, lecture de `SION_SHARE_ENCODER`) est le point
-// d'entrée Tauri, à garder pour qu'une seule copie serve aux deux binaires.
+// Fichier partagé avec l'APK Android (inclus par `#[path]`), qui n'en prend
+// que les réglages du micro et de la réception.
 #[allow(dead_code)]
 mod screenshare_options;
 #[path = "../../src-tauri/src/link_preview_fetch.rs"]
@@ -58,7 +69,6 @@ mod link_preview_fetch;
 mod vaapi_probe;
 mod diagnostic;
 #[cfg(target_os = "linux")]
-#[path = "../../src-tauri/src/diagnostic_linux.rs"]
 mod diagnostic_linux;
 mod emoji_image;
 mod gifs;
@@ -79,26 +89,15 @@ mod inference;
 mod layout;
 mod links;
 mod media;
-#[cfg(all(feature = "native-voice", not(target_os = "android")))]
-#[path = "../../src-tauri/src/cursor_overlay.rs"]
-// Fichier partagé avec Tauri : GPUI dessine ses pointeurs/ripples dans sa propre
-// fenêtre d'aperçu ; `cursor_overlay_set_shared_screen` et
-// `maybe_autotest_open` pilotent la fenêtre native Tauri, à ne pas supprimer.
-#[allow(dead_code)]
+#[cfg(feature = "native-voice")]
 mod cursor_overlay;
 #[cfg(feature = "native-voice")]
-#[path = "../../src-tauri/src/meme_overlay.rs"]
-// Fichier partagé avec Tauri : GPUI ne se sert que du rendu/chargement des
-// mèmes ; les lectures ffmpeg de Tauri (`Requete::lire`, `lire`, `decoder_son`,
-// `image_depuis_rgba`) restent compilées pour la même copie de source.
-#[allow(dead_code)]
 mod meme_overlay;
 #[cfg(feature = "native-voice")]
 mod memes;
 mod model_storage;
 mod notifications;
 #[cfg(all(feature = "native-voice", target_os = "windows"))]
-#[path = "../../src-tauri/src/overlay_surface_win32.rs"]
 mod overlay_surface_win32;
 mod qr;
 #[cfg(all(target_os = "linux", feature = "native-voice"))]
@@ -113,7 +112,6 @@ mod tauri_import;
 #[path = "../../src-tauri/src/speaking.rs"]
 mod speaking;
 #[cfg(feature = "native-voice")]
-#[path = "../../src-tauri/src/system_audio.rs"]
 mod system_audio;
 mod tools;
 #[cfg(feature = "local-inference")]
@@ -129,10 +127,6 @@ mod no_external_ffmpeg;
 #[cfg(all(debug_assertions, feature = "video-integration-probe"))]
 #[path = "../../crates/sion-video/src/probe.rs"]
 mod video_probe;
-#[cfg(feature = "native-voice")]
-#[allow(dead_code)]
-#[path = "../../src-tauri/src/video_timing.rs"]
-mod video_timing;
 #[cfg(feature = "native-voice")]
 mod video_budget;
 #[cfg(feature = "native-voice")]
@@ -389,6 +383,8 @@ fn main() {
         // Lancé par un lien : l'interface le reçoit comme un relancement.
         let _ = backend.events.try_send(backend::Event::Activate { link });
     }
+    let startup_failed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let window_failed = startup_failed.clone();
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
@@ -416,44 +412,60 @@ fn main() {
                 .expect("polices locales Sion");
             ui::initialize(cx);
             let shutdown = backend.clone();
-            let main_window = cx
-                .open_window(
-                    WindowOptions {
-                        titlebar: Some(TitlebarOptions {
-                            title: Some(
-                                if preview.is_some() {
-                                    "Sion Client — aperçu de développement"
-                                } else {
-                                    "Sion Client"
-                                }
-                                .into(),
-                            ),
-                            ..Default::default()
-                        }),
-                        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                            None,
-                            size(px(1440.), px(900.)),
-                            cx,
-                        ))),
-                        app_id: Some("com.sion.gpui".into()),
-                        window_min_size: Some(size(px(760.), px(560.))),
-                        ..Default::default()
-                    },
-                    move |window, cx| {
-                        let view = cx.new(|cx| {
-                            #[allow(unused_mut)]
-                            let mut view =
-                                ui::SionApp::new(backend, receiver, preferences, window, cx);
-                            #[cfg(debug_assertions)]
-                            if let Some(scenario) = preview {
-                                view.preview(&scenario, window, cx);
+            cx.on_app_quit(move |_| {
+                let task = shutdown.shutdown();
+                async move {
+                    let _ = task.await;
+                }
+            })
+            .detach();
+            let main_window = match cx.open_window(
+                WindowOptions {
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(
+                            if preview.is_some() {
+                                "Sion Client — aperçu de développement"
+                            } else {
+                                "Sion Client"
                             }
-                            view
-                        });
-                        cx.new(|cx| Root::new(view, window, cx))
-                    },
-                )
-                .expect("ouvrir la fenêtre Sion GPUI");
+                            .into(),
+                        ),
+                        ..Default::default()
+                    }),
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(1440.), px(900.)),
+                        cx,
+                    ))),
+                    app_id: Some("com.sion.gpui".into()),
+                    window_min_size: Some(size(px(760.), px(560.))),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    let view = cx.new(|cx| {
+                        #[allow(unused_mut)]
+                        let mut view = ui::SionApp::new(backend, receiver, preferences, window, cx);
+                        #[cfg(debug_assertions)]
+                        if let Some(scenario) = preview {
+                            view.preview(&scenario, window, cx);
+                        }
+                        view
+                    });
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            ) {
+                Ok(window) => window,
+                Err(error) => {
+                    log::error!("Impossible d’ouvrir la fenêtre Sion GPUI : {error:#}");
+                    window_failed.set(true);
+                    // La boucle de la plateforme n'a pas encore démarré ici.
+                    cx.spawn(async move |cx| {
+                        let _ = cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                    return;
+                }
+            };
             let main_id = AnyWindowHandle::from(main_window).window_id();
             cx.on_window_closed(move |cx, _closed| {
                 // X11 still borrows its client while delivering window close.
@@ -473,12 +485,8 @@ fn main() {
             })
             .detach();
             cx.activate(true);
-            cx.on_app_quit(move |_| {
-                let task = shutdown.shutdown();
-                async move {
-                    let _ = task.await;
-                }
-            })
-            .detach();
         });
+    if startup_failed.get() {
+        std::process::exit(1);
+    }
 }

@@ -557,6 +557,23 @@ impl SionApp {
         cx.notify();
     }
 
+    /// « Choisir des salons » de cet Espace, sélection et erreurs remises à
+    /// zéro. Tauri remplace la vue « Gérer l'Espace » par le parcours
+    /// (`GestionEspaces.tsx:45`) : garder la fenêtre de gestion ouverte
+    /// laisserait son voile et son panneau au-dessus de la liste, qui ne
+    /// serait ni lisible ni cliquable.
+    pub(super) fn open_space_browse(&mut self, espace: String) {
+        if self.space_dialog.is_some() {
+            self.close_space_dialog();
+        }
+        self.space_browse = Some(espace);
+        self.space_selection.clear();
+        self.space_join_request = None;
+        self.space_join_pending = false;
+        self.space_join_error = None;
+        self.space_joined_rooms.clear();
+    }
+
     pub(super) fn close_space_dialog(&mut self) {
         self.clear_space_bounds();
         self.space_dialog = None;
@@ -956,12 +973,21 @@ impl SionApp {
                 use std::io::Write as _;
                 let _ = writeln!(fichier, "{payload}");
             }
+            let entree = matches!(kind, Mutation::SpaceJoin) && target == space;
             self.space_preview_apply(&kind, &target, &fields, window, cx);
+            if entree {
+                self.start_space_entry(space, cx);
+            }
             cx.notify();
             return;
         }
         let _ = window;
         let id = self.next_request();
+        // Accepter l'invitation (rejoindre l'Espace lui-même, pas un de ses
+        // salons) : ses salons communs suivent à la réussite.
+        if matches!(kind, Mutation::SpaceJoin) && target == space {
+            self.space_entry_after.insert(id, space.clone());
+        }
         if let Some(dialog) = &mut self.space_dialog {
             dialog.pending.insert(id, SpaceRequest::Mutation);
             dialog.busy = true;
@@ -1007,7 +1033,12 @@ impl SionApp {
                 let space = self.space_dialog.as_ref().map(|d| d.space.clone());
                 if let Some(space) = space {
                     if self.preferences.active_space.as_deref() == Some(space.as_str()) {
+                        // Retour à l'Accueil s'il a des salons, sinon au
+                        // premier autre Espace : jamais une liste vide.
                         self.preferences.active_space = None;
+                        self.leave_empty_home(Some(space.as_str()));
+                        self.sync_admin_scope();
+                        self.persist();
                     }
                 }
                 self.close_space_dialog();

@@ -3,13 +3,13 @@ import { useCompteurPanneau } from "../layout/panneauxCompteurs";
 import { MemeboardIcon } from "../icons";
 import { ActionsCarteBoard } from "./ActionsCarteBoard";
 import { ConfirmationSuppressionBoard } from "./ConfirmationSuppressionBoard";
-// Memeboard : la grille des memes du salon, et leur import.
+// Memeboard : la grille des memes du salon. Les memes s'importent depuis le
+// client bureau (GPUI), qui les découpe et les réencode.
 //
-// Un clic fait surgir le meme par-dessus l'écran de tout le salon vocal — jeux
-// compris — dans une fenêtre native (`meme_pop.rs`). Le panneau ne montre que
-// des aperçus : des WebP animés, que la vue web anime sans GStreamer, là où
-// une balise vidéo échouerait selon la machine.
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+// Un clic fait surgir le meme chez tout le salon vocal ; ici, dans Sion, au
+// premier plan (`useMemePopStore`). Le panneau ne montre que des aperçus : des
+// WebP animés.
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "../../stores/useSettingsStore";
@@ -23,25 +23,15 @@ import {
 import { moteurRust } from "../../services/moteur";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import {
-  analyserMeme,
   declencherMeme,
   delaiRestantMs,
-  deposerSource,
-  envoyerMeme,
   listMemes,
-  MEME_DUREE_MAX_MS,
   modifierMeme,
-  preparerMeme,
   supprimerMeme,
-  type MemeAnalyse,
   type MemeEntry,
-  type MemePrepare,
 } from "../../services/memeboardService";
-import { MemeTrimmer } from "./MemeTrimmer";
 import { EmojiGridPanel } from "./EmojiGridPanel";
-import { definirLecteurActif, libererLecteurActif } from "../../services/lecteurActif";
 import { ApercuMeme } from "./ApercuMeme";
-import { SUR_ANDROID } from "../../utils/plateforme";
 import { buildTree, findNode, sortedChildren, parentPath, normaliserCategorie } from "../../utils/categories";
 import { FiltreBoardCompact } from "./FiltreBoardCompact";
 import {
@@ -52,13 +42,6 @@ import {
 } from "./boardImportStyles";
 import "./BoardPanel.css";
 
-/** Identifiant de l'essai dans le registre du lecteur unique : une vidéo du
- *  fil en cours de lecture rend la main, comme quand on en lance une autre. */
-const ESSAI = "meme-essai";
-
-const ExternalVideoImport = lazy(() =>
-  import("./ExternalVideoImport").then((m) => ({ default: m.ExternalVideoImport })),
-);
 
 /** Hauteur du sélecteur d'emoji, et marge qui le sépare du bouton — les
  *  mêmes que dans l'envoi d'un son. */
@@ -213,7 +196,6 @@ export function MemeboardPanel() {
   const [survolee, setSurvolee] = useState<string | null>(null);
   const [roomId, setRoomId] = useState<string | null>(null);
   const [recherche, setRecherche] = useState("");
-  const [import_, setImport] = useState(false);
   const [aModifier, setAModifier] = useState<MemeEntry | null>(null);
   const [aSupprimer, setASupprimer] = useState<MemeEntry | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -408,9 +390,7 @@ export function MemeboardPanel() {
 
   useCompteurPanneau("memeboard", memes.length);
 
-  // L'import ffmpeg reste réservé aux ordinateurs.
-  const champRecherche = <RecherchePanneau valeur={recherche} onChange={setRecherche} libelle={t("memeboard.search")}
-    ajout={peutEnvoyer && !SUR_ANDROID ? { libelle: t("memeboard.add"), onClick: () => setImport(true) } : undefined} />;
+  const champRecherche = <RecherchePanneau valeur={recherche} onChange={setRecherche} libelle={t("memeboard.search")} />;
 
   const filtre = (cle: string, texte: React.ReactNode, selectionne: boolean, onClick: () => void, titre?: string) =>
     <button key={cle} type="button" data-filter={cle} aria-pressed={selectionne} onClick={onClick} title={titre}
@@ -536,13 +516,6 @@ export function MemeboardPanel() {
         />
       )}
 
-      {import_ && (
-        <MemeImportModal
-          categories={categories} categorieInitiale={categorie ?? "Autre"}
-          onClose={() => setImport(false)}
-          onEnvoye={() => { setImport(false); rafraichirRef.current(); }}
-        />
-      )}
       {aModifier && (
         <MemeEditModal
           meme={aModifier}
@@ -552,177 +525,5 @@ export function MemeboardPanel() {
         />
       )}
     </div>
-  );
-}
-
-/** Import d'un meme : une source, l'extrait choisi à l'œil et à l'oreille, un
- *  essai sur son propre écran, puis l'envoi. */
-function MemeImportModal({ categories, categorieInitiale, onClose, onEnvoye }: { categories: string[]; categorieInitiale: string; onClose: () => void; onEnvoye: () => void }) {
-  const { t } = useTranslation();
-  const titreId = useId();
-  const [fichier, setFichier] = useState<File | null>(null);
-  const [source, setSource] = useState<string | null>(null);
-  const [analyse, setAnalyse] = useState<MemeAnalyse | null>(null);
-  const [lien, setLien] = useState(false);
-  const [nom, setNom] = useState("");
-  const [emoji, setEmoji] = useState("");
-  const [categorie, setCategorie] = useState(categorieInitiale);
-  const [region, setRegion] = useState({ debut: 0, fin: MEME_DUREE_MAX_MS });
-  // Préparation gardée tant que l'extrait ne bouge pas : « Tester » puis
-  // « Envoyer » ne réencodent qu'une fois.
-  const [prepare, setPrepare] = useState<{ cle: string; resultat: MemePrepare } | null>(null);
-  const [occupe, setOccupe] = useState<null | "analyse" | "tester" | "envoyer">(null);
-  const [essai, setEssai] = useState<string | null>(null);
-  const finirEssai = useCallback(() => {
-    setEssai(null);
-    libererLecteurActif(ESSAI);
-  }, []);
-  useEffect(() => () => libererLecteurActif(ESSAI), []);
-  const [erreur, setErreur] = useState<string | null>(null);
-  const entree = useRef<HTMLInputElement>(null);
-  const cle = `${source}:${region.debut}:${region.fin}`;
-  // Numéro du dernier fichier choisi : l'analyse d'un fichier remplacé entre-
-  // temps ne doit rien écrire. Sans lui, un gros fichier choisi puis
-  // remplacé par un petit finissait après lui, et l'on envoyait le premier
-  // sous le nom du second.
-  const choixRef = useRef(0);
-
-  const choisir = async (f: File) => {
-    const numero = ++choixRef.current;
-    setFichier(f);
-    setSource(null);
-    setAnalyse(null);
-    setPrepare(null);
-    setErreur(null);
-    if (!nom) setNom(f.name.replace(/\.[^.]+$/, "").slice(0, 40));
-    setOccupe("analyse");
-    try {
-      const chemin = await deposerSource(f);
-      const a = await analyserMeme(chemin);
-      if (numero !== choixRef.current) return;
-      setSource(chemin);
-      setAnalyse(a);
-      setRegion({ debut: 0, fin: Math.min(MEME_DUREE_MAX_MS, a.duree_ms) });
-    } catch (err) {
-      if (numero === choixRef.current) setErreur(`${t("memeboard.prepareError")} — ${String(err)}`);
-    } finally {
-      if (numero === choixRef.current) setOccupe(null);
-    }
-  };
-
-  const preparer = async (): Promise<MemePrepare> => {
-    if (prepare?.cle === cle) return prepare.resultat;
-    if (!source) throw new Error("aucune source");
-    const resultat = await preparerMeme(source, region.debut, region.fin - region.debut);
-    setPrepare({ cle, resultat });
-    return resultat;
-  };
-
-  const tester = async () => {
-    setOccupe("tester");
-    setErreur(null);
-    try {
-      const p = await preparer();
-      definirLecteurActif(ESSAI);
-      setEssai(p.video);
-    } catch (err) {
-      setErreur(`${t("memeboard.prepareError")} — ${String(err)}`);
-    } finally {
-      setOccupe(null);
-    }
-  };
-
-  const envoyer = async () => {
-    setOccupe("envoyer");
-    setErreur(null);
-    try {
-      await envoyerMeme(await preparer(), nom, emoji.trim() || null, normaliserCategorie(categorie));
-      onEnvoye();
-    } catch (err) {
-      setErreur(`${t("memeboard.sendError")} — ${String(err)}`);
-      setOccupe(null);
-    }
-  };
-
-  const pret = !!analyse && occupe === null;
-
-  return createPortal(
-    <div style={FOND} onClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <div style={{ ...CARTE, width: 560, maxHeight: 'calc(100dvh - 32px)', overflow: 'hidden' }} role="dialog" aria-modal={!lien} aria-labelledby={titreId}>
-        <div id={titreId} className="sion-titre" style={{ flexShrink: 0, fontSize: 16, fontWeight: 700 }}>{t("memeboard.importTitle")}</div>
-        <div className="sion-board-import-corps" style={{ minHeight: 0, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)' }}>{t("memeboard.limits")}</div>
-
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
-          <button type="button" style={styleBouton(false)} onClick={() => entree.current?.click()}>{t("memeboard.fromFile")}</button>
-          <button type="button" style={styleBouton(false)} onClick={() => setLien(true)}>{t("memeboard.fromLink")}</button>
-          {fichier && (
-            <span style={{ fontSize: 12, color: 'var(--color-on-surface-variant)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {fichier.name}
-            </span>
-          )}
-          <input
-            ref={entree}
-            type="file"
-            accept="video/*,image/gif,image/webp"
-            style={{ display: 'none' }}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void choisir(f); e.target.value = ""; }}
-          />
-        </div>
-
-        {fichier && <ChampsNomEmoji nom={nom} onNom={setNom} emoji={emoji} onEmoji={setEmoji} />}
-        {fichier && <ChampCategorie valeur={categorie} onChange={setCategorie} categories={categories} />}
-
-        {occupe === "analyse" && (
-          <div style={{ fontSize: 12, color: 'var(--color-outline)' }}>{t("memeboard.analysing")}</div>
-        )}
-        {source && analyse && (
-          <MemeTrimmer
-            source={source}
-            dureeMs={analyse.duree_ms}
-            onChange={(debut, fin) => setRegion({ debut, fin })}
-            essai={essai}
-            onFinEssai={finirEssai}
-            onTesterSelection={() => void tester()}
-            occupe={occupe !== null}
-          />
-        )}
-
-        {prepare?.cle === cle && (
-          <div style={{ fontSize: 12, color: 'var(--color-on-surface-variant)' }}>
-            {t("memeboard.prepared", {
-              duree: (prepare.resultat.duree_ms / 1000).toFixed(1),
-              poids: (prepare.resultat.taille / 1024 / 1024).toFixed(1),
-            })}
-          </div>
-        )}
-        {erreur && <div style={{ fontSize: 12, color: 'var(--color-error)' }}>{erreur}</div>}
-        </div>
-        </div>
-
-        <div className="sion-board-import-actions" style={{ display: 'flex', flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" style={styleBouton(false)} onClick={onClose}>{t("memeboard.cancel")}</button>
-          <button type="button" style={styleBouton(false, pret)} disabled={!pret} onClick={() => void tester()}>
-            {occupe === "tester" ? t("memeboard.preparing") : t("memeboard.test")}
-          </button>
-          <button type="button" style={styleBouton(true, pret)} disabled={!pret} onClick={() => void envoyer()}>
-            {occupe === "envoyer" ? t("memeboard.sending") : t("memeboard.send")}
-          </button>
-        </div>
-      </div>
-
-      {lien && (
-        <div>
-          <Suspense fallback={null}>
-            <ExternalVideoImport
-              onClose={() => setLien(false)}
-              onImported={(f) => { setLien(false); void choisir(f); }}
-            />
-          </Suspense>
-        </div>
-      )}
-    </div>,
-    document.body,
   );
 }

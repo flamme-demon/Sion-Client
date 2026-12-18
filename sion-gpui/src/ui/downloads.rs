@@ -47,8 +47,11 @@ impl DownloadKind {
         match extension.as_str() {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "svg" | "heic" | "tif"
             | "tiff" => Self::Image,
-            "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" => Self::Video,
-            "mp3" | "ogg" | "oga" | "opus" | "wav" | "flac" | "m4a" | "aac" => Self::Audio,
+            "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" | "ogv" => Self::Video,
+            // `.ogx` : Ogg générique, en pratique une voix de synthèse.
+            "mp3" | "ogg" | "oga" | "opus" | "ogx" | "wav" | "flac" | "m4a" | "aac" => {
+                Self::Audio
+            }
             _ => Self::File,
         }
     }
@@ -1369,6 +1372,7 @@ mod tests {
         assert_eq!(DownloadKind::from_name("Photo.JPG"), DownloadKind::Image);
         assert_eq!(DownloadKind::from_name("clip.webm"), DownloadKind::Video);
         assert_eq!(DownloadKind::from_name("voix.opus"), DownloadKind::Audio);
+        assert_eq!(DownloadKind::from_name("potJoXiS.ogx"), DownloadKind::Audio);
         assert_eq!(DownloadKind::from_name("notes.pdf"), DownloadKind::File);
         assert_eq!(DownloadKind::from_name("sans-extension"), DownloadKind::File);
     }

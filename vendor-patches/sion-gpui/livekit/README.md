@@ -1,6 +1,6 @@
-# Patch local `livekit` 0.12.0 (Sion GPUI)
+# Patch local `livekit` 0.13.0 (Sion GPUI)
 
-Copie du crate publié **`livekit` 0.12.0** (crates.io, contenu identique à
+Copie du crate publié **`livekit` 0.13.0** (crates.io, contenu identique à
 l'archive `.crate`), vendorisée uniquement pour GPUI via `[patch.crates-io]`
 dans `sion-gpui/Cargo.toml`. `src-tauri` reste sur la version du registre.
 
@@ -31,7 +31,8 @@ appeler `RtpTransceiver::stop()` depuis l'extérieur du crate ; d'où ce vendor.
 
 ## Patch
 
-`src/room/participant/local_participant.rs::unpublish_track` : mémorise le
+`src/room/participant/local_participant.rs::finish_unpublish` (depuis 0.13,
+appelé par `unpublish_track` et par la republication après reconnexion) : mémorise le
 transceiver avant `set_transceiver(None)`, puis appelle `stop()` après
 `remove_track()`. Une erreur de `stop()` (peer connection déjà fermée) est
 seulement journalisée : l'unpublish doit aboutir quand même. Le
@@ -45,7 +46,7 @@ retire la section média et détruit le canal/encodeur.
 `#![allow(warnings)]` en tête de `src/lib.rs`. Cargo coupe les avertissements
 des crates du registre (`--cap-lints allow`), mais pas ceux d'une dépendance
 par chemin : la copie locale affichait à chaque build les 23 avertissements du
-code amont 0.12.1 (champs et variantes dépréciés du protocole, code mort). Ce
+code amont (champs et variantes dépréciés du protocole, code mort). Ce
 patch rend à ce crate le traitement d'un crate du registre ; il masque aussi
 ceux d'un futur patch Sion, à relire avec `cargo build` sans lui.
 
@@ -58,6 +59,6 @@ ceux d'un futur patch Sion, à relire avec `cargo build` sans lui.
   unpublished » (ouverte, non fusionnée) et **#1381** « release RTP
   transceiver and FFI handle resources when unpublishing a track » (ouverte).
 - Vérifier que `libwebrtc` demandé par la nouvelle version de `livekit`
-  résout toujours vers `sion-gpui/vendor/libwebrtc` (0.4.2) et que
+  résout toujours vers `sion-gpui/vendor/libwebrtc` (0.5.0) et que
   `sion-gpui/vendor/webrtc-sys` reste à la version exigée par ce
-  `libwebrtc` (0.3.55).
+  `libwebrtc` (0.4.0).

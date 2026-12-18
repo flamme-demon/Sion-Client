@@ -269,12 +269,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       isScreenSharing: newSharing,
       screenShareAudioWarning: newSharing && wantAudio && !audioPublished,
     });
-    // Overlay curseurs : éteint/affiché avec le partage pour que les viewers
-    // puissent pointer sur notre écran.
-    import("../services/cursorOverlayService").then((overlay) => {
-      if (newSharing) overlay.openCursorOverlay().catch(() => {});
-      else overlay.closeCursorOverlay().catch(() => {});
-    }).catch(() => {});
   },
   toggleAdmin: () => set((s) => ({ showAdmin: !s.showAdmin, showSettings: s.showAdmin ? s.showSettings : false })),
   toggleSettings: () => set((s) => ({ showSettings: !s.showSettings, showAdmin: s.showSettings ? s.showAdmin : false })),

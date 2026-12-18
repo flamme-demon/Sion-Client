@@ -3,11 +3,9 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { CloseIcon } from "../icons";
 import { CAMERA_PREVIEW_KEY, useCameraStore } from "../../services/cameraService";
-import { useNativePip } from "../../hooks/useNativePip";
 import { closeVideoMeeting, showVideoMeeting, selectedMeetingStreams, useMeetingStreams, useVideoMeetingStore } from "../../hooks/useVideoMeeting";
-import { plateformeLocale, plateformeMobile } from "../../utils/plateforme";
 import { CameraStream } from "./CameraStream";
-import { CameraFloatIcon, CameraSystemPipIcon } from "./CameraPipIcons";
+import { CameraFloatIcon } from "./CameraPipIcons";
 import "./Camera.css";
 
 const CameraPreviewModal = lazy(() => import("./CameraPreviewModal").then((m) => ({ default: m.CameraPreviewModal })));
@@ -20,14 +18,10 @@ export function CameraStrip() {
   const meeting = useVideoMeetingStore();
   const [selected, setSelected] = useState<string | null>(null);
   const [effectsOpen, setEffectsOpen] = useState(false);
-  const pip = useNativePip();
-  const systemPipAvailable = !plateformeMobile(plateformeLocale()) && !!window.__TAURI_INTERNALS__;
-  const detached = new Set([...pip.sources, ...(meeting.mode === "internal" ? selectedMeetingStreams(streams, meeting.selection).map((s) => s.key) : [])]);
-  const detach = () => { setSelected(null); void showVideoMeeting("internal", streams); };
-  const detachSystem = async () => { await showVideoMeeting("system", streams); setSelected(null); };
+  const detached = new Set(meeting.mode === "internal" ? selectedMeetingStreams(streams, meeting.selection).map((s) => s.key) : []);
+  const detach = () => { setSelected(null); showVideoMeeting(streams); };
   const pipActions = (key: string, name: string) => <>
-    <button type="button" disabled={pip.busy} aria-label={t("camera.floatPip", { name })} title={t("camera.floatPip", { name })} aria-pressed={meeting.mode === "internal" && detached.has(key)} onClick={detach}><CameraFloatIcon /></button>
-    {systemPipAvailable && <button type="button" aria-label={t("camera.systemPip", { name })} title={t("camera.systemPip", { name })} disabled={pip.busy} aria-pressed={pip.sources.includes(key)} onClick={() => { void detachSystem(); }}><CameraSystemPipIcon /></button>}
+    <button type="button" aria-label={t("camera.floatPip", { name })} title={t("camera.floatPip", { name })} aria-pressed={detached.has(key)} onClick={detach}><CameraFloatIcon /></button>
   </>;
   const expanded = tiles.find((tile) => tile.key === selected);
   const expandedKey = expanded?.key;
@@ -62,7 +56,7 @@ export function CameraStrip() {
         <span>{tile.name}</span>
       </div>)}
       {tiles.some((tile) => detached.has(tile.key)) && <div className="sion-camera-detached-summary">
-        <button type="button" className="sion-meeting-detached" aria-label={t("camera.dockBack")} disabled={pip.busy} onClick={() => { void closeVideoMeeting(); }}><CameraFloatIcon /><span>{t("meeting.camerasDetached", { count: tiles.filter((tile) => detached.has(tile.key)).length })}</span></button>
+        <button type="button" className="sion-meeting-detached" aria-label={t("camera.dockBack")} onClick={closeVideoMeeting}><CameraFloatIcon /><span>{t("meeting.camerasDetached", { count: tiles.filter((tile) => detached.has(tile.key)).length })}</span></button>
         {local && <button type="button" className="sion-meeting-detached" aria-label={t("camera.effects.title")} onClick={() => setEffectsOpen(true)}>✦</button>}
       </div>}
     </div>

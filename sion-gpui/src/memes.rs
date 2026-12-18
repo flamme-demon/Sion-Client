@@ -102,7 +102,7 @@ fn integrated_source(
                     sender
                         .send(Ok(ImageDecodee {
                             image,
-                            temps: crate::video_timing::ImageTemps {
+                            temps: crate::meme_overlay::ImageTemps {
                                 position: Duration::from_millis(frame.timestamp_ms),
                                 duree: Duration::from_secs_f64(1. / 30.),
                             },

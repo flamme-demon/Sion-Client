@@ -39,13 +39,8 @@ fn shared_e2ee_store() -> KeyProvider {
         .get_or_init(|| KeyProvider::new(e2ee_key_provider_options()))
         .clone()
 }
-use livekit::options::{AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::options::{TrackPublishOptions, VideoCodec, VideoEncoding};
 use livekit::track::VideoQuality;
-// WebRTC does not implement desktop capture on Android.
-#[cfg(not(target_os = "android"))]
-use livekit::webrtc::desktop_capturer::{
-    CaptureError, CaptureSource, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
-};
 use livekit::webrtc::video_frame::native::VideoFrameBufferExt as _;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use tauri::Emitter as _;
@@ -230,73 +225,6 @@ pub fn platform_audio_snapshot() -> Result<
     Ok((recording, playout))
 }
 
-/// Extract WebRTC ADM playout sink-input indices from pactl JSON.
-/// Test-only projection; production uses the richer adm_playout_states parser.
-#[cfg(test)]
-fn adm_playout_indices(pactl_json: &str) -> Vec<u64> {
-    adm_playout_states(pactl_json)
-        .into_iter()
-        .map(|s| s.index)
-        .collect()
-}
-
-/// ADM sink-input state for mute, corking, routing and volume diagnostics.
-/// Unexpected JSON yields None/false rather than a parsing error.
-#[derive(Debug, PartialEq, Eq)]
-struct AdmuiPlayoutState {
-    index: u64,
-    muted: bool,
-    corked: bool,
-    sink: Option<u64>,
-    media: Option<String>,
-    volume_display: Option<String>,
-}
-
-fn find_volume_display(volume: &serde_json::Value) -> Option<String> {
-    let obj = volume.as_object()?;
-    for channel in obj.values() {
-        if let Some(display) = channel.get("display").and_then(|d| d.as_str()) {
-            return Some(display.to_string());
-        }
-    }
-    None
-}
-
-fn adm_playout_states(pactl_json: &str) -> Vec<AdmuiPlayoutState> {
-    let mut out = Vec::new();
-    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(pactl_json) else {
-        return out;
-    };
-    for entry in &entries {
-        let props = entry.get("properties");
-        let is_adm = props
-            .and_then(|p| p.get("application.name"))
-            .and_then(|n| n.as_str())
-            == Some("WEBRTC VoiceEngine");
-        if !is_adm {
-            continue;
-        }
-        let Some(index) = entry.get("index").and_then(|i| i.as_u64()) else {
-            continue;
-        };
-        out.push(AdmuiPlayoutState {
-            index,
-            muted: entry.get("mute").and_then(|m| m.as_bool()).unwrap_or(false),
-            corked: entry
-                .get("corked")
-                .and_then(|c| c.as_bool())
-                .unwrap_or(false),
-            sink: entry.get("sink").and_then(|s| s.as_u64()),
-            media: props
-                .and_then(|p| p.get("media.name"))
-                .and_then(|n| n.as_str())
-                .map(|s| s.to_string()),
-            volume_display: entry.get("volume").and_then(find_volume_display),
-        });
-    }
-    out
-}
-
 /// Best-effort Linux recovery when ADM mutes its own PipeWire sink-input.
 /// Reapply unmute and log full state, including corking, routing and volume.
 /// Leave volume and corking unchanged; only unmute is the established fix.
@@ -307,80 +235,6 @@ fn ensure_playout_unmuted() {
 /// Track the last logged watchdog state to log only changes.
 /// Unmute is still reapplied on every five-second check.
 fn verifier_playout(dernier: Option<&mut String>) {
-    #[cfg(target_os = "linux")]
-    {
-        let list = std::process::Command::new("pactl")
-            .args(["-f", "json", "list", "sink-inputs"])
-            .output();
-        let Ok(list) = list else { return };
-        let states = adm_playout_states(&String::from_utf8_lossy(&list.stdout));
-        let etat = if states.is_empty() {
-            "absent".to_owned()
-        } else {
-            states
-                .iter()
-                .map(|st| {
-                    format!(
-                        "{} {} {} {:?} {:?} {:?}",
-                        st.index, st.muted, st.corked, st.sink, st.media, st.volume_display
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(";")
-        };
-        let journaliser = match dernier {
-            Some(dernier) if *dernier == etat => false,
-            Some(dernier) => {
-                *dernier = etat;
-                true
-            }
-            None => true,
-        };
-        if states.is_empty() {
-            if journaliser {
-                log::warn!("[Sion][voix-native] aucun sink-input ADM (playout absent)");
-            }
-            return;
-        }
-        for st in states {
-            if journaliser {
-                log::info!(
-                    "[Sion][voix-native] playout ADM sink-input {}: muet={} corke={} sink={:?} media={:?} volume={:?}",
-                    st.index,
-                    st.muted,
-                    st.corked,
-                    st.sink,
-                    st.media,
-                    st.volume_display,
-                );
-                if st.corked {
-                    log::warn!(
-                        "[Sion][voix-native] playout ADM {} corké (bouchonné côté système)",
-                        st.index
-                    );
-                }
-            }
-            if !st.muted {
-                continue;
-            }
-            let status = std::process::Command::new("pactl")
-                .args(["set-sink-input-mute", &st.index.to_string(), "0"])
-                .status();
-            match status {
-                Ok(s) if s.success() => {
-                    log::info!(
-                        "[Sion][voix-native] playout ADM démute (sink-input {})",
-                        st.index
-                    )
-                }
-                _ => log::warn!(
-                    "[Sion][voix-native] impossible de démuter le playout {}",
-                    st.index
-                ),
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
     let _ = dernier;
 }
 
@@ -418,11 +272,7 @@ pub fn connection_quality_str(q: &ConnectionQuality) -> &'static str {
     }
 }
 
-pub use crate::screenshare_options::{
-    ScreenShareConfig, fit_screenshare_dimensions, mic_publish_options, screenshare_config,
-    screenshare_publish_options,
-};
-
+pub use crate::screenshare_options::{ScreenShareConfig, mic_publish_options, screenshare_config};
 
 /// Feed i16 NativeAudioStream PCM into the RMS detector without allocation.
 #[cfg(test)]
@@ -645,250 +495,6 @@ struct LocalShareState {
 /// Timeout for each screen-share unpublish attempt; see stop_screensharing.
 const DELAI_DEPUBLICATION: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Pump system audio captured without Sion (f32, 48 kHz, mono, 20 ms)
-/// into an i16 native AudioFrame source. Disable processing on this loopback
-/// source to prevent echo cancellation from removing the signal itself.
-/// Stop on the flag or capture end; dropping the receiver stops draining.
-fn run_share_audio_pump(
-    rx: std::sync::mpsc::Receiver<Vec<u8>>,
-    audio_source: livekit::webrtc::audio_source::native::NativeAudioSource,
-    rt: tokio::runtime::Handle,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) {
-    use livekit::webrtc::audio_frame::AudioFrame;
-    loop {
-        if stop.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
-        }
-        let frame = match rx.recv_timeout(std::time::Duration::from_millis(50)) {
-            Ok(f) => f,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        };
-        if frame.len() < 3840 {
-            continue;
-        }
-        let mut samples = Vec::with_capacity(960);
-        for chunk in frame[..3840].chunks_exact(4) {
-            let s = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-            samples.push((s.clamp(-1.0, 1.0) * 32767.0) as i16);
-        }
-        let af = AudioFrame {
-            data: std::borrow::Cow::Owned(samples),
-            sample_rate: 48000,
-            num_channels: 1,
-            samples_per_channel: 960,
-        };
-        let _ = rt.block_on(audio_source.capture_frame(&af));
-    }
-    log::info!("[Sion][voix-native] pompe audio du partage terminée");
-}
-
-/// Capture on the owning DesktopCapturer thread and feed the published VideoSource.
-/// Convert DesktopFrame BGRA to I420 with SIMD libyuv: despite its name,
-/// argb_to_i420 reads BGRA in this binding, as verified by tests.
-/// Stop on request or permanent failure such as portal rejection.
-#[cfg(not(target_os = "android"))]
-fn run_share_capture(
-    mut capturer: DesktopCapturer,
-    source: CaptureSource,
-    video_source: livekit::webrtc::video_source::native::NativeVideoSource,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    config: ScreenShareConfig,
-    ready_tx: std::sync::mpsc::SyncSender<Result<(), String>>,
-    capture_armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    capture_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    app: Option<tauri::AppHandle<crate::TauriRuntime>>,
-) {
-    use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
-    // Capture statistics distinguish a slow source from costly conversion.
-    let mut captured: u64 = 0;
-    let mut conv_ms_total: u128 = 0;
-    let mut stat_since = std::time::Instant::now();
-    let mut temp_errors: u64 = 0;
-    // If no first frame arrives before the timeout, abandon capture. A crashed portal
-    // may otherwise produce temporary WebRTC errors forever. Allow time for screen selection.
-    const DELAI_PREMIERE_IMAGE: std::time::Duration = std::time::Duration::from_secs(120);
-    let debut_capture = std::time::Instant::now();
-    let mut premiere_image = false;
-    // Shared-screen geometry already announced to the cursor overlay.
-    let mut geometrie_annoncee: Option<(i32, i32, i32, i32)> = None;
-    let stop_cb = std::sync::Arc::clone(&stop);
-    let capture_armed_outer = std::sync::Arc::clone(&capture_armed);
-    let mut ready_tx = Some(ready_tx);
-    // This callback enters Rust from libwebrtc C++. Catch panics at the boundary:
-    // unwinding through C++ aborts the process (Windows fastfail 0xC0000409).
-    // Treat a panic as a logged capture failure and unpublish the share cleanly.
-    capturer.start_capture(Some(source), move |result| {
-        let guarded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let sans_reponse = matches!(result, Err(CaptureError::Temporary))
-                && !premiere_image
-                && debut_capture.elapsed() >= DELAI_PREMIERE_IMAGE;
-            let frame = match result {
-                Ok(f) => f,
-                Err(CaptureError::Temporary) if !sans_reponse => {
-                    temp_errors += 1;
-                    if temp_errors == 1 || temp_errors % 150 == 0 {
-                        log::info!(
-                            "[Sion][voix-native] capture écran en attente de première image ({} erreurs temporaires)",
-                            temp_errors
-                        );
-                    }
-                    return;
-                }
-                Err(_) => {
-                    let raison = if sans_reponse {
-                        log::warn!(
-                            "[Sion][voix-native] aucune image en {} s : le sélecteur d'écran n'a jamais répondu — arrêt",
-                            DELAI_PREMIERE_IMAGE.as_secs()
-                        );
-                        "Le sélecteur d'écran n'a jamais répondu : partage arrêté, réessayez"
-                    } else {
-                        log::warn!("[Sion][voix-native] capture écran en erreur permanente — arrêt");
-                        "La capture d'écran s'est interrompue"
-                    };
-                    capture_failed.store(true, std::sync::atomic::Ordering::Release);
-                    stop_cb.store(true, std::sync::atomic::Ordering::Relaxed);
-                    if let Some(tx) = ready_tx.take() {
-                        let _ = tx.send(Err(
-                            "KDE/Wayland n'a fourni aucune image (sélection annulée ou source invalide)"
-                                .to_string(),
-                        ));
-                    }
-                    if capture_armed.load(std::sync::atomic::Ordering::Acquire) {
-                        if let Some(app) = app.as_ref() {
-                            let _ = app.emit(
-                                "voice-native-local-share-failed",
-                                &serde_json::json!({ "reason": raison }),
-                            );
-                        }
-                    }
-                    return;
-                }
-            };
-            premiere_image = true;
-            // On Wayland, frame geometry identifies the screen selected by the portal.
-            // Position the cursor overlay accordingly; see GeometrieEcran.
-            let geometrie = (frame.left(), frame.top(), frame.width(), frame.height());
-            if geometrie_annoncee != Some(geometrie) {
-                geometrie_annoncee = Some(geometrie);
-                #[cfg(not(target_os = "android"))]
-                crate::cursor_overlay::cursor_overlay_set_shared_geometry(Some(
-                    crate::cursor_overlay::GeometrieEcran {
-                        x: geometrie.0,
-                        y: geometrie.1,
-                        largeur: geometrie.2,
-                        hauteur: geometrie.3,
-                    },
-                ));
-            }
-            let (w, h) = (frame.width().max(0) as u32, frame.height().max(0) as u32);
-            if w < 2 || h < 2 {
-                return;
-            }
-            // Preserve the source aspect ratio within menu bounds; I420 requires even dimensions.
-            let (cw, ch) = fit_screenshare_dimensions(w, h, config);
-            // Check stride conversion and all buffer-size arithmetic. Negative native strides
-            // can become huge unsigned values, and release overflow could bypass the size guard
-            // and let argb_to_i420 read out of bounds. Reject the frame on any invalid value.
-            // Use try_from because native stride types differ by platform.
-            let Ok(src_stride) = usize::try_from(frame.stride()) else {
-                return;
-            };
-            if src_stride == 0 {
-                return;
-            }
-            let Some(needed) = (h as usize)
-                .checked_sub(1)
-                .and_then(|rows| rows.checked_mul(src_stride))
-                .and_then(|base| (w as usize).checked_mul(4).and_then(|last| base.checked_add(last)))
-            else {
-                return;
-            };
-            if src_stride < (w as usize) * 4 || frame.data().len() < needed {
-                return;
-            }
-            let t0 = std::time::Instant::now();
-            let mut i420 = I420Buffer::with_strides(w, h, w, (w + 1) / 2, (w + 1) / 2);
-            let (sy, su, sv) = i420.strides();
-            let (dy, du, dv) = i420.data_mut();
-            livekit::webrtc::native::yuv_helper::argb_to_i420(
-                frame.data(),
-                src_stride as u32,
-                dy,
-                sy,
-                du,
-                su,
-                dv,
-                sv,
-                w as i32,
-                h as i32,
-            );
-            if cw != w || ch != h {
-                i420 = i420.scale(cw as i32, ch as i32);
-            }
-            let vf = VideoFrame::new(VideoRotation::VideoRotation0, i420);
-            video_source.capture_frame(&vf);
-            // Publish only after receiving a real frame, avoiding a black SFU track
-            // when the portal restores a stale source or the user cancels selection.
-            if let Some(tx) = ready_tx.take() {
-                let _ = tx.send(Ok(()));
-            }
-            captured += 1;
-            conv_ms_total += t0.elapsed().as_millis();
-            if stat_since.elapsed().as_secs() >= 30 {
-                let secs = stat_since.elapsed().as_secs_f64();
-                log::info!(
-                    "[Sion][voix-native] partage local : {:.1} im/s capturées, conv {}ms",
-                    captured as f64 / secs,
-                    conv_ms_total / captured.max(1) as u128
-                );
-                captured = 0;
-                conv_ms_total = 0;
-                stat_since = std::time::Instant::now();
-            }
-        }));
-        if let Err(payload) = guarded {
-            let cause = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "panique sans message".to_string());
-            log::error!(
-                "[Sion][voix-native] panique dans la capture d'écran — partage interrompu : {}",
-                cause
-            );
-            capture_failed.store(true, std::sync::atomic::Ordering::Release);
-            stop_cb.store(true, std::sync::atomic::Ordering::Relaxed);
-            if capture_armed.load(std::sync::atomic::Ordering::Acquire) {
-                if let Some(app) = app.as_ref() {
-                    let _ = app.emit(
-                        "voice-native-local-share-failed",
-                        &serde_json::json!({
-                            "reason": "La capture d'écran s'est interrompue"
-                        }),
-                    );
-                }
-            }
-        }
-    });
-    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-        capturer.capture_frame();
-        std::thread::sleep(std::time::Duration::from_secs_f64(
-            1.0 / config.framerate as f64,
-        ));
-    }
-    if !capture_armed_outer.load(std::sync::atomic::Ordering::Acquire) {
-        // On first-frame timeout, portal callbacks may still access the capturer
-        // from their private GLib context. Retain it rather than cause a use-after-free.
-        std::mem::forget(capturer);
-        log::warn!(
-            "[Sion][voix-native] capture écran abandonnée avant publication — capturer conservé"
-        );
-    }
-    log::info!("[Sion][voix-native] thread de capture écran terminé");
-}
-
 /// Sample every 32nd luma byte for change detection; pure and tested.
 fn y_samples(y: &[u8]) -> Vec<u8> {
     y.iter().step_by(32).copied().collect()
@@ -1020,70 +626,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Adapt a decoded frame for the embedded EGL renderer without copying.
-/// The rendering thread reads libwebrtc's I420 planes directly.
-/// No JPEG encoding, socket transfer or luma-change scan is needed on this path.
-struct I420Planes(livekit::webrtc::video_frame::I420Buffer);
-
-impl crate::native_video_surface::PlanarFrame for I420Planes {
-    fn dimensions(&self) -> (u32, u32) {
-        use livekit::webrtc::video_frame::VideoBuffer as _;
-        (self.0.width(), self.0.height())
-    }
-
-    fn planes(&self) -> (&[u8], &[u8], &[u8]) {
-        self.0.data()
-    }
-
-    fn strides(&self) -> (u32, u32, u32) {
-        self.0.strides()
-    }
-}
-
-fn convert_to_native_surface(
-    sender: String,
-    frame: livekit::webrtc::video_frame::BoxVideoFrame,
-    mut scratch: Vec<u8>,
-) -> Vec<u8> {
-    let buf = frame.buffer.as_ref();
-    let (sw, sh) = (buf.width(), buf.height());
-    // Skip conversion when no native consumer is visible. The next frame seeds
-    // the surface once bounds exist; bounds already combine embedded views and PIP.
-    let Some((dw, dh)) = crate::native_video_surface::preferred_frame_dimensions(&sender, sw, sh)
-    else {
-        return scratch;
-    };
-    if dw == 0 || dh == 0 {
-        return scratch;
-    }
-    // Announce source dimensions to preserve the DOM aspect ratio. Reporting
-    // downscaled dimensions would create a sizing feedback loop and oscillation.
-    crate::native_video_surface::announce_source_dimensions(&sender, sw, sh);
-    let mut i420 = buf.to_i420();
-    // Downscale I420 before uploading to the GPU, even in planar mode.
-    // The shader handles the final fit within the visible rectangle.
-    if dw != sw || dh != sh {
-        i420 = i420.scale(dw as i32, dh as i32);
-    }
-    // EGL converts YUV to RGB in the fragment shader, avoiding CPU I420ToARGB
-    // and uploading 1.5 bytes per pixel instead of four.
-    if crate::native_video_surface::prefers_planar(&sender) {
-        crate::native_video_surface::on_planar_frame(sender, Box::new(I420Planes(i420)));
-        return scratch;
-    }
-    // Cairo ARgb32 and GDI expect BGRA bytes on little-endian systems.
-    // libyuv's ARGB binding produces this order, as verified by tests.
-    scratch.resize(dw as usize * dh as usize * 4, 0);
-    i420.to_argb(
-        livekit::webrtc::video_frame::VideoFormatType::ARGB,
-        &mut scratch,
-        dw * 4,
-        dw as i32,
-        dh as i32,
-    );
-    crate::native_video_surface::on_frame(sender, dw, dh, scratch).unwrap_or_default()
-}
-
 static VIDEO_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static VIDEO_GENERATIONS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, u64>>> =
     std::sync::OnceLock::new();
@@ -1133,13 +675,6 @@ fn spawn_video_pump(
         // Count incoming decoded frames separately from emitted frames to reveal SFU throttling.
         let mut stat_arrived: u64 = 0;
         let mut stat_since = tokio::time::Instant::now();
-        // attach sets availability once at startup, before pumps exist;
-        // rendering mode stays stable throughout the share.
-        let native_mode = crate::native_video_surface::replaces_legacy_transport();
-        // Native mode: one conversion in flight with a recycled BGRA buffer.
-        let mut native_pending: Option<tokio::task::JoinHandle<Vec<u8>>> = None;
-        let mut native_scratch: Vec<u8> = Vec::new();
-        let mut native_count: u64 = 0;
         loop {
             tokio::select! {
                 _ = &mut stop => break,
@@ -1148,15 +683,7 @@ fn spawn_video_pump(
                     stat_arrived += 1;
                     latest = Some(frame);
                 }
-                // Collect the native conversion as soon as it completes. Polling a mutable
-                // JoinHandle in select is cancellation-safe; the task survives other selected branches.
-                recycled = async { native_pending.as_mut().unwrap().await },
-                    if native_pending.is_some() =>
-                {
-                    native_pending = None;
-                    native_scratch = recycled.unwrap_or_default();
-                }
-                _ = ticker.tick(), if !native_mode => {
+                _ = ticker.tick() => {
                     // Collect the previous encoding result without waiting.
                     if let Some(h) = pending.take() {
                         if h.is_finished() {
@@ -1261,37 +788,6 @@ fn spawn_video_pump(
                     }
                 }
             }
-            // Native mode starts the latest frame immediately after the previous conversion.
-            // A JPEG-budget ticker would cap throughput and beat against GTK's 16 ms drain.
-            // Keeping only the latest frame prevents any backlog.
-            if native_mode && native_pending.is_none() {
-                if let Some(frame) = latest.take() {
-                    let target = sender.clone();
-                    let buffer = std::mem::take(&mut native_scratch);
-                    native_pending = Some(tokio::task::spawn_blocking(move || {
-                        convert_to_native_surface(target, frame, buffer)
-                    }));
-                    native_count += 1;
-                    if native_count == 1 {
-                        log::info!(
-                            "[Sion][voix-native] frames vidéo {} en surface native (sans JPEG ni ticker)",
-                            sender
-                        );
-                    }
-                    if stat_since.elapsed().as_secs() >= 30 {
-                        let secs = stat_since.elapsed().as_secs_f64();
-                        log::info!(
-                            "[Sion][voix-native] vidéo {} : reçues {:.1} im/s, converties {:.1} im/s (surface native)",
-                            sender,
-                            stat_arrived as f64 / secs,
-                            native_count as f64 / secs
-                        );
-                        stat_arrived = 0;
-                        native_count = 0;
-                        stat_since = tokio::time::Instant::now();
-                    }
-                }
-            }
         }
         // A replacement camera or republished track may already use this key.
         // The old pump must not clear its replacement's surface or latest frame.
@@ -1300,7 +796,6 @@ fn spawn_video_pump(
         generations.remove(&sender);
         drop(generations);
         log::info!("[Sion][voix-native] fin de partage {}", sender);
-        crate::native_video_surface::remove(&sender);
         crate::native_video_transport::remove(&sender);
         let _ = app.emit(
             "voice-native-frame-stopped",
@@ -1536,13 +1031,6 @@ impl LiveKitEngine {
     pub fn switch_audio_device(&self, kind: &str, id: &str) -> Result<(), String> {
         let capture_sequence_before = sion_native_audio::capture_level().0;
         let republish_microphone;
-        #[cfg(target_os = "linux")]
-        let previous_input = self
-            .audio_devices
-            .lock()
-            .map_err(|e| e.to_string())?
-            .0
-            .clone();
         {
             let guard = self.audio.lock().map_err(|e| e.to_string())?;
             let audio = guard.as_ref().ok_or("audio natif non démarré")?;
@@ -1606,36 +1094,6 @@ impl LiveKitEngine {
         if kind == "input" {
             if republish_microphone {
                 if let Err(error) = self.publish_microphone() {
-                    #[cfg(target_os = "linux")]
-                    {
-                        // The settings UI keeps its old selection on failure;
-                        // restore that actual device as well, without recursion.
-                        let rollback = (|| -> Result<(), String> {
-                            {
-                                let guard = self.audio.lock().map_err(|e| e.to_string())?;
-                                let audio = guard.as_ref().ok_or("audio natif non démarré")?;
-                                let device = list_recording_devices(audio)
-                                    .into_iter()
-                                    .find(|d| {
-                                        if previous_input.is_empty() {
-                                            d.index == 0
-                                        } else {
-                                            d.id.as_str() == previous_input
-                                        }
-                                    })
-                                    .ok_or("microphone précédent indisponible")?;
-                                audio
-                                    .switch_recording_device(&device.id)
-                                    .map_err(|e| e.to_string())?;
-                                self.audio_devices.lock().map_err(|e| e.to_string())?.0 =
-                                    previous_input;
-                            }
-                            self.publish_microphone()
-                        })();
-                        if let Err(rollback_error) = rollback {
-                            log::warn!("[Sion][voix-native] retour au micro précédent échoué: {rollback_error}");
-                        }
-                    }
                     return Err(error);
                 }
             }
@@ -1685,7 +1143,6 @@ impl LiveKitEngine {
                 log::warn!("[Sion][voix-native] pré-initialisation capture ADM: {e}");
                 // On Android, initialization failure means permission or device unavailability.
                 // Publishing anyway can crash OpenSLESRecorder::StartRecording on a missing recorder.
-                #[cfg(target_os = "android")]
                 return Err(format!("micro indisponible (autorisation refusée ?) : {e}"));
             }
             // Retry within a global deadline while enumeration still exposes partial or zero GUIDs.
@@ -1829,40 +1286,9 @@ impl LiveKitEngine {
             // Stop capture through the local audio handle before it is stored in the guard.
             let _ = audio.stop_recording();
         }
-        #[cfg(not(target_os = "android"))]
-        crate::transcribe::note_native_mic_enabled(
-            !self.mic_muted.load(std::sync::atomic::Ordering::Relaxed),
-        );
         // Retain the ADM for the whole session. Dropping its final reference here
         // can tear down playout shortly after join while frames continue arriving.
         *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
-        #[cfg(target_os = "linux")]
-        if !self.mic_muted.load(std::sync::atomic::Ordering::Relaxed) {
-            let selected_input = self
-                .audio_devices
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .0
-                .clone();
-            let selected_name = if selected_input.is_empty() {
-                None
-            } else {
-                let selected_name = self
-                    .audio
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .and_then(|audio| {
-                        list_recording_devices(audio)
-                            .into_iter()
-                            .find(|device| device.id.as_str() == selected_input)
-                            .map(|device| device.name.clone())
-                    })
-                    .ok_or("microphone natif mémorisé introuvable")?;
-                Some(selected_name)
-            };
-            crate::route_native_microphone(selected_name.as_deref())?;
-        }
         // Unmute if the ADM has already muted itself.
         ensure_playout_unmuted();
         Ok(())
@@ -1965,7 +1391,6 @@ impl LiveKitEngine {
     pub fn preview_camera(
         &self,
         device: crate::camera_capture::CameraDevice,
-        ffmpeg: &str,
     ) -> Result<CameraState, String> {
         if !self.is_connected() {
             return Err("Rejoins un salon vocal pour utiliser la caméra.".into());
@@ -1983,7 +1408,7 @@ impl LiveKitEngine {
             "camera",
             livekit::webrtc::video_source::RtcVideoSource::Native(source.clone()),
         );
-        let capture = crate::camera_capture::CameraCapture::start(device, ffmpeg, source)?;
+        let capture = crate::camera_capture::CameraCapture::start(device, source)?;
         self.track_remote_video(crate::camera_capture::PREVIEW_KEY.into(), track.rtc_track());
         *self.local_camera.lock().unwrap_or_else(|e| e.into_inner()) = Some(LocalCameraState {
             capture,
@@ -2150,163 +1575,8 @@ impl LiveKitEngine {
             .unwrap_or(false)
     }
 
-    /// Start local screen capture and publish a Screenshare track; repeated calls are no-ops.
-    /// The default captures the primary screen with its cursor. with_audio=false
-    /// publishes video only, so viewers see the share as having no audio.
-    #[cfg(not(target_os = "android"))]
-    pub fn start_screensharing(
-        &self,
-        source_id: Option<u64>,
-        with_audio: bool,
-        config: ScreenShareConfig,
-        video_codec: &str,
-    ) -> Result<bool, String> {
-        // Requires a Tokio context, like set_deafened.
-        let _rt_enter = self.rt.enter();
-        if self.is_screensharing() {
-            return Ok(self
-                .local_share
-                .lock()
-                .map(|share| share.as_ref().and_then(|s| s.audio_sid.as_ref()).is_some())
-                .unwrap_or(false));
-        }
-        let room_guard = self.room.lock().unwrap_or_else(|e| e.into_inner());
-        let room = room_guard.as_ref().ok_or("pas de session SFU")?;
-        // Log each capture-start boundary. C++ aborts may produce no usable stack,
-        // so the final trace identifies the call reached before failure.
-        log::info!("[Sion][voix-native] partage : création du capturer");
-        let mut opts = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
-        opts.set_include_cursor(true);
-        let capturer =
-            DesktopCapturer::new(opts).ok_or("capture d'écran indisponible (portail Wayland ?)")?;
-        log::info!("[Sion][voix-native] partage : capturer créé, énumération des sources");
-        let sources = capturer.get_source_list();
-        log::info!(
-            "[Sion][voix-native] partage : {} source(s) énumérée(s)",
-            sources.len()
-        );
-        for listed in &sources {
-            log::info!(
-                "[Sion][voix-native] source écran candidate {} (\"{}\", display_id={})",
-                listed.id(),
-                listed.title(),
-                listed.display_id()
-            );
-        }
-        let source = match source_id {
-            Some(wanted) => sources
-                .iter()
-                .find(|s| s.id() == wanted)
-                .cloned()
-                .ok_or_else(|| format!("source de capture {} introuvable", wanted))?,
-            None => sources
-                .into_iter()
-                .next()
-                .ok_or("aucun écran détecté pour le partage")?,
-        };
-        log::info!(
-            "[Sion][voix-native] partage local : source {} (\"{}\")",
-            source.id(),
-            source.title()
-        );
-        // Constrain cursor positions to the selected screen; normalized share
-        // coordinates must not be stretched across the entire virtual desktop.
-        crate::cursor_overlay::cursor_overlay_set_shared_screen(Some(source.id()));
-        // Use a screencast source so the SFU optimizes screen content; dimensions follow frames.
-        let video_source = livekit::webrtc::video_source::native::NativeVideoSource::new(
-            livekit::webrtc::video_source::VideoResolution {
-                width: config.max_width,
-                height: config.max_height,
-            },
-            true,
-        );
-        let track = LocalVideoTrack::create_video_track(
-            "screen-share",
-            livekit::webrtc::video_source::RtcVideoSource::Native(video_source.clone()),
-        );
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let capture_armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let capture_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // Do not wait for the first-frame signal while holding the engine.
-        // Portal selection can take 60 seconds; synchronous voice commands would freeze the UI.
-        // Report later portal failures through local-share-failed and unpublish asynchronously.
-        let (ready_tx, _ready_rx) = std::sync::mpsc::sync_channel(1);
-        let stop_thread = std::sync::Arc::clone(&stop);
-        let armed_thread = std::sync::Arc::clone(&capture_armed);
-        let failed_thread = std::sync::Arc::clone(&capture_failed);
-        let app = self
-            .event_app
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        log::info!("[Sion][voix-native] partage : démarrage du fil de capture");
-        std::thread::Builder::new()
-            .name("sion-share-capture".into())
-            .spawn(move || {
-                run_share_capture(
-                    capturer,
-                    source,
-                    video_source,
-                    stop_thread,
-                    config,
-                    ready_tx,
-                    armed_thread,
-                    failed_thread,
-                    app,
-                );
-            })
-            .map_err(|e| format!("thread capture: {}", e))?;
-        log::info!("[Sion][voix-native] partage : publication de la piste vidéo");
-        let publication = match self.rt.block_on(room.local_participant().publish_track(
-            LocalTrack::Video(track),
-            screenshare_publish_options(config.max_bitrate, config.framerate, video_codec),
-        )) {
-            Ok(publication) => publication,
-            Err(e) => {
-                stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                return Err(format!("publish partage: {}", e));
-            }
-        };
-        let sid = publication.sid();
-        log::info!("[Sion][voix-native] partage local publié sid={}", sid);
-        // Publish system audio only when requested; absent ScreenshareAudio tells viewers
-        // that the share has no audio, matching the JS path.
-        let mut audio_pump: Option<std::thread::JoinHandle<()>> = None;
-        let audio_sid = if with_audio {
-            match Self::start_share_audio(self.rt.handle(), room, &stop) {
-                Ok(Some((sid, pump))) => {
-                    audio_pump = Some(pump);
-                    Some(sid)
-                }
-                Ok(None) => None,
-                Err(e) => {
-                    log::warn!("[Sion][voix-native] son du partage indisponible: {}", e);
-                    None
-                }
-            }
-        } else {
-            log::info!("[Sion][voix-native] partage local sans le son (opt-out)");
-            None
-        };
-        let audio_published = audio_sid.is_some();
-        *self.local_share.lock().unwrap_or_else(|e| e.into_inner()) = Some(LocalShareState {
-            stop: std::sync::Arc::clone(&stop),
-            video_sid: sid,
-            audio_sid,
-            audio_pump,
-        });
-        // Subsequent failures notify the frontend to reset its button and unpublish tracks.
-        capture_armed.store(true, std::sync::atomic::Ordering::Release);
-        if capture_failed.load(std::sync::atomic::Ordering::Acquire) {
-            self.stop_screensharing()?;
-            return Err("la capture d'écran s'est interrompue pendant la publication".to_string());
-        }
-        Ok(audio_published)
-    }
-
     /// Android currently receives screen shares but does not transmit them.
     /// MediaProjection support is planned in docs/plan-android-2.1.md.
-    #[cfg(target_os = "android")]
     pub fn start_screensharing(
         &self,
         _source_id: Option<u64>,
@@ -2330,9 +1600,6 @@ impl LiveKitEngine {
             return Ok(());
         };
         state.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        // Stop system capture first so its channel closes and the pump exits promptly.
-        #[cfg(not(target_os = "android"))]
-        crate::system_audio::system_audio_stop();
         // Join the audio pump before unpublishing. Its final push must not access
         // a destroyed AudioTransportImpl or race microphone AudioSendStream delivery.
         if let Some(pump) = state.audio_pump.take() {
@@ -2373,60 +1640,6 @@ impl LiveKitEngine {
         }
         log::info!("[Sion][voix-native] partage local arrêté");
         Ok(())
-    }
-
-    /// Capture system audio and publish ScreenshareAudio; return its SID or an error.
-    /// The caller may continue with video only. Disable processing on loopback
-    /// audio so echo cancellation does not remove the captured signal.
-    #[cfg(not(target_os = "android"))]
-    pub fn start_share_audio(
-        rt: &tokio::runtime::Handle,
-        room: &Room,
-        stop: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Option<(TrackSid, std::thread::JoinHandle<()>)>, String> {
-        use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
-        crate::system_audio::system_audio_start(None).map_err(|e| format!("capture: {}", e))?;
-        let rx = crate::system_audio::system_audio_subscribe()
-            .ok_or_else(|| "plateforme non supportée".to_string())?;
-        let audio_source = livekit::webrtc::audio_source::native::NativeAudioSource::new(
-            AudioSourceOptions {
-                echo_cancellation: false,
-                noise_suppression: false,
-                auto_gain_control: false,
-            },
-            48000,
-            1,
-            100,
-        );
-        let track = LocalAudioTrack::create_audio_track(
-            "screen-share-audio",
-            RtcAudioSource::Native(audio_source.clone()),
-        );
-        let sid = rt
-            .block_on(room.local_participant().publish_track(
-                LocalTrack::Audio(track),
-                TrackPublishOptions {
-                    source: TrackSource::ScreenshareAudio,
-                    dtx: false,
-                    red: false,
-                    ..Default::default()
-                },
-            ))
-            .map_err(|e| format!("publish son du partage: {}", e))?
-            .sid();
-        log::info!(
-            "[Sion][voix-native] son du partage local publié sid={}",
-            sid
-        );
-        let stop_thread = std::sync::Arc::clone(stop);
-        let rt_thread = rt.clone();
-        let pump = std::thread::Builder::new()
-            .name("sion-share-audio".into())
-            .spawn(move || {
-                run_share_audio_pump(rx, audio_source, rt_thread, stop_thread);
-            })
-            .map_err(|e| format!("thread audio: {}", e))?;
-        Ok(Some((sid, pump)))
     }
 
     /// Read the level from the actual WebRTC capture, without opening a second
@@ -2582,9 +1795,6 @@ impl LiveKitEngine {
     pub fn set_microphone_enabled(&self, enabled: bool) -> Result<(), String> {
         self.mic_muted
             .store(!enabled, std::sync::atomic::Ordering::Relaxed);
-        // Mute the native transcription tap immediately; transcribe.rs closes its current segment.
-        #[cfg(not(target_os = "android"))]
-        crate::transcribe::note_native_mic_enabled(enabled);
         let track = self
             .mic_track
             .lock()
@@ -3454,8 +2664,6 @@ impl VoiceEngine for LiveKitEngine {
             "[Sion][voix-native] session SFU établie en {}ms (signal+PC+data-channel)",
             t0.elapsed().as_millis()
         );
-        // Prioritize call encoding and networking under heavy Windows game load; see priorite_appel.rs.
-        crate::priorite_appel::entrer();
         let identity = room.local_participant().identity().to_string();
         self.deafened
             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -3503,14 +2711,11 @@ impl VoiceEngine for LiveKitEngine {
             .take()
         {
             share.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            #[cfg(not(target_os = "android"))]
-            crate::system_audio::system_audio_stop();
         }
         let room = self.room.lock().map(|mut g| g.take()).unwrap_or(None);
         if let Some(room) = room {
             let _ = self.rt.block_on(room.close());
         }
-        crate::priorite_appel::sortir();
         // Close video stop channels; frame-stopped events are emitted before ADM teardown.
         for (_, stop) in self
             .video_stops
@@ -3525,8 +2730,6 @@ impl VoiceEngine for LiveKitEngine {
         *self.audio.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.mic_sid.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.mic_track.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        #[cfg(not(target_os = "android"))]
-        crate::transcribe::note_native_mic_enabled(false);
         *self
             .local_meter_stop
             .lock()
@@ -4110,53 +3313,6 @@ mod tests {
         );
         // An empty window leaves state unchanged and must not divide by zero.
         assert_eq!(adapt_budget(&start, 0, 0), start);
-    }
-    #[test]
-    fn adm_playout_indices_filtre_livraison() {
-        let fixture = r#"[
-            {"index": 11, "properties": {"application.name": "Firefox"}},
-            {"index": 22, "properties": {"application.name": "WEBRTC VoiceEngine", "media.name": "playStream"}},
-            {"index": 33, "properties": {"application.name": "WEBRTC VoiceEngine", "media.name": "recStream"}},
-            {"index": 44, "properties": {}},
-            {"index": "nan", "properties": {"application.name": "WEBRTC VoiceEngine"}}
-        ]"#;
-        assert_eq!(adm_playout_indices(fixture), vec![22, 33]);
-        assert!(adm_playout_indices("pas du json").is_empty());
-        assert!(adm_playout_indices("{}").is_empty());
-    }
-
-    #[test]
-    fn adm_playout_states_rapporte_muet_bouche_routage() {
-        let fixture = r#"[
-            {"index": 11, "mute": false, "properties": {"application.name": "Firefox"}},
-            {"index": 22, "mute": true, "corked": false, "sink": 31,
-             "volume": {"front-left": {"value": 65536, "display": "100%"}},
-             "properties": {"application.name": "WEBRTC VoiceEngine", "media.name": "playStream"}},
-            {"index": 33, "mute": false, "corked": true, "sink": 117,
-             "properties": {"application.name": "WEBRTC VoiceEngine", "media.name": "recStream"}},
-            {"index": 44, "properties": {"application.name": "WEBRTC VoiceEngine"}}
-        ]"#;
-        let states = adm_playout_states(fixture);
-        assert_eq!(states.len(), 3);
-        assert_eq!(
-            states[0],
-            AdmuiPlayoutState {
-                index: 22,
-                muted: true,
-                corked: false,
-                sink: Some(31),
-                media: Some("playStream".to_string()),
-                volume_display: Some("100%".to_string()),
-            }
-        );
-        assert_eq!(states[1].index, 33);
-        assert!(!states[1].muted);
-        assert!(states[1].corked);
-        assert_eq!(states[1].sink, Some(117));
-        // Ignore entries without an index.
-        assert_eq!(states[2].index, 44);
-        assert!(!states[2].muted);
-        assert!(adm_playout_states("pas du json").is_empty());
     }
 
     #[test]

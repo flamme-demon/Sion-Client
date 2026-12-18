@@ -170,8 +170,8 @@ def exercise(window, process, log, destination):
         f.xdo("mouseup", 1)
         time.sleep(settle)
 
-    def click_zoom(fraction):
-        b = f.bounds("board-trim-zoom")
+    def click_track(fraction):
+        b = f.bounds("board-trim-lane")
         f.point(b[0]+b[2]*fraction, b[1]+b[3]/2)
         f.xdo("click", 1)
         time.sleep(.25)
@@ -461,7 +461,7 @@ def exercise(window, process, log, destination):
             assert abs(dialog[2] - 780) <= 2, dialog
             footer = stable("publish-import")
             assert footer[1] + footer[3] <= dialog[1] + dialog[3] + 1, ("Le pied du mème déborde", footer, dialog)
-            drag("board-trim-right-overview", 900)
+            drag("board-trim-right", 900)
             assert trim()["end"] <= 10.001, ("Sélection au-delà de 10 s", trim())
             time.sleep(.3)
             f.capture("import-memeboard-trimmer")
@@ -474,7 +474,7 @@ def exercise(window, process, log, destination):
                 "Champs numériques du son encore visibles"
             wave = trim().get("wave") or {}
             assert wave.get("buckets") == 600 and wave.get("loud", 0) > 300, ("Forme d’onde vide", wave)
-            drag("board-trim-right-overview", 900)
+            drag("board-trim-right", 900)
             assert trim()["end"] <= 20.001, ("Sélection au-delà de 20 s", trim())
             assert trim()["over"] is False
             if kept_original:
@@ -487,9 +487,9 @@ def exercise(window, process, log, destination):
                 original_clip = Path(draft()["prepared_key"])
                 assert original_clip.read_bytes() == Path(draft()["source_staged"]).read_bytes(), \
                     "Un clip complet ≤ 20 s/≤ 1 Mio est réencodé"
-            drag_until("board-trim-right-overview", -55,
+            drag_until("board-trim-right", -55,
                        lambda: draft().get("prepared_key") is None,
-                       "La sélection garde un clip périmé") if kept_original else drag("board-trim-right-overview", -55)
+                       "La sélection garde un clip périmé") if kept_original else drag("board-trim-right", -55)
             if kept_original:
                 f.wait(lambda: not original_clip.exists(), "Le clip périmé n’est pas supprimé")
             f.capture("import-"+panel+"-selection")
@@ -532,7 +532,7 @@ def exercise(window, process, log, destination):
                 click("listen-import", "board-import-dialog")
             else:
                 before = trim()
-                click("board-trim-selection", "board-import-dialog")
+                click("board-trim-play", "board-import-dialog")
                 f.wait(lambda: (f.profile/"preview-sound-audition.json").exists(), "Préécoute absente")
                 proof = f.load("preview-sound-audition.json")
                 assert proof["local"] is True, ("Préécoute non locale", proof)
@@ -632,12 +632,15 @@ def exercise(window, process, log, destination):
         f.wait(lambda: trim().get("peaks") == "ready", "Forme d’onde non décodée")
         assert abs(trim()["duration"]-60) < .1, trim()
         assert trim()["start"] == 0 and abs(trim()["end"]-20) < .001, trim()
-        f.wait(lambda: "board-trim-zoom" in layout(), "Zoom absent sur une source longue")
+        # Une seule piste (toute la source) sous sa mini-carte, plus de zoom fixe.
+        f.wait(lambda: "board-trim-lane" in layout() and "board-trim-overview" in layout(), "Piste ou mini-carte absente")
+        assert "board-trim-zoom" not in layout(), "Ancienne piste de zoom encore affichée"
+        assert trim()["view"] == [0, 60] or abs(trim()["view"][1]-60) < .1, trim()
         assert "board-import-start" not in layout() and "board-import-end" not in layout(), \
             "Champs numériques du son encore visibles"
-        lane = f.bounds("board-trim-overview")
-        zoom_lane = f.bounds("board-trim-zoom")
-        assert lane[2] > 300 and abs(zoom_lane[2]-lane[2]) <= 1, (lane, zoom_lane)
+        lane = f.bounds("board-trim-lane")
+        minimap = f.bounds("board-trim-overview")
+        assert lane[2] > 300 and abs(minimap[2]-lane[2]) <= 1, (lane, minimap)
         wave = trim()["wave"]
         assert wave["buckets"] == 600 and wave["loud"] > 300 and wave["level"] > .2, wave
         f.capture("import-sound-trimmer"+lang)
@@ -685,8 +688,8 @@ def exercise(window, process, log, destination):
         else:
             raise AssertionError("Fenêtre non restaurée")
 
-        # Curseur placé dans le zoom, puis « Fixer le début ».
-        click_zoom(.5)
+        # Curseur posé d'un clic dans la piste, puis « Début ici ».
+        click_track(.25)
         f.wait(lambda: trim().get("cursor") is not None, "Clic zoom sans curseur")
         cursor = trim()["cursor"]
         assert 12 <= cursor <= 18, cursor
@@ -695,9 +698,9 @@ def exercise(window, process, log, destination):
         fixed = trim()
         assert fixed["readout"].startswith(mmss(fixed["start"])+"–"), (fixed["readout"], fixed["start"])
 
-        # Glisser la poignée gauche du zoom : start, readout et payload.
+        # Glisser la poignée gauche : start, readout et payload.
         before = trim()
-        drag("board-trim-left-zoom", 42)
+        drag("board-trim-left", 20)
         after = trim()
         assert after["start"] > before["start"] + 1.0, ("poignée gauche", before, after)
         assert after["readout"] != before["readout"], (before, after)
@@ -706,8 +709,10 @@ def exercise(window, process, log, destination):
         assert abs(float(fields()["end"])-after["end"]) < .0015, (fields().get("end"), after)
         assert after["end"]-after["start"] <= 20.001 and after["over"] is False
 
-        # Préécoute locale AVANT tout encodage.
-        click("board-trim-selection", "board-import-dialog")
+        # Préécoute locale AVANT tout encodage : « ▶ Lire » part du curseur,
+        # resté sur le début glissé, jusqu'à la fin de la sélection.
+        assert abs(after["cursor"]-after["start"]) < .01, ("Le curseur ne suit pas la poignée", after)
+        click("board-trim-play", "board-import-dialog")
         f.wait(lambda: (f.profile/"preview-sound-audition.json").exists(), "Préécoute avant encodage absente")
         proof = f.load("preview-sound-audition.json")
         assert proof["local"] is True and abs(proof["gain"]-1.) < .001, proof
@@ -743,7 +748,7 @@ def exercise(window, process, log, destination):
         prepared = Path(draft()["prepared_key"])
         assert prepared.exists()
         f.capture("import-sound-trimmer-ready"+lang)
-        drag_until("board-trim-right-zoom", -30,
+        drag_until("board-trim-right", -30,
                    lambda: draft().get("prepared_key") is None,
                    "La sélection garde un clip préparé")
         f.wait(lambda: not prepared.exists(), "Le clip périmé n’est pas supprimé")

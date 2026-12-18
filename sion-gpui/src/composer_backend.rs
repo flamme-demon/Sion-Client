@@ -13,6 +13,9 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+/// Plus grand côté de la miniature jointe à une vidéo envoyée.
+const POSTER_SIDE: u32 = 960;
+
 pub struct PreparedFile {
     pub file: DraftFile,
     pub thumbnail: Option<Arc<RenderImage>>,
@@ -117,23 +120,37 @@ impl Backend {
                     file.height = (info.height > 0).then_some(info.height);
                     file.duration_ms = (info.duration_ms > 0).then_some(info.duration_ms);
                     if decoder.is_some() && file.mime.starts_with("video/") {
-                        thumbnail = crate::media::preview_frame(
+                        // Miniature jointe au message : l'aperçu du fil fait
+                        // jusqu'à 480×340, net aussi sur un écran 2x. L'image
+                        // de survol (224×126) donnait 71×126 pour une vidéo
+                        // verticale, floue une fois agrandie chez les autres.
+                        let poster = crate::media::video_frame(
                             &file.path,
                             0,
+                            POSTER_SIDE,
+                            POSTER_SIDE,
                             &AtomicBool::new(false),
                         )
                         .ok();
-                        if let Some(image) = &thumbnail {
-                            let width = u32::from(image.size(0).width);
-                            let height = u32::from(image.size(0).height);
-                            let mut pixels = image.as_bytes(0).unwrap_or_default().to_vec();
+                        if let Some(poster) = poster {
+                            let (width, height) = poster.dimensions();
+                            let scale = (224. / width as f32).min(126. / height as f32).min(1.);
+                            thumbnail = Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+                                image::imageops::resize(
+                                    &poster,
+                                    ((width as f32 * scale).round() as u32).max(1),
+                                    ((height as f32 * scale).round() as u32).max(1),
+                                    image::imageops::FilterType::Triangle,
+                                ),
+                            )])));
+                            let mut pixels = poster.into_raw();
                             for p in pixels.chunks_exact_mut(4) {
                                 p.swap(0, 2);
                             }
                             if let Some(bitmap) = image::RgbaImage::from_raw(width, height, pixels)
                             {
                                 let mut jpeg = Vec::new();
-                                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75)
+                                if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
                                     .encode_image(
                                         &image::DynamicImage::ImageRgba8(bitmap).into_rgb8(),
                                     )
@@ -588,6 +605,54 @@ pub(crate) fn checked_draft_directory(directory: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn une_video_part_avec_une_miniature_entiere_et_non_celle_du_survol() {
+        use crate::config::Preferences;
+        if crate::video_loader::available().is_none() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let preferences = Preferences {
+            global_shortcuts: false,
+            ..Default::default()
+        };
+        let (backend, _) = Backend::with_vault(
+            directory.path().into(),
+            &preferences,
+            Arc::new(sion_matrix::CoffreMemoire::refusant()),
+        )
+        .unwrap();
+        let path = source.path().join("balade.mkv");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../build-scripts/fixtures/media/inline-320x180-40s.mkv"),
+            &path,
+        )
+        .unwrap();
+        backend.runtime.block_on(async {
+            let prepared = backend
+                .prepare_draft_file(DraftFile::placeholder("@one:test".into(), path.clone()), None)
+                .await
+                .unwrap();
+            assert_eq!((prepared.file.width, prepared.file.height), (Some(320), Some(180)));
+            let jpeg = prepared.file.thumbnail.clone().expect("miniature jointe");
+            let size = image::ImageReader::open(&jpeg)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .into_dimensions()
+                .unwrap();
+            // Toute l'image, pas les 224×126 de l'aperçu au survol.
+            assert_eq!(size, (320, 180));
+            let small = prepared.thumbnail.expect("vignette du compositeur");
+            assert_eq!(
+                (u32::from(small.size(0).width), u32::from(small.size(0).height)),
+                (224, 126)
+            );
+            backend.discard_draft_file(&prepared.file).await;
+        });
+    }
     #[test]
     fn preparation_is_read_only_for_originals_stages_clipboard_and_rejects_changed_or_oversized_files()
      {

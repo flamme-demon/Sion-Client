@@ -17,11 +17,18 @@ use std::{
     time::Duration,
 };
 
-#[allow(dead_code)]
-#[path = "../../src-tauri/src/encodage_av1.rs"]
-mod encoding;
-#[path = "../../src-tauri/src/video_import_formats.rs"]
 pub(crate) mod formats;
+
+/// Débit d'une conversion sans limite de taille, selon le petit côté de
+/// l'image : de quoi rester proche de l'AV1 logiciel en qualité constante.
+fn debit_selon_resolution(petit_cote: u32) -> u64 {
+    match petit_cote {
+        0..=480 => 900,
+        481..=720 => 1_800,
+        721..=1080 => 3_200,
+        _ => 6_000,
+    }
+}
 
 #[derive(Clone)]
 pub enum Step {
@@ -54,11 +61,50 @@ pub enum Step {
         duration: f64,
         browser: BrowserAccess,
     },
+    /// Téléchargement complet pour le découpeur : flux assemblés, sans coupe
+    /// ni conversion. La source reste dans `cache/imports` le temps de
+    /// choisir l'extrait (`browser` : consentement vérifié par la sonde).
+    Fetch {
+        url: String,
+        height: u32,
+        browser: Option<BrowserAccess>,
+    },
+    /// Extrait choisi dans le découpeur (`None` : la vidéo entière) : coupe
+    /// par copie des flux, conversion si la limite du serveur l'exige, puis
+    /// brouillon de pièce jointe.
+    Finish {
+        source: PathBuf,
+        range: Option<(f64, f64)>,
+        title: String,
+    },
 }
 pub enum Imported {
     Ready { installed: bool, limit: u64 },
     Info(Info),
     File(OwnedVideo),
+    Source(FetchedSource),
+}
+
+/// Vidéo téléchargée en entier, que le découpeur du chat lit et coupe. Elle
+/// vit dans `cache/imports`, possédée par le registre des imports : la lâcher
+/// la supprime, et un refus (fichier encore ouvert sous Windows) la laisse au
+/// registre, qui la retire à la fermeture de Sion.
+pub struct FetchedSource {
+    path: PathBuf,
+    folder: PathBuf,
+    temps: std::sync::Arc<crate::imports::ImportTemps>,
+    pub duration: f64,
+    pub size: u64,
+}
+impl FetchedSource {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+impl Drop for FetchedSource {
+    fn drop(&mut self) {
+        self.temps.discard_owned(&self.folder, &self.path);
+    }
 }
 
 /// Dropping a cancelled or unclaimed result removes its private staged file.
@@ -119,15 +165,6 @@ impl Info {
             .filter(|format| format.size > 0 && format.size <= limit)
             .max_by_key(|format| format.height)
             .map(|format| format.height)
-    }
-    pub fn range(&self, start: &str, end: &str) -> Result<Option<(f64, f64)>> {
-        if self.duration <= 300. {
-            return Ok(None);
-        }
-        let range = crate::imports::range(start, end, self.duration)
-            .map_err(|_| anyhow::anyhow!(t("extVideo.rangeRequired")))?;
-        anyhow::ensure!(range.1 <= self.duration, "{}", t("extVideo.rangeRequired"));
-        Ok(Some(range))
     }
 }
 
@@ -321,7 +358,7 @@ pub(crate) fn convert(
     let budget = ((limit as f64 * 8. * 0.86 / duration / 1000.) as u64)
         .saturating_sub(audio)
         .max(24)
-        .min(encoding::debit_selon_resolution(side));
+        .min(debit_selon_resolution(side));
     let listing = module
         .encoders()
         .context(t("gpui.ui.native_video_module_required"))?;
@@ -472,6 +509,37 @@ pub(crate) fn download(
         browser.as_ref(),
     )?;
     job.ensure_active().map_err(anyhow::Error::msg)?;
+    store(
+        job,
+        &module,
+        &drafts,
+        work.path(),
+        (&streams.video, streams.audio.as_deref()),
+        range,
+        limit,
+        (owner, title),
+        "download",
+        progress,
+    )
+}
+
+/// Coupe `video` (+ `audio`, sinon la piste du même fichier) sur `range`,
+/// convertit si la limite l'exige et range le résultat parmi les brouillons
+/// du chat. `remux_phase` nomme la progression de la copie des flux :
+/// assemblage d'un téléchargement ou préparation d'un extrait.
+#[allow(clippy::too_many_arguments)]
+fn store(
+    job: &MediaJob,
+    module: &crate::video_loader::Decoder,
+    drafts: &Path,
+    work: &Path,
+    (video, audio): (&Path, Option<&Path>),
+    range: Option<(f64, f64)>,
+    limit: u64,
+    (owner, title): (String, String),
+    remux_phase: &'static str,
+    progress: impl Fn(&'static str, u64) + Send + Sync + Clone + 'static,
+) -> Result<OwnedVideo> {
     let (start_ms, end_ms) = range
         .map(|(start, end)| ((start * 1000.).round() as u64, (end * 1000.).round() as u64))
         .unwrap_or((0, 0));
@@ -479,24 +547,15 @@ pub(crate) fn download(
         let stopped = std::sync::atomic::AtomicBool::new(false);
         let render = |done: u64, total: u64| {
             if total > 0 {
-                progress("download", (done * 100 / total).min(100));
+                progress(remux_phase, (done * 100 / total).min(100));
             }
             if job.ensure_active().is_err() {
                 stopped.store(true, std::sync::atomic::Ordering::Release);
             }
         };
-        module.remux(
-            &streams.video,
-            streams.audio.as_deref(),
-            start,
-            end,
-            container,
-            target,
-            &stopped,
-            render,
-        )
+        module.remux(video, audio, start, end, container, target, &stopped, render)
     };
-    let mut source = work.path().join("source.mp4");
+    let mut source = work.join("source.mp4");
     // Matroska has no edit list, so a stream copy can only start at the
     // previous keyframe. When the codec cannot go in MP4 and a range was
     // asked for, the excerpt is re-encoded below, which is frame accurate.
@@ -505,7 +564,7 @@ pub(crate) fn download(
     if let Err(error) = &result {
         // VP8/other codecs have no MP4 mapping: Matroska copies them as-is.
         if error.to_string().contains("cannot be stored in MP4") {
-            source = work.path().join("source.mkv");
+            source = work.join("source.mkv");
             exact = range.is_some();
             result = remux("mkv", 0, 0, &source);
         }
@@ -524,7 +583,7 @@ pub(crate) fn download(
         match convert(
             job,
             &source,
-            work.path(),
+            work,
             limit,
             Some((start_ms, end_ms)),
             progress.clone(),
@@ -532,13 +591,13 @@ pub(crate) fn download(
             Ok(converted) => converted,
             Err(error) => {
                 log::info!("[Sion][vidéo] découpe exacte impossible, repli image clé : {error:#}");
-                let cut = work.path().join("source-cut.mkv");
+                let cut = work.join("source-cut.mkv");
                 remux("mkv", start_ms, end_ms, &cut)?;
                 cut
             }
         }
     } else if metadata.len() > limit {
-        convert(job, &source, work.path(), limit, None, progress.clone())?
+        convert(job, &source, work, limit, None, progress.clone())?
     } else {
         source
     };
@@ -582,8 +641,184 @@ pub(crate) fn download(
     std::fs::rename(&source, &destination)?;
     let owned = OwnedVideo { file, keep: false };
     job.ensure_active().map_err(anyhow::Error::msg)?;
-    progress("download", 100);
+    progress(remux_phase, 100);
     Ok(owned)
+}
+
+/// Télécharge la vidéo entière dans `folder` (`cache/imports`) et assemble
+/// ses flux, sans coupe ni conversion : le découpeur la lit telle quelle.
+/// Tout ce qui s'écrit vit dans un dossier de travail possédé avant la
+/// première écriture ; seule la source assemblée en sort, promue au registre.
+pub(crate) fn fetch(
+    job: &MediaJob,
+    folder: &Path,
+    temps: &std::sync::Arc<crate::imports::ImportTemps>,
+    step: Step,
+    executable: &str,
+    progress: impl Fn(&'static str, u64) + Send + Sync + Clone + 'static,
+) -> Result<FetchedSource> {
+    let Step::Fetch {
+        url: address,
+        height,
+        browser,
+    } = step
+    else {
+        unreachable!()
+    };
+    let address = match &browser {
+        Some(_) => crate::video_browser::instagram_video_url(&address)
+            .map_err(|_| anyhow::anyhow!(t("gpui.invalidVideoUrl")))?,
+        None => url(&address)?,
+    };
+    let module =
+        crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
+    crate::imports::create_private_folder(folder)?;
+    let work = tempfile::Builder::new()
+        .prefix("chat-video-")
+        .tempdir_in(folder)?;
+    // Sion se ferme : le registre a déjà retiré le dossier.
+    anyhow::ensure!(temps.register(folder, work.path()), "{}", t("gpui.videoNoFile"));
+    let work = work.keep();
+    let result = (|| -> Result<FetchedSource> {
+        let send = progress.clone();
+        let callback: crate::ytdlp::PercentCallback =
+            std::sync::Arc::new(move |percent| send("download", percent));
+        progress("download", 0);
+        let streams = media_with(
+            job,
+            executable,
+            &address,
+            &work,
+            "2G",
+            height,
+            Some(callback),
+            browser.as_ref(),
+        )?;
+        job.ensure_active().map_err(anyhow::Error::msg)?;
+        let remux = |container: &str, target: &Path| {
+            let stopped = std::sync::atomic::AtomicBool::new(false);
+            let render = |done: u64, total: u64| {
+                if total > 0 {
+                    progress("download", (done * 100 / total).min(100));
+                }
+                if job.ensure_active().is_err() {
+                    stopped.store(true, std::sync::atomic::Ordering::Release);
+                }
+            };
+            module.remux(
+                &streams.video,
+                streams.audio.as_deref(),
+                0,
+                0,
+                container,
+                target,
+                &stopped,
+                render,
+            )
+        };
+        // Nom unique : la promotion range le fichier à plat dans le dossier
+        // des imports, à côté de ceux des boards.
+        let id = uuid::Uuid::new_v4();
+        let mut joined = work.join(format!("{id}.mp4"));
+        let mut result = remux("mp4", &joined);
+        if let Err(error) = &result {
+            if error.to_string().contains("cannot be stored in MP4") {
+                joined = work.join(format!("{id}.mkv"));
+                result = remux("mkv", &joined);
+            }
+        }
+        result?;
+        job.ensure_active().map_err(anyhow::Error::msg)?;
+        let size = std::fs::metadata(&joined)?.len();
+        anyhow::ensure!(size > 0, "{}", t("gpui.videoNoFile"));
+        let info = module
+            .info(&joined)
+            .context(t("gpui.ui.cannot_play_this_file"))?;
+        let (duration, _) = conversion_metrics(&info)?;
+        anyhow::ensure!(
+            info.width > 0 && info.height > 0,
+            "{}",
+            t("gpui.videoNoFile")
+        );
+        let path = temps
+            .promote(folder, &joined)
+            .context(t("gpui.videoNoFile"))?;
+        Ok(FetchedSource {
+            path,
+            folder: folder.to_path_buf(),
+            temps: temps.clone(),
+            duration,
+            size,
+        })
+    })();
+    // Le dossier de travail ne garde que les flux et les `.part` ; s'il
+    // résiste, il reste au registre pour la fermeture.
+    temps.discard_owned(folder, &work);
+    if result.is_ok() {
+        progress("download", 100);
+    }
+    result
+}
+
+/// Extrait final d'une source téléchargée par [`fetch`] : la source n'est
+/// jamais modifiée (le découpeur peut encore la lire), l'extrait part dans
+/// les brouillons du chat comme un téléchargement direct.
+pub(crate) fn finish(
+    job: &MediaJob,
+    directory: &Path,
+    owner: String,
+    step: Step,
+    limit: u64,
+    progress: impl Fn(&'static str, u64) + Send + Sync + Clone + 'static,
+) -> Result<OwnedVideo> {
+    let Step::Finish {
+        source,
+        range,
+        title,
+    } = step
+    else {
+        unreachable!()
+    };
+    let source = crate::imports::local_import_file(
+        &directory.join("cache/imports"),
+        &source.to_string_lossy(),
+    )?;
+    let module =
+        crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
+    let info = module
+        .info(&source)
+        .context(t("gpui.ui.cannot_play_this_file"))?;
+    let (duration, _) = conversion_metrics(&info)?;
+    if let Some((start, end)) = range {
+        anyhow::ensure!(
+            start.is_finite()
+                && end.is_finite()
+                && start >= 0.
+                && end > start
+                && end <= duration + 0.5,
+            "{}",
+            t("extVideo.rangeRequired")
+        );
+    }
+    crate::composer_backend::checked_draft_directory(directory)?;
+    let drafts = directory.join("drafts");
+    std::fs::create_dir_all(&drafts)?;
+    let work = tempfile::Builder::new()
+        .prefix("video-import-")
+        .tempdir_in(&drafts)?;
+    progress("prepare", 0);
+    store(
+        job,
+        &module,
+        &drafts,
+        work.path(),
+        (&source, None),
+        range,
+        limit,
+        (owner, title),
+        "prepare",
+        progress,
+    )
 }
 
 impl Backend {
@@ -623,6 +858,7 @@ impl Backend {
             let directory = self.directory.clone();
             let tx = self.events.clone();
             let executable = crate::tools::resolve("yt-dlp");
+            let temps = self.import_temps.clone();
             tokio::task::spawn_blocking(move || match step {
                 Step::Detect => unreachable!(),
                 Step::Probe { url } => probe(&job, &url, &executable).map(Imported::Info),
@@ -636,6 +872,28 @@ impl Backend {
                     step,
                     limit,
                     &executable,
+                    move |phase, percent| {
+                        let _ = tx.try_send(Event::ChatVideoProgress { id, phase, percent });
+                    },
+                )
+                .map(Imported::File),
+                step @ Step::Fetch { .. } => fetch(
+                    &job,
+                    &directory.join("cache/imports"),
+                    &temps,
+                    step,
+                    &executable,
+                    move |phase, percent| {
+                        let _ = tx.try_send(Event::ChatVideoProgress { id, phase, percent });
+                    },
+                )
+                .map(Imported::Source),
+                step @ Step::Finish { .. } => finish(
+                    &job,
+                    &directory,
+                    owner,
+                    step,
+                    limit,
                     move |phase, percent| {
                         let _ = tx.try_send(Event::ChatVideoProgress { id, phase, percent });
                     },
@@ -771,7 +1029,7 @@ mod tests {
         assert!(conversion_metrics(&unknown).is_err());
     }
     #[test]
-    fn ranges_formats_and_urls_preserve_unknowns_and_reject_invalid_times() {
+    fn formats_and_urls_preserve_unknowns_and_reject_invalid_addresses() {
         let info = Info {
             title: "Longue vidéo".into(),
             duration: 900.,
@@ -799,16 +1057,6 @@ mod tests {
         };
         assert_eq!(info.preferred(1500), Some(360));
         assert_eq!(info.preferred(500), Some(1080));
-        assert_eq!(info.range("10:00", "10:35").unwrap(), Some((600., 635.)));
-        for (start, end) in [
-            ("", ""),
-            ("NaN", "40"),
-            ("20", "19"),
-            ("0", "16:00"),
-            ("1:70", "2:30"),
-        ] {
-            assert!(info.range(start, end).is_err());
-        }
         for value in ["file:///tmp/video", "--exec=touch", "ftp://sion.test/video"] {
             assert!(url(value).is_err());
         }
@@ -1012,6 +1260,125 @@ mod tests {
                 .next()
                 .is_none()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fetched_source_feeds_the_trimmer_and_is_removed_when_released() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let bin = directory.path().join("yt-dlp.py");
+        std::fs::write(
+            &bin,
+            include_str!("../../build-scripts/fixtures/chat-video-ytdlp.py"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/sion-video/tests/fixtures");
+        std::fs::write(
+            bin.with_extension("json"),
+            serde_json::json!({
+                "video": fixtures.join("fixture-video-h264-short-gop.mp4"),
+                "audio": fixtures.join("fixture-audio-aac.m4a"),
+                "combined": fixtures.join("fixture-av.mp4"),
+                "log": directory.path().join("calls.jsonl"),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let folder = directory.path().join("cache/imports");
+        let temps = std::sync::Arc::new(crate::imports::ImportTemps::new());
+        let job = MediaJob::reserve("chat-video-test-fetch".into()).unwrap();
+        let source = fetch(
+            &job,
+            &folder,
+            &temps,
+            Step::Fetch {
+                url: "https://sion.test/clip".into(),
+                height: 720,
+                browser: None,
+            },
+            bin.to_str().unwrap(),
+            |_, _| {},
+        )
+        .unwrap();
+        // Seule la source assemblée reste, à plat dans le dossier des imports
+        // (le dossier de travail, ses flux et ses `.part` sont partis).
+        let kept: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(kept, vec![source.path().to_path_buf()]);
+        assert_eq!(source.path().extension().unwrap(), "mp4");
+        assert!(source.size > 0 && source.duration > 4., "{}", source.duration);
+        let module = crate::video_loader::available().expect("module vidéo natif");
+        let limit = 10 * 1024 * 1024;
+        let finish_with = |range: Option<(f64, f64)>| {
+            finish(
+                &job,
+                directory.path(),
+                "@test:sion.test".into(),
+                Step::Finish {
+                    source: source.path().to_path_buf(),
+                    range,
+                    title: "Titre".into(),
+                },
+                limit,
+                |_, _| {},
+            )
+        };
+        // Extrait : coupé sur la plage, avec le son, source intacte.
+        let excerpt = finish_with(Some((1.5, 4.0))).unwrap().adopt();
+        let info = module.info(&excerpt.path).unwrap();
+        assert_eq!(info.audio, 1);
+        assert!(
+            info.duration_ms.abs_diff(2_500) <= 100,
+            "extrait : {} ms",
+            info.duration_ms
+        );
+        assert_eq!(excerpt.name, "Titre.mp4");
+        assert!(source.path().is_file());
+        std::fs::remove_file(&excerpt.path).unwrap();
+        // Toute la vidéo : rien n'est coupé.
+        let whole = finish_with(None).unwrap().adopt();
+        let info = module.info(&whole.path).unwrap();
+        assert!(
+            (info.duration_ms as f64 / 1000. - source.duration).abs() <= 0.1,
+            "vidéo entière : {} ms",
+            info.duration_ms
+        );
+        std::fs::remove_file(&whole.path).unwrap();
+        // Une plage hors de la vidéo ou une source étrangère sont refusées.
+        assert!(finish_with(Some((2., source.duration + 5.))).is_err());
+        let stranger = directory.path().join("stranger.mp4");
+        std::fs::copy(source.path(), &stranger).unwrap();
+        assert!(
+            finish(
+                &job,
+                directory.path(),
+                "@test:sion.test".into(),
+                Step::Finish {
+                    source: stranger,
+                    range: None,
+                    title: String::new(),
+                },
+                limit,
+                |_, _| {},
+            )
+            .is_err()
+        );
+        assert!(
+            std::fs::read_dir(directory.path().join("drafts"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        // Lâcher la source la supprime ; la fermeture n'a plus rien à retirer.
+        let path = source.path().to_path_buf();
+        drop(source);
+        assert!(!path.exists());
+        assert_eq!(temps.close(&folder), 0);
     }
 
     #[cfg(unix)]

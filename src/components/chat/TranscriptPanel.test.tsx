@@ -6,17 +6,11 @@ import { useTranscriptStore, type TranscriptEntry } from "../../stores/useTransc
 import { TranscriptPanel } from "./TranscriptPanel";
 
 const services = vi.hoisted(() => ({
-  arm: vi.fn().mockResolvedValue(undefined), disarm: vi.fn(),
-  end: vi.fn().mockResolvedValue(undefined), summarize: vi.fn().mockResolvedValue(undefined),
   backfill: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../../i18n", () => ({ default: { t: (key: string) => key } }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }));
 vi.mock("../../services/matrixService", () => ({ backfillTranscript: services.backfill }));
-vi.mock("../../services/transcriptionService", () => ({
-  armTranscription: services.arm, disarmTranscription: services.disarm,
-  endSessionForAll: services.end, summarizeMeeting: services.summarize,
-}));
 
 const vue = montage();
 let redimensionner: () => void;
@@ -76,21 +70,14 @@ it("ouvre une ancienne session depuis le début puis reprend le suivi quand on r
   expect(liste.scrollTop).toBe(900);
 });
 
-it("affiche le menu hors du module et permet de le fermer au clavier ou d'arrêter son micro", async () => {
+it("reste en lecture seule dans l'application Android, même avec Tauri présent", async () => {
   await vue.render(<TranscriptPanel />);
-  await vue.click('[aria-haspopup="menu"]');
-  const menu = document.body.querySelector<HTMLDivElement>('[role="menu"]')!;
-  expect(menu.parentElement).toBe(document.body);
-  expect(vue.container.contains(menu)).toBe(false);
-  const boutons = menu.querySelectorAll<HTMLButtonElement>('button');
-  expect(document.activeElement).toBe(boutons[0]);
-  await act(async () => boutons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
-  expect(document.activeElement).toBe(boutons[1]);
-  await act(async () => boutons[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(document.body.querySelector('[role="menu"]')).toBeNull();
-  expect(document.activeElement).toBe(vue.container.querySelector('[aria-haspopup="menu"]'));
-  await vue.click('[aria-haspopup="menu"]');
-  await act(async () => document.body.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click());
-  expect(services.disarm).toHaveBeenCalledWith("!vocal");
-  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  // La transcription et le résumé tournent dans le client bureau : ni menu
+  // d'actions, ni bouton pour démarrer, résumer ou participer.
+  expect(vue.container.querySelector('[aria-haspopup="menu"]')).toBeNull();
+  expect(vue.container.textContent).not.toContain("Résumer");
+  expect(vue.container.textContent).toContain("votre micro n'est pas transcrit");
+  await act(async () => useTranscriptStore.setState({ sessions: {}, armedPeers: [{ identity: "@emma:hs", name: "Emma" }] }));
+  expect(vue.container.textContent).toContain("souhaite lancer la transcription.");
+  expect(vue.container.textContent).not.toContain("Rejoindre la transcription");
 });

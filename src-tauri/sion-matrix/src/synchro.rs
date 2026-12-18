@@ -53,6 +53,32 @@ pub(crate) struct Publication {
     /// Signal « une synchro est arrivée », pour relire l'état d'appel côté
     /// application (auto-réparation après un témoin de départ).
     pub synchronisations: broadcast::Sender<()>,
+    /// Salons dont une adhésion ou les niveaux ont changé dans la synchro :
+    /// l'interface relit alors ses listes de membres, sinon un nouveau venu
+    /// ou un nouveau rôle n'y apparaissait qu'au changement de salon.
+    pub membres: broadcast::Sender<String>,
+}
+
+/// Les types d'état qui changent une liste de membres : une adhésion (arrivée,
+/// départ, nouveau pseudo ou avatar) ou un rôle.
+fn change_les_membres(type_: Result<Option<String>, serde_json::Error>) -> bool {
+    matches!(type_.ok().flatten().as_deref(), Some("m.room.member" | "m.room.power_levels"))
+}
+
+/// Salons rejoints dont la réponse de synchro touche aux membres, dans
+/// l'état comme dans le fil.
+fn salons_aux_membres_changes(reponse: &matrix_sdk::sync::SyncResponse) -> Vec<String> {
+    reponse
+        .rooms
+        .joined
+        .iter()
+        .filter(|(_, maj)| {
+            let (matrix_sdk::sync::State::Before(etats) | matrix_sdk::sync::State::After(etats)) = &maj.state;
+            etats.iter().any(|e| change_les_membres(e.get_field("type")))
+                || maj.timeline.events.iter().any(|e| change_les_membres(e.raw().get_field("type")))
+        })
+        .map(|(salon, _)| salon.to_string())
+        .collect()
 }
 
 /// Salons rejoints selon le magasin local, moins les fantômes.
@@ -581,6 +607,11 @@ pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publicatio
                         activites.enregistrer();
                     }
                     transmettre_rtc(&reponse.to_device, &publication.rtc, &publication.synchronisations);
+                    // Le magasin a déjà intégré la réponse : une relecture
+                    // lancée sur ce signal voit les nouveaux membres.
+                    for salon in salons_aux_membres_changes(&reponse) {
+                        let _ = publication.membres.send(salon);
+                    }
                     accepter_invitations(&client, &mut invitations_tentees).await;
                     if publication.horloge.perimee() {
                         borne("horloge", Duration::from_secs(10), publication.horloge.sonder(&base)).await;
@@ -601,4 +632,41 @@ pub(crate) fn demarrer(client: Client, dossier: PathBuf, publication: Publicatio
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::events::AnySyncStateEvent;
+    use matrix_sdk::ruma::serde::Raw;
+
+    fn etat(type_: &str) -> Raw<AnySyncStateEvent> {
+        serde_json::from_value(serde_json::json!({
+            "type": type_, "state_key": "", "event_id": "$e", "sender": "@a:hs",
+            "origin_server_ts": 1, "content": {}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn seuls_les_adhesions_et_les_niveaux_relisent_les_membres() {
+        assert!(change_les_membres(etat("m.room.member").get_field("type")));
+        assert!(change_les_membres(etat("m.room.power_levels").get_field("type")));
+        assert!(!change_les_membres(etat("m.room.topic").get_field("type")));
+        assert!(!change_les_membres(etat("m.room.name").get_field("type")));
+    }
+
+    #[test]
+    fn une_synchro_signale_le_salon_dont_un_membre_arrive() {
+        let mut reponse = matrix_sdk::sync::SyncResponse::default();
+        let arrivee = matrix_sdk::ruma::owned_room_id!("!arrivee:hs");
+        let calme = matrix_sdk::ruma::owned_room_id!("!calme:hs");
+        let mut maj = matrix_sdk::sync::JoinedRoomUpdate::default();
+        maj.state = matrix_sdk::sync::State::After(vec![etat("m.room.member")]);
+        reponse.rooms.joined.insert(arrivee, maj);
+        let mut maj = matrix_sdk::sync::JoinedRoomUpdate::default();
+        maj.state = matrix_sdk::sync::State::Before(vec![etat("m.room.topic")]);
+        reponse.rooms.joined.insert(calme, maj);
+        assert_eq!(salons_aux_membres_changes(&reponse), vec!["!arrivee:hs".to_owned()]);
+    }
 }

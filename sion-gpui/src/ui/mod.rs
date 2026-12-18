@@ -11,6 +11,7 @@ mod autocomplete;
 mod backgrounds;
 mod board_editor;
 mod board_import;
+mod board_library;
 mod board_shortcuts;
 mod boards;
 mod camera_effects_ui;
@@ -70,6 +71,7 @@ mod share_preview;
 #[cfg(all(debug_assertions, feature = "native-voice"))]
 mod camera_strip_preview;
 mod shares;
+mod space_entry;
 mod spaces;
 mod threads;
 mod transcript_export;
@@ -285,6 +287,8 @@ enum UiAction {
     VideoAutoImport,
     VideoInstall,
     VideoDownload,
+    /// Joindre l'extrait choisi dans le découpeur de la vidéo du chat.
+    VideoAttach,
     VideoQuality(u32),
     VideoBrowser(crate::ytdlp::Browser),
     VideoBrowserAdvanced,
@@ -316,6 +320,8 @@ enum UiAction {
         attachment: String,
         url: String,
         name: String,
+        /// Son seul : lu dans la carte du message.
+        audio: bool,
     },
     InlinePause,
     InlineClose,
@@ -446,6 +452,7 @@ enum UiAction {
     Sound(String),
     Meme(String),
     BoardCategory(bool, String),
+    BrowseBoard(bool),
     BoardTop(bool),
     BoardFavorite(bool, String),
     BoardVolume(bool, f32),
@@ -487,7 +494,6 @@ enum UiAction {
     ImportPreferences,
     PlayerPause,
     PlayerSeek(i64),
-    PlayerVolume(f32),
     /// Ouvre Paramètres → Audio sur la carte de transcription (le modèle se
     /// choisit et se télécharge là, jamais par un sélecteur dans le panneau).
     OpenTranscriptionSettings,
@@ -597,7 +603,12 @@ enum UiAction {
     ImportPublish,
     /// Découpeur audio du formulaire d'ajout de son (lot 3B).
     ImportTrimPlay,
-    ImportTrimSelection,
+    /// Zoom du découpeur : 1 plus près, −1 plus loin, 0 toute la source.
+    ImportTrimZoom(i8),
+    /// Curseur du découpeur, en dixièmes de seconde (±1, ±10 avec Maj).
+    ImportTrimNudge(i32),
+    ImportTrimSnap,
+    ImportTrimLock,
     ImportTrimFixStart,
     ImportTrimFixEnd,
     ImportTrimTest,
@@ -986,6 +997,13 @@ pub struct SionApp {
     space_pending: bool,
     space_request: Option<(u64, String)>,
     space_selection: std::collections::HashSet<String>,
+    /// Entrées dans un Espace en cours (salons communs rejoints d'office).
+    space_entries: Vec<space_entry::SpaceEntry>,
+    /// Adhésions à un Espace dont la réussite lance cette entrée.
+    space_entry_after: HashMap<u64, String>,
+    /// Demandes d'accès envoyées depuis « Choisir des salons » : requête et
+    /// salon, pour le libellé « Envoi… ».
+    space_knock_requests: HashMap<u64, String>,
     /// Adhésion groupée en cours : requête et état du bouton.
     space_join_request: Option<u64>,
     space_join_pending: bool,
@@ -1095,6 +1113,7 @@ pub struct SionApp {
     members_columns: [UniformListScrollHandle; 4],
     board_search: [Entity<InputState>; 2],
     board_lists: [ListState; 2],
+    board_library: Option<board_library::Library>,
     board_layout_keys: [u64; 2],
     emoji_search: Entity<InputState>,
     gif_search: Entity<InputState>,
@@ -1185,6 +1204,8 @@ pub struct SionApp {
     last_typing: Instant,
     opening_media: Option<u64>,
     player_gain: f32,
+    /// Titre de la fenêtre du lecteur : le nom du fichier, pas celui du cache.
+    player_title: Option<String>,
     player_image: Option<Arc<RenderImage>>,
     inline: Option<inline_player::InlinePlayer>,
     inline_drag: Option<inline_player::SeekDrag>,
@@ -1229,6 +1250,12 @@ pub struct SionApp {
     /// pendant la lecture (même texture réutilisée), dernière image à l'arrêt.
     import_video_image: Option<Arc<RenderImage>>,
     import_still_seq: u64,
+    /// Champs « Début » et « Fin » du relevé du découpeur, et leurs
+    /// abonnements (Entrée, sortie du champ).
+    import_trim_inputs: Option<(Entity<InputState>, Entity<InputState>)>,
+    import_trim_input_subscriptions: Vec<Subscription>,
+    /// Appui en cours dans la piste : la loupe ne s'ouvre que s'il dure.
+    import_trim_press: u64,
     /// Préécoute locale en cours : plage, horloge et drapeau d'arrêt.
     import_audition: Option<board_import::ImportAudition>,
     import_audition_seq: u64,
@@ -1743,6 +1770,9 @@ impl SionApp {
             space_pending: false,
             space_request: None,
             space_selection: Default::default(),
+            space_entries: Vec::new(),
+            space_entry_after: HashMap::new(),
+            space_knock_requests: HashMap::new(),
             space_join_request: None,
             space_join_pending: false,
             space_join_error: None,
@@ -1811,6 +1841,7 @@ impl SionApp {
             members_columns: std::array::from_fn(|_| UniformListScrollHandle::new()),
             board_search,
             board_lists: std::array::from_fn(|_| ListState::new(0, ListAlignment::Top, px(100.))),
+            board_library: None,
             board_layout_keys: [0; 2],
             emoji_search,
             gif_search,
@@ -1879,6 +1910,7 @@ impl SionApp {
             last_typing: Instant::now() - Duration::from_secs(10),
             opening_media: None,
             player_gain: 0.7,
+            player_title: None,
             player_image: None,
             inline: None,
             inline_drag: None,
@@ -1904,6 +1936,9 @@ impl SionApp {
             import_trim_frames: None,
             import_video_image: None,
             import_still_seq: 0,
+            import_trim_inputs: None,
+            import_trim_input_subscriptions: Vec::new(),
+            import_trim_press: 0,
             import_audition: None,
             import_audition_seq: 0,
             board_voice_tab: false,
@@ -2030,6 +2065,10 @@ impl SionApp {
         }
         // Annuaire et champ « Rejoindre » (Découvrir, assistant d'accueil).
         if self.directory_event(&event, cx) {
+            return;
+        }
+        // Entrée dans un Espace : salons communs rejoints d'office.
+        if self.space_entry_event(&event, cx) {
             return;
         }
         // Réponse de la hiérarchie d'espace demandée par « Choisir des salons ».
@@ -2187,13 +2226,19 @@ impl SionApp {
             return;
         }
         let local_player_response = match &event {
-            Event::OpenFile { request, .. }
-            | Event::PlayerOpened { request, .. }
-            | Event::MediaFailed { request, .. } => {
+            Event::OpenFile { request, .. } => {
                 self.inline
                     .as_ref()
                     .is_some_and(|p| p.request == Some(*request))
                     || (self.image_gallery.is_some() && self.opening_media == Some(*request))
+            }
+            // Fenêtre du lecteur sur un fichier local : seul un lecteur déjà
+            // ouvert (ou son échec) revient, jamais une réponse réseau.
+            Event::PlayerOpened { request, .. } | Event::MediaFailed { request, .. } => {
+                self.inline
+                    .as_ref()
+                    .is_some_and(|p| p.request == Some(*request))
+                    || self.opening_media == Some(*request)
             }
             Event::PreviewImage { request, .. } => {
                 self.image_gallery.is_some() && self.opening_media == Some(*request)
@@ -2792,6 +2837,11 @@ impl SionApp {
                 // la fenêtre peut confirmer la valeur envoyée : on relit
                 // alors l'aperçu (borné à une fois toutes les deux secondes).
                 self.room_sync_refresh(window, cx);
+                // L'Accueil vient de perdre son dernier salon : on passe au
+                // premier Espace plutôt que d'afficher une liste vide.
+                if self.leave_empty_home(None) {
+                    self.persist();
+                }
                 // Un fantôme dont la déclaration a expiré ou changé n'a plus
                 // besoin de son témoin local.
                 let moi = self.user_id().to_owned();
@@ -3012,6 +3062,7 @@ impl SionApp {
                     Err(error) => self.set_error(error),
                 }
             }
+            Event::MembersChanged(room) => self.refresh_member_details(room),
             Event::Typing(typing) => {
                 let active = self.preferences.active_room.as_ref() == Some(&typing.salon);
                 self.typing.insert(
@@ -3739,12 +3790,14 @@ impl SionApp {
                 player.set_paused(false);
                 self.stop_player(window);
                 self.overlay = Some(Overlay {
-                    title: player
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into(),
+                    title: self.player_title.clone().unwrap_or_else(|| {
+                        player
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into()
+                    }),
                     kind: OverlayKind::Player(player),
                     room: String::new(),
                     target: String::new(),
@@ -4415,7 +4468,8 @@ impl SionApp {
                 attachment,
                 url,
                 name,
-            } => self.open_inline(room, event, attachment, url, name, window, cx),
+                audio,
+            } => self.open_inline(room, event, attachment, url, name, audio, window, cx),
             UiAction::InlinePause => self.pause_inline(),
             UiAction::InlineClose => {
                 self.stop_inline(window);
@@ -4617,7 +4671,10 @@ impl SionApp {
             UiAction::ImportListen => self.listen_import(window, cx),
             UiAction::ImportPublish => self.send_board_import(window, cx),
             UiAction::ImportTrimPlay => self.import_trim_toggle_play(window, cx),
-            UiAction::ImportTrimSelection => self.import_trim_play_selection(window, cx),
+            UiAction::ImportTrimZoom(step) => self.import_trim_zoom(step, cx),
+            UiAction::ImportTrimNudge(tenths) => self.import_trim_nudge(tenths, window, cx),
+            UiAction::ImportTrimSnap => self.import_trim_toggle_snap(cx),
+            UiAction::ImportTrimLock => self.import_trim_toggle_lock(cx),
             UiAction::ImportTrimFixStart => self.import_trim_fix_start(window, cx),
             UiAction::ImportTrimFixEnd => self.import_trim_fix_end(window, cx),
             UiAction::ImportTrimTest => self.import_trim_test(window, cx),
@@ -4773,19 +4830,7 @@ impl SionApp {
                 self.open_space_dialog(espace, spaces::SpaceTab::parse(&onglet), window, cx);
             }
             UiAction::SpaceBrowse(espace) => {
-                // Tauri remplace la vue « Gérer l'Espace » par le parcours
-                // (`GestionEspaces.tsx:45`) : garder la fenêtre de gestion
-                // ouverte laisserait son voile et son panneau au-dessus de la
-                // liste, qui ne serait ni lisible ni cliquable.
-                if self.space_dialog.is_some() {
-                    self.close_space_dialog();
-                }
-                self.space_browse = Some(espace);
-                self.space_selection.clear();
-                self.space_join_request = None;
-                self.space_join_pending = false;
-                self.space_join_error = None;
-                self.space_joined_rooms.clear();
+                self.open_space_browse(espace);
                 cx.notify();
             }
             UiAction::SpaceRoomFlag(cle) => {
@@ -5697,6 +5742,13 @@ impl SionApp {
                     cx.notify();
                     return;
                 }
+                if self.overlay.is_none()
+                    && self.image_gallery.is_none()
+                    && self.board_library.is_some()
+                {
+                    self.close_board_library(window, cx);
+                    return;
+                }
                 // Fil ouvert, sans modale ni réponse en cours : Échap
                 // revient au salon.
                 if self.overlay.is_none()
@@ -5745,8 +5797,13 @@ impl SionApp {
                 self.image_gallery = None;
                 self.image_drag = None;
                 self.error = None;
-                self.composer
-                    .update(cx, |input, cx| input.focus(window, cx));
+                if let Some(lib) = &self.board_library {
+                    self.board_search[lib.search_index()]
+                        .update(cx, |input, cx| input.focus(window, cx));
+                } else {
+                    self.composer
+                        .update(cx, |input, cx| input.focus(window, cx));
+                }
             }
             UiAction::RegenerateLoginQr => {
                 // Le mot de passe est gardé le temps de la fenêtre : un nouveau
@@ -6177,6 +6234,7 @@ impl SionApp {
             UiAction::VideoAutoImport => self.auto_import_chat_video(cx),
             UiAction::VideoInstall => self.start_chat_video(crate::chat_video::Step::Install),
             UiAction::VideoDownload => self.download_chat_video(cx),
+            UiAction::VideoAttach => self.attach_chat_video(cx),
             UiAction::VideoQuality(height) => {
                 if let Some(video) = &mut self.chat_video {
                     if video.request.is_none() {
@@ -6503,6 +6561,7 @@ impl SionApp {
                     self.apply_camera_effect_patch(key, value, cx);
                 }
             }
+            UiAction::BrowseBoard(meme) => self.toggle_board_library(meme, window, cx),
             UiAction::BoardCategory(meme, category) => {
                 self.board_category[usize::from(meme)] = category;
                 self.board_top[usize::from(meme)] = false;
@@ -6900,7 +6959,11 @@ impl SionApp {
                     ..
                 }) = &self.overlay
                 {
-                    player.toggle_pause();
+                    if player.ended() {
+                        self.seek_popup(0, window);
+                    } else {
+                        player.toggle_pause();
+                    }
                 }
             }
             UiAction::PlayerSeek(delta) => {
@@ -6916,17 +6979,6 @@ impl SionApp {
                     self.stop_player(window);
                     self.start_player_gain(path, offset, self.player_gain);
                 }
-            }
-            UiAction::PlayerVolume(delta) => {
-                self.player_gain = (self.player_gain + delta).clamp(0., 1.);
-                if let Some(Overlay {
-                    kind: OverlayKind::Player(player),
-                    ..
-                }) = &self.overlay
-                {
-                    let _ = player.audio.set_gain(self.player_gain);
-                }
-                self.persist();
             }
             UiAction::Share => {
                 // Tauri : le bouton partage ouvre la fenêtre d'options quand
@@ -7017,6 +7069,12 @@ impl SionApp {
     ) {
         self.stop_inline(window);
         self.stop_player(window);
+        self.player_title = Some(name.clone().unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into()
+        }));
         let mut mime = mime_guess::from_path(&path)
             .first_or_octet_stream()
             .to_string();
@@ -7053,7 +7111,7 @@ impl SionApp {
                     message: error.to_string(),
                 }));
             });
-        } else if mime.starts_with("audio/") || mime.starts_with("video/") {
+        } else if crate::media::playable_mime(&mime) {
             self.start_player(path, 0);
         } else {
             self.backend.runtime.spawn_blocking(move || {
@@ -7064,8 +7122,9 @@ impl SionApp {
         }
     }
 
+    /// Fenêtre du lecteur : même volume que les sons et vidéos du fil.
     fn start_player(&mut self, path: PathBuf, offset: u64) {
-        self.start_player_gain(path, offset, self.preferences.sound_volume);
+        self.start_player_gain(path, offset, self.preferences.video_volume);
     }
 
     fn start_player_gain(&mut self, path: PathBuf, offset: u64, gain: f32) {
@@ -7628,10 +7687,49 @@ impl SionApp {
     }
 }
 
+impl SionApp {
+    #[cfg(debug_assertions)]
+    fn note_ui_memory(&self, window: &Window) {
+        let Some(atlas) = window.image_upload_diagnostics() else {
+            return;
+        };
+        crate::gpu_memory::note_ui(crate::gpu_memory::Ui {
+            atlas_textures: atlas.live_textures,
+            atlas_texture_bytes: atlas.texture_bytes,
+            atlas_tile_bytes: atlas.tile_bytes,
+            atlas_tiles: atlas.live_keys,
+            chat_images: self.images.len(),
+            chat_image_bytes: self.image_budget.bytes() as u64,
+            emoji_images: self.emoji_images.len(),
+            #[cfg(feature = "native-voice")]
+            video_frames: self.videos.len() + self.background_frames.len(),
+            #[cfg(not(feature = "native-voice"))]
+            video_frames: self.background_frames.len(),
+        });
+    }
+}
+
 impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(debug_assertions)]
         let frame_started = Instant::now();
+        // Relevé `[resources]` : ce que l'atlas de GPUI tient en VRAM et ce
+        // que les caches d'images tiennent en RAM, toutes les 30 s, même
+        // quand la fenêtre ne redessine pas.
+        #[cfg(debug_assertions)]
+        if crate::gpu_memory::start_ui_watch() {
+            cx.spawn_in(window, async move |view, cx| {
+                while view
+                    .update_in(cx, |this, window, _| this.note_ui_memory(window))
+                    .is_ok()
+                {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(30))
+                        .await;
+                }
+            })
+            .detach();
+        }
         {
             let _span = frame_trace::span("sync_chat_video");
             self.sync_chat_video();
@@ -7691,6 +7789,10 @@ impl Render for SionApp {
                     && k != "pins-retry"
                     && k != "cancel-reply"
                     && !k.starts_with("video-")
+                    // Cartes de son du fil et contrôles de la fenêtre du
+                    // lecteur : présents tant qu'ils sont peints.
+                    && !k.starts_with("audio-")
+                    && !k.starts_with("player-")
                     // Lignes d'appareils et bannière de vérification :
                     // réécrites tant qu'elles sont peintes, purgées sinon.
                     && !k.starts_with("device-row-")
@@ -7759,6 +7861,12 @@ impl Render for SionApp {
                     // la trace des rectangles).
                     && !k.starts_with("channel-row-")
                     && !k.starts_with("compact-room-")
+                    // Bouton Accueil et son « + » : présents seulement tant
+                    // qu'il existe des salons hors Espace.
+                    && !matches!(
+                        k.as_str(),
+                        "home" | "home-selected" | "home-badge" | "home-discover" | "compact-discover"
+                    )
                     && k != "room-avatar"
                     && k != "room-avatar-badge"
                     && !k.starts_with("clean-dms")
@@ -7981,6 +8089,9 @@ impl Render for SionApp {
                     this.cancel_transcript_end();
                     cx.notify();
                     cx.stop_propagation();
+                } else if this.board_library.is_some() && this.fullscreen_share.is_none() {
+                    this.act(UiAction::Close, window, cx);
+                    cx.stop_propagation();
                 } else if let Some(panel) = this.focused_panel(window) {
                     // Échap ferme le module dont la croix a le focus
                     // (`PanneauLateral.tsx:40-52`). GPUI résout les raccourcis
@@ -8151,6 +8262,63 @@ impl Render for SionApp {
                     );
                     cx.stop_propagation();
                     return;
+                }
+                // Fenêtre du lecteur : les touches du lecteur du fil.
+                if this
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.kind, OverlayKind::Player(_)))
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                {
+                    let action = match key.key.as_str() {
+                        "space" | " " => Some(UiAction::PlayerPause),
+                        "m" => Some(UiAction::InlineMute),
+                        "up" => Some(UiAction::InlineVolume(this.preferences.video_volume + 0.1)),
+                        "down" => Some(UiAction::InlineVolume(this.preferences.video_volume - 0.1)),
+                        "left" => Some(UiAction::PlayerSeek(-5000)),
+                        "right" => Some(UiAction::PlayerSeek(5000)),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        this.act(action, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                // Découpeur (sons, mèmes, vidéo du chat) : ses touches quand
+                // aucun champ n'a le focus (un nom se tape toujours).
+                if this.import_trim.is_some()
+                    && this.focus.is_focused(window)
+                    && !key.modifiers.control
+                    && !key.modifiers.alt
+                    && !key.modifiers.platform
+                    && this.overlay.as_ref().is_some_and(|o| {
+                        matches!(
+                            o.kind,
+                            OverlayKind::ChatVideo
+                                | OverlayKind::Form(FormKind::ImportSound | FormKind::ImportMeme)
+                        )
+                    })
+                {
+                    let fast = key.modifiers.shift;
+                    let action = match key.key.as_str() {
+                        "space" | " " => Some(UiAction::ImportTrimPlay),
+                        "i" => Some(UiAction::ImportTrimFixStart),
+                        "o" => Some(UiAction::ImportTrimFixEnd),
+                        "left" => Some(UiAction::ImportTrimNudge(if fast { -10 } else { -1 })),
+                        "right" => Some(UiAction::ImportTrimNudge(if fast { 10 } else { 1 })),
+                        "+" | "=" | "plus" => Some(UiAction::ImportTrimZoom(1)),
+                        "-" | "minus" => Some(UiAction::ImportTrimZoom(-1)),
+                        "0" => Some(UiAction::ImportTrimZoom(0)),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        this.act(action, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 if this.inline.is_some()
                     && this.focus.is_focused(window)
@@ -8441,6 +8609,7 @@ impl Render for SionApp {
                 .image_copy
                 .as_ref()
                 .map(|(request, url, done)| json!({"request": request, "url": url, "done": done})));
+            interactions["popup"] = self.popup_status();
             interactions["error"] = json!(self.error);
             interactions["login"] = self.login.status();
             interactions["login_fields"] = self.login_fields_status(cx);
@@ -8495,6 +8664,14 @@ impl Render for SionApp {
                 })),
                 "log": self.preview_board_shortcut_log,
             });
+            if let Some(lib) = &self.board_library {
+                let i = lib.search_index();
+                interactions["board_library"] = json!({
+                    "query": self.board_search[i].read(cx).value().to_string(),
+                    "row": self.board_lists[i].logical_scroll_top().item_ix,
+                    "top": self.board_top[i],
+                });
+            }
             interactions["onboarding"] = self.onboarding_status(cx);
             interactions["threads"] = json!({
                 "view": self.preferences.threads_view,

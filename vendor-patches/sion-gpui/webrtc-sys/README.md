@@ -1,6 +1,6 @@
-# Sion `webrtc-sys` patches — base 0.3.55
+# Sion `webrtc-sys` patches — base 0.4.0
 
-Copie du crate publié **`webrtc-sys` 0.3.55** (LiveKit 0.12.0), vendorisée
+Copie du crate publié **`webrtc-sys` 0.4.0** (LiveKit 0.13.0), vendorisée
 uniquement pour GPUI via `[patch.crates-io]` dans `sion-gpui/Cargo.toml`.
 `src-tauri` garde sa copie 0.3.49 : Tauri est figé et n'est plus une contrainte
 de compilation de ce lot.
@@ -111,6 +111,19 @@ marqué `Sion`/`// Sion:` dans les sources.
   (Linux) que si un pilote NVIDIA est chargé (`/proc/driver/nvidia`). La
   release n'en dépend pas : elle compte elle-même les marqueurs NVENC/NVDEC
   du binaire. **Retirer quand** l'amont tait ces messages hors machine NVIDIA.
+
+- **VAAPI sans pilote au démarrage d'appel**
+  (`0004-vaapi-sans-pilote-au-demarrage.patch`, 2026-12-17) —
+  `src/vaapi/vaapi_encoder_factory.cpp`. `IsSupported()`, appelé à chaque
+  création de la fabrique de pairs (début d'appel) et à chaque liste des
+  encodeurs, ouvrait un affichage VA : `vaInitialize` charge le pilote VA du
+  GPU, sous Mesa `libgallium` + `libLLVM` (≈ 130 Mo résidents, jamais
+  déchargés). Sous Linux il vérifie désormais seulement libva, libva-drm et
+  un nœud de rendu accessible ; l'encodeur ouvre son affichage à sa création.
+  Sion ne demande l'encodeur matériel qu'après sa propre sonde hors processus
+  (`vaapi_probe.rs`), et la caméra publie en VP8 (pas de VAAPI).
+  **Retirer quand** l'amont reporte l'ouverture de l'affichage à la création
+  de l'encodeur.
 
 ## Non reportés (GPUI ne les compile pas)
 

@@ -31,6 +31,10 @@ imported_settings = set()
 for path in (ROOT/"sion-gpui/src").rglob("*.rs"):
     source = path.read_text()
     keys.update(re.findall(r'"((?:'+roots+r')\.[A-Za-z0-9_.]+)"', source))
+    # Les racines viennent des catalogues : une section retirée en entier
+    # disparaîtrait aussi de `roots`. Toute clé littérale passée à `t`,
+    # `t_args` ou `args` est donc vérifiée quelle que soit sa racine.
+    keys.update(re.findall(r'\b(?:t|t_args|args)\(\s*"([A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+)"', source))
     # Tauri import report: `imported(report, "<Tauri key>", "<GPUI setting>")`
     # names a setting path, not a translation.
     imported_settings.update(re.findall(r'imported\(\s*report,\s*"[^"]*",\s*"([^"]+)"', source))

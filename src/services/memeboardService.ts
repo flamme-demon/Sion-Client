@@ -7,12 +7,12 @@
 // Mêmes invitations, même modération, aucun salon de plus à créer.
 //
 // Le déclenchement passe par le canal de données de la voix, comme la
-// soundboard ; l'affichage est natif (`meme_pop.rs`), dans une petite fenêtre
-// au premier plan que la vue web ne pourrait pas offrir.
-import { findSoundboardRoom, getMatrixClient, mxcToHttp, uploadFile } from "./matrixService";
+// soundboard. Le meme s'affiche dans Sion, au premier plan seulement
+// (`useMemePopStore`) ; l'import (découpe, réencodage) se fait dans le client
+// bureau (GPUI).
+import { findSoundboardRoom, getMatrixClient, mxcToHttp } from "./matrixService";
 import * as core from "./matrixCore";
 import { moteurRust } from "./moteur";
-import { SUR_ANDROID } from "../utils/plateforme";
 import { urlMeme } from "./memeCache";
 import { fetchSoundboardMessages } from "./soundboardService";
 import {
@@ -20,7 +20,6 @@ import {
   extendVoiceNativeSoundboardBadge,
   voiceNativePublishData,
 } from "./voiceNativeService";
-import { readMediaBytes } from "./videoPrepare";
 import { useAppStore } from "../stores/useAppStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { normaliserCategorie } from "../utils/categories";
@@ -134,27 +133,14 @@ export function urlMedia(mxc: string): string | null {
   return mxcToHttp(mxc);
 }
 
-const ffmpegPath = () => useSettingsStore.getState().ffmpegPath || undefined;
-
 async function jouerLocalement(source: string, gain: number, emetteur: string | null): Promise<void> {
-  // Téléphone : pas de fenêtre système par-dessus les autres applis — le
-  // meme s'affiche dans Sion, au premier plan seulement (`useMemePopStore`).
-  if (SUR_ANDROID) {
-    // Depuis la mémoire (blob) : la vidéo démarre en ~60 ms au lieu de
-    // 240 à 390 ms par l'adresse média (voir `memeCache`).
-    const url = source.startsWith("mxc://") ? await urlMeme(source) : source;
-    if (!url) return;
-    const { useMemePopStore } = await import("../stores/useMemePopStore");
-    useMemePopStore.getState().montrer({ url, volume: gain * useSettingsStore.getState().memeboardVolume, emetteur });
-    return;
-  }
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("memeboard_jouer", {
-    source,
-    gain: gain * useSettingsStore.getState().memeboardVolume,
-    emetteur,
-    ffmpegPath: ffmpegPath(),
-  });
+  // Pas de fenêtre système par-dessus les autres applis : le meme s'affiche
+  // dans Sion, au premier plan seulement. Depuis la mémoire (blob), la vidéo
+  // démarre en ~60 ms au lieu de 240 à 390 ms par l'adresse média (`memeCache`).
+  const url = source.startsWith("mxc://") ? await urlMeme(source) : source;
+  if (!url) return;
+  const { useMemePopStore } = await import("../stores/useMemePopStore");
+  useMemePopStore.getState().montrer({ url, volume: gain * useSettingsStore.getState().memeboardVolume, emetteur });
 }
 
 /** Dernier meme de chaque personne, pour le délai anti-rafale. */
@@ -236,109 +222,6 @@ export async function recevoirMeme(payload: Uint8Array, emetteur: string, nom: s
     .catch(() => { /* badge accessoire */ });
 }
 
-/** Ce que rend `memeboard_preparer`. */
-export interface MemePrepare {
-  video: string;
-  mime: string;
-  apercu: string | null;
-  apercu_mime: string | null;
-  largeur: number;
-  hauteur: number;
-  duree_ms: number;
-  taille: number;
-}
-
-/** Dépose le fichier choisi sur le disque, une fois pour toutes : analyse,
- *  images et préparation le relisent ensuite par son chemin. */
-export async function deposerSource(fichier: File): Promise<string> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  const ext = (fichier.name.split(".").pop() || "mp4").toLowerCase();
-  const octets = new Uint8Array(await fichier.arrayBuffer());
-  return invoke<string>("stage_media", octets, { headers: { "x-sion-ext": ext } });
-}
-
-/** Ce que rend `memeboard_analyser`. */
-export interface MemeAnalyse {
-  duree_ms: number;
-}
-
-/** Durée de la source, qui borne les curseurs du découpeur. */
-export async function analyserMeme(source: string): Promise<MemeAnalyse> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<MemeAnalyse>("memeboard_analyser", { source, ffmpegPath: ffmpegPath() });
-}
-
-/** L'image de la source à un instant, en chemin du dossier média. */
-export async function imageMeme(source: string, tMs: number, finMs?: number): Promise<string> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<string>("memeboard_image", {
-    source,
-    tMs: Math.max(0, Math.round(tMs)),
-    finMs: finMs === undefined ? null : Math.max(0, Math.round(finMs)),
-    ffmpegPath: ffmpegPath(),
-  });
-}
-
-/**
- * Découpe et réencode l'extrait choisi, sans l'envoyer : l'utilisateur peut le
- * tester avant de le partager.
- */
-export async function preparerMeme(source: string, debutMs: number, dureeMs: number): Promise<MemePrepare> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<MemePrepare>("memeboard_preparer", {
-    source,
-    debutMs: Math.max(0, Math.round(debutMs)),
-    dureeMs: Math.max(0, Math.round(dureeMs)),
-    ffmpegPath: ffmpegPath(),
-  });
-}
-
-/** Octets d'un fichier préparé, en `Blob` affichable ou envoyable. */
-export async function blobPrepare(chemin: string, type: string): Promise<Blob> {
-  return new Blob([await readMediaBytes(chemin, "meme")], { type });
-}
-
-/** Envoie un meme préparé dans le salon de la soundboard. */
-export async function envoyerMeme(prepare: MemePrepare, label: string, emoji: string | null, categorie = "Autre"): Promise<string> {
-  if (moteurRust()) {
-    return core.envoyerMeme(prepare, label, emoji, normaliserCategorie(categorie), await bibliothequeRequise());
-  }
-  const client = getMatrixClient();
-  if (!client) throw new Error("Matrix client not initialized");
-  const roomId = await findSoundboardRoom("vocal");
-  if (!roomId) throw new Error("Soundboard room not created yet");
-  const gif = prepare.mime === "image/gif";
-  const nomFichier = `${label.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "meme"}.${gif ? "gif" : "mp4"}`;
-  const video = new File([await blobPrepare(prepare.video, prepare.mime)], nomFichier, { type: prepare.mime });
-  const mxc = await uploadFile(video);
-  let apercu: string | null = null;
-  if (prepare.apercu && prepare.apercu_mime) {
-    const fichier = new File(
-      [await blobPrepare(prepare.apercu, prepare.apercu_mime)],
-      `apercu.${prepare.apercu_mime === "image/webp" ? "webp" : "jpg"}`,
-      { type: prepare.apercu_mime },
-    );
-    apercu = await uploadFile(fichier);
-  }
-  const contenu = {
-    msgtype: gif ? "m.image" : "m.video",
-    body: nomFichier,
-    url: mxc,
-    info: {
-      mimetype: prepare.mime,
-      size: prepare.taille,
-      w: prepare.largeur,
-      h: prepare.hauteur,
-      duration: prepare.duree_ms,
-      ...(apercu ? { thumbnail_url: apercu, thumbnail_info: { mimetype: prepare.apercu_mime } } : {}),
-    },
-    [NAMESPACE]: { label: label.trim() || "meme", category: normaliserCategorie(categorie), emoji: emoji || null, gain_pct: 100 },
-  };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const reponse = await (client as any).sendEvent(roomId, "m.room.message", contenu);
-  return reponse.event_id as string;
-}
-
 /** Renomme un meme ou change son emoji — cœur Rust seulement. */
 export async function modifierMeme(eventId: string, label: string, emoji: string | null, categorie?: string): Promise<void> {
   if (!moteurRust()) throw new Error("Édition des memes réservée au moteur Rust");
@@ -360,13 +243,8 @@ export async function supprimerMeme(eventId: string): Promise<void> {
 
 /** Retire tous les memes à l'écran — la memeboard vient d'être coupée. */
 export async function arreterMemes(): Promise<void> {
-  if (SUR_ANDROID) {
-    const { useMemePopStore } = await import("../stores/useMemePopStore");
-    useMemePopStore.getState().vider();
-    return;
-  }
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("memeboard_arreter").catch(() => { /* hors Tauri */ });
+  const { useMemePopStore } = await import("../stores/useMemePopStore");
+  useMemePopStore.getState().vider();
 }
 
 /** Réservé aux tests : oublie les délais anti-rafale. */

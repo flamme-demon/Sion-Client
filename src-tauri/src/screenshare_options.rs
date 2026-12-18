@@ -29,21 +29,8 @@ pub fn mic_publish_options(max_bitrate: u64) -> TrackPublishOptions {
 }
 
 /// Mark the local video track as Screenshare so peers classify it correctly.
-/// Encoding settings below preserve screen content quality.
-pub fn screenshare_publish_options(
-    max_bitrate: u64,
-    max_framerate: u32,
-    codec: &str,
-) -> TrackPublishOptions {
-    // Tauri ne lance pas la sonde GPUI, mais respecte au moins le forcage
-    // logiciel documenté `SION_SHARE_ENCODER=software`.
-    let hardware = share_encoder_preference(std::env::var("SION_SHARE_ENCODER").ok().as_deref())
-        != ShareEncoderPreference::Software;
-    screenshare_publish_options_for(max_bitrate, max_framerate, codec, hardware)
-}
-
-/// Same as [`screenshare_publish_options`], with an explicit hardware/software
-/// choice for H264 and AV1. The GPUI share path passes `false` when the VAAPI
+/// Encoding settings below preserve screen content quality. `hardware` picks
+/// the H264/AV1 encoder: the GPUI share path passes `false` when the VAAPI
 /// probe refused the hardware encoder.
 pub fn screenshare_publish_options_for(
     max_bitrate: u64,
@@ -276,7 +263,7 @@ mod tests {
     use super::{
         EncoderProbe, ShareEncoderPreference, camera_publish_options, decide_share_encoder,
         fit_screenshare_dimensions, mic_publish_options, resolve_share_codec, screenshare_config,
-        screenshare_publish_options, screenshare_publish_options_for, share_encoder_preference,
+        screenshare_publish_options_for, share_encoder_preference,
     };
     use livekit::options::{VideoCodec, VideoEncoderBackend};
     use livekit::track::TrackSource;
@@ -308,9 +295,9 @@ mod tests {
     }
 
     #[test]
-    fn screenshare_publish_options_marque_la_source() {
+    fn screenshare_publish_options_for_marque_la_source() {
         // Without Screenshare source, peers classify the track as a camera.
-        let options = screenshare_publish_options(6_000_000, 15, "vp8");
+        let options = screenshare_publish_options_for(6_000_000, 15, "vp8", true);
         assert_eq!(options.source, TrackSource::Screenshare);
         // Une seule couche : le simulcast rend le petit texte illisible.
         assert!(!options.simulcast);
@@ -320,20 +307,20 @@ mod tests {
         assert_eq!(options.video_codec, VideoCodec::VP8);
         // Unknown codec names use the VP9 default.
         assert_eq!(
-            screenshare_publish_options(1, 1, "autre").video_codec,
+            screenshare_publish_options_for(1, 1, "autre", true).video_codec,
             VideoCodec::VP9
         );
         // H264 prefers hardware encoding.
-        let h264 = screenshare_publish_options(1, 1, "h264");
+        let h264 = screenshare_publish_options_for(1, 1, "h264", true);
         assert_eq!(h264.video_codec, VideoCodec::H264);
         assert_eq!(h264.video_encoder, VideoEncoderBackend::Hardware);
         // AV1 also requests hardware encoding; it improves efficiency
         // when the participants can decode it with hardware.
-        let av1 = screenshare_publish_options(1, 1, "av1");
+        let av1 = screenshare_publish_options_for(1, 1, "av1", true);
         assert_eq!(av1.video_codec, VideoCodec::AV1);
         assert_eq!(av1.video_encoder, VideoEncoderBackend::Hardware);
         // VP9 stays on the automatic (software-first) backend.
-        let vp9 = screenshare_publish_options(1, 1, "vp9");
+        let vp9 = screenshare_publish_options_for(1, 1, "vp9", true);
         assert_eq!(vp9.video_codec, VideoCodec::VP9);
         assert_eq!(vp9.video_encoder, VideoEncoderBackend::Auto);
     }
@@ -427,7 +414,7 @@ mod tests {
         let force = screenshare_publish_options_for(6_000_000, 30, "h264", false);
         assert_eq!(force.video_codec, VideoCodec::H264);
         assert_eq!(force.video_encoder, VideoEncoderBackend::Software);
-        let defaut = screenshare_publish_options(6_000_000, 30, "h264");
+        let defaut = screenshare_publish_options_for(6_000_000, 30, "h264", true);
         assert_eq!(defaut.video_encoder, VideoEncoderBackend::Hardware);
     }
 }

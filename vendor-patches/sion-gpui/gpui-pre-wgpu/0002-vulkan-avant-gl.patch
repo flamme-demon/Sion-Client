@@ -1,0 +1,113 @@
+Linux : essayer Vulkan matériel avant de charger EGL. En cas d’échec,
+recréer instance et surface avec la sélection Vulkan + GL d’origine.
+Voir zed-industries/zed#65755 et #63313 (en cours), README.md.
+
+diff --git a/src/wgpu_context.rs b/src/wgpu_context.rs
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -484,8 +484,16 @@
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
++        Self::instance_with_backends(display, wgpu::Backends::VULKAN | wgpu::Backends::GL)
++    }
++
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) fn instance_with_backends(
++        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
++        backends: wgpu::Backends,
++    ) -> wgpu::Instance {
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
++            backends,
+             flags: wgpu::InstanceFlags::default(),
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+diff --git a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+--- a/src/wgpu_renderer.rs
++++ b/src/wgpu_renderer.rs
+@@ -310,43 +310,52 @@
+             .window_handle()
+             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+ 
+-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+-            // Fall back to the display handle already provided via InstanceDescriptor::display.
+-            raw_display_handle: None,
+-            raw_window_handle: window_handle.as_raw(),
+-        };
+-
+-        // Use the existing context's instance if available, otherwise create a new one.
+-        // The surface must be created with the same instance that will be used for
+-        // adapter selection, otherwise wgpu will panic.
+-        let instance = gpu_context
+-            .borrow()
+-            .as_ref()
+-            .map(|ctx| ctx.instance.clone())
+-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
+-
+-        // Safety: The caller guarantees that the window handle is valid for the
+-        // lifetime of this renderer. In practice, the RawWindow struct is created
+-        // from the native window handles and the surface is dropped before the window.
+-        let surface = unsafe {
+-            instance
+-                .create_surface_unsafe(target)
+-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
+-        };
+-
+         let mut ctx_ref = gpu_context.borrow_mut();
+         let surface_configured = ctx_ref.is_none();
+-        let context = match ctx_ref.as_mut() {
++        let (context, surface) = match ctx_ref.as_mut() {
+             Some(context) => {
++                let surface = create_surface(&context.instance, window_handle.as_raw())?;
+                 context.check_compatible_with_surface(&surface)?;
+-                context
++                (context, surface)
+             }
+-            None => ctx_ref.insert(WgpuContext::new(
+-                instance,
+-                &surface,
+-                &config,
+-                compositor_gpu,
+-            )?),
++            None => {
++                // Sion: on Linux don't initialize EGL on a working hardware Vulkan path.
++                // A surface belongs to its instance: retry both together, before sharing either.
++                let try_backend = |vulkan_only: bool| -> Result<_> {
++                    let display =
++                        Some(Box::new(window.clone()) as Box<dyn wgpu::wgt::WgpuHasDisplayHandle>);
++                    let instance = if vulkan_only {
++                        WgpuContext::instance_with_backends(display, wgpu::Backends::VULKAN)
++                    } else {
++                        WgpuContext::instance(display)
++                    };
++                    let surface = create_surface(&instance, window_handle.as_raw())?;
++                    let context = if vulkan_only {
++                        // Software Vulkan must not displace a hardware GL adapter.
++                        WgpuContext::new_rejecting_software(
++                            instance,
++                            &surface,
++                            &config,
++                            compositor_gpu,
++                        )?
++                    } else {
++                        WgpuContext::new(instance, &surface, &config, compositor_gpu)?
++                    };
++                    Ok((context, surface))
++                };
++                let (context, surface) = if cfg!(target_os = "linux")
++                    && std::env::var_os("ZED_DEVICE_ID").is_none()
++                {
++                    try_backend(true).or_else(|err| {
++                        log::info!(target: "sion_gpui::gpu", "Vulkan matériel indisponible : {err} ; essai Vulkan + GL");
++                        try_backend(false)
++                    })?
++                } else {
++                    try_backend(false)?
++                };
++                log::info!(target: "sion_gpui::gpu", "Rendu : {:?}", context.backend());
++                (ctx_ref.insert(context), surface)
++            }
+         };
+ 
+         let atlas = Arc::new(WgpuAtlas::from_context(context));

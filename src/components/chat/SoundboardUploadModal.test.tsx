@@ -11,11 +11,7 @@ vi.mock("../../services/soundboardService", () => ({
 }));
 vi.mock("../../services/audioTrim", () => ({ trimToClip: mocks.trim }));
 vi.mock("../../services/ttsService", () => ({ TTS_MODEL_LABELS: {} }));
-vi.mock("../../utils/plateforme", () => ({ SUR_ANDROID: false }));
 vi.mock("./AudioTrimmer", () => ({ AudioTrimmer: () => <div data-audio-trimmer style={{ height: 1000 }}>Éditeur audio</div> }));
-vi.mock("./ExternalAudioImport", () => ({ ExternalAudioImport: ({ onImported }: { onImported: (f: File, nom: string) => void }) =>
-  <button type="button" onClick={() => onImported(new File(["audio"], "Extrait.ogg", { type: "audio/ogg" }), "Titre récupéré")}>Récupérer le son</button>,
-}));
 vi.mock("./EmojiGridPanel", () => ({ EmojiGridPanel: ({ onPick }: { onPick: (emoji: string) => void }) =>
   <button type="button" data-emoji onClick={() => onPick("🎵")}>Choisir</button>,
 }));
@@ -29,6 +25,14 @@ const touchePanneau = vi.fn();
 const dialogue = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
 const bouton = (texte: string) => [...dialogue().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === texte)!;
 const cliquer = async (texte: string) => { await act(async () => bouton(texte).click()); };
+/** Choisit un fichier son, comme le sélecteur du système. */
+const choisirFichier = async () => {
+  const entree = dialogue().querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => {
+    Object.defineProperty(entree, "files", { configurable: true, value: [new File(["audio"], "Extrait.ogg", { type: "audio/ogg" })] });
+    entree.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+};
 const afficher = (editing: SoundEntry | null = null) => vue.render(<div onWheel={molettePanneau} onKeyDown={touchePanneau}>
   <SoundboardUploadModal existingCategories={[]} maxSize={1_000_000} onClose={fermer} onUploaded={envoye} editing={editing} />
 </div>);
@@ -58,10 +62,9 @@ it.each([false, true])("sort la fenêtre du module et garde les actions hors du 
   expect(actions.contains(bouton(edition ? "soundboard.editBtn" : "soundboard.uploadBtn"))).toBe(true);
 });
 
-it("garde Envoyer accessible après le téléchargement et conserve le fichier lors du défilement", async () => {
+it("garde Envoyer accessible après le choix du fichier et le conserve lors du défilement", async () => {
   await afficher();
-  await cliquer("soundboard.modeUrl");
-  await cliquer("Récupérer le son");
+  await choisirFichier();
   const corps = dialogue().querySelector<HTMLElement>(".sion-board-import-corps")!;
   expect(corps.querySelector("[data-audio-trimmer]")).not.toBeNull();
   expect(corps.contains(bouton("soundboard.uploadBtn"))).toBe(false);
@@ -78,14 +81,13 @@ it("garde Envoyer accessible après le téléchargement et conserve le fichier l
   expect(fermer).not.toHaveBeenCalled();
   expect(bouton("soundboard.uploadBtn").disabled).toBe(false);
   await cliquer("soundboard.uploadBtn");
-  expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ name: "Extrait.ogg" }), "Titre récupéré", "Autre", null, 1);
+  expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ name: "Extrait.ogg" }), "Extrait", "Autre", null, 1);
   expect(envoye).toHaveBeenCalledOnce();
 });
 
 it("conserve le sélecteur d'emoji et la fermeture explicite par Annuler", async () => {
   await afficher();
-  await cliquer("soundboard.modeUrl");
-  await cliquer("Récupérer le son");
+  await choisirFichier();
   await act(async () => dialogue().parentElement!.click());
   expect(fermer).not.toHaveBeenCalled();
   await cliquer("🔊");

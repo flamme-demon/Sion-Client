@@ -626,6 +626,10 @@ pub enum Event {
         error: Option<String>,
     },
     Timeline(FilSalon),
+    /// Une adhésion ou les niveaux d'un salon ont changé dans la synchro :
+    /// sa liste de membres en cache est à relire. `None` : signaux perdus,
+    /// tout relire.
+    MembersChanged(Option<String>),
     Typing(Frappe),
     Receipts(LecturesSalon),
     Pins {
@@ -1099,6 +1103,22 @@ impl Backend {
             loop {
                 let event = Event::Rooms(rooms.borrow_and_update().clone());
                 if tx.send(event).await.is_err() || rooms.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut membres = self.core.membres_modifies();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let event = match membres.recv().await {
+                    Ok(room) => Event::MembersChanged(Some(room)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        Event::MembersChanged(None)
+                    }
+                    Err(_) => break,
+                };
+                if tx.send(event).await.is_err() {
                     break;
                 }
             }

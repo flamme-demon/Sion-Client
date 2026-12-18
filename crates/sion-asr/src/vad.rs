@@ -1,4 +1,4 @@
-//! VAD locale : Silero 6.2 (32 ms), avec repli earshot 1.x (16 ms).
+//! VAD locale : Silero 6.2 (32 ms), avec repli earshot 2.x (16 ms).
 
 use std::path::Path;
 use transcribe_cpp::{Model, VadSession, VadSessionOptions};
@@ -58,7 +58,7 @@ impl SpeechDetector {
         }
         let score = pcm
             .chunks_exact(256)
-            .map(|chunk| self.fallback.predict_f32(chunk))
+            .map(|chunk| self.fallback.predict(chunk).as_f32())
             .sum::<f32>()
             / 2.0;
         is_speech(score, speaking)

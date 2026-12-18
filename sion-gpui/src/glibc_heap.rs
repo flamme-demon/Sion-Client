@@ -80,6 +80,9 @@ pub fn trim() {
 }
 
 #[cfg(test)]
+mod staging;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn c_allocations_are_counted_and_trim_is_safe() {

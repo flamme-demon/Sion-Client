@@ -50,7 +50,7 @@ function CartePanneau({ id, zone }: { id: PanneauId; zone: ZonePanneau }) {
   const Corps = PANNEAU_CORPS[id];
   return <div ref={ref} className="sion-carte-panneau" data-panneau={id}
     onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); fermer(); } }}>
-    <Bulle as="aside" scope={id} aria-label={t(PANNEAU_TITRES[id])} style={{ height: '100%', width: '100%' }}>
+    <Bulle as="aside" aria-label={t(PANNEAU_TITRES[id])} style={{ height: '100%', width: '100%' }}>
       <RechercheEntetePanneau.Provider value={rechercheEnEntete ? enteteRecherche : null}>
       <div className="sion-panneau-entete">
         <div className="sion-panneau-titre" title={t("layout.dragPanel", { defaultValue: "Glisser pour déplacer le module" })} {...deplacement}>

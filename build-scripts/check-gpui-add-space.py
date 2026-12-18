@@ -317,7 +317,18 @@ def exercise(window, process, log, destination, premier=False, suffixe=""):
     assert action["target"] == ADRESSE, action
     assert action["fields"]["address"] == ADRESSE, action
     f.wait(lambda: not has("add-space-dialog"), "modale encore ouverte après l'adhésion")
+    # Les salons communs sont rejoints d'office ; le parcours ne s'ouvre que
+    # pour ce qui reste : ici un salon sur demande (et un privé, inerte).
     f.wait(lambda: has("choose-dialog"), "parcours non ouvert après l'adhésion")
+    entree = json.loads((f.profile / "preview-space-entry.json").read_text())
+    assert entree["space"] == "!preview-space-joined:sion.test", entree
+    assert "!preview-nouveau:sion.test" in entree["joined"], entree
+    for interdit in ("!preview-demande:sion.test", "!preview-prive:sion.test", "!preview-sub:sion.test"):
+        assert interdit not in entree["joined"], (interdit, entree)
+    assert entree["on_request"] == ["!preview-demande:sion.test"], entree
+    f.wait(lambda: has("choose-knock-!preview-demande:sion.test"), "bouton « Demander à rejoindre » absent")
+    f.wait(lambda: has("choose-invite-only-!preview-prive:sion.test"), "mention « Sur invitation » absente")
+    f.wait(lambda: has("choose-joined-!preview-nouveau:sion.test"), "salon commun non marqué rejoint")
     capture("join-success")
     echap_jusqua("choose-dialog", "parcours non refermé")
 

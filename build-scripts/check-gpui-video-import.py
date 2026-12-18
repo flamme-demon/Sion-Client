@@ -147,7 +147,7 @@ def exercise(window, process, log, destination):
         # partielle. En automatique, l'import peut fermer la modale avant la
         # trame qui publierait la valeur : la pièce jointe en attente prouve
         # alors que la saisie a bien été prise.
-        field={'video-url':'url','video-start':'start','video-end':'end'}[key]
+        field={'video-url':'url'}[key]
         for _ in range(4):
             if not focused(field)():
                 click(key, effect=focused(field), error='Champ non focalisé : ')
@@ -234,7 +234,49 @@ def exercise(window, process, log, destination):
     def is_probe(call):
         args=call.get('args',[])
         return '--print' in args or '--dump-json' in args
-    def no_import_work(): return not any((f.profile/'drafts').glob('video-import-*'))
+    def no_import_work():
+        # Brouillons en cours (découpe, conversion) et vidéo téléchargée pour
+        # le découpeur, avec son dossier de travail : rien ne doit survivre.
+        imports=f.profile/'cache/imports'
+        return (not any((f.profile/'drafts').glob('video-import-*'))
+                and not (imports.is_dir() and any(imports.iterdir())))
+    def trim(): return f.status().get('trim') or {}
+    def trimmer_ready():
+        current=video()
+        return bool(current) and current.get('source') is not None and current['request'] is None
+    def drag(record, dx):
+        """Glisse une poignée du découpeur par un vrai geste souris, sur un
+        rectangle stable (deux lectures identiques)."""
+        for _ in range(60):
+            try:
+                b=f.load('preview-layout.json')[record]
+                time.sleep(.25)
+                if f.load('preview-layout.json')[record]==b: break
+            except (FileNotFoundError,KeyError,json.JSONDecodeError):
+                time.sleep(.05)
+        else:
+            raise AssertionError('Poignée instable : '+record)
+        x,y=b[0]+b[2]/2,b[1]+b[3]/2
+        f.xdo('mousemove','--window',window,round(x),round(y));f.xdo('mousedown',1);time.sleep(.12)
+        for step in range(1,9):
+            f.xdo('mousemove','--window',window,round(x+dx*step/8),round(y));time.sleep(.05)
+        f.xdo('mouseup',1);time.sleep(.3)
+    def attach(tag=None):
+        """« Importer » ouvre le découpeur sur la vidéo entière, toute
+        sélectionnée ; seul « Joindre » ajoute l'extrait au brouillon."""
+        wait(trimmer_ready,'Découpeur absent après le téléchargement',30)
+        assert not files(),'Pièce jointe ajoutée avant « Joindre »'
+        # La source arrive avant la trame qui peint le découpeur.
+        keys=('video-trim-screen','board-trim-overview','board-trim-lane','video-attach','video-excerpt-size')
+        def painted():
+            layout=f.load('preview-layout.json')
+            return all(key in layout for key in keys) and 'video-download' not in layout
+        wait(painted,'Découpeur incomplet ou « Importer » encore proposé')
+        if tag:
+            wait(lambda:trim().get('video_still') and trim().get('frames',0)>0,'Image du découpeur absente')
+            f.capture(tag)
+        click('video-attach', effect=lambda:video() is None or video()['phase'] in ('prepare','convert') or video()['error'] is not None)
+        wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready','Extrait non joint',30)
     instagram='https://www.instagram.com/reels/SyntheticReel1/'
     def cookie_source(call):
         args=call.get('args',[])
@@ -349,7 +391,14 @@ def exercise(window, process, log, destination):
     click('video-download', effect=downloading)
     wait(lambda:video() and video()['phase']=='download' and video()['progress'] is not None,'Progression absente')
     assert not files(),'Envoi ou ajout avant la fin du téléchargement'
-    wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready','Vidéo non ajoutée au brouillon')
+    wait(trimmer_ready,'Découpeur absent après le téléchargement',30)
+    # Par défaut, toute la vidéo est sélectionnée.
+    wait(lambda:trim().get('duration',0)>3,'Découpeur sans durée')
+    assert trim()['start']==0 and abs(trim()['end']-trim()['duration'])<0.01,trim()
+    assert abs(video()['source']['duration']-trim()['duration'])<0.01,(video()['source'],trim())
+    dialog=f.load('preview-layout.json')['video-import-dialog']
+    assert 595<=dialog[2]<=601,('largeur du découpeur',dialog)
+    attach('trimmer-default')
     imported=files()[0]
     assert imported['owned'] and imported['thumbnail'] and imported['width']==256
     duration,kinds=media(imported['path'])
@@ -413,7 +462,7 @@ def exercise(window, process, log, destination):
     assert video() is not None,('Modale fermée sans confirmation',video())
     f.capture('auto-oversize-list')
     click('video-download', effect=downloading)
-    wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready','Téléchargement confirmé absent')
+    attach()
     oversized=files()[0]
     duration,kinds=media(oversized['path'])
     assert 'audio' in kinds and abs(duration-4)<0.2,('remux confirmé invalide',duration,kinds)
@@ -434,8 +483,9 @@ def exercise(window, process, log, destination):
     assert video()['browser_authorized'] is False,video()
     no_cookie_before_opt_in()
     assert url_arguments(instagram_calls()[-1])==[instagram],instagram_calls()[-1]
-    snapshot('video-browser-panel','video-browser-chrome','video-browser-advanced')
-    layout=f.load('preview-layout.json')
+    # Une seule lecture complète (le pied est peint après le corps : une
+    # relecture peut tomber au milieu d'une trame).
+    layout=snapshot('video-browser-panel','video-browser-chrome','video-browser-advanced','video-attach-local')
     # Un seul message (le titre du panneau), le profil replié sous « Avancé »,
     # et pas de bouton « Importer » sans rien à importer.
     assert 'video-error' not in layout,'Refus affiché deux fois'
@@ -462,7 +512,7 @@ def exercise(window, process, log, destination):
     assert '--cookies' not in args and '--write-info-json' not in args,args
     mark=len(calls())
     click('video-download', effect=downloading)
-    wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready','Vidéo Instagram non ajoutée')
+    attach()
     downloads=[c for c in calls()[mark:] if not is_probe(c)]
     assert len(downloads)==2,('deux flux attendus',downloads)
     for call in downloads:
@@ -540,14 +590,100 @@ def exercise(window, process, log, destination):
     assert not files(),'Repli local a ajouté un fichier sans choix'
     f.capture('instagram-attach-local')
 
+    # Vidéo longue : aucune plage à saisir avant le téléchargement ; la vidéo
+    # entière s'ouvre dans le découpeur, et l'extrait se choisit au glisser.
     open_dialog();probe('https://sion.test/long')
-    click('video-download', effect=downloading);wait(lambda:video()['error'] is not None,'Plage invalide acceptée')
-    fill('video-start','5');fill('video-end','20');geometry('long-video-range')
-    click('video-download', effect=downloading);wait(lambda:video() is None and len(files())==1 and files()[0]['stage']=='ready','Extrait non importé')
+    layout=f.load('preview-layout.json')
+    assert 'video-start' not in layout and 'video-end' not in layout,'Champs Début/Fin encore affichés'
+    geometry('long-video-formats')
+    click('video-download', effect=downloading)
+    wait(trimmer_ready,'Découpeur absent pour la vidéo longue',30)
+    wait(lambda:trim().get('wave') is not None,'Forme d’onde absente')
+    full=trim()['duration'];assert full>30 and trim()['start']==0 and abs(trim()['end']-full)<0.01,trim()
+    wait(lambda:'board-trim-left' in f.load('preview-layout.json'),'Poignées absentes')
+    layout=f.load('preview-layout.json')
+    assert 'board-trim-zoom' not in layout and 'board-trim-overview' in layout,'Une piste et sa mini-carte attendues'
+    lane=layout['board-trim-lane']
+    drag('board-trim-left',lane[2]*5/full)
+    wait(lambda:trim()['start']>2,'Début non déplacé')
+    assert abs(trim()['cursor']-trim()['start'])<.01,('Le curseur ne suit pas le début',trim())
+    drag('board-trim-right',-lane[2]*20/full)
+    wait(lambda:trim()['end']<full-10,'Fin non déplacée')
+    assert abs(trim()['cursor']-trim()['end'])<.01,('Le curseur ne suit pas la fin',trim())
+    def point_lane(seconds):
+        lane=f.load('preview-layout.json')['board-trim-lane'];view=trim()['view']
+        x=lane[0]+lane[2]*(seconds-view[0])/(view[1]-view[0])
+        f.xdo('mousemove','--window',window,round(x),round(lane[1]+lane[3]/2))
+    # Un clic pose le curseur et rend le clavier au découpeur : I fixe le
+    # début, Maj+→ avance d'une seconde, O fixe la fin.
+    target=trim()['start']+(trim()['end']-trim()['start'])*.4
+    point_lane(target);f.xdo('click',1)
+    wait(lambda:abs(trim()['cursor']-target)<.6,'Clic sans curseur')
+    cursor=trim()['cursor']
+    f.key('i');wait(lambda:abs(trim()['start']-cursor)<.01,'I ne fixe pas le début')
+    f.key('shift+Right');f.key('shift+Right')
+    wait(lambda:abs(trim()['cursor']-(cursor+2))<.01,'Maj+→ ne déplace pas le curseur')
+    f.key('o');wait(lambda:abs(trim()['end']-(cursor+2))<.01,'O ne fixe pas la fin')
+    # Molette sur la piste : zoom autour du pointeur et cadre dans la
+    # mini-carte ; « Tout voir » revient à toute la vidéo.
+    point_lane(cursor+1);f.xdo('click',4);f.xdo('click',4)
+    wait(lambda:trim().get('zoomed') is True,'La molette ne zoome pas')
+    wait(lambda:'board-trim-viewport' in f.load('preview-layout.json'),'Cadre de la vue absent de la mini-carte')
+    f.capture('long-video-zoomed')
+    zoomed=trim()['view']
+    f.click('board-trim-zoom-all')
+    wait(lambda:trim().get('zoomed') is False,'« Tout voir » sans effet')
+    # Décoché, « Tout voir » rend le zoom réglé à la molette, tel quel.
+    f.click('board-trim-zoom-all')
+    wait(lambda:trim().get('zoomed') is True,'« Tout voir » décoché ne rezoome pas')
+    assert all(abs(a-b)<.01 for a,b in zip(trim()['view'],zoomed)),('Zoom non conservé',zoomed,trim()['view'])
+    f.key('0')
+    wait(lambda:trim().get('zoomed') is False,'La touche 0 ne montre pas tout')
+    # Depuis la vue entière, un seul + va droit au zoom mémorisé.
+    f.click('board-trim-zoom-in')
+    wait(lambda:trim().get('zoomed') is True,'Le + ne zoome pas depuis la vue entière')
+    assert all(abs(a-b)<.01 for a,b in zip(trim()['view'],zoomed)),('Le + ignore le zoom mémorisé',zoomed,trim()['view'])
+    f.key('0')
+    wait(lambda:trim().get('zoomed') is False,'La touche 0 ne montre pas tout')
+    # Maintenir une poignée sans bouger : loupe de 3 s autour du bord,
+    # refermée au relâché, sans rien changer à la sélection.
+    before=(trim()['start'],trim()['end'])
+    handle=f.load('preview-layout.json')['board-trim-right']
+    f.xdo('mousemove','--window',window,round(handle[0]+handle[2]/2),round(handle[1]+handle[3]/2))
+    f.xdo('mousedown',1)
+    wait(lambda:trim().get('loupe') is True and abs(trim()['view'][1]-trim()['view'][0]-3)<.01,'Loupe absente au maintien')
+    f.capture('long-video-loupe')
+    f.xdo('mouseup',1)
+    wait(lambda:trim().get('loupe') is False and trim().get('zoomed') is False,'Loupe non refermée')
+    assert (trim()['start'],trim()['end'])==before,('La loupe a changé la sélection',before,trim())
+    # Début tapé dans le relevé (m:ss), appliqué par Entrée.
+    f.click('board-trim-start-input');time.sleep(.3);f.key('ctrl+a')
+    f.xdo('type','--window',window,'--clearmodifiers','--delay','60','0:03')
+    f.key('Return')
+    wait(lambda:abs(trim()['start']-3)<.01,'Début tapé non appliqué')
+    wait(lambda:(trim().get('inputs') or [None])[0]=='0:03.0','Champ Début non resynchronisé')
+    start,end=trim()['start'],trim()['end']
+    # « ▶ Lire » part du curseur (posé au début par le temps tapé) jusqu'à la
+    # fin de la sélection (intention locale sous Xvfb, sans périphérique).
+    audition=f.profile/'preview-sound-audition.json';audition.unlink(missing_ok=True)
+    f.click('board-trim-play')
+    wait(lambda:json.loads(audition.read_text())['start']==start and json.loads(audition.read_text())['end']==end,'Lecture de la sélection absente')
+    attach('long-video-trimmed')
     assert not any('--download-sections' in c.get('args',[]) for c in calls()),'Découpe réseau encore demandée'
     file=files()[0];duration,kinds=media(file['path'])
-    assert 'audio' in kinds and abs(duration-15)<0.3,('découpe locale invalide',duration,kinds)
+    assert 'audio' in kinds and abs(duration-(end-start))<0.3,('découpe locale invalide',duration,end-start,kinds)
     click('remove-attachment-'+file['id']);wait(lambda:not files(),'Retrait sans effet')
+    wait(no_import_work,'Vidéo du découpeur conservée après « Joindre »')
+
+    # Fermer le découpeur abandonne la vidéo téléchargée.
+    open_dialog();probe('https://sion.test/video')
+    click('video-download', effect=downloading)
+    wait(trimmer_ready,'Découpeur absent',30)
+    assert not no_import_work(),'Vidéo du découpeur absente du disque'
+    close()
+    wait(no_import_work,'Vidéo du découpeur conservée après fermeture')
+    assert not files(),'Fermeture du découpeur a ajouté une pièce jointe'
+
 
     open_dialog();fill('video-url','https://sion.test/failure');click('video-analyze', effect=analyze_started)
     wait(lambda:video()['error'] and video()['request'] is None,'Erreur non rendue');f.capture('source-error')
@@ -651,7 +787,7 @@ def exercise(window, process, log, destination):
     f.xdo('windowsize','--sync',window,1440,900)
     wait(lambda: f.bounds('workspace')[2:]==[1440.0,900.0], 'Fenêtre non restaurée')
     close()
-    report={'formats':True,'unknown_size':True,'native_poster':True,'local_remux':True,'no_auto_send':True,'long_range':True,'error_retry':True,'probe_cancel':True,'download_cancel':True,'room_scope':True,'owner_scope':True,'descendants_reaped':True,'compact_probe':True,'no_phantom_scroll':True,'long_scroll_fixed_footer':True,'instagram_browser_retry':True,'instagram_attach_local':True,'instagram_canonical_url':True,'instagram_browser_denied':True,'auto_import':True,'auto_oversize_confirm':True}
+    report={'formats':True,'unknown_size':True,'native_poster':True,'local_remux':True,'no_auto_send':True,'long_range':True,'error_retry':True,'probe_cancel':True,'download_cancel':True,'room_scope':True,'owner_scope':True,'descendants_reaped':True,'compact_probe':True,'no_phantom_scroll':True,'long_scroll_fixed_footer':True,'instagram_browser_retry':True,'instagram_attach_local':True,'instagram_canonical_url':True,'instagram_browser_denied':True,'auto_import':True,'auto_oversize_confirm':True,'trimmer_full_by_default':True,'trimmer_drag_cut':True,'trimmer_close_cleanup':True}
     (destination/'report.json').write_text(json.dumps(report,indent=2)+'\n')
     print('OK import vidéo : '+json.dumps(report),flush=True)
 

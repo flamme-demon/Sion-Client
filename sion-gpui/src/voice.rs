@@ -6250,6 +6250,7 @@ impl VoiceService {
             .spawn(move || {
                 run_local_share_capture(
                     setup.capturer,
+                    setup.egl,
                     setup.source,
                     setup.video,
                     stop,
@@ -9192,6 +9193,9 @@ struct ShareSetup {
     capturer: DesktopCapturer,
     source: CaptureSource,
     video: NativeVideoSource,
+    /// Après le capturer (ordre de destruction des champs) : rend la mémoire
+    /// graphique que libwebrtc laisse à la fin d'un partage Wayland.
+    egl: crate::capture_egl::Garde,
 }
 
 /// Prépare la capture hors verrou : `DesktopCapturer::new` et
@@ -9208,6 +9212,9 @@ fn prepare_share_capture(
     };
     let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
     options.set_include_cursor(include_cursor);
+    // Avant le capturer : sa libération attend la fin de celle d'un partage
+    // précédent, et il survit au capturer.
+    let egl = crate::capture_egl::Garde::new();
     let capturer = DesktopCapturer::new(options)
         .ok_or_else(|| t("gpui.ui.screen_capture_unavailable").to_string())?;
     log::info!("[Sion][partage] capturer créé, énumération des sources");
@@ -9252,14 +9259,17 @@ fn prepare_share_capture(
         capturer,
         source,
         video,
+        egl,
     })
 }
 
 /// Boucle de capture sur horloge fixe : la prochaine échéance est
 /// `précédente + période`, jamais `maintenant + période`, donc pas de dérive.
 /// En retard, les échéances manquées sont sautées (aucune rafale).
+#[allow(clippy::too_many_arguments)]
 fn run_local_share_capture(
     mut capturer: DesktopCapturer,
+    egl: crate::capture_egl::Garde,
     source: CaptureSource,
     video: NativeVideoSource,
     stop: Arc<AtomicBool>,
@@ -9442,6 +9452,10 @@ fn run_local_share_capture(
         }
     }
     log::info!("[Sion][partage] capture terminée");
+    // Le capturer d'abord (libwebrtc arrête PipeWire et détruit son contexte
+    // GL), puis l'affichage EGL qu'il laisse initialisé.
+    drop(capturer);
+    drop(egl);
 }
 
 /// Index de la source écran à capturer. Tauri ne laisse choisir l'écran que

@@ -101,37 +101,6 @@ fn probe_metadata(source: &Path, info: crate::video_loader::abi::Info) -> Result
     }))
 }
 
-/// Parses `ss`, `mm:ss` or `hh:mm:ss` (comma decimals accepted) and validates a
-/// bounded window. Shared by the chat-video download range and the board
-/// download range; the board's local cut has its own minimum and maximum.
-pub fn range(start: &str, end: &str, max_seconds: f64) -> Result<(f64, f64)> {
-    fn seconds(text: &str) -> Option<f64> {
-        let parts: Vec<&str> = text.trim().split(':').collect();
-        if parts.is_empty() || parts.len() > 3 {
-            return None;
-        }
-        let mut total = 0.;
-        for (index, part) in parts.iter().enumerate() {
-            let value: f64 = part.replace(',', ".").parse().ok()?;
-            if !value.is_finite() || value < 0. || (index > 0 && value >= 60.) {
-                return None;
-            }
-            total = total * 60. + value;
-        }
-        Some(total)
-    }
-    let start = seconds(start).context(t("gpui.ui.invalid_start_enter_seconds_or_mm_ss"))?;
-    let end = seconds(end).context(t("gpui.ui.invalid_end_enter_seconds_or_mm_ss"))?;
-    anyhow::ensure!(
-        end > start && end - start <= max_seconds,
-        crate::i18n::args(
-            "gpui.clipDurationLimit",
-            &[("seconds", max_seconds.to_string())]
-        )
-    );
-    Ok((start, end))
-}
-
 /// Où l'utilisateur a pris le média. Tauri choisit explicitement l'un **ou**
 /// l'autre ; le port suit la même règle et ne devine jamais.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,7 +436,7 @@ pub fn name_limit(meme: bool) -> usize {
     }
 }
 
-fn parse_seconds(text: &str) -> Option<f64> {
+pub(crate) fn parse_seconds(text: &str) -> Option<f64> {
     let parts: Vec<&str> = text.trim().split(':').collect();
     if parts.is_empty() || parts.len() > 3 {
         return None;
@@ -649,7 +618,7 @@ pub fn mime_for_extension(extension: &str, meme: bool) -> &'static str {
     }
 }
 
-fn create_private_folder(folder: &Path) -> Result<()> {
+pub(crate) fn create_private_folder(folder: &Path) -> Result<()> {
     std::fs::create_dir_all(folder)?;
     #[cfg(unix)]
     {
@@ -925,7 +894,7 @@ impl ImportTemps {
     /// Supprime un chemin possédé et ne relâche la responsabilité que si le
     /// fichier a disparu (suppression réussie ou `NotFound` certain). Un échec
     /// le laisse (ou le remet) enregistré pour la prochaine fermeture.
-    fn discard_owned(&self, folder: &Path, path: &Path) {
+    pub(crate) fn discard_owned(&self, folder: &Path, path: &Path) {
         let gone = path
             .to_str()
             .map(|text| discard_import_file_sync(folder, text))
@@ -2000,22 +1969,6 @@ mod tests {
         bytes.extend(sample_bytes.to_le_bytes());
         bytes.resize(44 + sample_bytes as usize, 0);
         bytes
-    }
-
-    #[test]
-    fn rejects_non_finite_times_and_oversized_clips() {
-        assert_eq!(range("1:30", "1:45.5", 20.).unwrap(), (90., 105.5));
-        assert_eq!(range("0,5", "2,75", 10.).unwrap(), (0.5, 2.75));
-        for (start, end) in [
-            ("NaN", "10"),
-            ("0", "inf"),
-            ("0", "-1"),
-            ("0", "1:99"),
-            ("0", "21"),
-            ("5", "4"),
-        ] {
-            assert!(range(start, end, 20.).is_err());
-        }
     }
 
     #[test]

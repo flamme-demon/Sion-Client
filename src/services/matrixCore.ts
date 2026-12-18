@@ -206,8 +206,8 @@ export const cloreSondage = (salon: string, sondage: string) => invoquer<string>
 export const epingler = (salon: string, cible: string) => invoquer<void>("matrix_epingler", { salon, cible });
 
 /** Fichier : déposé par `stage_media` (octets bruts, sans base64), puis
- *  envoyé — chiffré si le salon l'est. Une vidéo doit déjà être préparée
- *  (`prepareVideoForSend`), dimensions et durée fournies ici. */
+ *  envoyé — chiffré si le salon l'est. Dimensions, durée et miniature sont
+ *  facultatives : l'APK envoie ses vidéos telles quelles. */
 export async function envoyerFichier(
   salon: string,
   fichier: File,
@@ -543,19 +543,6 @@ export const modifierMeme = (eventId: string, label: string, emoji: string | nul
 
 /** `deleteSound` / `supprimerMeme`. */
 export const supprimerDuSoundboard = (eventId: string, salon?: string) => invoquer<void>("matrix_supprimer_du_soundboard", { eventId, ...(salon ? { salon } : {}) });
-
-/** `envoyerMeme`, à partir de ce que rend `memeboard_preparer`. */
-export const envoyerMeme = (
-  prepare: { video: string; mime: string; largeur: number; hauteur: number; duree_ms: number; apercu?: string | null; apercu_mime?: string | null },
-  label: string,
-  emoji: string | null,
-  categorie = "Autre",
-  salon?: string,
-) =>
-  invoquer<string>("matrix_envoyer_meme", {
-    ...(salon ? { salon } : {}), chemin: prepare.video, mime: prepare.mime, largeur: prepare.largeur, hauteur: prepare.hauteur, dureeMs: prepare.duree_ms,
-    apercu: prepare.apercu ?? null, apercuMime: prepare.apercu_mime ?? null, label, emoji, categorie,
-  });
 
 /** Un événement `com.sion.*` du fil, tel que le cœur le relaie. */
 export interface EvenementSion {

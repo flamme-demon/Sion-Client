@@ -82,8 +82,6 @@ interface SettingsState {
   mutedSpeakAlert: boolean;
   joinMuted: boolean;
   micThreshold: number;
-  muteShortcut: string;
-  deafenShortcut: string;
   notifyDM: boolean;
   notificationMode: NotificationMode;
   channelSort: ChannelSortMode;
@@ -110,29 +108,10 @@ interface SettingsState {
    *  défaut). Le couper ne rétrograde jamais Sion. */
   experimentalUpdates: boolean;
   setExperimentalUpdates: (value: boolean) => void;
-  /** Optional path to an ffmpeg executable, used to transcode videos whose
-   *  codec n'est pas décodé par la webview (dépend des codecs système,
-   *  notamment sous Linux/WebKitGTK). Empty = use `ffmpeg` from PATH. */
-  ffmpegPath: string;
   cameraDeviceId: string;
   setCameraDeviceId: (id: string) => void;
   cameraEffects: CameraEffects;
   setCameraEffects: (effects: CameraEffects) => void;
-  /** Volume du lecteur vidéo, de 0 à 1,5 (au-delà de 1 le son est amplifié).
-   *  Gardé d'une vidéo à l'autre et d'une session à l'autre, comme le fait
-   *  n'importe quel lecteur : le réglage suivait jusqu'ici chaque ouverture
-   *  et repartait à 100 %. */
-  videoVolume: number;
-  setVideoVolume: (v: number) => void;
-  /** Absolute path to a yt-dlp binary for importing audio from external-media
-   *  URLs (soundboard + voice cues). Empty = app-managed download / PATH. */
-  ytdlpPath: string;
-  /** Absolute path to an `audiocpp_cli` binary for generated voices. Upstream
-   *  only ships Windows releases, so Linux/macOS users point at their own
-   *  build. Empty = app-managed download (Windows only). */
-  ttsEnginePath: string;
-  /** Selected TTS model id (see the Rust catalogue in tts.rs). */
-  ttsModel: string;
   defaultChannel: string;
   autoJoinVoice: boolean;
   enableGifs: boolean;
@@ -178,10 +157,6 @@ interface SettingsState {
   /** Last active soundboard view (filter + category), restored on reopen. */
   soundboardView: { mode: "all" | "top"; category: string | null };
   screenShareAudio: boolean;
-  /** Transparent click-through overlay on the sharer's real screen that
-   *  shows viewers' cursors. Off by default — it creates an extra Tauri
-   *  window and gets captured back in the stream. Can be toggled mid-share. */
-  screenShareCursorOverlay: boolean;
   /** Auto garde la définition native jusqu'à 1440p/30 et laisse WebRTC
    *  adapter le débit. Custom applique les deux plafonds choisis dessous. */
   screenShareQualityMode: "auto" | "custom";
@@ -198,23 +173,10 @@ interface SettingsState {
    *  constraint. null = primary screen (screen:0:0). Unused on Linux (xdg
    *  portal), macOS (native picker) and web (getDisplayMedia). */
   screenShareSourceId: string | null;
-  /** ASR model for the local meeting transcription (GGUF via transcribe.cpp,
-   *  downloaded on first use): whisper-base ≈64 MB (weak CPUs), whisper-small
-   *  ≈194 MB, whisper-medium ≈583 MB (best whisper quality),
-   *  parakeet-v3 ≈549 MB (default — 25 EU languages, much faster, excellent French). Legacy
-   *  values "base"/"small"/"medium" may persist from the whisper-rs era —
-   *  the Rust catalog still accepts them. */
-  transcribeModel: "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3";
-  /** Spoken language hint ("auto" = detect). Only whisper uses it — parakeet
-   *  is inherently multilingual. Pinning the right language avoids whisper
-   *  misdetections on short utterances. */
-  transcribeLang: "auto" | "fr" | "en";
 
   setMutedSpeakAlert: (v: boolean) => void;
   setJoinMuted: (v: boolean) => void;
   setMicThreshold: (v: number) => void;
-  setMuteShortcut: (key: string) => void;
-  setDeafenShortcut: (key: string) => void;
   setNotifyDM: (v: boolean) => void;
   setChannelSort: (sort: ChannelSortMode) => void;
   setSidebarView: (view: SidebarView) => void;
@@ -225,10 +187,6 @@ interface SettingsState {
   setAudioQuality: (v: AudioQualityPreset) => void;
   setLinkPreviews: (v: boolean) => void;
   setAudioInputDevice: (v: string) => void;
-  setFfmpegPath: (v: string) => void;
-  setYtdlpPath: (v: string) => void;
-  setTtsEnginePath: (v: string) => void;
-  setTtsModel: (v: string) => void;
   setAudioOutputDevice: (v: string) => void;
   setDefaultChannel: (v: string) => void;
   setAutoJoinVoice: (v: boolean) => void;
@@ -250,14 +208,11 @@ interface SettingsState {
   setMemeboardView: (v: "all" | "top") => void;
   setMemeboardCategory: (v: string | null) => void;
   setScreenShareAudio: (v: boolean) => void;
-  setScreenShareCursorOverlay: (v: boolean) => void;
   setScreenShareQualityMode: (v: "auto" | "custom") => void;
   setScreenShareResolution: (v: "720p" | "1080p" | "1440p") => void;
   setScreenShareFramerate: (v: 5 | 15 | 30 | 60) => void;
   setScreenShareCodec: (v: ShareVideoCodec) => void;
   setScreenShareSourceId: (v: string | null) => void;
-  setTranscribeModel: (v: "whisper-base" | "whisper-small" | "whisper-medium" | "parakeet-v3") => void;
-  setTranscribeLang: (v: "auto" | "fr" | "en") => void;
   setNotificationMode: (v: NotificationMode) => void;
   setLanguage: (v: string) => void;
 }
@@ -268,8 +223,6 @@ export const useSettingsStore = create<SettingsState>()(
       mutedSpeakAlert: true,
       joinMuted: false,
       micThreshold: 0.015,
-      muteShortcut: "",
-      deafenShortcut: "",
       notifyDM: true,
       channelSort: "created",
       sidebarView: "channels",
@@ -286,15 +239,10 @@ export const useSettingsStore = create<SettingsState>()(
       audioInputDevice: "",
       experimentalUpdates: false,
       setExperimentalUpdates: (value) => set({ experimentalUpdates: value }),
-      ffmpegPath: "",
       cameraDeviceId: "",
       setCameraDeviceId: (id) => set({ cameraDeviceId: id }),
       cameraEffects: DEFAULT_CAMERA_EFFECTS,
       setCameraEffects: (effects) => set({ cameraEffects: effects }),
-      videoVolume: 1,
-      ytdlpPath: "",
-      ttsEnginePath: "",
-      ttsModel: "chatterbox",
       audioOutputDevice: "",
       defaultChannel: "",
       autoJoinVoice: false,
@@ -316,22 +264,17 @@ export const useSettingsStore = create<SettingsState>()(
       soundboardPlayCounts: {},
       soundboardView: { mode: "all", category: null },
       screenShareAudio: true,
-      screenShareCursorOverlay: false,
       screenShareQualityMode: "auto" as const,
       screenShareResolution: "1080p" as const,
       screenShareFramerate: 15 as const,
       screenShareCodec: "auto" as const,
       screenShareSourceId: null,
-      transcribeModel: "parakeet-v3",
-      transcribeLang: "auto",
       notificationMode: "mentions" as NotificationMode,
       volumesParticipants: {},
 
       setMutedSpeakAlert: (v) => set({ mutedSpeakAlert: v }),
       setJoinMuted: (v) => set({ joinMuted: v }),
       setMicThreshold: (v) => set({ micThreshold: v }),
-      setMuteShortcut: (key) => set({ muteShortcut: key }),
-      setDeafenShortcut: (key) => set({ deafenShortcut: key }),
       setNotifyDM: (v) => set({ notifyDM: v }),
       setChannelSort: (sort) => set({ channelSort: sort }),
       setSidebarView: (view) => set({ sidebarView: view }),
@@ -348,11 +291,6 @@ export const useSettingsStore = create<SettingsState>()(
       setAudioQuality: (v) => set({ audioQuality: v }),
       setLinkPreviews: (v) => set({ linkPreviews: v }),
       setAudioInputDevice: (v) => set({ audioInputDevice: v }),
-      setFfmpegPath: (v) => set({ ffmpegPath: v.trim() }),
-      setVideoVolume: (v) => set({ videoVolume: Number.isFinite(v) ? Math.max(0, Math.min(1.5, v)) : 1 }),
-      setYtdlpPath: (v) => set({ ytdlpPath: v.trim() }),
-      setTtsEnginePath: (v) => set({ ttsEnginePath: v.trim() }),
-      setTtsModel: (v) => set({ ttsModel: v }),
       setAudioOutputDevice: (v) => set({ audioOutputDevice: v }),
       setDefaultChannel: (v) => set({ defaultChannel: v }),
       setAutoJoinVoice: (v) => set({ autoJoinVoice: v }),
@@ -390,25 +328,11 @@ export const useSettingsStore = create<SettingsState>()(
       setMemeboardView: (v) => set({ memeboardView: v }),
       setMemeboardCategory: (v) => set({ memeboardCategory: v }),
       setScreenShareAudio: (v) => set({ screenShareAudio: v }),
-      setScreenShareCursorOverlay: (v) => {
-        set({ screenShareCursorOverlay: v });
-        // Toggle live if a share is already in progress so the user doesn't
-        // have to stop/restart the share to see the change.
-        import("./useAppStore").then(({ useAppStore }) => {
-          if (!useAppStore.getState().isScreenSharing) return;
-          import("../services/cursorOverlayService").then((svc) => {
-            if (v) svc.openCursorOverlay().catch(() => {});
-            else svc.closeCursorOverlay().catch(() => {});
-          }).catch(() => {});
-        }).catch(() => {});
-      },
       setScreenShareQualityMode: (v) => set({ screenShareQualityMode: v }),
       setScreenShareResolution: (v) => set({ screenShareResolution: v }),
       setScreenShareFramerate: (v) => set({ screenShareFramerate: v }),
       setScreenShareCodec: (v) => set({ screenShareCodec: v }),
       setScreenShareSourceId: (v) => set({ screenShareSourceId: v }),
-      setTranscribeModel: (v) => set({ transcribeModel: v }),
-      setTranscribeLang: (v) => set({ transcribeLang: v }),
       setLanguage: (v) => {
         set({ language: v });
         // v vide = « Système » : on redétecte via le navigateur (le défaut de

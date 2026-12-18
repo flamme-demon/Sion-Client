@@ -1165,6 +1165,24 @@ impl SionApp {
                     ));
                     continue;
                 }
+                // Son (dont `.ogx`) : lu dans sa carte, avec barre et volume.
+                if !attachment.mime_type.starts_with("video/")
+                    && crate::media::playable_attachment(&attachment.mime_type, &attachment.name)
+                {
+                    let room = self.preferences.active_room.clone().unwrap_or_default();
+                    let mut card =
+                        self.render_audio_card(&room, &message.event_id, attachment, width + 26., cx);
+                    if self.preview_mode {
+                        card = card.child(self.record_bounds(&format!("file-{}", message.id)));
+                    }
+                    let target = attachment.clone();
+                    let menu_target = image_menu.clone();
+                    card = card.on_mouse_down(MouseButton::Right, move |_, _, _| {
+                        *menu_target.borrow_mut() = Some(target.clone());
+                    });
+                    bubble = bubble.child(card);
+                    continue;
+                }
                 let mut file = div()
                     .relative()
                     .flex_shrink_0()
@@ -1190,20 +1208,17 @@ impl SionApp {
                     attachment: attachment.id.clone(),
                     url: attachment.url.clone(),
                     name: attachment.name.clone(),
+                    audio: false,
                 };
                 file =
                     file.w(px(width + 26.))
                         .h(px(if is_video { video_height + 74. } else { 66. }));
                 if is_video {
-                    if self.inline_matches(
-                        self.preferences.active_room.as_deref().unwrap_or_default(),
-                        &message.event_id,
-                        &attachment.id,
-                    ) {
+                    if video_active {
                         file =
                             file.child(self.render_inline_surface(width, video_height, "row", cx));
                     } else {
-                        let action = inline_action.clone();
+                        let action = inline_action;
                         let mut preview = div()
                             .id(SharedString::from(format!("video-{}", attachment.id)))
                             .relative()
@@ -1220,8 +1235,16 @@ impl SionApp {
                         if let Some(source) = &attachment.thumbnail_url {
                             preview = preview.child(self.watch_image(source, 1024));
                             if let Some(image) = self.images.get(source).cloned() {
-                                preview = preview
-                                    .child(img(image).size_full().object_fit(ObjectFit::Contain));
+                                // Posée sur tout le cadre : sinon l'image prend la
+                                // hauteur de ses proportions et une miniature
+                                // verticale n'en montre que le haut, agrandi.
+                                preview = preview.child(
+                                    img(image)
+                                        .absolute()
+                                        .inset_0()
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                );
                             }
                         }
                         preview = preview.child(
@@ -1232,11 +1255,12 @@ impl SionApp {
                                 .items_center()
                                 .justify_center()
                                 .child(
+                                    // Le ▶ rond des sons, en plus grand.
                                     div()
-                                        .size(px(48.))
+                                        .size(px(56.))
                                         .rounded_full()
-                                        .bg(rgba(0x000000aa))
-                                        .text_color(rgb(0xffffff))
+                                        .bg(self.palette.accent)
+                                        .text_color(self.palette.on_accent)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -1272,24 +1296,12 @@ impl SionApp {
                                     .text_ellipsis(),
                                 ),
                         )
-                        .children((!is_video || !video_active).then(|| {
+                        // Vidéo : le ▶ rond de l'aperçu suffit, comme sur la maquette.
+                        .children((!is_video).then(|| {
                             self.button(
                                 SharedString::from(format!("open-{}", attachment.id)),
-                                if attachment.mime_type.starts_with("video/")
-                                    || attachment.mime_type.starts_with("audio/")
-                                {
-                                    t("chat.play")
-                                } else {
-                                    t("download.open")
-                                },
-                                if is_video {
-                                    inline_action
-                                } else {
-                                    UiAction::Preview(
-                                        attachment.url.clone(),
-                                        attachment.name.clone(),
-                                    )
-                                },
+                                t("download.open"),
+                                UiAction::Preview(attachment.url.clone(), attachment.name.clone()),
                                 cx,
                             )
                         }))

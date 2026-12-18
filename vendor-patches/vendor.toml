@@ -5,55 +5,23 @@
 [[crate]]
 path = "sion-gpui/vendor/livekit"
 name = "livekit"
-version = "0.12.1"
-sha256 = "ebbe492c6e3f1483305b42e0b0d38daa4a09d01b627cd7072ad1cdad3af723bc"
+version = "0.13.0"
+sha256 = "f165c34523d3ce90c548da82a3cea4f8380524c6758bf9d84b4b4fa3b7e02398"
 patches = "vendor-patches/sion-gpui/livekit"
 
 [[crate]]
 path = "sion-gpui/vendor/libwebrtc"
 name = "libwebrtc"
-version = "0.4.2"
-sha256 = "2b6e26fa08edbea52912e9cdf49703a0f6a1ca220bd2e355212d8d76103fe2c8"
+version = "0.5.0"
+sha256 = "43f12fcb6710cb7c0bbe86c016d1bd81a05197a8174dad3a2f8b37c2cbdb1aa0"
 patches = "vendor-patches/sion-gpui/libwebrtc"
 
 [[crate]]
 path = "sion-gpui/vendor/webrtc-sys"
 name = "webrtc-sys"
-version = "0.3.55"
-sha256 = "d849555a78b6cd7035ae7adb78fa2e427796cd4d84161cb1240a7d1f1ffc2f2c"
+version = "0.4.0"
+sha256 = "18083241b90ba273fb00d16629897f0dffb5614b5cc7e0a2f9efe4e628d4799b"
 patches = "vendor-patches/sion-gpui/webrtc-sys"
-
-[[crate]]
-path = "src-tauri/vendor/notify-rust"
-name = "notify-rust"
-version = "4.18.2"
-sha256 = "4587364a9a0074333429b3df75a30a205340c56a536ca3eb6ca0e59b87bbf8af"
-patches = "vendor-patches/src-tauri/notify-rust"
-remove = ["Cargo.lock"]
-
-[[crate]]
-path = "src-tauri/vendor/tauri-runtime-wry"
-name = "tauri-runtime-wry"
-version = "2.12.1"
-sha256 = "7f9e7e0c9f80a5130773cfabb6df4dc924518fb1b2c923726966804634b57d22"
-patches = "vendor-patches/src-tauri/tauri-runtime-wry"
-remove = ["Cargo.lock"]
-
-[[crate]]
-path = "src-tauri/vendor/wry"
-name = "wry"
-version = "0.57.0"
-sha256 = "a819957a01b3119af85e638a38d242af76dbc87d130dca67bfd0441072e21ff0"
-patches = "vendor-patches/src-tauri/wry"
-remove = ["Cargo.lock", ".cargo/config.toml", "renovate.json"]
-
-[[crate]]
-path = "src-tauri/vendor-softbuffer"
-name = "softbuffer"
-version = "0.4.8"
-sha256 = "aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3"
-patches = "vendor-patches/src-tauri/softbuffer"
-remove = ["Cargo.toml.orig"]
 
 [[crate]]
 path = "sion-gpui/vendor/gpui-pre"
@@ -77,4 +45,20 @@ name = "gpui-pre-linux"
 version = "0.3.15"
 sha256 = "e91cb845a791ee8ce6b8b150eb2214eda5ccbf23b84367cc366422e2269754cb"
 patches = "vendor-patches/sion-gpui/gpui-pre-linux"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/wgpu-core"
+name = "wgpu-core"
+version = "30.0.2"
+sha256 = "ad661da2ee99f208c30090b585284b2ab5b8bf2358ddf2d2215592808ec62f1a"
+patches = "vendor-patches/sion-gpui/wgpu-core"
+remove = ["Cargo.lock", ".cargo_vcs_info.json"]
+
+[[crate]]
+path = "sion-gpui/vendor/cosmic-text"
+name = "cosmic-text"
+version = "0.19.0"
+sha256 = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
+patches = "vendor-patches/sion-gpui/cosmic-text"
 remove = ["Cargo.lock", ".cargo_vcs_info.json"]

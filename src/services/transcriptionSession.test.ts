@@ -1,20 +1,10 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-// handleSessionEvent is pure store logic + a couple of livekit signals; the
-// heavy engine paths (Tauri invoke, mic tap) are never reached in this suite
-// because we never arm. Stub every side-effectful import.
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+// handleSessionEvent is pure store logic + a couple of livekit signals.
+// Stub the app store subscription.
 vi.mock("../stores/useAppStore", () => ({
   useAppStore: { getState: () => ({}), subscribe: vi.fn(() => vi.fn()) },
-}));
-vi.mock("../stores/useSettingsStore", () => ({
-  useSettingsStore: { getState: () => ({}), subscribe: vi.fn(() => vi.fn()) },
-}));
-vi.mock("./matrixService", () => ({
-  sendTranscriptSegment: vi.fn(),
-  sendTranscriptSession: vi.fn().mockResolvedValue(undefined),
-  sendSummaryMessage: vi.fn(),
 }));
 
 import { handleSessionEvent, handleArmData, syncArmedTranscribers } from "./transcriptionService";

@@ -1,5 +1,5 @@
 import { useIsMobile } from "../../hooks/useIsMobile";
-import React, { useState, useEffect, useRef, useMemo, useContext, useCallback, lazy, Suspense } from "react";
+import React, { useState, useEffect, useRef, useMemo, useContext, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { CrownIcon, ShieldIcon, FileIcon, DownloadIcon, ReplyIcon, PencilIcon, PinIcon, TrashIcon, EmojiIcon, MessageBubbleIcon, FlagIcon, CloseIcon } from "../icons";
@@ -38,16 +38,10 @@ import { gestesMenuContextuel } from "../../utils/menuContextuel";
 import { allerAuMessage } from "../../services/allerAuMessage";
 import { ModaleSignalement } from "./ModaleSignalement";
 import { moteurRust } from "../../services/moteur";
-import { copierImage, enregistrerImage } from "../../services/actionsImage";
-import { definirLecteurActif, libererLecteurActif, useEstLecteurActif } from "../../services/lecteurActif";
+import { enregistrerImage } from "../../services/actionsImage";
 import { AndroidVideoPlayer } from "./AndroidVideoPlayer";
 import { SelectionMessagesContext } from "./selectionMessages";
 import "./ImageLightbox.css";
-// Lecteur hors moteur web (voir docs/lecteur-video-natif.md). Chargé à la
-// demande : il ne sert qu'au clic, inutile de l'embarquer au démarrage.
-const NativeVideoPlayer = lazy(() =>
-  import("./NativeVideoPlayer").then((m) => ({ default: m.NativeVideoPlayer })),
-);
 
 function roleIcon(role: UserRole) {
   if (role === "admin") return <CrownIcon />;
@@ -141,7 +135,6 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
   const [zoomed, setZoomed] = useState(false);
   const { t } = useTranslation();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [copiee, setCopiee] = useState(false);
   const touchStart = useRef<number | null>(null);
   const ignoreClick = useRef(false);
   const origineReponse = useRef({ salon: useAppStore.getState().activeChannel, compte: useMatrixStore.getState().currentUserId });
@@ -214,10 +207,6 @@ function ImageLightbox({ src, alt, onClose, onReply, index, count, onNavigate }:
         style={{ position: 'fixed', top: 'max(env(safe-area-inset-top, 0px), 16px)', right: 64, display: 'flex', gap: 8 }}
       >
         {[
-          {
-            libelle: copiee ? t("chat.imageCopied") : t("chat.copyImage"),
-            action: () => copierImage(src).then(() => { setCopiee(true); setTimeout(() => setCopiee(false), 1500); }),
-          },
           { libelle: t("chat.saveImage"), action: () => enregistrerImage(src, alt) },
         ].map(({ libelle, action }) => (
           <button
@@ -298,13 +287,9 @@ export function GalerieImagesProvider({ count, children }: { count: number; chil
   </AlbumImagesContext.Provider>;
 }
 
-/** Android : le WebView (Chromium) lit lui-même les vidéos — H.264, VP9,
- *  AV1 —, et le lecteur natif du bureau (ffmpeg, surface native) n'existe pas
- *  sur téléphone : la carte ne jouait rien (29/09). */
-const SUR_ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-
 /**
- * Vidéo du fil sur téléphone : une balise `<video>` ordinaire. Le média est
+ * Vidéo du fil : une balise `<video>` ordinaire — le WebView Android (Chromium)
+ * lit lui-même H.264, VP9 et AV1. Le média est
  * servi et déchiffré par Rust sur le serveur média local, qui sait répondre
  * aux requêtes par plage, y compris pour les MP4 dont l'index est en fin.
  */
@@ -320,224 +305,6 @@ function VideoWeb({ attachment }: { attachment: FileAttachment }) {
     </div>
   );
 }
-
-/**
- * Carte vidéo du fil : une affiche cliquable, jamais de balise `<video>`.
- *
- * Le moteur web ne décode plus rien ici — c'est précisément ce qui a valu
- * quatre jours de contournements, et un utilisateur qui ne voyait qu'un cadre
- * vert sur une vidéo pourtant décodée. Le clic ouvre le lecteur natif, dont
- * l'image passe par la surface du partage d'écran. Voir
- * docs/lecteur-video-natif.md.
- */
-function VideoCard({ resolvedUrl, attachment }: { resolvedUrl: string | null; attachment: FileAttachment }) {
-  const { t } = useTranslation();
-  const [source, setSource] = useState<string | null>(null);
-  const [preparation, setPreparation] = useState(false);
-  // Une seule vidéo joue à la fois : la surface native est unique. Si une
-  // autre carte prend la main, celle-ci doit revenir à son affiche — sinon
-  // elle montrerait un cadre vide en prétendant lire.
-  const estActive = useEstLecteurActif(attachment.id);
-  // Les nouveaux envois contiennent leur petite image. Pour les anciens,
-  // on extrait encore une affiche localement, mise en cache côté Rust.
-  const [imageLocale, setImageLocale] = useState<{ source: string; image: string } | null>(null);
-  const [vignetteEchouee, setVignetteEchouee] = useState<string | null>(null);
-  const miniature = attachment.thumbnailUrl && attachment.thumbnailUrl !== vignetteEchouee
-    ? attachment.thumbnailUrl : null;
-  const affiche = miniature ?? (imageLocale?.source === attachment.url ? imageLocale.image : null);
-  useEffect(() => {
-    if (affiche || !attachment.url || attachment.encryptedFile) return;
-    let vivant = true;
-    void import("../../services/voiceNativeService")
-      .then((m) => m.afficheLecteurVideo(attachment.url))
-      .then((data) => { if (vivant) setImageLocale({ source: attachment.url, image: data }); })
-      .catch(() => { /* ffmpeg absent, ou format sans image */ });
-    return () => { vivant = false; };
-  }, [affiche, attachment.url, attachment.encryptedFile]);
-  useEffect(() => {
-    if (!estActive && source) setSource(null);
-  }, [estActive, source]);
-  useEffect(() => () => libererLecteurActif(attachment.id), [attachment.id]);
-  const isDownloaded = useAppStore((s) => (attachment.url ? s.downloadedFiles.has(attachment.url) : false));
-
-  /**
-   * Ce que ffmpeg doit ouvrir.
-   *
-   * Surtout pas l'URL `blob:` que le navigateur fabrique : elle n'existe que
-   * dans le moteur web, et ffmpeg répond « format illisible » (21/09). Un
-   * média en clair se lit directement par son URL HTTP. Un média chiffré, lui,
-   * doit d'abord être déchiffré ici puis déposé dans un fichier temporaire —
-   * le serveur ne sert que des octets illisibles.
-   */
-  const preparerSource = async (): Promise<string | null> => {
-    if (!attachment.encryptedFile) return attachment.url || null;
-    if (!resolvedUrl) return null;
-    setPreparation(true);
-    try {
-      const octets = new Uint8Array(await (await fetch(resolvedUrl)).arrayBuffer());
-      const { invoke } = await import("@tauri-apps/api/core");
-      const ext = (attachment.name.split(".").pop() || "mp4").toLowerCase();
-      return await invoke<string>("stage_media", octets, { headers: { "x-sion-ext": ext } });
-    } catch (err) {
-      console.error("[Sion][lecteur] préparation du média chiffré impossible", err);
-      return null;
-    } finally {
-      setPreparation(false);
-    }
-  };
-
-  const ratio =
-    attachment.width && attachment.height ? `${attachment.width} / ${attachment.height}` : '16 / 9';
-
-  /**
-   * Largeur de la carte, dictée par l'AFFICHE et par elle seule.
-   *
-   * En `fit-content`, c'était le nom du fichier qui décidait : une vidéo
-   * verticale nommée « Colonel Lee Hervay 666 - Une copine… » étalait sa bulle
-   * sur 420 pixels avec l'image tassée à gauche, quand la même vidéo au nom
-   * court restait serrée (21/09). La légende se tronque, elle n'impose rien.
-   */
-  const LECTEUR_HAUTEUR_MAX = 340;
-  const largeurCarte = Math.round(
-    Math.min(
-      420,
-      LECTEUR_HAUTEUR_MAX
-        * (attachment.width && attachment.height ? attachment.width / attachment.height : 16 / 9),
-    ),
-  );
-
-  const lancer = () => {
-    void preparerSource().then((s) => {
-      if (!s) return;
-      definirLecteurActif(attachment.id);
-      setSource(s);
-    });
-  };
-
-  const pastille = (taille: number) => (
-    <div style={{
-      width: taille, height: taille, borderRadius: taille / 2,
-      background: 'var(--color-primary)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      flexShrink: 0,
-    }}>
-      {preparation ? (
-        <span style={{ color: 'var(--color-on-primary)', fontSize: taille * 0.3 }}>…</span>
-      ) : (
-        <svg width={taille * 0.42} height={taille * 0.42} viewBox="0 0 24 24" fill="var(--color-on-primary)">
-          <polygon points="6 4 20 12 6 20" />
-        </svg>
-      )}
-    </div>
-  );
-
-  const telecharger = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!attachment.url) return;
-    const savedPath = await downloadFileToDownloads(attachment.url, attachment.name);
-    if (savedPath) {
-      useAppStore.getState().markAsDownloaded(attachment.url);
-      useAppStore.getState().showDownloadNotification(attachment.name, savedPath);
-    }
-  };
-
-  const boutonTelecharger = (
-    <button
-      type="button"
-      onClick={telecharger}
-      title={isDownloaded ? t("download.alreadySaved") : t("chat.download", { defaultValue: "Télécharger la vidéo" })}
-      style={{
-        flexShrink: 0, padding: 6, borderRadius: 999, cursor: 'pointer',
-        border: 'none', background: 'transparent', display: 'flex',
-        color: isDownloaded ? 'var(--color-success)' : 'var(--color-outline)',
-      }}
-    >
-      <DownloadIcon />
-    </button>
-  );
-
-  // Sans affiche NI lecture en cours, pas de grand rectangle vide : une ligne
-  // compacte, comme pour un fichier. L'aperçu ne vaut que s'il montre
-  // quelque chose.
-  if (!affiche && !(source && estActive)) {
-    return (
-      <div
-        onClick={lancer}
-        style={{
-          marginTop: 6, maxWidth: 420, cursor: 'pointer',
-          display: 'flex', alignItems: 'center', gap: 10,
-          padding: '8px 12px', borderRadius: 14,
-          background: 'var(--color-surface-container-high)',
-        }}
-      >
-        {pastille(38)}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, color: 'var(--color-on-surface)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {attachment.name}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--color-outline)' }}>
-            {formatFileSize(attachment.size)}
-          </div>
-        </div>
-        {boutonTelecharger}
-      </div>
-    );
-  }
-
-  // UNE seule structure, que l'on lise ou non : même conteneur, même cadre,
-  // même légende. Rendre un arbre distinct pendant la lecture faisait
-  // démonter la carte entière — la hauteur passait par zéro et toute la liste
-  // sursautait au démarrage (21/09).
-  return (
-    <div style={{ marginTop: 6, width: largeurCarte, maxWidth: '100%' }}>
-      <div
-        onClick={source && estActive ? undefined : lancer}
-        style={{
-          position: 'relative',
-          borderRadius: 14,
-          overflow: 'hidden',
-          cursor: source && estActive ? 'default' : 'pointer',
-          background: 'var(--color-surface-container-high)',
-          aspectRatio: ratio,
-          maxHeight: LECTEUR_HAUTEUR_MAX,
-        }}
-      >
-        {source && estActive ? (
-          <Suspense fallback={null}>
-            <NativeVideoPlayer
-              source={source}
-              ratio={ratio}
-              onClose={() => {
-                setSource(null);
-                libererLecteurActif(attachment.id);
-              }}
-            />
-          </Suspense>
-        ) : (
-          <>
-            <ImageDuFil
-              src={affiche}
-              alt={attachment.name}
-              onError={miniature ? () => setVignetteEchouee(miniature) : undefined}
-              style={{ width: '100%', height: '100%' }}
-            />
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {pastille(52)}
-            </div>
-          </>
-        )}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: 'var(--color-outline)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {attachment.name} — {formatFileSize(attachment.size)}
-        </span>
-        {boutonTelecharger}
-      </div>
-    </div>
-  );
-
-}
-
 
 /**
  * Place réservée à une vignette du fil, en pixels.
@@ -561,28 +328,9 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
   const isImage = attachment.mimeType.startsWith("image/");
   const isAudio = attachment.mimeType.startsWith("audio/");
   const isVideo = attachment.mimeType.startsWith("video/");
-  // Videos are lazy: don't fetch the bytes or transcode until the card is
-  // scrolled into view, so opening a channel doesn't download + convert EVERY
-  // video at once (only the ones actually looked at).
-  const videoRef = useRef<HTMLDivElement>(null);
-  const [videoVisible, setVideoVisible] = useState(false);
-  useEffect(() => {
-    if (!isVideo) return;
-    const el = videoRef.current;
-    if (!el) return;
-    if (typeof IntersectionObserver === "undefined") { setVideoVisible(true); return; }
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) { setVideoVisible(true); io.disconnect(); }
-    }, { rootMargin: "300px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [isVideo]);
-  // Une vidéo en clair n'est plus téléchargée par le webview : ffmpeg lit
-  // l'URL. Seul un média chiffré doit encore passer ici, pour être déchiffré.
-  const resolvedUrl = useResolvedUrl(
-    attachment,
-    isVideo ? !SUR_ANDROID && videoVisible && !!attachment.encryptedFile : true,
-  );
+  // Une vidéo n'est pas téléchargée par le webview : `VideoWeb` la lit par
+  // le serveur média local, qui la déchiffre au besoin.
+  const resolvedUrl = useResolvedUrl(attachment, !isVideo);
   const galerie = useContext(AlbumImagesContext);
   const imageAlbum = useMemo(() => resolvedUrl ? { src: resolvedUrl, alt: attachment.name, onReply } : null, [resolvedUrl, attachment.name, onReply]);
   useEffect(() => {
@@ -662,11 +410,7 @@ function AttachmentDisplay({ attachment, onReply, enMosaique = false, ouvrirMenu
     );
   }
 
-  if (isVideo) {
-    return SUR_ANDROID
-      ? <VideoWeb attachment={attachment} />
-      : <VideoCard resolvedUrl={resolvedUrl} attachment={attachment} />;
-  }
+  if (isVideo) return <VideoWeb attachment={attachment} />;
 
   const handleOpen = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -979,7 +723,6 @@ export const Message = React.memo(function Message({ message, showHeader, isFirs
     } });
   }
   if (urlMenuImage) {
-    actionsContextuelles.push({ label: t("chat.copyImage"), action: () => void copierImage(urlMenuImage).catch((e) => useAppStore.getState().setFileError(String(e))) });
     actionsContextuelles.push({ label: t("chat.saveImage"), action: () => void enregistrerImage(urlMenuImage, message.attachments?.[0]?.name ?? "image").catch((e) => useAppStore.getState().setFileError(String(e))) });
   }
   if (selection && message.eventId) actionsContextuelles.push({ label: t("chat.selectMessage"), action: () => selection.basculer(idMessage) });

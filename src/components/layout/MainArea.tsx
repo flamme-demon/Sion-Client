@@ -14,12 +14,10 @@ import { Bulle } from "./Bulle";
 import { PanneauLateral, CiblesModules } from "./PanneauLateral";
 import { RailServeurs } from "./RailServeurs";
 import { MIME_PANNEAU, useLayoutStore } from "../../stores/useLayoutStore";
-import { PanelBackgroundLayer } from "./PanelBackground";
 import { useAppStore } from "../../stores/useAppStore";
 import { useLiveKitStore } from "../../stores/useLiveKitStore";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { usePanneauxVisibles } from "../../hooks/usePanneauxVisibles";
-import { readDroppedFile } from "../../utils/droppedFile";
 import { MOBILE_VOICE_BAR_HEIGHT } from "../mobile/MobileVoiceBar";
 
 // La vue de partage d'écran (1700+ lignes, tout le pipeline curseurs/flux
@@ -75,43 +73,6 @@ export function MainArea() {
     }
   }, [setDraggingOver, addPendingFile]);
 
-  // Drag & drop natif Tauri : WebKitGTK ne transmet pas les fichiers déposés
-  // au DOM, seuls des chemins arrivent par cet event. Les handlers DOM
-  // ci-dessus restent utiles pour les drops de texte.
-  useEffect(() => {
-    const internals = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    if (!internals) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void (async () => {
-      try {
-        const { getCurrentWebview } = await import("@tauri-apps/api/webview");
-        const fn = await getCurrentWebview().onDragDropEvent((event) => {
-          const payload = event.payload;
-          if (payload.type === "enter" || payload.type === "over") {
-            setDraggingOver(true);
-            return;
-          }
-          setDraggingOver(false);
-          if (payload.type !== "drop") return;
-          for (const path of payload.paths) {
-            void readDroppedFile(path).then((file) => {
-              if (file) void addPendingFile(file);
-            });
-          }
-        });
-        if (disposed) fn();
-        else unlisten = fn;
-      } catch (err) {
-        console.warn("[Sion] drag & drop natif indisponible:", err);
-      }
-    })();
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [setDraggingOver, addPendingFile]);
-
   const needsVoiceBarPadding = isMobile && !!connectedVoice;
 
   const conversation = <>
@@ -120,7 +81,6 @@ export function MainArea() {
     <ChatHeader />
     <PinnedBar />
     <TranscriptInviteBanner />
-    {/* La surface vidéo native reste rectangulaire dans la bulle arrondie. */}
     {shareViewMounted && <Suspense fallback={null}><ScreenShareView /></Suspense>}
     {connectedVoice && <CameraStrip />}
     <MessageList />
@@ -140,7 +100,6 @@ export function MainArea() {
     >
       {isMobile ? (
         <div className="flex-1 flex flex-col min-w-0 relative" style={{ isolation: "isolate", minHeight: 0 }}>
-          <PanelBackgroundLayer scope="chat" />
           {conversation}
         </div>
       ) : (
@@ -150,7 +109,7 @@ export function MainArea() {
           <div className={`sion-conversation-et-panneaux${panneauxDesDeuxCotes ? " sion-panneaux-deux-cotes" : ""}`}>
             {positionEspaces === "left" && <RailServeurs zone="left" />}
             <PanneauLateral zone="left" />
-            <Bulle as="main" scope="chat" className="sion-conversation" style={{ flex: 1 }}>{conversation}</Bulle>
+            <Bulle as="main" className="sion-conversation" style={{ flex: 1 }}>{conversation}</Bulle>
             <PanneauLateral zone="right" />
             {positionEspaces === "right" && <RailServeurs zone="right" />}
           </div>

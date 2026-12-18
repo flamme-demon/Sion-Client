@@ -35,7 +35,6 @@ vi.mock("../services/androidVoiceService", () => ({
   autoriserMicro: async () => true, startVoiceService: vi.fn(), stopVoiceService: vi.fn(),
 }));
 vi.mock("../services/cursorService", () => ({ setNativeCursorDisplayName: vi.fn() }));
-vi.mock("../services/cursorOverlayService", () => ({ closeCursorOverlay: async () => {} }));
 vi.mock("../services/voiceChannelSounds", () => ({
   onParticipantJoined: vi.fn(), onParticipantLeft: vi.fn(), noteConnectionLost: vi.fn(),
   resetVoiceCues: vi.fn(), primeActionCues: vi.fn(), playPokeCue: vi.fn(),

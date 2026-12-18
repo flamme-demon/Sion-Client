@@ -13,7 +13,10 @@ use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::events::presence::PresenceEvent;
 use matrix_sdk::ruma::events::room::join_rules::JoinRule;
 use matrix_sdk::ruma::events::room::member::MembershipState;
-use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
+use matrix_sdk::ruma::api::client::state::get_state_event_for_key;
+use matrix_sdk::ruma::events::room::power_levels::{
+    RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel,
+};
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::serde::Raw;
@@ -197,6 +200,27 @@ fn en_nombre(niveau: UserPowerLevel) -> i64 {
         UserPowerLevel::Int(n) => n.into(),
         _ => i64::MAX,
     }
+}
+
+/// Niveaux d'un salon lus sur le serveur (`/state/m.room.power_levels`) et
+/// non dans le magasin : un rôle changé à l'instant n'y entre qu'au /sync
+/// suivant, et la relecture qui suit le geste montrait l'ancien rôle jusqu'à
+/// « Actualiser ». Repli sur le magasin si le serveur ne répond pas.
+async fn niveaux_du_serveur(room: &Room) -> Resultat<RoomPowerLevels> {
+    let requete = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::RoomPowerLevels,
+        String::new(),
+    );
+    let contenu = Box::pin(room.client().send(requete).into_future())
+        .await
+        .ok()
+        .and_then(|r| r.into_content().deserialize_as_unchecked::<RoomPowerLevelsEventContent>().ok());
+    if let (Some(contenu), Some(createurs)) = (contenu, room.creators()) {
+        let regles = room.clone_info().room_version_rules_or_default();
+        return Ok(RoomPowerLevels::new(contenu.into(), &regles.authorization, createurs));
+    }
+    Ok(room.power_levels().await.map_err(matrix_sdk::Error::from)?)
 }
 
 fn utilisateur(id: &str) -> Resultat<OwnedUserId> {
@@ -571,7 +595,7 @@ impl CoeurMatrix {
         // Read an authoritative snapshot, including changes acknowledged before /sync.
         let requete = matrix_sdk::ruma::api::client::membership::get_member_events::v3::Request::new(room.room_id().to_owned());
         let reponse = Box::pin(room.client().send(requete).into_future()).await.map_err(matrix_sdk::Error::from)?;
-        let pouvoirs = room.power_levels().await.map_err(matrix_sdk::Error::from)?;
+        let pouvoirs = Box::pin(niveaux_du_serveur(&room)).await?;
         let adhesions: Vec<_> = reponse.chunk.into_iter().filter_map(|e| {
             let v: Value = serde_json::from_str(e.json().get()).ok()?;
             Some(crate::fonctions_sion::EtatSalon {

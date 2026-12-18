@@ -1,31 +1,22 @@
-import { useRef, useState, lazy, Suspense } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PaperclipIcon, FileIcon, PollIcon, VideoIcon } from "../icons";
+import { PaperclipIcon, FileIcon, PollIcon } from "../icons";
 import { useAppStore } from "../../stores/useAppStore";
 import { PollCreateModal } from "./PollCreateModal";
-import { SUR_ANDROID } from "../../utils/plateforme";
 
-// Import de vidéo externe (yt-dlp & co) hors du chunk de démarrage (perf
-// mémoire, 2026-09-12) : chargé à l'ouverture de l'importeur seulement.
-const ExternalVideoImport = lazy(() =>
-  import("./ExternalVideoImport").then((m) => ({ default: m.ExternalVideoImport })),
-);
-
-export function AttachButton({ action = "menu", disabled = false }: { action?: "menu" | "file" | "video" | "poll"; disabled?: boolean }) {
+export function AttachButton({ action = "menu", disabled = false }: { action?: "menu" | "file" | "poll"; disabled?: boolean }) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const addPendingFile = useAppStore((s) => s.addPendingFile);
   const activeChannel = useAppStore((s) => s.activeChannel);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showPoll, setShowPoll] = useState(false);
-  const [showVideoImport, setShowVideoImport] = useState(false);
   const menu = action === "menu";
-  const label = t(action === "video" ? "extVideo.menuItem" : action === "poll" ? "poll.menuItem" : "chat.attachFile");
+  const label = t(action === "poll" ? "poll.menuItem" : "chat.attachFile");
   const buttonDisabled = disabled || (action === "poll" && !activeChannel);
 
   const ouvrir = () => {
     if (action === "file") inputRef.current?.click();
-    else if (action === "video") setShowVideoImport(true);
     else if (action === "poll") setShowPoll(true);
     else setMenuOpen((o) => !o);
   };
@@ -43,8 +34,6 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
     padding: '8px 12px', fontSize: 13, fontFamily: 'inherit', color: 'var(--color-on-surface)',
   };
 
-  if (action === "video" && SUR_ANDROID) return null;
-
   return (
     <>
       <div
@@ -61,7 +50,7 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
           style={{ background: 'transparent', border: 'none', cursor: buttonDisabled ? 'default' : 'pointer', opacity: buttonDisabled ? 0.4 : 1, padding: menu ? 10 : 7, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: menu ? '50%' : 8, color: 'var(--color-on-surface-variant)', transition: 'background 200ms' }}
           title={label}
         >
-          {action === "video" ? <VideoIcon /> : action === "poll" ? <PollIcon /> : <PaperclipIcon />}
+          {action === "poll" ? <PollIcon /> : <PaperclipIcon />}
         </button>
         {(menu || action === "file") && <input ref={inputRef} type="file" multiple style={{ display: 'none' }} onChange={handleChange} />}
 
@@ -76,13 +65,6 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
                 onClick={() => { setMenuOpen(false); inputRef.current?.click(); }}>
                 <FileIcon /> {t("chat.attachFileItem")}
               </button>
-              {/* Vidéo par lien (yt-dlp) : pas sur téléphone. */}
-              {!SUR_ANDROID && <button type="button" style={itemStyle}
-                onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-highest)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                onClick={() => { setMenuOpen(false); setShowVideoImport(true); }}>
-                <VideoIcon /> {t("extVideo.menuItem")}
-              </button>}
               <button type="button" style={itemStyle} disabled={!activeChannel}
                 onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-highest)'; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
@@ -100,14 +82,6 @@ export function AttachButton({ action = "menu", disabled = false }: { action?: "
           puis ne se refermait plus — la souris n'en sortait jamais — et restait
           posé sur l'aperçu du fichier qu'on venait d'importer (22/09). */}
       {showPoll && activeChannel && <PollCreateModal roomId={activeChannel} onClose={() => setShowPoll(false)} />}
-      {showVideoImport && (
-        <Suspense fallback={null}>
-          <ExternalVideoImport
-            onClose={() => setShowVideoImport(false)}
-            onImported={(file) => { addPendingFile(file); setShowVideoImport(false); }}
-          />
-        </Suspense>
-      )}
     </>
   );
 }

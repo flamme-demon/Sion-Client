@@ -643,6 +643,19 @@ pub fn preview_frame(
     offset: u64,
     stopped: &AtomicBool,
 ) -> Result<Arc<RenderImage>> {
+    let image = video_frame(path, offset, 224, 126, stopped)?;
+    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+}
+
+/// Une image de la vidéo (octets BGRA), proportions gardées dans
+/// `max_width`×`max_height`, jamais agrandie.
+pub fn video_frame(
+    path: &Path,
+    offset: u64,
+    max_width: u32,
+    max_height: u32,
+    stopped: &AtomicBool,
+) -> Result<image::RgbaImage> {
     anyhow::ensure!(!stopped.load(Ordering::Acquire), "Cancelled preview");
     let decoder = crate::video_loader::available()
         .context(t("gpui.ui.native_video_module_required"))?;
@@ -652,8 +665,8 @@ pub fn preview_frame(
         path,
         crate::video_loader::abi::Options {
             offset_ms: offset,
-            max_width: 224,
-            max_height: 126,
+            max_width,
+            max_height,
             fps: 30,
             blur: 0,
             looping: 0,
@@ -669,8 +682,43 @@ pub fn preview_frame(
         },
     )?;
     anyhow::ensure!(!stopped.load(Ordering::Acquire), "Cancelled preview");
-    let image = image::RgbaImage::from_raw(width, height, bytes).context("No preview image")?;
-    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+    image::RgbaImage::from_raw(width, height, bytes).context("No preview image")
+}
+
+/// Type confié au lecteur de Sion : son, vidéo, et `application/ogg`, le
+/// conteneur Ogg générique (`.ogx`) que des synthèses vocales produisent pour
+/// une simple voix Opus. Le lecteur tranche ensuite entre son seul et vidéo.
+pub fn playable_mime(mime: &str) -> bool {
+    let essence = mime.split(';').next().unwrap_or_default().trim();
+    let lower = essence.to_ascii_lowercase();
+    lower.starts_with("audio/") || lower.starts_with("video/") || lower == "application/ogg"
+}
+
+/// Pièce jointe lisible d'après son type annoncé ou, à défaut, son nom : un
+/// client qui envoie `potJoXiS.ogx` en `application/octet-stream` reste lisible.
+pub fn playable_attachment(mime: &str, name: &str) -> bool {
+    playable_mime(mime)
+        || mime_guess::from_path(name)
+            .first_raw()
+            .is_some_and(playable_mime)
+}
+
+#[cfg(test)]
+mod playable_tests {
+    use super::{playable_attachment, playable_mime};
+
+    #[test]
+    fn le_conteneur_ogg_generique_est_lisible() {
+        for mime in ["audio/ogg", "video/webm", "application/ogg", "Application/Ogg; codecs=opus"] {
+            assert!(playable_mime(mime), "{mime}");
+        }
+        for mime in ["application/pdf", "application/octet-stream", "image/png", ""] {
+            assert!(!playable_mime(mime), "{mime}");
+        }
+        assert!(playable_attachment("application/octet-stream", "potJoXiS.ogx"));
+        assert!(playable_attachment("application/ogg", "voix"));
+        assert!(!playable_attachment("application/octet-stream", "notes.pdf"));
+    }
 }
 
 #[cfg(test)]
@@ -1030,6 +1078,21 @@ mod sound_clip_tests {
             .unwrap();
         assert!(!path.exists(), "le clip temporaire doit être consommé");
         (container, played)
+    }
+
+    /// Une voix de synthèse livrée en `.ogx` (Ogg générique) part au lecteur
+    /// de Sion, pas à l'application du système, et le décodeur la lit.
+    #[test]
+    fn une_voix_ogx_va_au_lecteur_et_se_decode() {
+        let Clip { _directory, path } = clip(1.);
+        let ogx = path.with_file_name("potJoXiS.ogx");
+        std::fs::rename(&path, &ogx).unwrap();
+        let mime = mime_guess::from_path(&ogx).first_or_octet_stream();
+        assert_eq!(mime.essence_str(), "application/ogg");
+        assert!(super::playable_mime(mime.essence_str()));
+        let info = crate::video_loader::available().unwrap().info(&ogx).unwrap();
+        assert!(info.audio != 0, "le son doit être trouvé");
+        assert!((900..=1100).contains(&info.duration_ms), "{}", info.duration_ms);
     }
 
     #[test]

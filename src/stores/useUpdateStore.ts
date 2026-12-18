@@ -82,23 +82,20 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     if (update.channel !== "stable" && !useSettingsStore.getState().experimentalUpdates) return;
     set({ status: "installing", error: null });
     try {
+      // Installation intégrée : l'APK, par son installeur Android.
       const bridge = androidBridge();
-      if (bridge) {
-        const result = bridge.installUpdate(stagedPath, update.version);
-        if (result.startsWith("error:")) throw new Error(result.slice(6));
-        set({ status: result === "permission" ? "permission" : "installing" });
+      if (!bridge) throw new Error("installation intégrée indisponible");
+      const result = bridge.installUpdate(stagedPath, update.version);
+      if (result.startsWith("error:")) throw new Error(result.slice(6));
+      set({ status: result === "permission" ? "permission" : "installing" });
+      clearInterval(installPoll);
+      installPoll = setInterval(() => {
+        const state = bridge.updateInstallState();
+        if (state === "permission" || state === "installing") return;
         clearInterval(installPoll);
-        installPoll = setInterval(() => {
-          const state = bridge.updateInstallState();
-          if (state === "permission" || state === "installing") return;
-          clearInterval(installPoll);
-          if (state.startsWith("error:")) set({ status: "error", error: state.slice(6) });
-          else set({ status: "ready" });
-        }, 1000);
-      } else {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("update_install", { tag: update.tag });
-      }
+        if (state.startsWith("error:")) set({ status: "error", error: state.slice(6) });
+        else set({ status: "ready" });
+      }, 1000);
     } catch (error) {
       set({ status: "error", error: String(error) });
     }

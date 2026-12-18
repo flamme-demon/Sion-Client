@@ -207,6 +207,51 @@ impl SionApp {
             })
             .detach();
         }
+        // Sons du fil : le vérificateur ouvre la fenêtre du lecteur sur un
+        // fichier local et change de salon par ce fichier.
+        if scenario == "parity-chat-audio" {
+            let command = self.backend.directory.join("preview-audio-command.json");
+            cx.spawn_in(window, async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    let Ok(bytes) = std::fs::read(&command) else {
+                        continue;
+                    };
+                    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+                        continue;
+                    };
+                    let _ = std::fs::remove_file(&command);
+                    if view
+                        .update_in(cx, |this, window, cx| {
+                            match value["action"].as_str().unwrap_or_default() {
+                                "popup" => {
+                                    let path = this
+                                        .backend
+                                        .directory
+                                        .join(value["file"].as_str().unwrap_or_default());
+                                    this.act(UiAction::LocalPreview(path), window, cx);
+                                }
+                                "room" => this.act(
+                                    UiAction::Room(
+                                        value["room"].as_str().unwrap_or_default().into(),
+                                    ),
+                                    window,
+                                    cx,
+                                ),
+                                _ => panic!("commande de son inconnue"),
+                            }
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         if scenario == "parity-inline-video" {
             let command = self.backend.directory.join("preview-inline-command.json");
             cx.spawn_in(window, async move |view, cx| {
@@ -238,6 +283,7 @@ impl SionApp {
                                             attachment: "inline-file".into(),
                                             url: url.into(),
                                             name: "fixture.mkv".into(),
+                                            audio: false,
                                         },
                                         window,
                                         cx,
@@ -792,6 +838,46 @@ impl SionApp {
                         epingles: vec![],
                     },
                 );
+            }
+        }
+        // Accueil : deux salons rangés dans aucun Espace, dont un avec deux
+        // non-lus. La maison apparaît avant le bouton MP, avec sa pastille,
+        // et liste ces deux salons-là seulement. Données fictives.
+        if scenario == "parity-home" {
+            let template = self.timelines[&room].messages.last().unwrap().clone();
+            let dernier = template.ts;
+            self.preferences.last_seen_at = dernier;
+            for (id, name, count) in [
+                ("!preview-home-jardin:sion.test", "Projet jardin", 2),
+                ("!preview-home-matrix:sion.test", "Matrix FR", 0),
+            ] {
+                let mut libre = self.rooms[1].clone();
+                libre.id = id.into();
+                libre.name = name.into();
+                libre.topic = None;
+                libre.has_voice = false;
+                let recus = (0..count)
+                    .map(|index| {
+                        let mut message = template.clone();
+                        message.id = format!("preview-home-{index}");
+                        message.event_id = format!("$preview-home-{index}");
+                        message.sender_id = "@camille:sion.test".into();
+                        message.user = "Camille".into();
+                        message.ts = dernier + 100_000 + index * 60_000;
+                        message
+                    })
+                    .collect();
+                self.preferences.read_markers.insert(id.into(), dernier);
+                self.timelines.insert(
+                    id.into(),
+                    FilSalon {
+                        salon: id.into(),
+                        messages: recus,
+                        a_plus: false,
+                        epingles: vec![],
+                    },
+                );
+                self.rooms.push(libre);
             }
         }
         // Rail des messages personnels : quatre MP sans logo ni avatar — les
@@ -2830,7 +2916,8 @@ impl SionApp {
             // Deux modules empilés dans une colonne latérale à sa largeur
             // minimale (300 px) : c'est là que l'en-tête doit céder par
             // ellipse du titre et non se peindre par-dessus le compteur.
-            if scenario == "boards-stack" || scenario == "boards-stack-en" {
+            let top_boards = matches!(scenario, "boards-top" | "boards-top-en");
+            if top_boards || matches!(scenario, "boards-stack" | "boards-stack-en") {
                 if scenario.ends_with("-en") {
                     self.preferences.language = "en".into();
                     crate::i18n::apply("en");
@@ -2840,12 +2927,15 @@ impl SionApp {
                     self.voice.room = Some("!preview-3:sion.test".into());
                 }
                 self.preferences.panels = vec!["soundboard".into(), "memeboard".into()];
+                let zone = if top_boards { "top" } else { "right" };
                 for panel in ["soundboard", "memeboard"] {
                     self.preferences
                         .panel_positions
-                        .insert(panel.into(), "right".into());
+                        .insert(panel.into(), zone.into());
                 }
-                self.preferences.layout.set_size("right", 300.);
+                self.preferences
+                    .layout
+                    .set_size(zone, if top_boards { 164. } else { 300. });
                 self.board_can_upload = true;
                 // Autant d'entrées que dans la capture qui a révélé le défaut :
                 // la pastille doit être large pour que le titre doive céder.
@@ -3914,6 +4004,117 @@ impl SionApp {
                     message
                 })
                 .collect();
+            self.refresh_list();
+        }
+        // Une voix Opus en `.ogx` (comme les synthèses vocales reçues), une
+        // tonalité AAC et une vidéo : carte de son, un seul média à la fois,
+        // fenêtre du lecteur. Fichiers locaux, aucune requête réseau.
+        if scenario == "parity-chat-audio" {
+            let directory = self.backend.directory.clone();
+            if let Some(video) = std::env::var_os("SION_GPUI_PREVIEW_VIDEO") {
+                std::fs::copy(video, directory.join("inline-fixture.mkv")).unwrap();
+            }
+            let tone = PathBuf::from(
+                std::env::var_os("SION_GPUI_PREVIEW_AUDIO").expect("local audio fixture"),
+            );
+            std::fs::copy(&tone, directory.join("audio-tone.m4a")).unwrap();
+            let ogg = directory.join("audio-voix.ogg");
+            crate::video_loader::available()
+                .expect("module vidéo natif")
+                .encode_audio(
+                    &tone,
+                    &ogg,
+                    "opus",
+                    64,
+                    0,
+                    0,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )
+                .unwrap();
+            std::fs::rename(&ogg, directory.join("audio-voix.ogx")).unwrap();
+            let timeline = self.timelines.get_mut(&room).unwrap();
+            let base = timeline.messages[0].clone();
+            let piece = |id: &str, name: &str, mime: &str, url: &str, size| sion_matrix::PieceJointe {
+                id: id.into(),
+                name: name.into(),
+                mime_type: mime.into(),
+                size,
+                url: url.into(),
+                thumbnail_url: None,
+                width: None,
+                height: None,
+            };
+            timeline.messages = (0..9)
+                .map(|i| {
+                    let mut message = base.clone();
+                    message.id = format!("audio-{i}");
+                    message.event_id = format!("$audio-{i}");
+                    message.text = format!("Message de contrôle {i}.");
+                    message.ts += i * 60000;
+                    let attachment = match i {
+                        6 => Some(piece(
+                            "audio-ogx",
+                            "potJoXiS.ogx",
+                            "application/ogg",
+                            "mxc://sion.test/fixture/audio-voix.ogx",
+                            14_739,
+                        )),
+                        7 => Some(piece(
+                            "audio-m4a",
+                            "tonalité.m4a",
+                            "audio/mp4",
+                            "mxc://sion.test/fixture/audio-tone.m4a",
+                            33_000,
+                        )),
+                        8 => Some(sion_matrix::PieceJointe {
+                            width: Some(320),
+                            height: Some(180),
+                            ..piece(
+                                "audio-video",
+                                "balade.mkv",
+                                "video/x-matroska",
+                                "mxc://sion.test/inline-video",
+                                123_456,
+                            )
+                        }),
+                        // Vidéo verticale (1440×2560) et sa petite miniature
+                        // portrait jointe par l'expéditeur.
+                        5 => Some(sion_matrix::PieceJointe {
+                            width: Some(1440),
+                            height: Some(2560),
+                            thumbnail_url: Some("mxc://sion.test/thumb-verticale".into()),
+                            ..piece(
+                                "video-verticale",
+                                "verticale.mp4",
+                                "video/mp4",
+                                "mxc://sion.test/inline-video",
+                                4_900_000,
+                            )
+                        }),
+                        _ => None,
+                    };
+                    if attachment.is_some() {
+                        message.text = String::new();
+                        message.attachments = attachment.map(|a| vec![a]);
+                    }
+                    message
+                })
+                .collect();
+            // Miniature portrait 70×126 : bandes de couleur et damier pour voir
+            // le cadrage (haut rouge, bas bleu) et la netteté.
+            let thumb = image::RgbaImage::from_fn(70, 126, |x, y| {
+                let band = match y * 3 / 126 {
+                    0 => [200, 60, 60],
+                    1 => [60, 180, 90],
+                    _ => [60, 90, 200],
+                };
+                let light = if (x / 7 + y / 7) % 2 == 0 { 0 } else { 40 };
+                image::Rgba([band[0] + light, band[1] + light, band[2] + light, 255])
+            });
+            self.images.insert(
+                "mxc://sion.test/thumb-verticale".into(),
+                Arc::new(RenderImage::new(vec![image::Frame::new(thumb)])),
+            );
             self.refresh_list();
         }
         if scenario.starts_with("parity-pins") {

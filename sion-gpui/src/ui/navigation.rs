@@ -250,26 +250,36 @@ fn lignes_connectees(
 
 /// Une ligne du rail : la règle de `SionApp::sidebar_rooms`, pure pour être
 /// testable sans application. Un salon de session de transcription n'y entre
-/// jamais (ni dans la vue « Tous », ni dans les MP).
+/// jamais (ni à l'Accueil, ni dans les MP). Le salon d'administration non
+/// plus, même rangé dans l'Espace actif : il s'ouvre depuis la fenêtre
+/// Administration (choix GPUI, Tauri l'épinglait en tête).
+///
+/// Sans Espace actif, c'est l'Accueil : les seuls salons rangés dans aucun
+/// Espace rejoint (`rattaches`), pas tous les salons du compte.
 pub(super) fn visible_dans_sidebar(
     salon: &Salon,
     space: Option<&Salon>,
     dm: bool,
     admin: Option<&str>,
+    rattaches: &HashSet<&str>,
 ) -> bool {
-    if super::salon_masque(salon) {
+    if super::salon_masque(salon) || admin == Some(salon.id.as_str()) {
         return false;
     }
-    (admin == Some(salon.id.as_str()) && !dm && salon.membership == "join")
-        || if dm {
-            salon.is_dm && !salon.is_space
-        } else {
-            // Même règle que la somme des non-lus par espace
-            // (`unread::compter`) : la pastille d'un espace est la somme des
-            // pastilles de ces lignes, rien d'autre.
-            super::unread::compte_dans_espace(salon)
-                && space.is_none_or(|s| s.space_children.contains(&salon.id))
+    if dm {
+        salon.is_dm && !salon.is_space
+    } else {
+        // Même règle que la somme des non-lus par espace
+        // (`unread::compter`) : la pastille d'un espace est la somme des
+        // pastilles de ces lignes, rien d'autre.
+        match space {
+            Some(space) => {
+                super::unread::compte_dans_espace(salon)
+                    && space.space_children.contains(&salon.id)
+            }
+            None => super::unread::hors_espace(salon, rattaches),
         }
+    }
 }
 
 impl SionApp {
@@ -313,6 +323,34 @@ impl SionApp {
             .child(self.record_bounds(id))
             .children(self.admin_badge(id))
     }
+    /// L'Accueil a-t-il au moins un salon ? Sans salon hors Espace, son
+    /// bouton n'apparaît pas et le rail reste celui d'avant.
+    pub(super) fn has_home_rooms(&self) -> bool {
+        let rattaches = super::unread::rattaches(&self.rooms);
+        let admin = self.admin_room();
+        self.rooms
+            .iter()
+            .any(|r| visible_dans_sidebar(r, None, false, admin, &rattaches))
+    }
+    /// Sans Espace actif, on est à l'Accueil. S'il est vide, on passe au
+    /// premier Espace rejoint (hors `except`, l'Espace qu'on quitte) plutôt
+    /// que d'afficher une liste vide. Vrai si l'Espace actif a changé.
+    pub(super) fn leave_empty_home(&mut self, except: Option<&str>) -> bool {
+        if self.preferences.active_space.is_some() || self.has_home_rooms() {
+            return false;
+        }
+        let Some(space) = self
+            .rooms
+            .iter()
+            .find(|r| r.is_space && r.membership == "join" && Some(r.id.as_str()) != except)
+            .map(|r| r.id.clone())
+        else {
+            return false;
+        };
+        self.preferences.active_space = Some(space);
+        self.sync_admin_scope();
+        true
+    }
     pub(super) fn sidebar_rooms(&self) -> Vec<Salon> {
         let dm = self.preferences.active_space.as_deref() == Some("@dm");
         let space = self
@@ -320,10 +358,11 @@ impl SionApp {
             .iter()
             .find(|r| Some(&r.id) == self.preferences.active_space.as_ref());
         let admin = self.admin_room();
+        let rattaches = super::unread::rattaches(&self.rooms);
         let mut rooms: Vec<_> = self
             .rooms
             .iter()
-            .filter(|r| visible_dans_sidebar(r, space, dm, admin))
+            .filter(|r| visible_dans_sidebar(r, space, dm, admin, &rattaches))
             .cloned()
             .collect();
         rooms.sort_by(|a, b| {
@@ -935,16 +974,15 @@ impl SionApp {
             .as_ref()
             .and_then(|id| self.rooms.iter().find(|r| &r.id == id))
             .cloned();
+        // Ni MP ni Espace : l'Accueil, les salons rangés dans aucun Espace.
+        let home = !dm && space.is_none();
         let title = if dm {
             t("channels.directMessages").into()
         } else {
-            space.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| {
-                self.preferences
-                    .server
-                    .trim_start_matches("https://")
-                    .trim_end_matches('/')
-                    .into()
-            })
+            space
+                .as_ref()
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| t("gpui.home.title").into())
         };
         let subtitle = if dm {
             self.last_space
@@ -955,7 +993,7 @@ impl SionApp {
         } else if space.is_some() {
             t("spaces.manage").into()
         } else {
-            t("server.online").into()
+            t("gpui.home.subtitle").into()
         };
         let logo = space
             .as_ref()
@@ -988,6 +1026,9 @@ impl SionApp {
                     .items_center()
                     .justify_center()
                     .child(logo.unwrap_or_else(|| {
+                        if home {
+                            return Icon::new(IconName::House).size(px(22.)).into_any_element();
+                        }
                         div()
                             .child(
                                 space
@@ -1109,6 +1150,27 @@ impl SionApp {
                 .text_size(px(12.))
                 .child(Icon::new(IconName::Plus).size(px(14.)))
                 .child(t("spaces.browseRooms")),
+            );
+        } else if home {
+            // L'Accueil n'a pas d'Espace à parcourir : son « + » ouvre
+            // Découvrir (annuaire public, lien, alias), d'où viennent
+            // justement les salons rangés nulle part.
+            list = list.child(
+                self.control("home-discover", UiAction::Page(Page::Discover), cx)
+                    .relative()
+                    .child(self.record_bounds("home-discover"))
+                    .w_full()
+                    .mt(px(4.))
+                    .mb(px(8.))
+                    .p(px(9.))
+                    .gap_2()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(p.border)
+                    .text_size(px(12.))
+                    .child(Icon::new(IconName::Plus).size(px(14.)))
+                    .child(t("gpui.ui.discover_channels")),
             );
         }
         let rooms = self.sidebar_rooms();
@@ -1469,6 +1531,7 @@ mod tests {
         VoicePerson, ajouter_pairs_livekit, lignes_connectees, lignes_matrix, voice_role_key,
         visible_dans_sidebar,
     };
+    use std::collections::HashSet;
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
@@ -2045,18 +2108,70 @@ mod tests {
 
     #[test]
     fn une_session_de_transcription_n_entre_jamais_dans_le_rail() {
+        let vide = HashSet::new();
         let session = salon_lateral("!session", true);
         let ordinaire = salon_lateral("!general", false);
-        assert!(!visible_dans_sidebar(&session, None, false, None));
-        assert!(!visible_dans_sidebar(&session, None, true, None));
+        assert!(!visible_dans_sidebar(&session, None, false, None, &vide));
+        assert!(!visible_dans_sidebar(&session, None, true, None, &vide));
         // Même choisi comme salon d'administration, il reste masqué.
-        assert!(!visible_dans_sidebar(&session, None, false, Some("!session")));
-        assert!(visible_dans_sidebar(&ordinaire, None, false, None));
+        assert!(!visible_dans_sidebar(&session, None, false, Some("!session"), &vide));
+        assert!(visible_dans_sidebar(&ordinaire, None, false, None, &vide));
         // Dans un espace qui le liste, il reste absent.
         let mut espace = salon_lateral("!espace", false);
         espace.is_space = true;
         espace.space_children = vec!["!session".into(), "!general".into()];
-        assert!(!visible_dans_sidebar(&session, Some(&espace), false, None));
-        assert!(visible_dans_sidebar(&ordinaire, Some(&espace), false, None));
+        assert!(!visible_dans_sidebar(&session, Some(&espace), false, None, &vide));
+        assert!(visible_dans_sidebar(&ordinaire, Some(&espace), false, None, &vide));
+    }
+
+    #[test]
+    fn le_salon_d_administration_n_entre_jamais_dans_le_rail() {
+        let vide = HashSet::new();
+        let admin = salon_lateral("!admin", false);
+        let ordinaire = salon_lateral("!general", false);
+        let mut espace = salon_lateral("!espace", false);
+        espace.is_space = true;
+        espace.space_children = vec!["!admin".into(), "!general".into()];
+        // Ni à l'Accueil, ni dans un Espace qui le range, ni en MP :
+        // il s'ouvre depuis la fenêtre Administration.
+        assert!(!visible_dans_sidebar(&admin, None, false, Some("!admin"), &vide));
+        assert!(!visible_dans_sidebar(&admin, Some(&espace), false, Some("!admin"), &vide));
+        assert!(!visible_dans_sidebar(&admin, None, true, Some("!admin"), &vide));
+        // Les autres salons ne sont pas touchés par ce choix.
+        assert!(visible_dans_sidebar(&ordinaire, Some(&espace), false, Some("!admin"), &vide));
+        // Sans droits d'administration, `admin_room()` vaut `None` : le salon
+        // suit la règle ordinaire.
+        assert!(visible_dans_sidebar(&admin, Some(&espace), false, None, &vide));
+    }
+    #[test]
+    fn l_accueil_ne_liste_que_les_salons_hors_espace() {
+        let range = salon_lateral("!general", false);
+        let libre = salon_lateral("!jardin", false);
+        let du_invite = salon_lateral("!tournoi", false);
+        let mut mp = salon_lateral("!mp", false);
+        mp.is_dm = true;
+        let mut espace = salon_lateral("!espace", false);
+        espace.is_space = true;
+        espace.space_children = vec!["!general".into()];
+        // Un Espace où l'on n'est qu'invité ne range rien : il ne s'ouvre
+        // pas depuis le rail.
+        let mut invite = salon_lateral("!invite", false);
+        invite.is_space = true;
+        invite.membership = "invite".into();
+        invite.space_children = vec!["!tournoi".into()];
+        let rooms = vec![range.clone(), libre.clone(), du_invite.clone(), mp.clone(), espace.clone(), invite];
+        let rattaches = super::super::unread::rattaches(&rooms);
+        let accueil: Vec<_> = rooms
+            .iter()
+            .filter(|r| visible_dans_sidebar(r, None, false, None, &rattaches))
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(accueil, ["!jardin", "!tournoi"]);
+        // L'Espace actif garde ses salons, les MP restent au bouton MP.
+        assert!(visible_dans_sidebar(&range, Some(&espace), false, None, &rattaches));
+        assert!(!visible_dans_sidebar(&libre, Some(&espace), false, None, &rattaches));
+        assert!(visible_dans_sidebar(&mp, None, true, None, &rattaches));
+        // Le salon d'administration hors Espace n'ouvre pas l'Accueil.
+        assert!(!visible_dans_sidebar(&libre, None, false, Some("!jardin"), &rattaches));
     }
 }

@@ -42,7 +42,7 @@ export async function cameraAvailable(): Promise<boolean> {
   return available;
 }
 export function cameraDevices(): Promise<CameraDevice[]> {
-  return invoke("voice_native_camera_devices", { ffmpegPath: useSettingsStore.getState().ffmpegPath || null });
+  return invoke("voice_native_camera_devices");
 }
 export function previewCamera(deviceId: string): Promise<CameraState> {
   const version = ++requestVersion;
@@ -52,7 +52,7 @@ export function previewCamera(deviceId: string): Promise<CameraState> {
     if (version !== requestVersion) throw new Error("Aperçu annulé.");
     await restoreCameraEffects();
     if (version !== requestVersion) throw new Error("Aperçu annulé.");
-    const state = await invoke<CameraState>("voice_native_camera_preview", { deviceId, ffmpegPath: useSettingsStore.getState().ffmpegPath || null });
+    const state = await invoke<CameraState>("voice_native_camera_preview", { deviceId });
     useCameraStore.setState(state);
     useSettingsStore.getState().setCameraDeviceId(deviceId);
     return state;

@@ -8,8 +8,8 @@ use crate::imports::{
     SOUND_MAX_SECONDS, SOUND_MIN_SECONDS,
 };
 use audio_trim::{
-    DragMode, Lane, Peak, PeakEnvelope, PlaySpan, Region, Trimmer, decode_bounds, format_time,
-    gain_percent, quantize_gain, selection_bar,
+    DragEnd, DragMode, Lane, NUDGE_FAST_SECONDS, NUDGE_SECONDS, Peak, PeakEnvelope, PlaySpan,
+    Trimmer, View, ZOOM_STEP, decode_bounds, format_time, gain_percent, quantize_gain,
 };
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,13 +70,49 @@ fn trim_seconds(seconds: f64) -> String {
 }
 
 /// Piste à peindre : fenêtre, pics, sélection et curseur.
-struct TrimLaneView {
-    key: &'static str,
-    lane: Lane,
-    peaks: Vec<Peak>,
-    region: Region,
-    cursor: Option<f64>,
-    zoomed: bool,
+/// Clés de tracé des pistes du découpeur (et du harnais).
+const TRIM_TRACK: &str = "board-trim-lane";
+const TRIM_MINIMAP: &str = "board-trim-overview";
+/// Hauteur de la piste principale et de la mini-carte.
+const TRIM_TRACK_HEIGHT: f32 = 88.;
+const TRIM_MINIMAP_HEIGHT: f32 = 28.;
+/// Maintien d'une poignée avant que la loupe s'ouvre.
+const TRIM_LOUPE_DELAY_MS: u64 = 380;
+
+/// Peint des pics min/max en barres dans `bounds`.
+fn paint_peaks(bounds: Bounds<Pixels>, peaks: &[Peak], color: Hsla, window: &mut Window) {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0.0 || height <= 0.0 || peaks.is_empty() {
+        return;
+    }
+    let middle = height / 2.0;
+    let buckets = peaks.len();
+    let bar = (width / buckets as f32).max(1.0);
+    let mut path = gpui::PathBuilder::fill();
+    for (index, peak) in peaks.iter().enumerate() {
+        let x = bounds.origin.x + px(index as f32 * width / buckets as f32);
+        let top = bounds.origin.y + px(middle - peak.max * middle);
+        let bottom = (bounds.origin.y + px(middle - peak.min * middle)).max(top + px(1.0));
+        path.move_to(point(x, top));
+        path.line_to(point(x + px(bar), top));
+        path.line_to(point(x + px(bar), bottom));
+        path.line_to(point(x, bottom));
+        path.close();
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// Graduation de la piste : « m:ss », ou « m:ss.d » sous la seconde.
+fn tick_label(seconds: f64, fine: bool) -> String {
+    if fine {
+        format_time(seconds)
+    } else {
+        let whole = seconds.round().max(0.0) as u64;
+        format!("{}:{:02}", whole / 60, whole % 60)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -204,6 +240,19 @@ impl SionApp {
         self.overlay
             .as_ref()
             .is_some_and(|o| matches!(o.kind, OverlayKind::Form(FormKind::ImportMeme)))
+    }
+
+    /// Le découpeur montre une vidéo : mème des boards ou vidéo du chat
+    /// importée par lien (même écran, mêmes images, même lecture).
+    fn trim_video(&self) -> bool {
+        self.import_meme() || self.chat_video_trimming()
+    }
+
+    /// Une requête de l'hôte du découpeur est en vol (préparation d'un clip
+    /// des boards, découpe d'une vidéo du chat) : les gestes attendent.
+    fn trim_busy(&self) -> bool {
+        self.overlay.as_ref().is_some_and(|overlay| overlay.request.is_some())
+            || self.chat_video.as_ref().is_some_and(|video| video.request.is_some())
     }
 
     pub(super) fn import_draft(&self) -> ImportDraft {
@@ -1145,6 +1194,7 @@ impl SionApp {
         } else {
             Trimmer::new(duration, SOUND_MIN_SECONDS, SOUND_MAX_SECONDS)
         });
+        self.ensure_trim_inputs(window, cx);
         self.sync_import_trim_fields(window, cx);
         self.start_import_trim_peaks(PathBuf::from(&path), duration, window, cx);
         if meme {
@@ -1179,14 +1229,14 @@ impl SionApp {
     /// extraite 150 ms après le dernier geste (un glisser n'en demande
     /// qu'une). Rien pendant une lecture, qui peint ses propres images.
     pub(super) fn refresh_meme_still(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.import_meme() || self.import_audition.is_some() {
+        if !self.trim_video() || self.import_audition.is_some() {
             return;
         }
         let (Some(trim), Some(source)) = (&self.import_trim, self.import_trim_source.clone())
         else {
             return;
         };
-        let at = trim.cursor().unwrap_or(trim.region().start);
+        let at = trim.cursor();
         let at_ms = (at.max(0.0) * 1000.0) as u64;
         self.import_still_seq += 1;
         let seq = self.import_still_seq;
@@ -1230,7 +1280,7 @@ impl SionApp {
 
     /// Huit images réparties sur la vidéo, décodées hors du fil de l'interface
     /// avec le même arrêt que l'enveloppe : changer de source les abandonne.
-    fn start_import_trim_frames(
+    pub(super) fn start_import_trim_frames(
         &mut self,
         path: PathBuf,
         duration: f64,
@@ -1453,6 +1503,9 @@ impl SionApp {
         self.import_trim_error = None;
         self.import_trim_frames = None;
         self.import_video_image = None;
+        self.import_trim_inputs = None;
+        self.import_trim_input_subscriptions.clear();
+        self.import_trim_press += 1;
     }
 
     /// Coupe la préécoute : le drapeau d'arrêt est armé et le curseur reste là
@@ -1495,6 +1548,7 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sync_trim_inputs(window, cx);
         let Some(trim) = &self.import_trim else {
             return;
         };
@@ -1514,7 +1568,7 @@ impl SionApp {
 
     /// Décodage de l'enveloppe de pics, hors thread UI et annulable. Le
     /// résultat n'est adopté que si la source est toujours celle du découpeur.
-    fn start_import_trim_peaks(
+    pub(super) fn start_import_trim_peaks(
         &mut self,
         path: PathBuf,
         duration: f64,
@@ -1569,6 +1623,9 @@ impl SionApp {
                 }
                 match result {
                     Ok(envelope) if envelope.duration() > 0.0 => {
+                        if let Some(trim) = &mut this.import_trim {
+                            trim.set_silences(envelope.silences());
+                        }
                         this.import_trim_peaks = Some((wanted.clone(), Arc::new(envelope)));
                         this.import_trim_error = None;
                     }
@@ -1602,113 +1659,319 @@ impl SionApp {
         }
     }
 
-    /// Coordonnée locale d'un pointeur dans une piste, et la projection qui va
-    /// avec. La largeur vient du rectangle peint, jamais d'une constante.
-    fn import_trim_local(
-        &self,
-        lane_key: &str,
-        lane: Lane,
-        position: Point<Pixels>,
-    ) -> (f32, Lane) {
-        let (origin, width) = self
-            .module_bounds
-            .borrow()
-            .get(lane_key)
-            .map(|bounds| (f32::from(bounds.origin.x), f32::from(bounds.size.width)))
-            .unwrap_or((0.0, lane.width));
-        let x = f32::from(position.x) - origin;
-        (x, Lane::new(lane.start, lane.end, width.max(1.0)))
+    /// Champs « Début » et « Fin » du relevé : un temps tapé (secondes ou
+    /// m:ss) s'applique à Entrée ou en quittant le champ.
+    pub(super) fn ensure_trim_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.import_trim_inputs.is_some() {
+            return;
+        }
+        let start = cx.new(|cx| InputState::new(window, cx));
+        let end = cx.new(|cx| InputState::new(window, cx));
+        self.import_trim_input_subscriptions = [(start.clone(), false), (end.clone(), true)]
+            .into_iter()
+            .map(|(input, is_end)| {
+                cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                    let enter = matches!(event, InputEvent::PressEnter { .. });
+                    if enter || matches!(event, InputEvent::Blur) {
+                        this.apply_trim_input(is_end, enter, window, cx);
+                    }
+                })
+            })
+            .collect();
+        self.import_trim_inputs = Some((start, end));
+        self.sync_trim_inputs(window, cx);
     }
 
-    fn import_trim_lane_down(
-        &mut self,
-        lane_key: &'static str,
-        lane: Lane,
-        zoomed: bool,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.overlay.as_ref().is_some_and(|overlay| overlay.request.is_some()) {
-            return;
-        }
-        let (x, lane) = self.import_trim_local(lane_key, lane, position);
-        self.stop_import_audition("seek");
-        if zoomed {
-            // Clic dans le zoom : place le curseur, sans lecture automatique.
-            // Un mème montre l'image à ce curseur.
-            if let Some(trim) = &mut self.import_trim {
-                trim.set_cursor(lane.time_at(x));
-            }
-            self.refresh_meme_still(window, cx);
-            cx.notify();
-            return;
-        }
-        let Some(region) = self.import_trim.as_ref().map(Trimmer::region) else {
+    /// Recopie la sélection dans les champs du relevé, sauf dans celui qu'on
+    /// est en train de taper.
+    fn sync_trim_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(trim), Some((start, end))) = (&self.import_trim, &self.import_trim_inputs) else {
             return;
         };
-        let zoomed_lane = self.import_trim.as_ref().is_some_and(|trim| trim.zoom().is_some());
-        let (left, width) = selection_bar(lane, region);
-        let percent = f64::from(lane.percent(f64::from(x)));
-        let inside = percent >= f64::from(left) && percent <= f64::from(left + width);
-        if inside {
-            if let Some(trim) = &mut self.import_trim {
-                trim.begin_drag(DragMode::Body, x, lane);
+        let region = trim.region();
+        for (input, value) in [(start, region.start), (end, region.end)] {
+            if !input.focus_handle(cx).is_focused(window) {
+                let text = format_time(value);
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
             }
-            cx.notify();
-        } else if zoomed_lane {
-            // Clic hors sélection : recentre la fenêtre puis arme le corps.
-            if let Some(trim) = &mut self.import_trim {
-                trim.begin_seek(lane.time_at(x), x, lane);
-            }
-            self.import_trim_changed(window, cx);
         }
     }
 
-    fn import_trim_drag_start(
+    fn apply_trim_input(
         &mut self,
-        mode: DragMode,
-        lane_key: &'static str,
-        lane: Lane,
-        position: Point<Pixels>,
+        is_end: bool,
+        enter: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overlay.as_ref().is_some_and(|overlay| overlay.request.is_some()) {
+        let Some((start, end)) = self.import_trim_inputs.clone() else {
             return;
+        };
+        let input = if is_end { end } else { start };
+        let text = input.read(cx).value().to_string();
+        if enter {
+            // Entrée rend le clavier du découpeur (Espace, I, O).
+            self.focus.focus(window, cx);
         }
-        let (x, lane) = self.import_trim_local(lane_key, lane, position);
-        self.stop_import_audition("drag");
-        if let Some(trim) = &mut self.import_trim {
-            trim.begin_drag(mode, x, lane);
+        let parsed = crate::imports::parse_seconds(&text).filter(|_| !self.trim_busy());
+        let changed = match (parsed, &mut self.import_trim) {
+            (Some(seconds), Some(trim)) => {
+                let before = trim.region();
+                let region = if is_end {
+                    trim.set_end(seconds)
+                } else {
+                    trim.set_start(seconds)
+                };
+                trim.show(if is_end { region.end } else { region.start });
+                region != before
+            }
+            _ => false,
+        };
+        if changed {
+            self.stop_import_audition("typed");
+            self.import_trim_changed(window, cx);
+        } else {
+            // Valeur illisible ou inchangée : le champ reprend la sélection.
+            let focused = input.focus_handle(cx).is_focused(window);
+            if let Some(trim) = &self.import_trim {
+                if !focused || enter {
+                    let region = trim.region();
+                    let text = format_time(if is_end { region.end } else { region.start });
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+            }
             cx.notify();
         }
     }
 
-    fn import_trim_pointer_move(
+    /// Rectangle peint d'une piste du découpeur : origine x et largeur.
+    fn trim_bounds(&self, key: &str) -> Option<(f32, f32)> {
+        self.module_bounds
+            .borrow()
+            .get(key)
+            .map(|bounds| (f32::from(bounds.origin.x), f32::from(bounds.size.width)))
+            .filter(|(_, width)| *width > 1.0)
+    }
+
+    /// Piste principale (la vue courante) projetée sur sa largeur peinte, et
+    /// l'abscisse locale du pointeur. Hors de la piste, `x` déborde : le temps
+    /// est borné à la vue.
+    fn trim_track_point(&self, position: Point<Pixels>) -> Option<(f32, Lane)> {
+        let trim = self.import_trim.as_ref()?;
+        let (origin, width) = self
+            .trim_bounds(TRIM_TRACK)
+            .unwrap_or((0.0, audio_trim::CANVAS_WIDTH));
+        Some((f32::from(position.x) - origin, trim.view().lane(width)))
+    }
+
+    fn trim_minimap_time(&self, position: Point<Pixels>) -> Option<f64> {
+        let trim = self.import_trim.as_ref()?;
+        let (origin, width) = self
+            .trim_bounds(TRIM_MINIMAP)
+            .unwrap_or((0.0, audio_trim::CANVAS_WIDTH));
+        Some(Lane::new(0.0, trim.duration(), width).time_at(f32::from(position.x) - origin))
+    }
+
+    /// Appui dans la piste : poignée, sélection ou nouvelle sélection ; un
+    /// appui sans déplacement pose le curseur au relâché. Maintenir une
+    /// poignée ouvre la loupe.
+    fn import_trim_down(
         &mut self,
-        lane_key: &'static str,
-        lane: Lane,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.import_trim.as_ref().is_some_and(|trim| trim.is_dragging()) {
+        if self.trim_busy() {
             return;
         }
-        let (x, _) = self.import_trim_local(lane_key, lane, position);
-        let Some(trim) = &mut self.import_trim else { return };
-        if trim.drag_to(x).is_none() {
+        let Some((x, lane)) = self.trim_track_point(position) else {
+            return;
+        };
+        self.stop_import_audition("seek");
+        // Le clavier du découpeur (Espace, I, O, flèches) vise la fenêtre.
+        self.focus.focus(window, cx);
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        let mode = trim.hit(x, lane);
+        trim.begin_drag(mode, x, lane);
+        self.import_trim_press += 1;
+        if matches!(mode, DragMode::Left | DragMode::Right) {
+            let press = self.import_trim_press;
+            let width = lane.width;
+            let view = cx.entity().downgrade();
+            cx.spawn_in(window, async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(TRIM_LOUPE_DELAY_MS))
+                    .await;
+                let _ = view.update(cx, |this, cx| {
+                    if this.import_trim_press == press
+                        && this
+                            .import_trim
+                            .as_mut()
+                            .is_some_and(|trim| trim.open_loupe(x, width))
+                    {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn import_trim_minimap_down(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.trim_busy() {
+            return;
+        }
+        let Some(time) = self.trim_minimap_time(position) else {
+            return;
+        };
+        self.focus.focus(window, cx);
+        if let Some(trim) = &mut self.import_trim {
+            trim.begin_navigate(time);
+            cx.notify();
+        }
+    }
+
+    /// Mouvement dans la zone du découpeur : le geste en cours (piste) ou la
+    /// navigation (mini-carte) suit le pointeur, même hors de sa piste.
+    fn import_trim_move(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(trim) = &self.import_trim else {
+            return;
+        };
+        if trim.navigating() {
+            let time = self.trim_minimap_time(position);
+            if let (Some(time), Some(trim)) = (time, &mut self.import_trim) {
+                trim.navigate_to(time);
+                cx.notify();
+            }
+            return;
+        }
+        if !trim.is_dragging() {
+            return;
+        }
+        let Some((x, lane)) = self.trim_track_point(position) else {
+            return;
+        };
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        if trim.drag_to(x, lane).is_none() {
             return;
         }
         self.import_trim_changed(window, cx);
     }
 
-    fn import_trim_pointer_up(&mut self, cx: &mut Context<Self>) {
-        if let Some(trim) = &mut self.import_trim {
-            if trim.is_dragging() {
-                trim.end_drag();
-                cx.notify();
+    fn import_trim_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Un relâché annule la loupe en attente.
+        self.import_trim_press += 1;
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        if trim.navigating() {
+            trim.end_navigate();
+            cx.notify();
+            return;
+        }
+        match trim.end_drag() {
+            DragEnd::None => return,
+            DragEnd::Click(_) => self.refresh_meme_still(window, cx),
+            DragEnd::Moved | DragEnd::Loupe => {}
+        }
+        cx.notify();
+    }
+
+    /// Molette : zoom autour du pointeur (vers le haut : plus près), Maj ou
+    /// défilement horizontal : déplacement de la vue.
+    fn import_trim_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some((x, lane)) = self.trim_track_point(event.position) else {
+            return;
+        };
+        let delta = event.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        if event.modifiers.shift || dx.abs() > dy.abs() {
+            let shift = if dx.abs() > dy.abs() { dx } else { dy };
+            trim.pan(-f64::from(shift) * lane.seconds_per_pixel());
+        } else {
+            trim.zoom_at(lane.time_at(x), (-f64::from(dy) * 0.004).exp());
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Boutons et touches de zoom : `Some(facteur)` autour du curseur, `None`
+    /// pour toute la source.
+    pub(super) fn import_trim_zoom(&mut self, step: i8, cx: &mut Context<Self>) {
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        match step {
+            0 => {
+                trim.toggle_all();
             }
+            1.. => {
+                trim.zoom_in();
+            }
+            _ => {
+                trim.zoom_at(trim.cursor(), 1.0 / ZOOM_STEP);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Flèches : le curseur avance ou recule (en dixièmes de seconde) ; une
+    /// lecture en cours repart du nouveau curseur.
+    pub(super) fn import_trim_nudge(
+        &mut self,
+        tenths: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let playing = self.import_audition.is_some();
+        self.stop_import_audition("nudge");
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        let step = if tenths.abs() >= 10 {
+            NUDGE_FAST_SECONDS
+        } else {
+            NUDGE_SECONDS
+        };
+        trim.nudge_cursor(step * f64::from(tenths.signum()));
+        if playing {
+            let span = trim.play();
+            self.start_import_audition(span, window, cx);
+        } else {
+            self.refresh_meme_still(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn import_trim_toggle_snap(&mut self, cx: &mut Context<Self>) {
+        if let Some(trim) = &mut self.import_trim {
+            trim.toggle_snap();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn import_trim_toggle_lock(&mut self, cx: &mut Context<Self>) {
+        if let Some(trim) = &mut self.import_trim {
+            trim.toggle_lock();
+            cx.notify();
         }
     }
 
@@ -1718,7 +1981,7 @@ impl SionApp {
         self.sync_import_trim_fields(window, cx);
         self.invalidate_import_prepared(window, cx);
         self.refresh_meme_still(window, cx);
-        if let Some(trim) = &self.import_trim {
+        if let Some(trim) = self.import_trim.as_ref().filter(|_| !self.chat_video_trimming()) {
             let region = trim.region();
             let mut draft = self.import_draft();
             draft.clip_range = Some(TimeRange {
@@ -1810,7 +2073,7 @@ impl SionApp {
             cx.notify();
             return;
         }
-        let Some(span) = self.import_trim.as_ref().map(Trimmer::play_from_cursor) else {
+        let Some(span) = self.import_trim.as_ref().map(Trimmer::play) else {
             return;
         };
         self.start_import_audition(span, window, cx);
@@ -1843,12 +2106,14 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.stop_import_audition("fix");
-        if let Some(trim) = &mut self.import_trim {
-            if trim.fix_start().is_none() {
-                return;
-            }
+        if self.trim_busy() {
+            return;
         }
+        self.stop_import_audition("fix");
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        trim.fix_start();
         self.import_trim_changed(window, cx);
     }
 
@@ -1857,12 +2122,14 @@ impl SionApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.stop_import_audition("fix");
-        if let Some(trim) = &mut self.import_trim {
-            if trim.fix_end().is_none() {
-                return;
-            }
+        if self.trim_busy() {
+            return;
         }
+        self.stop_import_audition("fix");
+        let Some(trim) = &mut self.import_trim else {
+            return;
+        };
+        trim.fix_end();
         self.import_trim_changed(window, cx);
     }
 
@@ -1878,7 +2145,9 @@ impl SionApp {
         if !span.is_playable() {
             return;
         }
-        let Some(path) = self.import_draft().source_staged else {
+        // La source que le découpeur montre (brouillon des boards ou vidéo
+        // du chat), posée par `start_import_trim_peaks`.
+        let Some(path) = self.import_trim_source.clone() else {
             return;
         };
         let gain = self.import_gain_value(cx);
@@ -1895,12 +2164,12 @@ impl SionApp {
             stop: stop.clone(),
             seq,
             video: None,
-            wants_video: self.import_meme() && !self.preview_mode,
+            wants_video: self.trim_video() && !self.preview_mode,
         });
         // Mème : la vidéo elle-même (image et son) depuis le début de la
         // plage, ouverte hors du fil de l'interface. L'horloge du curseur en
         // tire les images et l'arrête à la fin de la plage.
-        if self.import_meme() && !self.preview_mode {
+        if self.trim_video() && !self.preview_mode {
             let source = PathBuf::from(&path);
             let offset = (span.start.max(0.0) * 1000.0) as u64;
             let volume = self.preferences.video_volume;
@@ -2031,7 +2300,7 @@ impl SionApp {
                     .timer(Duration::from_millis(50))
                     .await;
                 let Some(keep) = view
-                    .update_in(cx, |this, _, cx| {
+                    .update_in(cx, |this, window, cx| {
                         let Some(audition) =
                             this.import_audition.as_ref().filter(|entry| entry.seq == seq)
                         else {
@@ -2044,16 +2313,21 @@ impl SionApp {
                         let painted = audition.wants_video;
                         let ended = audition.video.as_ref().is_some_and(|player| player.ended());
                         if ended || span.exhausted(elapsed) {
-                            if let Some(trim) = &mut this.import_trim {
-                                trim.set_cursor(span.end);
-                            }
                             this.stop_import_audition("end");
+                            // Le curseur revient au départ de la lecture :
+                            // Espace la rejoue.
+                            if let Some(trim) = &mut this.import_trim {
+                                trim.set_cursor(span.start);
+                                trim.show(span.start);
+                            }
+                            this.refresh_meme_still(window, cx);
                             cx.notify();
                             return false;
                         }
                         let cursor = span.cursor_after(elapsed);
                         if let Some(trim) = &mut this.import_trim {
                             trim.set_cursor(cursor);
+                            trim.show(cursor);
                         }
                         if !painted {
                             cx.notify();
@@ -2107,7 +2381,16 @@ impl SionApp {
             "cursor": trim.cursor(),
             "readout": trim.readout(),
             "over": trim.over_limit(),
-            "zoom": trim.zoom().map(|zoom| json!([zoom.start, zoom.end])),
+            "view": [trim.view().start, trim.view().end],
+            "zoomed": trim.zoomed(),
+            "loupe": trim.loupe_open(),
+            "snap": trim.snap(),
+            "lock": trim.lock(),
+            "silences": trim.silences().len(),
+            "inputs": self.import_trim_inputs.as_ref().map(|(start, end)| json!([
+                start.read(cx).value().to_string(),
+                end.read(cx).value().to_string(),
+            ])),
             "playing": self.import_audition.is_some(),
             "span": self.import_audition.as_ref().map(|audition| json!([audition.span.start, audition.span.end])),
             "gain": self.import_gain_value(cx),
@@ -2763,82 +3046,194 @@ impl SionApp {
     /// Une piste du découpeur : forme d'onde peinte au canvas, parties hors
     /// sélection assombries, bordure et poignées, curseur ambre. La piste du
     /// zoom place le curseur au clic ; celle d'ensemble déplace la zone.
-    fn trim_lane(&self, view: TrimLaneView, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Piste principale : la vue courante (toute la source ou un zoom), les
+    /// silences quand l'aimant est actif, la sélection, ses poignées et le
+    /// curseur. Un seul gestionnaire d'appui : `Trimmer::hit` choisit le geste.
+    fn trim_track(&self, trim: &Trimmer, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let TrimLaneView {
-            key,
-            lane,
-            peaks,
-            region,
-            cursor,
-            zoomed,
-        } = view;
-        let (left_key, right_key) = if zoomed {
-            ("board-trim-left-zoom", "board-trim-right-zoom")
-        } else {
-            ("board-trim-left-overview", "board-trim-right-overview")
-        };
-        let (left, width) = selection_bar(lane, region);
-        let right = (left + width).min(100.0);
-        let width = (right - left).max(0.4);
+        let view = trim.view();
+        let region = trim.region();
+        let span = view.span().max(0.001);
+        let fraction = move |seconds: f64| ((seconds - view.start) / span) as f32;
+        let left = fraction(region.start).clamp(0.0, 1.0);
+        let right = fraction(region.end).clamp(0.0, 1.0);
         let wave = Hsla { a: 0.35, ..p.text };
+        let quiet = Hsla { a: 0.07, ..p.text };
         let selection_fill = Hsla { a: 0.14, ..p.accent };
         let amber = Hsla::from(rgb(0xfbbf24));
-        let buckets = peaks.len().max(1);
-        let painted = peaks.clone();
+        let peaks = self.import_peaks(view.start, view.end, true);
+        let silences: Vec<Peak> = if trim.snap() {
+            trim.silences()
+                .iter()
+                .filter(|(start, end)| *end > view.start && *start < view.end)
+                .map(|&(start, end)| Peak {
+                    min: fraction(start).max(0.0),
+                    max: fraction(end).min(1.0),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
             let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            if width <= 0.0 || height <= 0.0 {
-                return;
+            if !silences.is_empty() && width > 0.0 {
+                let mut path = gpui::PathBuilder::fill();
+                for zone in &silences {
+                    let x0 = bounds.origin.x + px(zone.min * width);
+                    let x1 = bounds.origin.x + px(zone.max * width);
+                    let bottom = bounds.origin.y + bounds.size.height;
+                    path.move_to(point(x0, bounds.origin.y));
+                    path.line_to(point(x1, bounds.origin.y));
+                    path.line_to(point(x1, bottom));
+                    path.line_to(point(x0, bottom));
+                    path.close();
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, quiet);
+                }
             }
-            let middle = height / 2.0;
-            let bar = (width / buckets as f32).max(1.0);
-            let mut path = gpui::PathBuilder::fill();
-            for (index, peak) in painted.iter().enumerate() {
-                let x = bounds.origin.x + px(index as f32 * width / buckets as f32);
-                let top = bounds.origin.y + px(middle - peak.max * middle);
-                let bottom = (bounds.origin.y + px(middle - peak.min * middle)).max(top + px(1.0));
-                path.move_to(point(x, top));
-                path.line_to(point(x + px(bar), top));
-                path.line_to(point(x + px(bar), bottom));
-                path.line_to(point(x, bottom));
-                path.close();
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, wave);
-            }
+            paint_peaks(bounds, &peaks, wave, window);
         };
-        let mut lane_element = div()
-            .id(ElementId::Name(format!("trim-lane-{key}").into()))
+        let mut lane = div()
+            .id("trim-track")
             .relative()
             .w_full()
             .min_w_0()
-            .h(px(audio_trim::LANE_HEIGHT))
+            .h(px(TRIM_TRACK_HEIGHT))
             .rounded(px(8.))
             .overflow_hidden()
             .bg(p.highest)
-            .cursor(if zoomed {
-                CursorStyle::PointingHand
-            } else {
-                CursorStyle::Arrow
-            })
+            .cursor(CursorStyle::IBeam)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.import_trim_lane_down(key, lane, zoomed, event.position, window, cx);
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.import_trim_down(event.position, window, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                this.import_trim_pointer_move(key, lane, event.position, window, cx);
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                this.import_trim_wheel(event, cx);
             }))
-            .on_mouse_up(
+            .child(canvas(|_, _, _| {}, paint).absolute().inset_0());
+        // Hors de la sélection, la piste s'assombrit.
+        if left > 0.0 {
+            lane = lane.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(relative(left))
+                    .bg(rgba(0x00000073)),
+            );
+        }
+        if right < 1.0 {
+            lane = lane.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(right))
+                    .w(relative(1.0 - right))
+                    .bg(rgba(0x00000073)),
+            );
+        }
+        if right > left {
+            lane = lane.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(left))
+                    .w(relative(right - left))
+                    .border_t_2()
+                    .border_b_2()
+                    .border_color(p.accent)
+                    .bg(selection_fill)
+                    .cursor(CursorStyle::OpenHand)
+                    .child(self.record_bounds("board-trim-selection")),
+            );
+        }
+        let cursor = fraction(trim.cursor());
+        if (0.0..=1.0).contains(&cursor) {
+            lane = lane.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(cursor))
+                    .ml(px(-1.))
+                    .w(px(2.))
+                    .bg(amber),
+            );
+        }
+        for (key, at) in [
+            ("board-trim-left", fraction(region.start)),
+            ("board-trim-right", fraction(region.end)),
+        ] {
+            if !(-0.001..=1.001).contains(&at) {
+                continue;
+            }
+            let at = at.clamp(0.0, 1.0);
+            // Aux bords, la poignée se cale entièrement dans la piste.
+            let margin = if at <= 0.005 {
+                0.0
+            } else if at >= 0.995 {
+                -12.0
+            } else {
+                -6.0
+            };
+            lane = lane.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(at))
+                    .ml(px(margin))
+                    .w(px(12.))
+                    .rounded(px(4.))
+                    .bg(p.accent)
+                    .opacity(if busy { 0.4 } else { 0.9 })
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(px(2.)).h(px(22.)).rounded(px(1.)).bg(p.on_accent))
+                    .child(self.record_bounds(key)),
+            );
+        }
+        lane.child(self.record_bounds(TRIM_TRACK)).into_any_element()
+    }
+
+    /// Mini-carte : toute la source, la sélection, le curseur et le cadre de
+    /// la vue quand la piste est zoomée. Cliquer ou glisser y amène la piste.
+    fn trim_minimap(&self, trim: &Trimmer, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let duration = trim.duration().max(0.001);
+        let at = move |seconds: f64| ((seconds / duration) as f32).clamp(0.0, 1.0);
+        let region = trim.region();
+        let view = trim.view();
+        let peaks = self.import_peaks(0.0, trim.duration(), false);
+        let wave = Hsla { a: 0.3, ..p.text };
+        let amber = Hsla::from(rgb(0xfbbf24));
+        let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+            paint_peaks(bounds, &peaks, wave, window);
+        };
+        let (left, right) = (at(region.start), at(region.end));
+        let mut map = div()
+            .id("trim-minimap")
+            .relative()
+            .w_full()
+            .min_w_0()
+            .h(px(TRIM_MINIMAP_HEIGHT))
+            .rounded(px(6.))
+            .overflow_hidden()
+            .bg(p.highest)
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.import_trim_pointer_up(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.import_trim_pointer_up(cx)),
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.import_trim_minimap_down(event.position, window, cx);
+                }),
             )
             .child(canvas(|_, _, _| {}, paint).absolute().inset_0())
             .child(
@@ -2846,86 +3241,199 @@ impl SionApp {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left_0()
-                    .w(relative(left / 100.0))
-                    .bg(rgba(0x00000073)),
+                    .left(relative(left))
+                    .w(relative((right - left).max(0.004)))
+                    .bg(Hsla { a: 0.3, ..p.accent }),
             )
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(relative(right / 100.0))
-                    .w(relative(((100.0 - right) / 100.0).max(0.0)))
-                    .bg(rgba(0x00000073)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(left / 100.0))
-                    .w(relative(width / 100.0))
-                    .border_2()
-                    .border_color(p.accent)
-                    .bg(selection_fill),
-            );
-        if cursor.is_some_and(|seconds| lane.contains(seconds)) {
-            let percent = lane.percent(cursor.unwrap_or_default());
-            lane_element = lane_element.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(percent / 100.0))
-                    .w(px(2.))
+                    .left(relative(at(trim.cursor())))
+                    .w(px(1.))
                     .bg(amber),
             );
-        }
-        for (handle_key, mode, position) in [
-            (left_key, DragMode::Left, left / 100.0),
-            (right_key, DragMode::Right, right / 100.0),
-        ] {
-            // Aux bords, la poignée se cale entièrement dans la piste : une
-            // poignée à moitié rognée n'offre que 3 px cliquables.
-            let margin = if position <= 0.005 {
-                0.0
-            } else if position >= 0.995 {
-                -10.0
-            } else {
-                -5.0
-            };
-            lane_element = lane_element.child(
+        if trim.zoomed() {
+            let (start, end) = (at(view.start), at(view.end));
+            map = map.child(
                 div()
-                    .id(ElementId::Name(format!("trim-handle-{handle_key}").into()))
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(relative(position))
-                    .ml(px(margin))
-                    .w(px(10.))
-                    .rounded(px(3.))
-                    .bg(p.accent)
-                    .opacity(0.85)
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .when(busy, |d| d.opacity(0.4))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.import_trim_drag_start(mode, key, lane, event.position, cx);
-                        }),
-                    )
-                    .child(self.record_bounds(handle_key)),
+                    .left(relative(start))
+                    .w(relative((end - start).max(0.01)))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(p.text)
+                    .child(self.record_bounds("board-trim-viewport")),
             );
         }
-        lane_element.child(self.record_bounds(key)).into_any_element()
+        map.child(self.record_bounds(TRIM_MINIMAP)).into_any_element()
     }
 
+    /// Graduation sous la piste : un repère tous les ~84 px, en secondes
+    /// rondes (dixièmes quand on zoome fort).
+    fn trim_ticks(&self, view: View) -> Div {
+        const STEPS: [f64; 15] = [
+            0.1, 0.2, 0.5, 1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 1800., 3600.,
+        ];
+        let p = self.palette;
+        let width = f64::from(
+            self.trim_bounds(TRIM_TRACK)
+                .map_or(audio_trim::CANVAS_WIDTH, |(_, width)| width),
+        );
+        let span = view.span().max(0.001);
+        let step = STEPS
+            .iter()
+            .copied()
+            .find(|step| step / span * width >= 84.0)
+            .unwrap_or(7200.);
+        let mut row = div()
+            .relative()
+            .w_full()
+            .h(px(14.))
+            .overflow_hidden()
+            .text_size(px(11.))
+            .text_color(p.muted);
+        let mut tick = (view.start / step - 1e-9).ceil() * step;
+        let mut count = 0;
+        while tick <= view.end + 1e-9 && count < 40 {
+            let fraction = (tick - view.start) / span;
+            if fraction * width < width - 36.0 {
+                row = row.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(fraction as f32))
+                        .pl(px(3.))
+                        .border_l_1()
+                        .border_color(p.border)
+                        .child(tick_label(tick, step < 1.0)),
+                );
+            }
+            tick += step;
+            count += 1;
+        }
+        row
+    }
+
+    /// Bouton compact (zoom, aimant, longueur fixe) : largeur à son texte,
+    /// accentué quand l'option est active.
+    /// Petite touche dans un bouton du découpeur, dans la couleur de son texte
+    /// (lisible sur le bouton principal comme sur les autres).
+    fn trim_keycap(key: &str, color: Hsla) -> Div {
+        div()
+            .flex_shrink_0()
+            .px(px(5.))
+            .rounded(px(4.))
+            .border_1()
+            .border_b_2()
+            .border_color(color.opacity(0.35))
+            .text_size(px(10.))
+            .line_height(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color.opacity(0.8))
+            .whitespace_nowrap()
+            .child(crate::shortcuts::display(key))
+    }
+
+    /// Segment du groupe de vue (−, +, Tout voir) : un fond commun, le
+    /// segment actif en couleur, les bords extérieurs arrondis.
+    #[allow(clippy::too_many_arguments)]
+    fn trim_segment(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        key: Option<&'static str>,
+        action: UiAction,
+        enabled: bool,
+        active: bool,
+        (first, last): (bool, bool),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let text = if active { p.on_accent_container } else { p.text };
+        let hover = self.hover_fill(if active { p.accent_container } else { p.highest });
+        self.bare_control(id, if enabled { action } else { UiAction::Noop }, cx)
+            .relative()
+            .flex_shrink_0()
+            .h_full()
+            .min_w(px(36.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.))
+            .when(first, |segment| segment.rounded_l(px(15.)))
+            .when(last, |segment| segment.rounded_r(px(15.)))
+            .text_size(px(12.))
+            .text_color(text)
+            .when(active, |segment| segment.bg(p.accent_container))
+            .when(enabled, move |segment| {
+                segment.hover(move |style| style.bg(hover))
+            })
+            .opacity(if enabled { 1.0 } else { 0.4 })
+            .child(label.into())
+            .when_some(key, |segment, key| segment.child(Self::trim_keycap(key, text)))
+            .child(self.record_bounds(id))
+    }
+
+    /// Option du découpeur en case à cocher : se distingue des boutons d'action.
+    fn trim_toggle(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        action: UiAction,
+        enabled: bool,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let hover = p.highest;
+        let tick = div()
+            .size(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .map(|tick| {
+                if on {
+                    tick.bg(p.accent).child(
+                        Icon::new(IconName::Check)
+                            .size(px(12.))
+                            .text_color(p.on_accent),
+                    )
+                } else {
+                    tick.border_1().border_color(p.outline)
+                }
+            });
+        self.bare_control(id, if enabled { action } else { UiAction::Noop }, cx)
+            .relative()
+            .flex_shrink_0()
+            .h(px(30.))
+            .pl(px(8.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .text_color(p.text)
+            .when(enabled, move |toggle| toggle.hover(move |style| style.bg(hover)))
+            .opacity(if enabled { 1.0 } else { 0.45 })
+            .child(tick)
+            .child(label.into())
+            .child(self.record_bounds(id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn trim_button(
         &self,
         id: &'static str,
         label: impl Into<SharedString>,
+        key: Option<&'static str>,
         action: UiAction,
         enabled: bool,
         tone: TrimTone,
@@ -2946,6 +3454,8 @@ impl SionApp {
             .flex()
             .items_center()
             .justify_center()
+            .gap(px(8.))
+            .whitespace_nowrap()
             .rounded(px(15.))
             .text_size(px(12.))
             .bg(background)
@@ -2955,20 +3465,28 @@ impl SionApp {
             })
             .opacity(if enabled { 1.0 } else { 0.45 })
             .child(label.into())
+            .when_some(key, |button, key| button.child(Self::trim_keycap(key, text)))
             .child(self.record_bounds(id))
     }
 
-    /// Découpeur du son : vue d'ensemble + zoom ±10 s, transport, bornes et
-    /// gain avec « Tester » (préécoute avant encodage). Remplace les champs
-    /// numériques et l'étape « Modifier l'extrait » de Tauri.
     /// Écran du mème, à gauche du nom et de la catégorie : la vidéo lue par
     /// « Lire » / « Sélection », figée au curseur le reste du temps.
     fn render_meme_screen(&self) -> Div {
+        self.render_trim_screen(px(MEME_SCREEN_WIDTH), px(MEME_SCREEN_WIDTH * 9. / 16.), "board-meme-video")
+    }
+
+    /// Écran du découpeur vidéo : l'image au curseur, ou la lecture en cours.
+    pub(super) fn render_trim_screen(
+        &self,
+        width: impl Into<Length> + Clone,
+        height: Pixels,
+        key: &str,
+    ) -> Div {
         let mut screen = div()
             .relative()
             .flex_shrink_0()
-            .w(px(MEME_SCREEN_WIDTH))
-            .h(px(MEME_SCREEN_WIDTH * 9. / 16.))
+            .w(width)
+            .h(height)
             .rounded(px(8.))
             .overflow_hidden()
             .bg(gpui::black())
@@ -2978,28 +3496,23 @@ impl SionApp {
         if let Some(image) = self.import_video_image.clone() {
             screen = screen.child(img(image).size_full().object_fit(ObjectFit::Contain));
         }
-        screen.child(self.record_bounds("board-meme-video"))
+        screen.child(self.record_bounds(key))
     }
 
-    fn render_sound_trimmer(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Découpeur partagé (sons, mèmes, vidéo du chat) : une piste zoomable
+    /// sous une mini-carte, le relevé où l'on tape Début et Fin, le transport
+    /// et ses touches, puis le volume et « Tester » pour un son.
+    pub(super) fn render_sound_trimmer(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let Some(trim) = &self.import_trim else {
             return div().into_any_element();
         };
-        let duration = trim.duration();
         let region = trim.region();
-        let cursor = trim.cursor();
-        let zoom = trim.zoom();
         let playing = self.import_audition.is_some();
         let gain = self.import_gain_value(cx);
-        let width = self
-            .module_bounds
-            .borrow()
-            .get("board-trim-overview")
-            .map(|bounds| f32::from(bounds.size.width))
-            .filter(|width| *width > 1.0)
-            .unwrap_or(audio_trim::CANVAS_WIDTH);
         let amber = Hsla::from(rgb(0xfbbf24));
+        // Le geste suit le pointeur dans toute la zone : relâcher sous la
+        // piste termine le glisser.
         let mut zone = div()
             .id("board-sound-trimmer")
             .relative()
@@ -3007,7 +3520,18 @@ impl SionApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(8.));
+            .gap(px(8.))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.import_trim_move(event.position, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.import_trim_up(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.import_trim_up(window, cx)),
+            );
         if self.import_trim_source.is_some() && self.import_trim_peaks.is_none() {
             match &self.import_trim_error {
                 Some(error) => {
@@ -3023,17 +3547,14 @@ impl SionApp {
                 None => zone = zone.child(self.caption(t("chat.audioDecoding"))),
             }
         }
-        if zoom.is_some() {
-            zone = zone.child(self.caption(t("gpui.trimOverviewHint")));
-        }
-        // Mème : une frise d'images au-dessus de la vue d'ensemble, pour voir
+        // Mème : une frise d'images au-dessus de la mini-carte, pour voir
         // quelle partie de la vidéo la sélection couvre.
         if let Some((key, frames)) = &self.import_trim_frames {
             if self.import_trim_source.as_deref() == Some(key.as_str()) {
                 let mut strip = div()
                     .relative()
                     .w_full()
-                    .h(px(44.))
+                    .h(px(40.))
                     .flex()
                     .overflow_hidden()
                     .rounded(px(6.));
@@ -3049,65 +3570,104 @@ impl SionApp {
                 zone = zone.child(strip.child(self.record_bounds("board-trim-frames")));
             }
         }
-        zone = zone.child(self.trim_lane(
-            TrimLaneView {
-                key: "board-trim-overview",
-                lane: Lane::new(0.0, duration, width),
-                peaks: self.import_peaks(0.0, duration, false),
-                region,
-                cursor,
-                zoomed: false,
-            },
-            busy,
-            cx,
-        ));
-        if let Some(zoom) = zoom {
-            zone = zone.child(self.caption(t_args(
-                "gpui.trimZoomHint",
-                &[
-                    ("start", format_time(zoom.start)),
-                    ("end", format_time(zoom.end)),
-                ],
-            )));
-            zone = zone.child(self.trim_lane(
-                TrimLaneView {
-                    key: "board-trim-zoom",
-                    lane: zoom.lane(width),
-                    peaks: self.import_peaks(zoom.start, zoom.end, true),
-                    region,
-                    cursor,
-                    zoomed: true,
-                },
-                busy,
-                cx,
-            ));
-        }
-        let mut readout_row = div()
+        zone = zone
+            .child(self.trim_minimap(trim, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(self.trim_track(trim, busy, cx))
+                    .child(self.trim_ticks(trim.view())),
+            );
+
+        // Relevé : Début et Fin se tapent, la longueur, puis le curseur.
+        let mut readout = div()
             .w_full()
             .flex()
             .flex_wrap()
-            .justify_center()
-            .gap(px(4.))
-            .text_size(px(12.))
+            .items_center()
+            .gap(px(10.))
+            .text_size(px(12.));
+        if let Some((start_input, end_input)) = &self.import_trim_inputs {
+            for (label, input, key) in [
+                (t("gpui.trimStartLabel"), start_input, "board-trim-start-input"),
+                (t("gpui.trimEndLabel"), end_input, "board-trim-end-input"),
+            ] {
+                readout = readout.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(p.muted)
+                        .child(label)
+                        .child(
+                            div()
+                                .relative()
+                                .w(px(76.))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.card)
+                                .text_color(p.text)
+                                .child(
+                                    Input::new(input)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .disabled(busy)
+                                        .text_size(px(12.)),
+                                )
+                                .child(self.record_bounds(key)),
+                        ),
+                );
+            }
+        }
+        // Une vidéo du chat n'a pas de maximum : seule sa durée.
+        let length = if self.chat_video_trimming() {
+            format_time(region.length())
+        } else {
+            format!("{:.1} s / {} s max", region.length(), trim.max_seconds())
+        };
+        readout = readout
             .child(
                 div()
-                    .text_color(if trim.over_limit() { p.error } else { p.muted })
-                    .child(audio_trim::readout(region, None, trim.max_seconds())),
-            );
-        if let Some(cursor) = cursor {
-            readout_row = readout_row.child(
+                    .relative()
+                    .text_color(if trim.limit_hit() || trim.over_limit() {
+                        p.error
+                    } else {
+                        p.muted
+                    })
+                    .child(length)
+                    .child(self.record_bounds("board-trim-length")),
+            )
+            .child(
                 div()
                     .text_color(amber)
-                    .child(format!("· ● {}", format_time(cursor))),
+                    .child(format!("● {}", format_time(trim.cursor()))),
             );
-        }
-        let play_row = div().flex().gap(px(8.)).child(self.trim_button(
+        zone = zone.child(readout);
+
+        let tip = |text: &'static str| {
+            move |window: &mut Window, cx: &mut App| {
+                gpui_component::tooltip::Tooltip::new(t(text)).build(window, cx)
+            }
+        };
+        // Lecture et bornes sur leur propre ligne, chaque bouton avec sa touche.
+        let transport = div()
+            .w_full()
+            .flex()
+            .gap(px(8.))
+            .child(
+                self.trim_button(
                     "board-trim-play",
                     if playing {
                         t("gpui.trimPause")
                     } else {
                         t("gpui.trimPlay")
                     },
+                    Some("space"),
                     UiAction::ImportTrimPlay,
                     !busy,
                     if playing {
@@ -3116,78 +3676,131 @@ impl SionApp {
                         TrimTone::Primary
                     },
                     cx,
-                ))
-                .child(
-                    self.trim_button(
-                        "board-trim-selection",
-                        t("gpui.trimPlaySelection"),
-                        UiAction::ImportTrimSelection,
-                        !busy,
-                        TrimTone::Neutral,
-                        cx,
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(t("gpui.trimPlaySelectionHint"))
-                            .build(window, cx)
-                    }),
-                );
-        zone = zone.child(readout_row);
-        let can_fix = !busy && cursor.is_some();
-        let fix_hint = if cursor.is_some() {
-            t("gpui.trimFixStartHint").to_owned()
-        } else {
-            t("gpui.trimFixNeedsCursor").to_owned()
-        };
-        let end_hint = if cursor.is_some() {
-            t("gpui.trimFixEndHint").to_owned()
-        } else {
-            t("gpui.trimFixNeedsCursor").to_owned()
-        };
-        let fix_row = div()
-                .flex()
-                .gap(px(8.))
-                .child(
-                    self.trim_button(
-                        "board-trim-fix-start",
-                        t("gpui.trimFixStart"),
-                        UiAction::ImportTrimFixStart,
-                        can_fix,
-                        TrimTone::Neutral,
-                        cx,
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(fix_hint.clone()).build(window, cx)
-                    }),
                 )
-                .child(
-                    self.trim_button(
-                        "board-trim-fix-end",
-                        t("gpui.trimFixEnd"),
-                        UiAction::ImportTrimFixEnd,
-                        can_fix,
-                        TrimTone::Neutral,
-                        cx,
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(end_hint.clone()).build(window, cx)
-                    }),
-                );
-        // Le mème, plus large, tient ses quatre boutons sur une ligne : la
-        // fenêtre reste entière sans défiler.
-        if self.import_meme() {
-            zone = zone.child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(play_row.flex_1())
-                    .child(fix_row.flex_1()),
+                .tooltip(tip("gpui.trimPlayHint")),
+            )
+            .child(
+                self.trim_button(
+                    "board-trim-fix-start",
+                    t("gpui.trimSetStart"),
+                    Some("i"),
+                    UiAction::ImportTrimFixStart,
+                    !busy,
+                    TrimTone::Neutral,
+                    cx,
+                )
+                .tooltip(tip("gpui.trimSetStartHint")),
+            )
+            .child(
+                self.trim_button(
+                    "board-trim-fix-end",
+                    t("gpui.trimSetEnd"),
+                    Some("o"),
+                    UiAction::ImportTrimFixEnd,
+                    !busy,
+                    TrimTone::Neutral,
+                    cx,
+                )
+                .tooltip(tip("gpui.trimSetEndHint")),
             );
-        } else {
-            zone = zone.child(play_row).child(fix_row);
-        }
+        // Vue : un seul groupe −, +, Tout voir (case active = toute la source).
+        let zoom_group = div()
+            .flex_shrink_0()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(15.))
+            .bg(p.highest)
+            .child(
+                self.trim_segment(
+                    "board-trim-zoom-out",
+                    "−",
+                    None,
+                    UiAction::ImportTrimZoom(-1),
+                    trim.zoomed(),
+                    false,
+                    (true, false),
+                    cx,
+                )
+                .tooltip(tip("gpui.trimZoomOutHint")),
+            )
+            .child(div().w(px(1.)).h(px(16.)).bg(p.outline_variant))
+            .child(
+                self.trim_segment(
+                    "board-trim-zoom-in",
+                    "+",
+                    None,
+                    UiAction::ImportTrimZoom(1),
+                    true,
+                    false,
+                    (false, false),
+                    cx,
+                )
+                .tooltip(tip("gpui.trimZoomInHint")),
+            )
+            .child(div().w(px(1.)).h(px(16.)).bg(p.outline_variant))
+            .child(
+                self.trim_segment(
+                    "board-trim-zoom-all",
+                    t("gpui.trimZoomAll"),
+                    Some("0"),
+                    UiAction::ImportTrimZoom(0),
+                    true,
+                    !trim.zoomed(),
+                    (false, true),
+                    cx,
+                )
+                .tooltip(tip("gpui.trimZoomAllHint")),
+            );
+        let options = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                self.trim_toggle(
+                    "board-trim-snap",
+                    t("gpui.trimSnap"),
+                    UiAction::ImportTrimSnap,
+                    !busy,
+                    trim.snap(),
+                    cx,
+                )
+                .tooltip(tip("gpui.trimSnapHint")),
+            )
+            .child(
+                self.trim_toggle(
+                    "board-trim-lock",
+                    t("gpui.trimLock"),
+                    UiAction::ImportTrimLock,
+                    !busy,
+                    trim.lock(),
+                    cx,
+                )
+                .tooltip(tip("gpui.trimLockHint")),
+            );
+        zone = zone
+            .child(transport)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(zoom_group)
+                    .child(options),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(t("gpui.trimKeysHint")),
+            );
         // Le volume et son essai sont propres aux sons : un mème garde
         // « Tester chez moi » au pied, qui joue l'extrait vidéo préparé.
-        if !self.import_meme() {
+        if !self.trim_video() {
             zone = zone
                 .child(
                     div()
@@ -3207,6 +3820,7 @@ impl SionApp {
                 .child(self.trim_button(
                     "board-trim-test",
                     t("soundboard.gain.test"),
+                    None,
                     UiAction::ImportTrimTest,
                     !busy,
                     TrimTone::Neutral,

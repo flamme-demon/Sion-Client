@@ -1,6 +1,6 @@
 //! Le client Matrix et son cycle de vie : connexion d'un nouvel appareil,
 //! reprise de session, déconnexion, et un état de connexion observable.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use matrix_sdk::config::SyncSettings;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::{OwnedDeviceId, RoomId, UserId};
-use matrix_sdk::{Client, SessionMeta, SessionTokens};
+use matrix_sdk::{Client, SessionMeta, SessionTokens, SqliteStoreConfig};
 use serde::Serialize;
 use tokio::sync::{watch, Mutex, RwLock};
 use matrix_sdk::media::MediaRetentionPolicy;
@@ -44,6 +44,8 @@ pub struct CoeurMatrix {
     entretien_medias: RwLock<()>,
     etat: watch::Sender<EtatConnexion>,
     salons: watch::Sender<Vec<Salon>>,
+    /// Salons dont les membres ou les rôles viennent de changer (synchro).
+    membres: tokio::sync::broadcast::Sender<String>,
     pub(crate) horloge: Arc<Horloge>,
     fils: Fils,
     pub(crate) confiance: Arc<Confiance>,
@@ -81,6 +83,19 @@ fn synchro_immediate() -> SyncSettings {
     synchro::reglages(Duration::ZERO)
 }
 
+/// Les quatre bases SQLite du SDK (état, chiffrement, cache d'événements,
+/// médias). Par défaut chacune ouvre jusqu'à 4 connexions par cœur physique,
+/// et chaque connexion garde jusqu'à 2 Mio de pages en cache toute la session :
+/// 17 connexions ouvertes relevées le 17/12, dont 10 sur la base d'état. Quatre
+/// connexions par base au plus et 512 Kio de cache chacune : le système garde
+/// déjà le fichier en mémoire, les lectures relues restent rapides.
+fn config_magasin(chemin: PathBuf, phrase: &str) -> SqliteStoreConfig {
+    SqliteStoreConfig::new(chemin)
+        .pool_max_size(4)
+        .cache_size(512 * 1024)
+        .passphrase(Some(phrase))
+}
+
 fn politique_medias() -> MediaRetentionPolicy {
     MediaRetentionPolicy::default()
         .with_max_cache_size(Some(250 * 1024 * 1024))
@@ -104,6 +119,7 @@ impl CoeurMatrix {
             entretien_medias: RwLock::new(()),
             etat: watch::Sender::new(EtatConnexion::Deconnecte),
             salons: watch::Sender::new(Vec::new()),
+            membres: tokio::sync::broadcast::Sender::new(256),
             horloge: Arc::new(Horloge::default()),
             fils: Fils::nouveau(Arc::new(Medias::nouveau(PREFIXE_PAR_DEFAUT))),
             confiance: Confiance::nouvelle(),
@@ -133,6 +149,12 @@ impl CoeurMatrix {
     /// Messages d'un salon, publiés à chaque changement.
     pub fn messages(&self) -> tokio::sync::broadcast::Receiver<FilSalon> {
         self.fils.abonner()
+    }
+
+    /// Identifiant de chaque salon dont une adhésion ou les niveaux ont
+    /// changé dans une synchro : de quoi relire une liste de membres en cache.
+    pub fn membres_modifies(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.membres.subscribe()
     }
 
     /// Dernière version publiée de tous les fils (chargement initial).
@@ -232,6 +254,7 @@ impl CoeurMatrix {
             fils: self.fils.clone(),
             rtc: self.voix.evenements(),
             synchronisations: self.voix.synchronisations(),
+            membres: self.membres.clone(),
         };
         let tache = synchro::demarrer(client, self.dossier.clone(), publication);
         if let Some(ancienne) = self.synchro.lock().unwrap().replace(tache) {
@@ -278,7 +301,10 @@ impl CoeurMatrix {
             constructeur.server_name_or_homeserver_url(serveur)
         };
         let client = constructeur
-            .sqlite_store(self.dossier.join(DOSSIER_MAGASIN), Some(phrase))
+            .sqlite_store_with_config_and_cache_path(
+                config_magasin(self.dossier.join(DOSSIER_MAGASIN), phrase),
+                None::<&Path>,
+            )
             .with_encryption_settings(reglages_chiffrement())
             // Partage de l'historique des clés avec un invité (MSC4268),
             // comme `shareHistoricKeys` du moteur JS.

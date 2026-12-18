@@ -50,7 +50,7 @@ impl Render for DraggedPanel {
 /// GPUI (négatif quand on descend) et `delta_y` le delta vertical de la
 /// molette (négatif vers le bas). Rend `None` quand la bande tient ou que le
 /// geste ne déplace rien : l'événement reste alors au parent.
-fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Option<f32> {
+pub(super) fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Option<f32> {
     if maximum <= 0. || delta_y == 0. {
         return None;
     }
@@ -58,8 +58,36 @@ fn band_wheel_offset(current: f32, maximum: f32, delta_y: f32) -> Option<f32> {
     (next != current).then_some(next)
 }
 
+/// Listes de membres à relire après un signal de la synchro : celle du salon
+/// touché si elle est en cache ou en cours de lecture (une lecture partie
+/// avant la synchro rapporterait l'ancienne liste), toutes sur `None`. Un
+/// salon jamais affiché n'est pas lu pour rien.
+pub(super) fn member_details_to_refresh<'a>(
+    room: Option<String>,
+    cached: impl Iterator<Item = &'a String>,
+    pending: Option<&str>,
+) -> Vec<String> {
+    let mut cached: Vec<String> = cached.cloned().collect();
+    match room {
+        Some(room) => {
+            if cached.contains(&room) || pending == Some(room.as_str()) {
+                vec![room]
+            } else {
+                Vec::new()
+            }
+        }
+        None => {
+            if let Some(pending) = pending.filter(|p| !cached.iter().any(|c| c == p)) {
+                cached.push(pending.to_owned());
+            }
+            cached.sort();
+            cached
+        }
+    }
+}
+
 impl SionApp {
-    fn panel_visible(&self, key: &str) -> bool {
+    pub(super) fn panel_visible(&self, key: &str) -> bool {
         if !matches!(key, "soundboard" | "memeboard" | "transcription") {
             return true;
         }
@@ -113,9 +141,25 @@ impl SionApp {
         let width = f32::from(window.viewport_size().width);
         let both = self.has_zone("top") && self.has_zone("bottom");
         let size = if horizontal {
+            // Garder au moins une carte entière sous les commandes, même si
+            // la hauteur enregistrée vient d'un autre type de module.
+            let minimum = if zone == "top" {
+                let bounds = self.module_bounds.borrow();
+                panels
+                    .iter()
+                    .filter(|p| matches!(p.as_str(), "soundboard" | "memeboard"))
+                    .map(|p| match bounds.get(p) {
+                        Some(b) if f32::from(b.size.width) >= boards::NARROW_STRIP => 132.,
+                        _ => 168.,
+                    })
+                    .fold(0., f32::max)
+            } else {
+                0.
+            };
             self.preferences
                 .layout
                 .size(zone)
+                .max(minimum)
                 .min(height * if both { 0.35 } else { 0.45 })
         } else {
             let sidebar = match self.preferences.layout.sidebar_mode {
@@ -366,6 +410,33 @@ impl SionApp {
         // L'espace libre va au ressort, pas au titre : la pastille de compteur
         // se range à droite, juste avant le menu de disposition.
         header = header.child(div().flex_1());
+        if zone == "top" && matches!(key, "soundboard" | "memeboard") {
+            let meme = key == "memeboard";
+            if meme || !self.board_voice_tab || !self.board_can_upload {
+                let id = format!("browse-{key}");
+                let active = self
+                    .board_library
+                    .as_ref()
+                    .is_some_and(|lib| lib.is_open(meme));
+                header = header.child(
+                    self.control(
+                        SharedString::from(id.clone()),
+                        UiAction::BrowseBoard(meme),
+                        cx,
+                    )
+                    .track_focus(&self.disposition_focus(&id, cx))
+                    .relative()
+                    .px(px(7.))
+                    .h(px(24.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(self.palette.accent)
+                    .when(active, |d| d.bg(self.palette.accent.opacity(0.12)))
+                    .child(t("gpui.boardLibrary.browse"))
+                    .child(self.record_bounds(&id)),
+                );
+            }
+        }
         if voice_space.is_none() && key != "transcription" {
             header = header.child(self.panel_count_pill(key, count));
         }
@@ -527,6 +598,21 @@ impl SionApp {
             .into_any_element()
     }
 
+    /// Relit les listes de membres en cache qu'une synchro a touchées
+    /// (arrivée, départ, rôle) : sans cela, celle de l'Espace restait figée
+    /// jusqu'au changement d'Espace. L'ancienne liste reste affichée jusqu'à
+    /// la réponse, sans repasser par « Chargement des membres ». `None` :
+    /// des signaux ont été perdus, tout est relu.
+    pub(super) fn refresh_member_details(&mut self, room: Option<String>) {
+        let rooms = member_details_to_refresh(
+            room,
+            self.details.keys(),
+            self.member_request.as_deref(),
+        );
+        for room in rooms {
+            self.backend.dispatch(Action::MemberDetails(room));
+        }
+    }
     pub(super) fn render_members(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let active = self.preferences.active_room.clone().unwrap_or_default();
         let scope = self
@@ -1214,5 +1300,32 @@ mod member_band_wheel_tests {
         assert_eq!(band_wheel_offset(-10., 100., 0.), None);
         // Une course négative (jamais produite par GPUI) ne consomme pas.
         assert_eq!(band_wheel_offset(-10., -5., -20.), None);
+    }
+}
+
+#[cfg(test)]
+mod member_refresh_tests {
+    use super::member_details_to_refresh;
+
+    #[test]
+    fn only_cached_or_pending_member_lists_are_read_again() {
+        let cached = ["!espace:hs".to_owned(), "!salon:hs".to_owned()];
+        // Un membre arrive dans l'Espace affiché : sa liste est relue.
+        assert_eq!(
+            member_details_to_refresh(Some("!espace:hs".into()), cached.iter(), None),
+            vec!["!espace:hs".to_owned()]
+        );
+        // Salon jamais affiché : rien à relire.
+        assert!(member_details_to_refresh(Some("!autre:hs".into()), cached.iter(), None).is_empty());
+        // Lecture en cours partie avant la synchro : relue aussi.
+        assert_eq!(
+            member_details_to_refresh(Some("!autre:hs".into()), cached.iter(), Some("!autre:hs")),
+            vec!["!autre:hs".to_owned()]
+        );
+        // Signaux perdus : tout ce qui est en cache, plus la lecture en cours.
+        assert_eq!(
+            member_details_to_refresh(None, cached.iter(), Some("!autre:hs")),
+            vec!["!autre:hs".to_owned(), "!espace:hs".to_owned(), "!salon:hs".to_owned()]
+        );
     }
 }

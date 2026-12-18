@@ -2,12 +2,8 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { montage } from "../../test/interface";
 
-const mock = vi.hoisted(() => ({ member: vi.fn(), invoke: vi.fn(), listeners: new Set<(event: { payload: { open: boolean; sender?: string | null; sources?: string[] } }) => void>() }));
+const mock = vi.hoisted(() => ({ member: vi.fn(), invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mock.invoke }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: (_name: string, callback: (event: { payload: { open: boolean; sender?: string | null; sources?: string[] } }) => void) => {
-  mock.listeners.add(callback);
-  return Promise.resolve(() => mock.listeners.delete(callback));
-} }));
 vi.mock("../../services/matrixService", () => ({
   getMatrixClient: () => null,
   getRoomMemberInfo: mock.member,
@@ -35,13 +31,8 @@ const participant: ParticipantInfo = {
 
 beforeEach(() => {
   delete window.__TAURI_INTERNALS__;
-  mock.invoke.mockReset();
+  mock.invoke.mockReset().mockResolvedValue(null);
   useVideoMeetingStore.setState({ mode: "closed", selection: null, focus: null });
-  mock.invoke.mockImplementation((command: string, args?: { sender?: string; streams?: { sender: string }[]; focus?: string }) => {
-    if (command === "pip_native_open_streams") for (const callback of mock.listeners) callback({ payload: { open: true, sender: args?.focus || args?.streams?.[0]?.sender, sources: args?.streams?.map((s) => s.sender) } });
-    if (command === "pip_native_close") for (const callback of mock.listeners) callback({ payload: { open: false, sender: null, sources: [] } });
-    return Promise.resolve(command === "pip_native_sources" ? [] : null);
-  });
   mock.member.mockReset();
   mock.member.mockImplementation((_room: string, userId: string) => ({ displayName: userId, avatarUrl: null }));
   useCameraStore.setState({ published: false, identity: "@local:example.org:PC" });
@@ -75,7 +66,7 @@ it("conserve un nom d'affichage LiveKit et écarte les webcams désactivées", a
   expect(mock.member).not.toHaveBeenCalled();
 });
 
-it("détache la webcam dans Sion puis dans le système et suit la fermeture native", async () => {
+it("détache la webcam dans la fenêtre de Sion, sans fenêtre système, et la rend à la bande", async () => {
   window.__TAURI_INTERNALS__ = {};
   await vue.render(<><CameraStrip /><VideoMeeting /></>);
   await vue.click('[aria-label="camera.floatPip"]');
@@ -86,28 +77,11 @@ it("détache la webcam dans Sion puis dans le système et suit la fermeture nati
   const before = Number.parseFloat(document.querySelector<HTMLElement>(".sion-camera-floating")!.style.width);
   await act(async () => resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
   expect(Number.parseFloat(document.querySelector<HTMLElement>(".sion-camera-floating")!.style.width)).toBe(before - 10);
-  await act(async () => document.querySelector<HTMLButtonElement>('.sion-camera-floating [aria-label="camera.systemPip"]')!.click());
-  expect(mock.invoke).toHaveBeenCalledWith("pip_native_open_streams", { streams: [{ sender: `camera:${identity}`, name: "alice" }], focus: null });
-  expect(document.querySelector(".sion-camera-floating")).toBeNull();
-  expect(document.querySelector(".sion-camera-tile canvas")).toBeNull();
-  await act(async () => { for (const callback of mock.listeners) callback({ payload: { open: false, sender: null } }); });
-  expect(document.querySelector(".sion-camera-tile canvas")).not.toBeNull();
-  expect(mock.invoke.mock.calls.some(([cmd]) => cmd === "voice_native_camera_set_enabled")).toBe(false);
-});
-
-it("un PiP de partage ne masque pas la webcam et un refus du système conserve la carte", async () => {
-  window.__TAURI_INTERNALS__ = {};
-  await vue.render(<><CameraStrip /><VideoMeeting /></>);
-  await act(async () => { for (const callback of mock.listeners) callback({ payload: { open: true, sender: identity } }); });
-  expect(document.querySelector(".sion-camera-tile canvas")).not.toBeNull();
-  await vue.click('[aria-label="camera.floatPip"]');
-  mock.invoke.mockRejectedValueOnce(new Error("Fenêtre indisponible"));
-  await act(async () => document.querySelector<HTMLButtonElement>('.sion-camera-floating [aria-label="camera.systemPip"]')!.click());
-  expect(document.querySelector(".sion-camera-floating")).not.toBeNull();
-  expect(document.querySelector('[role="status"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="camera.systemPip"]')).toBeNull();
   await act(async () => document.querySelector<HTMLButtonElement>('.sion-camera-floating [aria-label="camera.dockBack"]')!.click());
   expect(document.querySelector(".sion-camera-floating")).toBeNull();
   expect(document.querySelector(".sion-camera-tile canvas")).not.toBeNull();
+  expect(mock.invoke).not.toHaveBeenCalled();
 });
 
 it("réunit webcams et partage dans une seule fenêtre et permet de garder un seul flux", async () => {
@@ -150,25 +124,15 @@ it("suit les nouvelles webcams en mode tous les flux sans les imposer à une sé
   expect(document.querySelector(".sion-camera-floating")).toBeNull();
 });
 
-it("transfère la sélection entière au système et remet tous les flux au retour", async () => {
-  window.__TAURI_INTERNALS__ = {};
+it("détache toute la sélection et remet tous les flux à la bande au retour", async () => {
   useLiveKitStore.setState({ participants: [
     { ...participant, name: "Alice", isScreenSharing: true },
     { ...participant, identity: "@bob:example.org:PC", name: "Bob" },
   ] });
   await vue.render(<><CameraStrip /><VideoMeeting /></>);
   await vue.click('[aria-label="camera.floatPip"]');
-  await act(async () => document.querySelector<HTMLButtonElement>('.sion-camera-floating [aria-label="camera.systemPip"]')!.click());
-  expect(document.querySelector(".sion-camera-floating")).toBeNull();
-  const requests = mock.invoke.mock.calls.filter(([command]) => command === "pip_native_open_streams");
-  expect(requests.at(-1)?.[1]).toEqual({ streams: [
-    { sender: `camera:${identity}`, name: "Alice" }, { sender: identity, name: "Alice" },
-    { sender: "camera:@bob:example.org:PC", name: "Bob" },
-  ], focus: identity });
-  expect(document.querySelectorAll(".sion-camera-strip canvas")).toHaveLength(0);
-  await vue.click('[aria-label="meeting.inApp"]');
-  expect(document.querySelectorAll(".sion-camera-floating")).toHaveLength(1);
   expect(document.querySelectorAll(".sion-camera-floating canvas")).toHaveLength(3);
+  expect(document.querySelectorAll(".sion-camera-strip canvas")).toHaveLength(0);
   await act(async () => document.querySelector<HTMLButtonElement>('.sion-camera-floating [aria-label="camera.dockBack"]')!.click());
   expect(document.querySelector(".sion-camera-floating")).toBeNull();
   expect(document.querySelectorAll(".sion-camera-strip canvas")).toHaveLength(2);

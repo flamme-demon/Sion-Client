@@ -11,9 +11,7 @@ const serveur = vi.hoisted(() => ({
   pouvoir: 0, redact: 50, natif: true, epingles: [] as string[],
   supprimer: vi.fn(), epingler: vi.fn(), reagir: vi.fn(), retirerReaction: vi.fn(),
   dechiffrer: vi.fn(),
-  affiche: vi.fn(),
 }));
-vi.mock("../../services/voiceNativeService", () => ({ afficheLecteurVideo: serveur.affiche }));
 vi.mock("../../utils/decryptMedia", () => ({ createDecryptedObjectUrl: serveur.dechiffrer }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../i18n", () => ({ default: { t: (key: string) => key, changeLanguage: vi.fn() } }));
@@ -79,30 +77,11 @@ it("affiche la miniature jointe à une vidéo sans charger le fichier vidéo", a
   const charger = vi.fn();
   vi.stubGlobal("fetch", charger);
   await vue.render(<Message message={video("https://sion.test/preview.jpg")} showHeader={false} isFirst />);
-  expect(vue.container.querySelector('img[alt="clip.webm"]')?.getAttribute("src")).toBe("https://sion.test/preview.jpg");
-  expect(serveur.affiche).not.toHaveBeenCalled();
+  expect(vue.container.querySelector('button[aria-label="chat.play"] img')?.getAttribute("src")).toBe("https://sion.test/preview.jpg");
+  expect(vue.container.querySelector("video")).toBeNull();
   expect(charger).not.toHaveBeenCalled();
 });
 
-it("une miniature arrivée après la carte remplace l'extraction encore en attente", async () => {
-  imagesVisibles();
-  let terminer!: (s: string) => void;
-  serveur.affiche.mockReturnValue(new Promise((resolve) => { terminer = resolve; }));
-  await vue.render(<Message message={video()} showHeader={false} isFirst />);
-  expect(serveur.affiche).toHaveBeenCalledOnce();
-  await vue.render(<Message message={video("https://sion.test/preview.jpg")} showHeader={false} isFirst />);
-  await act(async () => terminer("data:image/jpeg;base64,ancienne"));
-  expect(vue.container.querySelector('img[alt="clip.webm"]')?.getAttribute("src")).toBe("https://sion.test/preview.jpg");
-});
-
-it("une miniature indisponible retrouve l'extraction locale des anciennes vidéos", async () => {
-  imagesVisibles();
-  serveur.affiche.mockResolvedValue("data:image/jpeg;base64,locale");
-  await vue.render(<Message message={video("https://sion.test/preview.jpg")} showHeader={false} isFirst />);
-  await act(async () => vue.container.querySelector('img[alt="clip.webm"]')!.dispatchEvent(new Event("error")));
-  expect(serveur.affiche).toHaveBeenCalledExactlyOnceWith("https://sion.test/video");
-  expect(vue.container.querySelector('img[alt="clip.webm"]')?.getAttribute("src")).toBe("data:image/jpeg;base64,locale");
-});
 const selecteurReaction = () => document.querySelector<HTMLDivElement>(".sion-reactions-picker");
 const ouvrirReactions = async () => {
   await act(async () => { boutonReaction().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
@@ -396,14 +375,14 @@ it("libère aussi une image déchiffrée après le démontage de sa mosaïque", 
   expect(revoquer).toHaveBeenCalledExactlyOnceWith("blob:image-dechiffree");
 });
 
-it("le menu de l'image propose la sélection individuelle et celle du groupe, en gardant copier et enregistrer", async () => {
+it("le menu de l'image propose la sélection individuelle et celle du groupe, en gardant enregistrer", async () => {
   const basculer = vi.fn(), ajouter = vi.fn();
   const m = image("$image1");
   await vue.render(<SelectionMessagesContext.Provider value={{ ids: new Set(), basculer, ajouter }}>
     <Message message={m} enMosaique groupeIds={["$image1", "$image2"]} showHeader={false} isFirst={false} />
   </SelectionMessagesContext.Provider>);
   await act(async () => { vue.container.querySelector('[role="button"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 200 })); });
-  expect(libelles()).toContain("chat.copyImage"); expect(libelles()).toContain("chat.saveImage");
+  expect(libelles()).not.toContain("chat.copyImage"); expect(libelles()).toContain("chat.saveImage");
   await choisir("chat.selectMessage"); expect(basculer).toHaveBeenCalledExactlyOnceWith("$image1");
   await ouvrir(); await choisir("chat.selectImageGroup"); expect(ajouter).toHaveBeenCalledExactlyOnceWith(["$image1", "$image2"]);
 });

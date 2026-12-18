@@ -1,0 +1,21 @@
+Ne pas nommer les buffers de staging Vulkan internes : les couches de
+validation antérieures à KhronosGroup/Vulkan-ValidationLayers#13312 gardent
+les noms après vkDestroyBuffer. Voir README.md pour le test et le retrait.
+
+diff --git a/src/resource.rs b/src/resource.rs
+--- a/src/resource.rs
++++ b/src/resource.rs
+@@ -1264,7 +1264,12 @@ impl StagingBuffer {
+     pub(crate) fn new(device: &Arc<Device>, size: wgt::BufferSize) -> Result<Self, DeviceError> {
+         profiling::scope!("StagingBuffer::new");
+         let stage_desc = hal::BufferDescriptor {
+-            label: hal_label(Some("(wgpu internal) Staging"), device.instance_flags),
++            // Sion: older Vulkan validation layers retain one name per destroyed buffer.
++            label: if device.backend() == wgt::Backend::Vulkan {
++                None
++            } else {
++                hal_label(Some("(wgpu internal) Staging"), device.instance_flags)
++            },
+             size: size.get(),
+             usage: wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
+             memory_flags: hal::MemoryFlags::TRANSIENT,

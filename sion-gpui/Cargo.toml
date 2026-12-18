@@ -28,7 +28,7 @@ futures-util = "0.3"
 # Mise à jour en place (updater.rs) : signature minisign des paquets, versions SemVer.
 minisign-verify = "0.3"
 semver = "1"
-ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["wayland", "x11", "font-kit"] }
 # `syntect` : coloration des blocs de code (grammaires de bat, regex en Rust
@@ -38,7 +38,7 @@ gpui-component-assets = { package = "gpui-kit-assets", version = "=0.12.0" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
-libloading = "=0.8.9"
+libloading = "=0.9.1"
 # Reprise du profil Tauri : lecture du localStorage WebKitGTK (SQLite) sur une
 # copie. Même version que celle déjà tirée par matrix-sdk-sqlite (Cargo.lock).
 rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
@@ -57,16 +57,16 @@ mime_guess = "2"
 open = "5"
 qrcode = { version = "0.14", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "cookies"] }
-scraper = "0.27"
+scraper = "0.29"
 urlencoding = "2"
-rfd = "0.17"
+rfd = "0.18"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 markdown = "=1.0.0"
 rustybuzz = "=0.20.1"
-svgtypes = "=0.15.3"
+svgtypes = "=0.16.2"
 sys-locale = "0.3.2"
 sion-matrix = { path = "../src-tauri/sion-matrix" }
 sion-native-audio = { path = "../src-tauri/native-audio" }
@@ -88,24 +88,24 @@ local-inference = ["dep:sion-asr"]
 video-integration-probe = ["dep:ffmpeg-next"]
 
 [dependencies.livekit]
-version = "0.12.1"
+version = "0.13.0"
 default-features = false
 features = ["tokio", "rustls-tls-webpki-roots", "glib-main-loop"]
 optional = true
 
 [dependencies.webrtc-sys]
-version = "=0.3.55"
+version = "=0.4.0"
 features = ["sion-audio"]
 optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Allocateur global sous Linux (voir main.rs) : rend à l'OS les arènes des
 # threads de décodage vidéo que la glibc malloc laisse réservées.
-tikv-jemallocator = "0.7"
+tikv-jemallocator = "0.8"
 # Statistiques du `[resources]` et profil du tas à la demande
 # (voir src/jemalloc_heap.rs). Le profilage reste éteint sans
 # `_RJEM_MALLOC_CONF=prof:true`.
-tikv-jemalloc-sys = { version = "0.7.1", features = ["stats", "profiling"] }
+tikv-jemalloc-sys = { version = "0.8.0", features = ["stats", "profiling"] }
 # Portail xdg ScreenCast : libwebrtc attache la seconde moitié de ses appels
 # D-Bus au contexte GLib global (aucun thread-default pendant les rappels de
 # signal). GPUI n'ayant pas de boucle GTK, on itère ce contexte sur un fil
@@ -123,14 +123,20 @@ wl-clipboard-rs = "0.9"
 x11rb = { version = "0.14", features = ["shm", "shape", "randr"] }
 rustix = { version = "1", features = ["shm", "mm", "fs"] }
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+# Exercise the exact wgpu used by GPUI in the opt-in staging regression test.
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.15" }
+# Même cosmic-text que GPUI (patché) : test du repli de polices.
+cosmic-text = "=0.19.0"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp"] }
 windows-core = "0.62"
 
 [patch.crates-io]
-# Copie locale de livekit 0.12.0 : unpublish_track doit arrêter le transceiver (fuite d'encodeurs/VRAM au partage d'écran).
+# Copie locale de livekit 0.13.0 : unpublish_track doit arrêter le transceiver (fuite d'encodeurs/VRAM au partage d'écran).
 livekit = { path = "vendor/livekit" }
-# Copies locales 0.3.55 / 0.4.2 : correctifs Sion encore absents de l'amont
+# Copies locales 0.4.0 / 0.5.0 : correctifs Sion encore absents de l'amont
 # (sion-audio, ADM, NVDEC, SPS VAAPI, SDP, statistiques, GLib du portail).
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
@@ -139,9 +145,14 @@ libwebrtc = { path = "vendor/libwebrtc" }
 # bornés quand la fenêtre ne dessine plus.
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# Les couches de validation Vulkan anciennes retiennent les noms du staging.
+wgpu-core = { path = "vendor/wgpu-core" }
 # gpui-pre-linux : coller des fichiers copiés depuis un gestionnaire de fichiers
 # (Wayland et X11 lisent la liste d'URI avant la vignette ou le texte).
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+# cosmic-text : un caractère absent de toutes les polices ne fait plus charger,
+# puis garder, chaque police du système à chaque mise en page.
+cosmic-text = { path = "vendor/cosmic-text" }
 
 [profile.dev]
 debug = 0
@@ -159,8 +170,113 @@ opt-level = 2
 [profile.dev.package.sion-native-audio]
 opt-level = 3
 
+# Matrix et D-Bus : optimisés pour la taille. Leur code est volumineux (la
+# désérialisation serde est instanciée pour chaque type d'événement) et ne
+# tourne pas en continu : la synchro attend le réseau, le chiffrement lourd est
+# dans vodozemac et ses primitives, qui restent optimisés pour la vitesse.
+# Mesuré le 2026-12-17 : .text de 151,5 à 126,8 Mo, autant de code en moins à
+# charger en mémoire au lancement. Le code générique est compilé dans le crate
+# qui l'instancie : la liste couvre donc aussi sion-matrix.
+[profile.dev.package.matrix-sdk]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-base]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-common]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-crypto]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-sqlite]
+opt-level = "s"
+
+[profile.dev.package.matrix-sdk-qrcode]
+opt-level = "s"
+
+[profile.dev.package.ruma]
+opt-level = "s"
+
+[profile.dev.package.ruma-common]
+opt-level = "s"
+
+[profile.dev.package.ruma-events]
+opt-level = "s"
+
+[profile.dev.package.ruma-client-api]
+opt-level = "s"
+
+[profile.dev.package.ruma-federation-api]
+opt-level = "s"
+
+[profile.dev.package.ruma-html]
+opt-level = "s"
+
+[profile.dev.package.sion-matrix]
+opt-level = "s"
+
+[profile.dev.package.zbus]
+opt-level = "s"
+
+[profile.dev.package.zvariant]
+opt-level = "s"
+
+[profile.dev.package.rmp-serde]
+opt-level = "s"
+
+
 [profile.release]
 debug = 0
 lto = "thin"
 codegen-units = 8
 strip = "debuginfo"
+
+# Même liste que pour le profil dev, même raison.
+[profile.release.package.matrix-sdk]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-base]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-common]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-crypto]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-sqlite]
+opt-level = "s"
+
+[profile.release.package.matrix-sdk-qrcode]
+opt-level = "s"
+
+[profile.release.package.ruma]
+opt-level = "s"
+
+[profile.release.package.ruma-common]
+opt-level = "s"
+
+[profile.release.package.ruma-events]
+opt-level = "s"
+
+[profile.release.package.ruma-client-api]
+opt-level = "s"
+
+[profile.release.package.ruma-federation-api]
+opt-level = "s"
+
+[profile.release.package.ruma-html]
+opt-level = "s"
+
+[profile.release.package.sion-matrix]
+opt-level = "s"
+
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zvariant]
+opt-level = "s"
+
+[profile.release.package.rmp-serde]
+opt-level = "s"

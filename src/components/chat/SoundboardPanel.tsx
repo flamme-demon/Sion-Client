@@ -16,20 +16,13 @@ import {
   setPlaybackVolume,
   deleteSound,
   invalidateSoundCache,
-  fetchSoundFile,
   SOUNDBOARD_MAX_FILE_SIZE,
   type SoundEntry,
 } from "../../services/soundboardService";
 import { canSendMessage, getMatrixClient } from "../../services/matrixService";
 import { moteurRust } from "../../services/moteur";
-import { useMatrixStore } from "../../stores/useMatrixStore";
 import { SoundboardUploadModal } from "./SoundboardUploadModal";
-import { VoicePanel } from "./VoicePanel";
 import { TTS_MODEL_LABELS } from "../../services/ttsService";
-import { HotkeyCaptureModal } from "./HotkeyCaptureModal";
-import { formatCombo } from "../../utils/keyCombo";
-import { loadHotkeys, onHotkeysChange, pruneHotkeys, resyncHotkeys } from "../../services/soundboardHotkeys";
-import { SUR_ANDROID } from "../../utils/plateforme";
 import { buildTree, findNode, sortedChildren, parentPath } from "../../utils/categories";
 import { FiltreBoardCompact } from "./FiltreBoardCompact";
 import "./BoardPanel.css";
@@ -38,7 +31,6 @@ type FilterMode = "all" | "top";
 
 export function SoundboardPanel() {
   const { t } = useTranslation();
-  const espacesPresents = useMatrixStore((s) => s.channels.some((c) => c.isSpace));
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const [sounds, setSounds] = useState<SoundEntry[]>([]);
   const [roomId, setRoomId] = useState<string | null>(null);
@@ -48,12 +40,9 @@ export function SoundboardPanel() {
   const [filterMode, setFilterMode] = useState<FilterMode>(() => useSettingsStore.getState().soundboardView.mode);
   const setSoundboardView = useSettingsStore((s) => s.setSoundboardView);
   const [showUpload, setShowUpload] = useState(false);
-  const [tab, setTab] = useState<"sounds" | "voices">("sounds");
   const [errorToast, setErrorToast] = useState<string | null>(null);
-  const [hotkeyTarget, setHotkeyTarget] = useState<SoundEntry | null>(null);
   const [editTarget, setEditTarget] = useState<SoundEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SoundEntry | null>(null);
-  const [hotkeysTick, setHotkeysTick] = useState(0);
   const volume = useSettingsStore((s) => s.soundboardVolume);
   const setVolume = useSettingsStore((s) => s.setSoundboardVolume);
   const enabled = useSettingsStore((s) => s.soundboardEnabled);
@@ -73,21 +62,6 @@ export function SoundboardPanel() {
   useEffect(() => {
     setSoundboardView({ mode: filterMode, category: selectedCat });
   }, [filterMode, selectedCat, setSoundboardView]);
-
-  // Subscribe to hotkey changes so the badges re-render + resync on open
-  useEffect(() => {
-    const unsub = onHotkeysChange(() => setHotkeysTick((n) => n + 1));
-    resyncHotkeys();
-    return () => { unsub(); };
-  }, []);
-
-  // Prune hotkeys that reference deleted sounds
-  useEffect(() => {
-    if (sounds.length === 0 || espacesPresents) return;
-    pruneHotkeys(new Set(sounds.map((s) => s.eventId)));
-  }, [sounds, espacesPresents]);
-
-  const hotkeys = useMemo(() => { void hotkeysTick; return loadHotkeys(); }, [hotkeysTick]);
 
   // Refresh sound list on demand + when soundboard room timeline changes.
   // (See the long comment history: must filter on the soundboard room id and
@@ -297,14 +271,6 @@ export function SoundboardPanel() {
 
   useCompteurPanneau("soundboard", playable.length);
 
-  const tabDefs = [
-    { key: "sounds" as const, label: t("soundboard.tabSounds"), show: true },
-    // Cloned voices require local models on desktop.
-    { key: "voices" as const, label: t("tts.tab"), show: canUpload && !SUR_ANDROID },
-  ].filter((x) => x.show);
-  const activeTab = tabDefs.some((x) => x.key === tab) ? tab : "sounds";
-  const showTabs = !!roomId && tabDefs.length > 1;
-
   const volumeControl = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1, color: 'var(--color-on-surface-variant)' }}>
       <button
@@ -335,39 +301,12 @@ export function SoundboardPanel() {
   );
 
   return (
-    <div className="soundboard-panel sion-board" data-tab={activeTab} data-prete={!!roomId} data-onglets={showTabs}>
+    <div className="soundboard-panel sion-board" data-prete={!!roomId}>
       <style>{`
         /* Scrollbar masquée — navigation à la molette (onPillWheel). */
         .sb-pills { scrollbar-width: none; -ms-overflow-style: none; }
         .sb-pills::-webkit-scrollbar { height: 0; width: 0; }
       `}</style>
-
-      {(
-        <>
-          {/* Tabs — défilement horizontal (masqué) pour ne jamais rogner quand le
-              panneau est étroit. */}
-          {showTabs && (
-            <div className="sb-pills sion-board-onglets" onWheel={onPillWheel}>
-              <select className="sion-board-onglets-select" aria-label={t("soundboard.title")} value={activeTab}
-                onChange={(e) => setTab(e.currentTarget.value as typeof tab)}>
-                {tabDefs.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-              </select>
-              {tabDefs.map((x) => (
-                <button
-                  key={x.key}
-                  onClick={() => setTab(x.key)}
-                  style={{
-                    padding: '8px 0', border: 'none', background: 'transparent', cursor: 'pointer',
-                    fontSize: 13, fontWeight: 600, fontFamily: 'inherit', flexShrink: 0, whiteSpace: 'nowrap',
-                    borderBottom: activeTab === x.key ? '2px solid var(--color-primary)' : '2px solid transparent',
-                    color: activeTab === x.key ? 'var(--color-on-surface)' : 'var(--color-on-surface-variant)',
-                  }}
-                >{x.label}</button>
-              ))}
-            </div>
-          )}
-        </>
-      )}
 
       {!roomId && (
         <div className="sion-board-vide" style={{ padding: 20, fontSize: 12, color: 'var(--color-outline)', textAlign: 'center' }}>
@@ -375,18 +314,7 @@ export function SoundboardPanel() {
         </div>
       )}
 
-      {roomId && activeTab === "voices" && (
-        <div className="sion-board-alternative">
-        <VoicePanel
-          sounds={sounds}
-          resolveSound={fetchSoundFile}
-          onUploaded={() => refreshRef.current()}
-          connectedVoice={!!connectedVoice}
-        />
-        </div>
-      )}
-
-      {roomId && activeTab === "sounds" && (
+      {roomId && (
         <>
           <div className="sion-board-outils" onWheel={onPillWheel}>
           {/* Recherche et ajout réunis dans un même champ. */}
@@ -456,15 +384,13 @@ export function SoundboardPanel() {
             ) : (
               <div className="soundboard-grid">
                 {filtered.map((s) => {
-                  const hotkey = hotkeys[s.eventId] || null;
                   const subtitle = s.category.replace(/\//g, " · ");
                   return (
                     <div
                       key={s.eventId}
                       className="sound-card sion-carte-board"
                       onClick={() => handlePlay(s)}
-                      onContextMenu={(ev) => { ev.preventDefault(); setHotkeyTarget(s); }}
-                      title={!enabled ? t("soundboard.disabledHint") : `${s.label} — ${s.category}${s.ttsModel ? `\n${t("tts.generatedWith", { model: TTS_MODEL_LABELS[s.ttsModel] || s.ttsModel })}` : ""}\n${t("soundboard.rightClickAssign")}${hotkey ? `\n${t("soundboard.currentHotkey", { combo: formatCombo(hotkey) })}` : ""}`}
+                      title={!enabled ? t("soundboard.disabledHint") : `${s.label} — ${s.category}${s.ttsModel ? `\n${t("tts.generatedWith", { model: TTS_MODEL_LABELS[s.ttsModel] || s.ttsModel })}` : ""}`}
                       style={{
                         position: 'relative',
                         border: 'none',
@@ -497,9 +423,6 @@ export function SoundboardPanel() {
                           </div>
                         )}
                       </div>
-                      {hotkey && (
-                        <span className="sion-board-raccourci">{formatCombo(hotkey)}</span>
-                      )}
                       {canUpload && (
                         <ActionsCarteBoard
                           modifier={{ libelle: t("soundboard.editHint"), onClick: () => setEditTarget(s) }}
@@ -548,15 +471,6 @@ export function SoundboardPanel() {
           maxSize={SOUNDBOARD_MAX_FILE_SIZE}
           onClose={() => setShowUpload(false)}
           onUploaded={() => { setShowUpload(false); refreshRef.current(); }}
-        />
-      )}
-
-      {hotkeyTarget && (
-        <HotkeyCaptureModal
-          eventId={hotkeyTarget.eventId}
-          label={hotkeyTarget.label}
-          currentCombo={hotkeys[hotkeyTarget.eventId] || null}
-          onClose={() => setHotkeyTarget(null)}
         />
       )}
 

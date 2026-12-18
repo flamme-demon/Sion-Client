@@ -1,6 +1,6 @@
-# Sion `libwebrtc` patches — base 0.4.2
+# Sion `libwebrtc` patches — base 0.5.0
 
-Copie du crate publié **`libwebrtc` 0.4.2** (LiveKit 0.12.0), vendorisée pour
+Copie du crate publié **`libwebrtc` 0.5.0** (LiveKit 0.13.0), vendorisée pour
 GPUI via `[patch.crates-io]` dans `sion-gpui/Cargo.toml`. `src-tauri` garde sa
 copie 0.3.52.
 

@@ -72,6 +72,11 @@
     "spaceKnownPeople": "Already in touch",
     "spaceViewInvitation": "View invitation",
     "spaceInvitationBadge": "Invite",
+    "home": {
+      "title": "Home",
+      "subtitle": "Rooms outside Spaces",
+      "tooltip": "Home · rooms outside Spaces"
+    },
     "spaceInvitationPending": "{{space}} · pending invitation, click to answer",
     "spaceInvitationTitle": "Space invitation",
     "spaceInvitedTo": "{{name}} invited you to join “{{space}}”",
@@ -661,17 +666,24 @@
     "ytdlpUpdateRetry": "Update yt-dlp and retry",
     "urlSoundTooLarge": "Audio track too large (40 MB maximum): the whole media is downloaded, a range does not reduce that download. Use a shorter link.",
     "urlSoundEstimate": "Whole audio track: ≈ {{size}}, downloaded then cut on this device (40 MB maximum).",
-    "trimOverviewHint": "Overview — click to place, drag the region",
-    "trimZoomHint": "Zoom ({{start}}–{{end}}) — click to place the cursor (●), ▶ Play / ⏸ Pause to set it by ear, then fix the start/end · or drag the edges",
-    "trimPlay": "▶ Play (cursor)",
+    "trimPlay": "▶ Play",
     "trimPause": "⏸ Pause",
-    "trimPlaySelection": "▶ Selection",
-    "trimPlaySelectionHint": "Audition the selection without encoding it",
-    "trimFixStart": "⇤ Set start",
-    "trimFixEnd": "Set end ⇥",
-    "trimFixStartHint": "Snap the start to the cursor",
-    "trimFixEndHint": "Snap the end to the cursor",
-    "trimFixNeedsCursor": "Click in the waveform first",
+    "trimPlayHint": "Play from the cursor to the end of the selection (Space)",
+    "trimSetStart": "⇤ Start here",
+    "trimSetEnd": "End here ⇥",
+    "trimSetStartHint": "Move the start to the cursor (I key)",
+    "trimSetEndHint": "Move the end to the cursor (O key)",
+    "trimZoomInHint": "Zoom in (+ key): from the whole source, straight to the selection or the last zoom",
+    "trimZoomOutHint": "Zoom out (− key)",
+    "trimZoomAll": "Show all",
+    "trimZoomAllHint": "The whole source; untick to return to the last zoom (0 key)",
+    "trimSnap": "Snap to silence",
+    "trimSnapHint": "Edges snap to detected silences (lighter areas)",
+    "trimLock": "Fixed length",
+    "trimLockHint": "Dragging outside the selection moves it instead of drawing a new one",
+    "trimStartLabel": "Start",
+    "trimEndLabel": "End",
+    "trimKeysHint": "← →: cursor (Shift: 1 s) · wheel: zoom (Shift: scroll) · hold a handle: magnifier",
     "trimDecodeFailed": "Cannot decode this audio",
     "advanced": {
       "cacheHint": "Remove media downloaded for playback. Working imports, your session, models, backgrounds and custom sounds are kept.",
@@ -726,6 +738,13 @@
     "videoFormatsUnavailable": "No video format is available for this link.",
     "videoCannotFit": "The video still exceeds the server limit. Choose a shorter clip or lower resolution.",
     "videoNoFile": "No usable video file was produced.",
+    "videoFullThenTrim": "The whole video is downloaded ({{size}}), then you choose the part to keep.",
+    "videoTrimHint": "Play the video and adjust the selection. By default, the whole video is attached.",
+    "videoExcerptAsIs": "Excerpt: ~{{size}} · sent as is",
+    "videoExcerptCompress": "Excerpt: ~{{size}} · compressed to AV1, {{limit}} max.",
+    "videoPhasePrepare": "Preparing the excerpt",
+    "videoAttach": "Attach",
+    "videoAttaching": "Preparing…",
     "megabytes": "MB",
     "kilobytes": "KB",
     "adminOpenRoom": "Open the administration room",
@@ -1234,6 +1253,10 @@
       "change": "Change…",
       "reset": "Default"
     },
+    "boardLibrary": {
+      "browse": "Browse",
+      "back": "Back to room"
+    },
     "boardShortcuts": {
       "toggleSoundboard": "Turn the soundboard off",
       "toggleMemeboard": "Turn the memeboard off",
@@ -1324,6 +1347,10 @@
       "followHelp": "Follow this thread: you’re told about new replies",
       "noReplies": "No replies yet"
     },
-    "voiceKickedBy": "Kicked by {{name}}"
+    "voiceKickedBy": "Kicked by {{name}}",
+    "spaces": {
+      "autoJoined_one": "Joined 1 room in “{{name}}”",
+      "autoJoined_other": "Joined {{count}} rooms in “{{name}}”"
+    }
   }
 }

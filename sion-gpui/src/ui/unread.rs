@@ -12,6 +12,9 @@ pub(super) struct Unread {
     /// Somme des non-lus des conversations privées : la pastille du bouton MP
     /// du rail, `unreadDMs` côté Tauri.
     pub dms: usize,
+    /// Somme des non-lus des salons hors Espace : la pastille du bouton
+    /// Accueil. Chaque salon n'alimente qu'une pastille du rail.
+    pub home: usize,
 }
 
 impl Unread {
@@ -37,6 +40,23 @@ pub(super) fn compte_dans_espace(salon: &Salon) -> bool {
         && !salon.is_soundboard
         && !salon.is_dm
         && salon.membership != "invite"
+}
+
+/// Les salons rangés dans un Espace rejoint. Un Espace où l'on n'est
+/// qu'invité ne s'ouvre pas depuis le rail : ses salons déjà rejoints vont à
+/// l'Accueil, sinon on ne les verrait nulle part.
+pub(super) fn rattaches(rooms: &[Salon]) -> HashSet<&str> {
+    rooms
+        .iter()
+        .filter(|room| room.is_space && room.membership == "join")
+        .flat_map(|space| space.space_children.iter().map(String::as_str))
+        .collect()
+}
+
+/// Un salon de l'Accueil : un salon que listerait un Espace, mais rangé dans
+/// aucun Espace rejoint (rejoint par un lien, une invitation directe…).
+pub(super) fn hors_espace(salon: &Salon, rattaches: &HashSet<&str>) -> bool {
+    compte_dans_espace(salon) && !rattaches.contains(salon.id.as_str())
 }
 
 /// Ce que les fils changent au compte, quand l'affichage est « Fils à part ».
@@ -164,6 +184,12 @@ pub(super) fn compter_fils(
             unread.spaces.insert(space.id.clone(), total);
         }
     }
+    let rattaches = rattaches(rooms);
+    unread.home = rooms
+        .iter()
+        .filter(|room| hors_espace(room, &rattaches))
+        .map(|room| unread.room(&room.id))
+        .sum();
     unread
 }
 
@@ -308,6 +334,35 @@ mod tests {
             is_dm: true,
             ..salon(id)
         }
+    }
+
+    /// La maison porte la somme des salons rangés dans aucun Espace rejoint :
+    /// ni ceux de l'Espace, ni les MP, ni le salon d'administration. Un
+    /// Espace seulement invité ne range rien.
+    #[test]
+    fn la_pastille_de_l_accueil_somme_les_salons_hors_espace() {
+        let mut timelines = HashMap::new();
+        for (room, count) in [("!range", 1), ("!libre", 2), ("!tournoi", 3), ("!mp", 4), ("!admin", 5)] {
+            let messages = (0..count).map(|i| message(room, "@bob:hs", 10 + i)).collect();
+            timelines.insert(room.to_string(), timeline(room, messages));
+        }
+        let invite = Salon {
+            membership: "invite".into(),
+            ..espace("!invite", &["!tournoi"])
+        };
+        let rooms = vec![
+            espace("!espace", &["!range"]),
+            invite,
+            salon("!range"),
+            salon("!libre"),
+            salon("!tournoi"),
+            mp("!mp"),
+            salon("!admin"),
+        ];
+        let unread = compter(&timelines, &BTreeMap::new(), 0, "@moi:hs", None, &rooms, Some("!admin"));
+        assert_eq!(unread.home, 2 + 3);
+        assert_eq!(unread.space("!espace"), 1);
+        assert_eq!(unread.dms, 4);
     }
 
     /// On ne retient que ce qui est arrivé après le repère, hors messages de

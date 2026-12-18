@@ -25,7 +25,5 @@ export async function importCameraBackground(file: File): Promise<string> {
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   if (!["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].includes(extension)) throw new Error("Choisis une image, un GIF ou une vidéo MP4/WebM.");
   const headers: Record<string, string> = { "x-sion-camera-extension": extension };
-  const ffmpegPath = useSettingsStore.getState().ffmpegPath;
-  if (ffmpegPath && /^[\x20-\x7e]+$/.test(ffmpegPath)) headers["x-sion-ffmpeg-path"] = ffmpegPath;
   return invoke("voice_native_camera_background_import", await file.arrayBuffer(), { headers });
 }

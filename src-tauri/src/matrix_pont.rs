@@ -39,49 +39,10 @@ mod actif {
     /// moteurs sont deux appareils différents et ne partagent rien.
     struct CoffreSysteme;
 
-    #[cfg(not(target_os = "android"))]
-    impl CoffreSysteme {
-        fn entree() -> Option<keyring::Entry> {
-            keyring::Entry::new("com.sion.client", "session-matrix-rust").ok()
-        }
-    }
 
-    #[cfg(not(target_os = "android"))]
-    impl Coffre for CoffreSysteme {
-        fn lire(&self) -> Option<String> {
-            Self::entree()?.get_password().ok()
-        }
-
-        /// Seule l'absence d'entrée (`NoEntry`) veut dire « pas de secret » ;
-        /// tout le reste (portefeuille verrouillé, service absent ou lent)
-        /// est une indisponibilité, qui ne doit pas coûter la session.
-        fn lire_verifie(&self) -> Result<Option<String>, String> {
-            let entree = keyring::Entry::new("com.sion.client", "session-matrix-rust").map_err(|e| e.to_string())?;
-            match entree.get_password() {
-                Ok(s) => Ok(Some(s)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(e.to_string()),
-            }
-        }
-
-        /// Écrit puis relit : sans feature de trousseau, `keyring` compile un
-        /// faux coffre qui « réussit » sans rien garder (voir
-        /// `secure_session_set_verified`).
-        fn ecrire(&self, secret: &str) -> bool {
-            let Some(entree) = Self::entree() else { return false };
-            entree.set_password(secret).is_ok() && self.lire().as_deref() == Some(secret)
-        }
-
-        fn effacer(&self) {
-            if let Some(entree) = Self::entree() {
-                let _ = entree.delete_credential();
-            }
-        }
-    }
 
     /// Android : pas de coffre système, les secrets restent dans le fichier
     /// de session — comme la session JS.
-    #[cfg(target_os = "android")]
     impl Coffre for CoffreSysteme {
         fn lire(&self) -> Option<String> {
             None
@@ -244,11 +205,8 @@ mod actif {
     }
 
     /// Préfixe sous lequel la webview voit le protocole `sion-media` : Tauri
-    /// le sert en `http://<protocole>.localhost/` sous Windows et Android.
-    #[cfg(any(windows, target_os = "android"))]
+    /// le sert en `http://<protocole>.localhost/` sous Android.
     const PREFIXE_MEDIAS: &str = "http://sion-media.localhost/";
-    #[cfg(not(any(windows, target_os = "android")))]
-    const PREFIXE_MEDIAS: &str = sion_matrix::PREFIXE_PAR_DEFAUT;
 
     /// `sion-media://localhost/<clé>[?vignette=1]` : un média de message,
     /// téléchargé — et déchiffré — par le cœur. La clé désigne une source
@@ -272,15 +230,7 @@ mod actif {
         // lit jusqu'à la fin, en gardant notre statut. On lui donne donc le
         // fichier ENTIER avec un 206 « du début demandé à la fin » (un morceau
         // déjà découpé l'était deux fois ; un 200 faisait planter les sauts).
-        #[cfg(target_os = "android")]
-        let (plage, plage_android) = (None::<String>, plage.filter(|_| original));
-        if let (true, Some(plage)) = (original, plage) {
-            tauri::async_runtime::spawn_blocking(move || match servir_plage(&cle, &plage) {
-                Ok(r) => repondeur.respond(r),
-                Err(e) => log::error!("[Sion][matrix] réponse média invalide : {e}"),
-            });
-            return;
-        }
+        let plage = plage.filter(|_| original);
         tauri::async_runtime::spawn(async move {
             let contenu = match coeur() {
                 Ok(coeur) => coeur.media_format(&cle, format).await.map_err(|e| e.to_string()),
@@ -290,10 +240,9 @@ mod actif {
             // L'original accepte les plages (voir plus haut).
             let reponse = if original { reponse.header(header::ACCEPT_RANGES, "bytes") } else { reponse };
             let reponse = match contenu {
-                #[cfg(target_os = "android")]
-                Ok(octets) if plage_android.is_some() => {
+                Ok(octets) if plage.is_some() => {
                     let total = octets.len() as u64;
-                    let plage = plage_android.as_deref().unwrap_or_default();
+                    let plage = plage.as_deref().unwrap_or_default();
                     match sion_matrix::plage_http(plage, total, u64::MAX) {
                         Some((debut, _)) => reponse
                             .status(206)
@@ -323,52 +272,6 @@ mod actif {
                 Err(e) => log::error!("[Sion][matrix] réponse média invalide : {e}"),
             }
         });
-    }
-
-    /// Au plus par réponse à une plage : le lecteur redemande la suite.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    const MORCEAU_MAX: u64 = 4 * 1024 * 1024;
-
-    /// Réponse 206 à une requête par plage, lue dans le fichier déchiffré
-    /// (`deposer_media`) ; 416 si la plage est hors du fichier.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    fn servir_plage(cle: &str, plage: &str) -> Result<Response<Vec<u8>>, tauri::http::Error> {
-        use std::io::{Read, Seek, SeekFrom};
-        let base = Response::builder()
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .header(header::ACCEPT_RANGES, "bytes");
-        let Some((nom, mime)) = deposer_media(cle) else {
-            return base.status(404).body(Vec::new());
-        };
-        let chemin = crate::sion_media_dir().join(&nom);
-        let _reader = crate::media_cache::retain_path(&chemin);
-        let lire = || -> std::io::Result<(u64, Option<(u64, u64, Vec<u8>)>)> {
-            let mut fichier = std::fs::File::open(&chemin)?;
-            let total = fichier.metadata()?.len();
-            let Some((debut, fin)) = sion_matrix::plage_http(plage, total, MORCEAU_MAX) else {
-                return Ok((total, None));
-            };
-            fichier.seek(SeekFrom::Start(debut))?;
-            let mut octets = vec![0u8; (fin - debut + 1) as usize];
-            fichier.read_exact(&mut octets)?;
-            Ok((total, Some((debut, fin, octets))))
-        };
-        match lire() {
-            Ok((total, Some((debut, fin, octets)))) => base
-                .status(206)
-                .header(header::CONTENT_TYPE, mime)
-                .header(header::CONTENT_RANGE, format!("bytes {debut}-{fin}/{total}"))
-                .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
-                .body(octets),
-            Ok((total, None)) => base
-                .status(416)
-                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
-                .body(Vec::new()),
-            Err(e) => {
-                log::warn!("[Sion][matrix] média {cle} illisible : {e}");
-                base.status(404).body(Vec::new())
-            }
-        }
     }
 
     /// Dépose un média du cœur dans le dossier du serveur média local
@@ -403,7 +306,6 @@ mod actif {
         let provisoire = crate::sion_media_dir().join(format!(".{nom}.{}", std::process::id()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let ecrit = options.open(&provisoire).and_then(|mut f| std::io::Write::write_all(&mut f, &octets));
         if let Err(e) = ecrit.and_then(|_| std::fs::rename(&provisoire, &chemin)) {
@@ -436,19 +338,8 @@ mod actif {
         )
     }
 
-    /// Fermeture de la fenêtre : départ de l'appel publié par le cœur, sans
-    /// compter sur une webview qui s'en va.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    pub fn quitter_voix_a_la_fermeture() {
-        if let Ok(coeur) = coeur() {
-            let coeur = coeur.clone();
-            tauri::async_runtime::spawn(async move { coeur.quitter_voix().await });
-        }
-    }
-
     /// Appli tuée (Android) : départ de l'appel publié AVANT de rendre la
     /// main — le processus peut disparaître juste après. Borné à `delai`.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn quitter_voix_bloquant(delai: std::time::Duration) {
         if let Ok(coeur) = coeur() {
             let coeur = coeur.clone();
@@ -494,14 +385,10 @@ mod actif {
         }
     }
 
-    pub fn quitter_voix_a_la_fermeture() {}
-
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn quitter_voix_bloquant(_delai: std::time::Duration) {}
 }
 
-#[cfg_attr(target_os = "android", allow(unused_imports))]
-pub use actif::{deposer_media, fichier_media_matrix, initialiser, quitter_voix_a_la_fermeture};
+pub use actif::{deposer_media, fichier_media_matrix, initialiser};
 
 pub async fn vider_cache_medias() -> Result<(), String> {
     #[cfg(feature = "moteur-matrix-rust")]
@@ -518,7 +405,6 @@ pub async fn entretenir_cache_medias() -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(target_os = "android")]
 pub use actif::quitter_voix_bloquant;
 
 /// Protocole `sion-media` (médias des messages du moteur Rust). Sans la
@@ -689,14 +575,6 @@ pub mod commandes {
         miniature_chemin: Option<String>,
     ) -> Result<String, String> {
         let octets = lire_depot(&chemin)?;
-        #[cfg(not(target_os = "android"))]
-        let miniature = miniature_chemin.and_then(|p| {
-            let octets = lire_depot(&p).ok()?;
-            if octets.len() > 512 * 1024 { return None; }
-            let (largeur, hauteur) = image::ImageReader::with_format(std::io::Cursor::new(&octets), image::ImageFormat::Jpeg).into_dimensions().ok()?;
-            Some(sion_matrix::MiniatureMedia { octets, largeur, hauteur })
-        });
-        #[cfg(target_os = "android")]
         let miniature = { let _ = miniature_chemin; None };
         let infos = sion_matrix::InfosMedia { largeur, hauteur, duree_ms, legende, miniature };
         coeur()?.envoyer_fichier(&salon, octets, &nom, &mime, infos).await.map_err(erreur)
@@ -1073,17 +951,6 @@ pub mod commandes {
         Ok(Some(serde::Deserialize::deserialize(d)?))
     }
 
-    /// Octets d'un fichier du dossier média, SANS l'effacer (un meme préparé
-    /// reste testable après l'envoi).
-    fn lire_fichier_media(chemin: &str) -> Result<Vec<u8>, String> {
-        let dossier = crate::sion_media_dir().canonicalize().map_err(|e| format!("dossier média : {e}"))?;
-        let fichier = std::path::PathBuf::from(chemin).canonicalize().map_err(|e| format!("fichier introuvable : {e}"))?;
-        if !fichier.starts_with(&dossier) {
-            return Err("chemin hors du dossier média".into());
-        }
-        std::fs::read(&fichier).map_err(|e| e.to_string())
-    }
-
     #[tauri::command]
     pub async fn matrix_salon_soundboard() -> Result<Option<String>, String> {
         coeur()?.salon_soundboard().await.map_err(erreur)
@@ -1124,17 +991,6 @@ pub mod commandes {
     #[tauri::command]
     pub async fn matrix_supprimer_du_soundboard(salon: Option<String>, event_id: String) -> Result<(), String> {
         coeur()?.supprimer_du_soundboard_dans(salon.as_deref(), &event_id).await.map_err(erreur)
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_envoyer_meme(salon: Option<String>, chemin: String, mime: String, largeur: i64, hauteur: i64, duree_ms: i64, apercu: Option<String>, apercu_mime: Option<String>, label: String, emoji: Option<String>, categorie: Option<String>) -> Result<String, String> {
-        let video = lire_fichier_media(&chemin)?;
-        let apercu = match (apercu, apercu_mime) {
-            (Some(c), Some(m)) => Some((lire_fichier_media(&c)?, m)),
-            _ => None,
-        };
-        coeur()?.envoyer_meme_dans(salon.as_deref(), video, &mime, largeur, hauteur, duree_ms, apercu, &label, emoji.as_deref(), categorie.as_deref()).await.map_err(erreur)
     }
 
     #[tauri::command]
@@ -1713,12 +1569,6 @@ pub mod commandes {
 
     #[tauri::command]
     pub async fn matrix_supprimer_du_soundboard(_salon: Option<String>, _event_id: String) -> Result<(), String> {
-        Err(INACTIF.into())
-    }
-
-    #[tauri::command]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn matrix_envoyer_meme(_salon: Option<String>, _chemin: String, _mime: String, _largeur: i64, _hauteur: i64, _duree_ms: i64, _apercu: Option<String>, _apercu_mime: Option<String>, _label: String, _emoji: Option<String>, _categorie: Option<String>) -> Result<String, String> {
         Err(INACTIF.into())
     }
 

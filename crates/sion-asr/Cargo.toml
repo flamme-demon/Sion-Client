@@ -8,11 +8,11 @@ description = "Moteur de transcription micro partagé par les clients Sion"
 links = "sion_asr"
 
 [dependencies]
-earshot = "1.2"
+earshot = "2"
 log = "0.4"
 serde_json = "1"
 sion-native-audio = { path = "../../src-tauri/native-audio" }
-transcribe-cpp = { version = "0.4", features = ["dynamic-backends"] }
+transcribe-cpp = { version = "0.6", features = ["dynamic-backends"] }
 tungstenite = "0.30"
 
 [dev-dependencies]

@@ -180,9 +180,6 @@ pub fn broadcast(sender: &str, width: u32, height: u32, jpeg: &[u8]) {
 /// files des webviews. Cela évite de réafficher une vieille frame après une
 /// reconnexion de la vue.
 pub fn remove(sender: &str) {
-    // Le PIP natif suit le partage : s'il affichait celui-ci, il se ferme.
-    #[cfg(not(target_os = "android"))]
-    crate::pip_window::on_share_removed(sender);
     last_packets()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -202,7 +199,6 @@ pub fn remove(sender: &str) {
 /// Rend le dernier numéro d'image (u64 LE), puis la dernière image de chaque
 /// expéditeur arrivée après `vu`, chacune précédée de sa longueur (u32 LE) et
 /// au format du WebSocket (`SVF1`…). Rien de nouveau : le numéro seul.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn images_depuis(vu: u64) -> Vec<u8> {
     let dernier = SEQUENCE.load(Ordering::Acquire);
     let recents: Vec<String> = sequences()

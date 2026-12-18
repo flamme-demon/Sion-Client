@@ -138,7 +138,7 @@ export function Sidebar() {
   return (
     <div data-module-salons style={{ display: 'flex', height: '100%', flexShrink: 0 }}>
       {onRight && handle}
-      <Bulle as="nav" scope="channels" aria-label={t("layout.channels")} style={{ width, minWidth: width, maxWidth: width, height: '100%' }}>
+      <Bulle as="nav" aria-label={t("layout.channels")} style={{ width, minWidth: width, maxWidth: width, height: '100%' }}>
         <ServerHeader compact={compact} />
         <VerificationBanner compact={compact} />
         <ChannelList compact={compact} />

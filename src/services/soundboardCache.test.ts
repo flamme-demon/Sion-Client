@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fetchSoundFile, invalidateSoundCache, type SoundEntry } from "./soundboardService";
+import { invalidateSoundCache, resolveBlobUrl } from "./soundboardService";
 
 vi.mock("./moteur", () => ({ moteurRust: () => true }));
 vi.mock("./matrixCore", () => ({ urlMedia: async (mxc: string) => `https://media.test/${mxc}` }));
 vi.mock("./matrixService", () => ({ getMatrixClient: () => null }));
 vi.mock("../stores/useAppStore", () => ({ useAppStore: { getState: () => ({}) } }));
 const creer = vi.fn(), revoquer = vi.fn(), telecharger = vi.fn();
-const son = (id: string) => ({ mxcUrl: id, body: "son.ogg", mimetype: "audio/ogg" } as SoundEntry);
 const ids = new Set<string>();
-const charger = (id: string) => { ids.add(id); return fetchSoundFile(son(id)); };
+const charger = (id: string) => { ids.add(id); return resolveBlobUrl(id); };
 beforeEach(() => {
   let numero = 0;
   creer.mockReset().mockImplementation(() => `blob:test-${++numero}`);

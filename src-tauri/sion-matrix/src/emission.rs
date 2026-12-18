@@ -76,7 +76,9 @@ impl CoeurMatrix {
         let cible = id_evenement(cible)?;
         let salon = self.salon(salon).await?;
         let membres = if corps.contains('@') { membres_rejoints(&salon).await } else { Vec::new() };
-        let contenu = match crate::fil::racine_de_reponse(&salon, &cible).await {
+        // En boîte comme les autres futurs profonds de matrix-sdk (lib.rs) :
+        // sans elle, rustc 1.98 ne calcule plus la taille de `matrix_repondre`.
+        let contenu = match Box::pin(crate::fil::racine_de_reponse(&salon, &cible)).await {
             Some(racine) => {
                 log::info!("[Sion][envoi] réponse dans le fil {racine} salon={}", salon.room_id());
                 envoi::reponse_fil(&racine, cible.as_str(), corps, false, &membres)
@@ -250,7 +252,7 @@ impl CoeurMatrix {
 /// Départ du fil où va un envoi visant `racine` (le départ de son fil si
 /// c'est une réponse de fil), et la dernière réponse à citer en repli.
 async fn fil_et_repli(salon: &Room, racine: &EventId) -> (String, String) {
-    let racine = crate::fil::racine_de_reponse(salon, racine).await.unwrap_or_else(|| racine.to_string());
+    let racine = Box::pin(crate::fil::racine_de_reponse(salon, racine)).await.unwrap_or_else(|| racine.to_string());
     let cible = crate::fil::cible_de_repli(salon, &racine).await;
     (racine, cible)
 }

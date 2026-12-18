@@ -51,6 +51,18 @@ fn main() {
         println!(
             "cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/sion-gpui-libs:$ORIGIN/../sion-gpui-libs"
         );
+        // Partage d'écran : libwebrtc laisse son contexte EGL courant sur le fil
+        // PipeWire et détruit son périphérique GBM sans terminer l'affichage
+        // bâti dessus. Ces deux appels passent par `capture_egl` (voir son en-tête).
+        if std::env::var_os("CARGO_FEATURE_NATIVE_VOICE").is_some() {
+            println!("cargo:rustc-link-arg=-Wl,--wrap=pw_stream_queue_buffer");
+            println!("cargo:rustc-link-arg=-Wl,--wrap=gbm_device_destroy");
+        }
+        // Relocations relatives compactées (DT_RELR) : la table que le chargeur
+        // lit entière au lancement passe de 8,4 Mo à quelques centaines de Ko.
+        // Demande glibc ≥ 2.36 ; le binaire construit sur Ubuntu 24.04 exige
+        // déjà 2.39.
+        println!("cargo:rustc-link-arg=-Wl,-z,pack-relative-relocs");
     }
 }
 

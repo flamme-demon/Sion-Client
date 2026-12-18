@@ -23,7 +23,7 @@ fn with_bridge<T>(action: impl FnOnce(&mut JNIEnv, &JClass) -> Result<T, String>
     result
 }
 
-pub fn devices(_ffmpeg: &str) -> Result<Vec<CameraDevice>, String> {
+pub fn devices() -> Result<Vec<CameraDevice>, String> {
     with_bridge(|env, class| {
         let raw = env.call_static_method(class, "lister", "()Ljava/lang/String;", &[]).and_then(|v| v.l()).map_err(|e| e.to_string())?;
         let value: String = env.get_string(&JString::from(raw)).map_err(|e| e.to_string())?.into();
@@ -32,7 +32,7 @@ pub fn devices(_ffmpeg: &str) -> Result<Vec<CameraDevice>, String> {
 }
 
 impl CameraCapture {
-    pub fn start(device: CameraDevice, _ffmpeg: &str, source: NativeVideoSource) -> Result<Self, String> {
+    pub fn start(device: CameraDevice, source: NativeVideoSource) -> Result<Self, String> {
         let token = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let ready = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(None));

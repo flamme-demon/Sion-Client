@@ -59,7 +59,6 @@ export function estMention(
 // ── Envoi ────────────────────────────────────────────────────────────────────
 
 let actionsEnregistrees = false;
-let ecouteBureau = false;
 
 /** Ouvre le salon d'une notification, puis son message (même hors du fil
  *  chargé). Sur téléphone, bascule aussi de la liste au chat. */
@@ -71,25 +70,6 @@ export function ouvrirMessage(salon: string, evenement?: string | null): void {
     // Laisse le salon s'afficher avant d'y chercher le message.
     setTimeout(() => void import("./allerAuMessage").then((m) => m.allerAuMessage(evenement)), 300);
   }
-}
-
-/** Retours des notifications du bureau Linux (`notifications_bureau.rs`) :
- *  clic ou « Ouvrir » ramène sur le message, la réponse intégrée de KDE part
- *  comme une réponse ordinaire. Installés une fois. */
-async function ecouterNotificationsBureau(): Promise<void> {
-  if (ecouteBureau) return;
-  ecouteBureau = true;
-  const { listen } = await import("@tauri-apps/api/event");
-  await listen<{ salon: string; evenement?: string | null }>("notification-ouvrir", (e) => {
-    ouvrirMessage(e.payload.salon, e.payload.evenement);
-  });
-  await listen<{ salon: string; evenement?: string | null; texte: string }>("notification-repondre", (e) => {
-    const { salon, evenement, texte } = e.payload;
-    if (!texte.trim()) return;
-    void import("./matrixService").then((ms) =>
-      (evenement ? ms.sendReply(salon, evenement, texte) : ms.sendTextMessage(salon, texte)).catch(console.error),
-    );
-  });
 }
 
 /** Android : le canal « Messages » du service push, en importance haute
@@ -115,20 +95,11 @@ export async function canalMessagesAndroid(): Promise<string | undefined> {
   return CANAL_MESSAGES;
 }
 
-/** Notification système : « Répondre » (champ de saisie) et « Ouvrir ».
- *  Sous Linux, adressée directement au bureau (historique, boutons, réponse
- *  intégrée) ; ailleurs, par `tauri-plugin-notification`. */
+/** Notification système (`tauri-plugin-notification`, Android) : « Répondre »
+ *  (champ de saisie) et « Ouvrir ». */
 export async function envoyerNotification(n: { titre: string; corps: string; salon: string; evenement?: string }): Promise<void> {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await ecouterNotificationsBureau();
-    await invoke("notification_message", { titre: n.titre, corps: n.corps, salon: n.salon, evenement: n.evenement ?? null });
-    return;
-  } catch {
-    // Hors Linux (ou bus indisponible) : le module de Tauri, plus bas.
-  }
-  try {
-    const { sendNotification, isPermissionGranted, requestPermission, registerActionTypes, onAction } =
+    const { sendNotification, isPermissionGranted, requestPermission, registerActionTypes } =
       await import("@tauri-apps/plugin-notification");
     let autorise = await isPermissionGranted();
     if (!autorise) autorise = (await requestPermission()) === "granted";
@@ -143,35 +114,9 @@ export async function envoyerNotification(n: { titre: string; corps: string; sal
           { id: "open", title: "Ouvrir", foreground: true },
         ],
       }]).catch(() => {});
-      // Android : MainActivity reprend le toucher et la réponse (même appli
-      // fermée) et les rejoue par `__SION_OPEN_ROOM__` / `__SION_REPONDRE__`
-      // (App.tsx) ; le module ne les transmet plus, rien à écouter ici.
-      if (!SUR_ANDROID) onAction((retour) => {
-        // Android : { actionId, inputValue, notification: { extra } } ;
-        // ailleurs, la notification elle-même porte `extra`. Lire `extra` à
-        // la racine laissait le toucher et « Répondre » sans effet sur le
-        // téléphone (29/09).
-        const r = retour as unknown as {
-          actionId?: string;
-          inputValue?: string | null;
-          extra?: Record<string, string>;
-          notification?: { extra?: Record<string, string> } | null;
-        };
-        const extra = r.notification?.extra ?? r.extra;
-        if (!extra?.roomId) return;
-        if (r.actionId === "reply") {
-          const reponse = r.inputValue?.trim();
-          if (reponse) {
-            void import("./matrixService").then((ms) =>
-              (extra.eventId ? ms.sendReply(extra.roomId, extra.eventId, reponse) : ms.sendTextMessage(extra.roomId, reponse))
-                .catch(console.error),
-            );
-          }
-          return;
-        }
-        // « tap » (Android), « open », ou clic sans action.
-        ouvrirMessage(extra.roomId, extra.eventId || null);
-      }).catch(() => {});
+      // MainActivity reprend le toucher et la réponse (même appli fermée) et
+      // les rejoue par `__SION_OPEN_ROOM__` / `__SION_REPONDRE__` (App.tsx) ;
+      // le module ne les transmet plus, rien à écouter ici.
     }
 
     const channelId = await canalMessagesAndroid();

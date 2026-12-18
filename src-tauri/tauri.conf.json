@@ -13,11 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Sion Client",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 600
+        "title": "Sion Client"
       }
     ],
     "security": {
@@ -30,33 +26,11 @@
       "minSdkVersion": 26,
       "debugApplicationIdSuffix": ".dev"
     },
-    "targets": "all",
-    "resources": [
-      "resources/*"
-    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-        "installMode": "both",
-        "displayLanguageSelector": false
-      },
-      "wix": {
-        "upgradeCode": "0d1bf48d-b792-4a4b-86b9-1082ff93b999"
-      }
-    }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4NDcxOUE2QzVBOUI0M0IKUldRN3RLbkZwaGxIeUh3emF2bVJIYmN0UTZHVUUrdGFPNi9VNzdVMVI4a3ZrQitTcEZvcWhlSWwK",
-      "windows": {
-        "installMode": "passive"
-      }
-    }
+      "icons/icon.png"
+    ]
   }
 }

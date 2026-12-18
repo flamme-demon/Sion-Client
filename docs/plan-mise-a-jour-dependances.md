@@ -730,3 +730,102 @@ grep -n "toplevel()" tauri-runtime-wry-2.12.5/src/undecorated_resizing.rs       
 - Tauri : `crates/tauri/CHANGELOG.md` (2.12.4 → 2.12.7), `tauri-runtime-wry 2.12.5`.
 - gpui / gpui-component : `crates.io` (gpui 0.2.2 dernière), `gpui-component` 0.6.0 → `gpui-pre` (instantanés zed hebdomadaires).
 - Diffs locaux : `sion-gpui/vendor/*`, `src-tauri/vendor/*`, `src-tauri/vendor-softbuffer`, comparés aux archives `.crate` du registre.
+
+---
+
+## 11. Mise à jour du 15 décembre 2026
+
+Locks remis à jour partout, puis montées majeures quand elles ne changent ni un
+format de données ni un protocole. Vérifié : `cargo check` / build de
+`sion-gpui` sans avertissement, tests unitaires GPUI (les 10 échecs en
+parallèle passent un par un : état global partagé entre tests, sans lien avec
+les dépendances), aperçus GPUI sans écran, module vidéo Linux + Windows
+(fumée OK), front (`tsc`, ESLint, 1 110 tests, build Vite, knip), tests
+Rust de la CI (`sion-client` 229, `sion-matrix` 234, `camera-effects` 16),
+APK Android de dev (Rust 1.98.1, Kotlin 2.5, Gradle 9.9.4). Pour ce dernier,
+`racine_de_reponse` (fils, 08/12) est mise en boîte comme les autres futurs
+profonds de matrix-sdk : rustc 1.98 dépassait sinon sa limite de requêtes
+sur `matrix_repondre`.
+
+### 11.1 Ce qui a bougé
+
+| Composant | Avant → après | Remarque |
+|---|---|---|
+| Locks (GPUI, Tauri, `crates/*`, planner-check) | ~190 crates par lock | Montées compatibles seulement |
+| livekit / libwebrtc / webrtc-sys | 0.12.1 / 0.4.2 / 0.3.55 → **0.13.0 / 0.5.0 / 0.4.0** | WebRTC `a545de4` → `a6e4448` (`gpui-environment.sh` suivi). L'arrêt du transceiver est toujours absent en amont : patch porté dans `finish_unpublish` |
+| tauri / runtime-wry / wry / notify-rust | 2.12.3 / 2.12.1 / 0.57.0 / 4.18.2 → **2.12.7 / 2.12.5 / 0.57.4 / 4.19.0** | Morceau `undecorated_resizing` retiré : repris en amont (`toplevel()`) |
+| Plugins Tauri | notification 2.6 → **2.8.1**, log 2.10.2, updater 2.14.1 | `@tauri-apps/api` et la CLI restent en `~2.12` (même mineure que la crate) |
+| rfd, scraper, svgtypes, libloading, sha2 | → 0.18, 0.29, 0.16.2, 0.9.1, 0.11 | Sans retouche de code |
+| tikv-jemallocator / -sys | 0.7 → **0.8** (jemalloc 5.3 → **5.4**) | À garder en tête pour les relevés `[resources]` |
+| transcribe-cpp / earshot | 0.4 → **0.6** / 1.2 → **2.0** | earshot 2 : nouveau modèle ; les seuils du repli VAD (0,35 / 0,5) ont été réglés pour la 1.x |
+| tract-onnx | 0.23.8 → **0.23.11** | Correctifs `Resize` (RVM) |
+| ffmpeg-next | 9.0.0 → **9.1.0** | Toujours lié au FFmpeg 9.0.2 statique |
+| Front | i18next **27**, react-i18next **18**, emojibase-data **18** + ~25 mineures | i18next 27 : une traduction vide retombe sur le français |
+| Android | Kotlin 2.4.21 → **2.5.0**, Gradle 9.9.3 → **9.9.4** | AGP 9.5.3 et androidx déjà à jour |
+
+### 11.2 Restent en retard, et pourquoi
+
+| Composant | Dernière | Blocage |
+|---|---|---|
+| gpui-pre / gpui-component | 0.3.16 / 0.13, puis gpui **0.3.0** officiel + GPUI Kit **1.0** | Projet (lot 6). L'atlas de `gpui-pre-wgpu` 0.3.16 est réécrit en amont (récupération des textures, textures dédiées aux grandes tuiles) : nos patchs atlas ne s'appliquent qu'avec tolérance, et un morceau tombe dans `impl Drop`. À rapprocher des patchs « occupation de l'atlas » en cours |
+| wgpu-core | 31.0.1 | `gpui-pre-wgpu` impose wgpu 30 |
+| ~~tauri 2.13 / wry 0.58~~ | | Fait le 16/12 (§ 11.4), une fois le Tauri bureau archivé |
+| keyring | 4.2 | Refonte (`keyring-core` + magasins) : à migrer en vérifiant que les sessions écrites par keyring 3 se relisent (Linux et Windows) |
+| rusqlite / qrcode | 0.44 / 0.15 | Alignés sur matrix-sdk 0.20 |
+| glib / ashpd / zbus (direct) | 0.22 / 0.14 / 6 | Alignés sur libwebrtc (glib 0.21) et gpui-pre-linux (ashpd 0.13, zbus 5) |
+| windows | 0.101 | GPUI reste en 0.62 ; `VARIANT` ne se libère plus seul |
+| jni | 0.22 | Tauri et libwebrtc restent en 0.21 |
+| matrix-js-sdk | 45.2 | 44/45 changent MatrixRTC (transports LiveKit, format to-device des clés) : migration avec essais d'appels Android ↔ GPUI |
+| typescript | 7.0 | typescript-eslint exige < 6.1 |
+| jsdom | 31 | Capture du pointeur réelle : `MemeTrimmer` a disparu avec l'import de mèmes de l'APK (§ 11.4), les autres tests restent à repasser |
+| knip | 6.56 | Signale 13 exports inutilisés de plus (la CI échouerait) |
+
+### 11.3 Suivre
+
+```sh
+python3 build-scripts/vendor-patches.py outdated            # copies patchées
+(cd sion-gpui && cargo update --dry-run --verbose)          # idem src-tauri, crates/*
+bun outdated
+```
+
+`Unchanged … (available: …)` signale une version hors de la plage demandée.
+Pour une copie patchée : `vendor-patches.py update CHEMIN [--version X]` ; si
+un patch ne s'applique plus, les sources sont dans `target/vendor-port/`. Ne
+pas se fier à `patch` avec tolérance (fuzz) pour le portage : relire chaque
+morceau à sa place.
+
+### 11.4 Tauri bureau archivé, Tauri 2.13 (16 décembre 2026)
+
+Le client bureau est désormais GPUI seul, sous Windows et Linux. `src-tauri` ne
+sert plus qu'à l'APK Android. L'historique du Tauri bureau restera sur une branche
+d'archive de `main`, créée à la prochaine publication.
+
+| Composant | Après | Remarque |
+|---|---|---|
+| tauri / tauri-build / runtime-wry / wry | **2.13.1 / 2.8.1 / 2.14.0 / 0.58.2** | Débloqué : plus de `webkit2gtk` bureau à résoudre |
+| tauri-utils / tauri-plugin | **2.11.1 / 2.8.1** | Montées avec la famille (`cargo update -p tauri -p tauri-build …`) |
+| Plugins | log 2.10.2, notification 2.8.1 | updater, global-shortcut et window-state retirés (bureau) |
+| `@tauri-apps/api` / CLI | **~2.13.0 / ~2.13.1** | Même mineure que la crate |
+| Patchs vendorisés | wry, tauri-runtime-wry, notify-rust, softbuffer **retirés** | `vendor-patches/vendor.toml` : 7 crates |
+
+Ce qui est parti avec le bureau :
+
+- côté Rust (`src-tauri`) : ce qui sert à GPUI (overlay des curseurs, pops de
+  mèmes, diagnostic Linux, audio système du partage, formats d'import vidéo)
+  est déplacé dans `sion-gpui/src`. Le reste est retiré : surfaces vidéo
+  natives, PiP, lecteur vidéo natif, notifications D-Bus, raccourcis globaux,
+  transcription et synthèse vocale, yt-dlp, mise à jour bureau, réparation du
+  micro PipeWire (`linux_microphone`, sans équivalent GPUI) ;
+- côté front (APK) : réglages ffmpeg/TTS/yt-dlp/diagnostic/profil, onglet
+  Raccourcis, sons de salon personnalisés, import par lien (soundboard, mèmes,
+  vidéos), import et découpe de mèmes, fonds de panneau, PiP système, overlay
+  des curseurs, préparation des vidéos avant envoi, « Copier l'image »,
+  presse-papiers et glisser-déposer natifs. La transcription y est en lecture
+  seule ;
+- CI et scripts : jobs `build-linux` / `build-windows` de la release, scripts
+  AppImage, installeur et diagnostic du Tauri bureau.
+
+Vérifié : `cargo check` hôte et `aarch64-linux-android` sans avertissement,
+tests Rust (`sion-client` 118, `sion-matrix` 234, `camera-effects` 16), front
+(`tsc`, ESLint sans erreur, knip, 1 017 tests, build Vite), APK de dev,
+`run-gpui.sh --check` sans avertissement.

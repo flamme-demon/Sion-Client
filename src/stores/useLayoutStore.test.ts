@@ -12,7 +12,7 @@ const store = new Proxy({} as Record<string, string>, { get: (_, key) => localSt
 const reset = () => useLayoutStore.setState({
   sidebarWidth: K.DEFAULT, sidebarMode: "full", sidebarSide: "left",
   panneau: null, panneaux: [], positionsPanneaux: {}, panneauEnDeplacement: null, positionEspaces: "bottom",
-  largeurPanneau: 360, largeurPanneauGauche: 360, hauteurPanneauxBas: 280, hauteurPanneauxHaut: 280, panelBackgrounds: {},
+  largeurPanneau: 360, largeurPanneauGauche: 360, hauteurPanneauxBas: 280, hauteurPanneauxHaut: 280,
   shareViewMaxVh: K.SV_DEFAULT, shareDock: "inline", shareFloating: { x: -1, y: -1, w: 440, h: 300 },
 });
 describe("useLayoutStore — sidebar modulable", () => {
@@ -144,11 +144,10 @@ describe("useLayoutStore — modules indépendants", () => {
   it("persiste panneau, largeur et fonds sans les champs supprimés", () => {
     useLayoutStore.getState().ouvrirPanneau("pinned");
     useLayoutStore.getState().setLargeurPanneau(410);
-    useLayoutStore.getState().setPanelBackground("chat", { path: "/fond.webp", opacity: 0.4 });
     const raw = JSON.parse(localStorage.getItem("sion-layout")!);
     expect(raw.version).toBe(8);
-    expect(raw.state).toMatchObject({ panneau: "pinned", largeurPanneau: 410, panelBackgrounds: { chat: { path: "/fond.webp", opacity: 0.4 } } });
-    expect(Object.keys(raw.state).sort()).toEqual(["sidebarWidth", "sidebarMode", "sidebarSide", "panneau", "panneaux", "positionsPanneaux", "positionEspaces", "largeurPanneau", "largeurPanneauGauche", "hauteurPanneauxBas", "hauteurPanneauxHaut", "panelBackgrounds", "shareViewMaxVh", "shareDock", "shareFloating"].sort());
+    expect(raw.state).toMatchObject({ panneau: "pinned", largeurPanneau: 410 });
+    expect(Object.keys(raw.state).sort()).toEqual(["sidebarWidth", "sidebarMode", "sidebarSide", "panneau", "panneaux", "positionsPanneaux", "positionEspaces", "largeurPanneau", "largeurPanneauGauche", "hauteurPanneauxBas", "hauteurPanneauxHaut", "shareViewMaxVh", "shareDock", "shareFloating"].sort());
   });
   it("mémorise les positions et l'ordre, y compris après fermeture", () => {
     const s = () => useLayoutStore.getState();

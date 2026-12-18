@@ -1329,15 +1329,25 @@ impl SionApp {
         // mot de passe comprise.
         // Le QR téléphone aussi : code et étapes côte à côte, sans le vide
         // d'une hauteur fixe.
-        let fit_content =
-            moderation || matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr));
+        // Fenêtre du lecteur : à la hauteur de son contenu (la vidéo et sa
+        // bande, ou la seule rangée d'un son, étroite).
+        let audio_player = matches!(
+            &overlay.kind,
+            OverlayKind::Player(player) if !super::inline_player::popup_has_video(player)
+        );
+        let fit_content = moderation
+            || matches!(overlay.kind, OverlayKind::Player(_))
+            || matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr));
         let login_qr_shown = matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
             && overlay.data["qr"] == true;
-        let compact = matches!(
-            overlay.kind,
-            OverlayKind::Form(_)
-                | OverlayKind::Page(Page::Profile | Page::People | Page::Discover | Page::Space)
-        );
+        let compact = audio_player
+            || matches!(
+                overlay.kind,
+                OverlayKind::Form(_)
+                    | OverlayKind::Page(
+                        Page::Profile | Page::People | Page::Discover | Page::Space
+                    )
+            );
         let compact_height = if matches!(overlay.kind, OverlayKind::Form(_)) {
             if matches!(overlay.kind, OverlayKind::Form(FormKind::LoginQr))
                 && overlay.data["qr"] == true
@@ -1360,88 +1370,9 @@ impl SionApp {
             // atteinte que si la lightbox a cédé la place entre-temps.
             OverlayKind::Image { .. } => div().into_any_element(),
             OverlayKind::Player(player) => {
-                let time = |ms: u64| format!("{}:{:02}", ms / 60000, ms / 1000 % 60);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(
-                                (f32::from(window.viewport_size().height) - 320.).clamp(160., 400.)
-                            ))
-                            .rounded_lg()
-                            .bg(rgb(0x08090d))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(self.player_image.as_ref().map(|image| {
-                                img(image.clone())
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_3()
-                            .child(self.button(
-                                "player-back",
-                                "−10 s",
-                                UiAction::PlayerSeek(-10000),
-                                cx,
-                            ))
-                            .child(
-                                self.button(
-                                    "player-pause",
-                                    if player.paused() {
-                                        t("chat.play")
-                                    } else {
-                                        "Pause"
-                                    },
-                                    UiAction::PlayerPause,
-                                    cx,
-                                )
-                                .primary(),
-                            )
-                            .child(self.button(
-                                "player-forward",
-                                "+10 s",
-                                UiAction::PlayerSeek(10000),
-                                cx,
-                            ))
-                            .child(self.caption(format!(
-                                "{} / {}",
-                                time(player.position_ms()),
-                                time(player.info.duration_ms)
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(self.caption("Volume"))
-                            .child(self.button(
-                                "player-volume-minus",
-                                "−",
-                                UiAction::PlayerVolume(-0.1),
-                                cx,
-                            ))
-                            .child(self.caption(format!("{} %", (self.player_gain * 100.).round())))
-                            .child(self.button(
-                                "player-volume-plus",
-                                "+",
-                                UiAction::PlayerVolume(0.1),
-                                cx,
-                            )),
-                    )
-                    .into_any_element()
+                let height =
+                    (f32::from(window.viewport_size().height) - 320.).clamp(160., 400.);
+                self.render_popup_player(player.clone(), height, cx)
             }
         };
         let body = if confirm_only || fit_content {
