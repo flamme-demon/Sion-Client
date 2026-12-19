@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installeur Windows de Sion Client 2.1 (client GPUI, NSIS), fait à partir du .zip de
+# Installeur Windows de Sion Client 3.0 (client GPUI, NSIS), fait à partir du .zip de
 # package-gpui.ps1. Tourne sous Linux (makensis du paquet `nsis`), comme dans
 # le job de release.
 #

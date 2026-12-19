@@ -1,4 +1,4 @@
-; Installeur Windows de Sion Client 2.1 (client GPUI). Construit par
+; Installeur Windows de Sion Client 3.0 (client GPUI). Construit par
 ; package-gpui-installer.sh, qui fournit VERSION, VERSION_NUM, OUTFILE, ICON et
 ; les listes générées INSTALL_LIST / UNINSTALL_LIST (fichiers, un par un).
 ;
@@ -7,7 +7,7 @@
 ; ne sont jamais touchées, désinstallation comprise.
 ;
 ; Sion Client 2.0 (Tauri) est désinstallé avant la copie, ses données
-; gardées : le client 2.1 reprend sa session au premier lancement
+; gardées : le client 3.0 reprend sa session au premier lancement
 ; (tauri_import). Installé pour l'utilisateur, en silence ; pour tous, avec
 ; l'élévation que Windows demande à l'utilisateur.
 ;

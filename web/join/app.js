@@ -17,7 +17,7 @@
   const REPO = 'flamme-demon/Sion-Client';
   const RELEASES = `https://github.com/${REPO}/releases`;
   const DOWNLOADS = `${RELEASES}/download/`;
-  // Sion 2.1, la première version qui ouvre ces liens, est encore en bêta :
+  // Sion 3.0, la première version qui ouvre ces liens, est encore en bêta :
   // la page propose la version la plus récente, bêta comprise.
   const WITH_PRERELEASES = true;
   const MAX_SERVERS = 8;

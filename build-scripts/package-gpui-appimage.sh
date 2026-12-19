@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AppImage de Sion Client 2.1 (client GPUI), faite à partir de l'archive de
+# AppImage de Sion Client 3.0 (client GPUI), faite à partir de l'archive de
 # package-gpui.sh.
 #
 #   build-scripts/package-gpui-appimage.sh [archive.tar.gz] [sortie.AppImage]

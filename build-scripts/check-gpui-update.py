@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mise à jour en place de Sion Client 2.1 (GPUI), de bout en bout, sous Linux (AppImage).
+"""Mise à jour en place de Sion Client 3.0 (GPUI), de bout en bout, sous Linux (AppImage).
 
 Une AppImage faite par package-gpui-appimage.sh, lancée pour de vrai (montage
 FUSE), trouve une version 9.9.9 sur un flux local, la télécharge à côté
