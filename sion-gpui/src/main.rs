@@ -391,6 +391,15 @@ fn main() {
     }
     let startup_failed = std::rc::Rc::new(std::cell::Cell::new(false));
     let window_failed = startup_failed.clone();
+    // GPUI ne laisse que `SHUTDOWN_TIMEOUT` (200 ms) aux tâches de
+    // `on_app_quit`, puis le processus se termine. Sous Windows, fermer la
+    // salle LiveKit en prend déjà 164 : l'audio n'était pas libéré et la
+    // présence Matrix restait dans l'appel, visible des autres jusqu'au
+    // démarrage suivant. GPUI lance l'arrêt, `main` l'attend après la boucle.
+    let exit_runtime = backend.runtime.clone();
+    let pending_shutdown: std::rc::Rc<std::cell::Cell<Option<tokio::task::JoinHandle<()>>>> =
+        Default::default();
+    let quit_shutdown = pending_shutdown.clone();
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx| {
@@ -419,10 +428,8 @@ fn main() {
             ui::initialize(cx);
             let shutdown = backend.clone();
             cx.on_app_quit(move |_| {
-                let task = shutdown.shutdown();
-                async move {
-                    let _ = task.await;
-                }
+                quit_shutdown.set(Some(shutdown.shutdown()));
+                async {}
             })
             .detach();
             let main_window = match cx.open_window(
@@ -492,7 +499,82 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+    if let Some(shutdown) = pending_shutdown.take() {
+        let started = std::time::Instant::now();
+        if wait_for_shutdown(&exit_runtime, shutdown, SHUTDOWN_DEADLINE) {
+            log::info!(
+                "[Sion] fermeture terminée en {} ms",
+                started.elapsed().as_millis()
+            );
+        } else {
+            log::warn!(
+                "[Sion] fermeture inachevée après {} s, sortie quand même",
+                SHUTDOWN_DEADLINE.as_secs()
+            );
+        }
+    }
     if startup_failed.get() {
         std::process::exit(1);
+    }
+}
+
+/// Plafond de l'arrêt une fois la fenêtre fermée. Départ de l'appel et
+/// fermeture de Matrix tiennent d'habitude en moins d'une seconde ; au-delà,
+/// le serveur fait expirer la présence et le démarrage suivant la retire.
+const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Attend la fin de `Backend::shutdown`, `deadline` au plus ; `false` si elle
+/// tourne encore. La fenêtre a déjà disparu ; le verrou du profil reste tenu
+/// jusqu'au bout, pour qu'une instance relancée n'ouvre pas la base pendant
+/// sa fermeture. Le délai est créé dans le runtime : hors de lui, Tokio
+/// panique faute de réacteur.
+fn wait_for_shutdown(
+    runtime: &runtime::Runtime,
+    shutdown: tokio::task::JoinHandle<()>,
+    deadline: std::time::Duration,
+) -> bool {
+    runtime.block_on(async move { tokio::time::timeout(deadline, shutdown).await.is_ok() })
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::Duration;
+
+    fn runtime() -> super::runtime::Runtime {
+        super::runtime::Runtime::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap(),
+        )
+    }
+
+    /// `main` attend depuis son propre fil, hors du runtime, comme après la
+    /// boucle GPUI.
+    #[test]
+    fn la_fermeture_est_attendue_jusqu_au_bout() {
+        let runtime = runtime();
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        let shutdown = runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            flag.store(true, Ordering::Release);
+        });
+        assert!(super::wait_for_shutdown(&runtime, shutdown, Duration::from_secs(5)));
+        assert!(done.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn une_fermeture_bloquee_ne_retient_pas_la_sortie() {
+        let runtime = runtime();
+        let shutdown = runtime.spawn(std::future::pending::<()>());
+        let started = std::time::Instant::now();
+        assert!(!super::wait_for_shutdown(&runtime, shutdown, Duration::from_millis(100)));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
