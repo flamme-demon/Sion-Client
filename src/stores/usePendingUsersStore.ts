@@ -88,8 +88,10 @@ function discoverLocalUsers(): Set<string> {
  *  decision and the validation action stay aligned: a user is considered
  *  integrated iff they're joined to at least one room that the approve
  *  flow would actually force-join them into. */
-export function getPublicRoomIds(): string[] {
-  const espace = useEspacesStore.getState().espaceActif;
+/** Salons d'admission : l'espace (par défaut l'espace actif) et ses salons
+ *  communs, sinon les salons publics avant le premier espace. */
+export function getPublicRoomIds(espaceChoisi?: string | null): string[] {
+  const espace = espaceChoisi ?? useEspacesStore.getState().espaceActif;
   const channels = useMatrixStore.getState().channels;
   if (espace) {
     const ch = channels.find((c) => c.isSpace && c.id === espace);

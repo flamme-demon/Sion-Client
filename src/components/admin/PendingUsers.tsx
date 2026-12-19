@@ -2,7 +2,8 @@ import { useEspacesStore } from "../../stores/useEspacesStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { lireEtat, verifierResponsable } from "../../services/espacesService";
 import { salonCommun } from "../../utils/espaces";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { espaceSuggere, marquerAdmis } from "../../services/invitationsEmises";
 import { useTranslation } from "react-i18next";
 import { checkUserSuspended, suspendUser, getRoomsList, clearDeactivatedCache } from "../../services/adminService";
 import { getMatrixClient } from "../../services/matrixService";
@@ -90,7 +91,12 @@ export function PendingUsers() {
   const { t } = useTranslation();
   const { pendingUsers, activeUsers: _activeUsers, loading, refresh } = usePendingUsers();
   const espaceActif = useEspacesStore((s) => s.espaceActif);
-  const espace = useMatrixStore((s) => s.channels.find((c) => c.id === espaceActif && c.isSpace));
+  const channels = useMatrixStore((s) => s.channels);
+  const espacesRejoints = useMemo(() => channels.filter((c) => c.isSpace && c.membership !== "invite"), [channels]);
+  // Une invitation pour un espace vient de servir : la validation le propose.
+  const suggestion = useMemo(() => espaceSuggere(espacesRejoints.map((c) => c.id)), [espacesRejoints]);
+  const [espaceChoisi, setEspaceChoisi] = useState<string | null>(null);
+  const espaceAdmission = espaceChoisi ?? suggestion ?? espaceActif;
   const [approvalError, setApprovalError] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const refreshPendingCount = usePendingUsersStore((s) => s.refresh);
@@ -99,20 +105,22 @@ export function PendingUsers() {
     setActionLoading(userId); setApprovalError("");
     try {
       const espaces = useMatrixStore.getState().channels.filter((c) => c.isSpace);
-      if (espaces.length && !espaceActif) throw new Error(t("spaces.selectForApproval"));
-      if (espaceActif) await verifierResponsable(espaceActif);
+      if (espaces.length && !espaceAdmission) throw new Error(t("spaces.selectForApproval"));
+      if (espaceAdmission) await verifierResponsable(espaceAdmission);
       // 1. Unsuspend
       await suspendUser(userId, false);
 
       // L'admission dans l'équipe suit la validation du compte. Aucun autre Espace n'est parcouru.
-      if (espaceActif) {
-        const rooms = getPublicRoomIds();
+      if (espaceAdmission) {
+        const rooms = getPublicRoomIds(espaceAdmission);
         const echecs: string[] = [];
         for (const id of rooms) {
-          if (id !== espaceActif && !salonCommun(await lireEtat(id, "m.room.join_rules"), espaceActif)) continue;
+          if (id !== espaceAdmission && !salonCommun(await lireEtat(id, "m.room.join_rules"), espaceAdmission)) continue;
           try { await sendAdminCommand(`!admin users force-join-room ${userId} ${id}`); }
           catch { echecs.push(id); }
         }
+        marquerAdmis(espaceAdmission, userId);
+        setEspaceChoisi(null);
         await refresh(); refreshPendingCount();
         if (echecs.length) throw new Error(t("spaces.approvalPartial", { count: echecs.length }));
         return;
@@ -200,7 +208,22 @@ export function PendingUsers() {
 
   return (
     <>
-      {espace && <p style={{ color: "var(--color-on-surface-variant)", fontSize: 13 }}>{t("spaces.approvalScope", { name: espace.name })}</p>}
+      {espacesRejoints.length > 0 && (
+        <label style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--color-on-surface-variant)", fontSize: 13 }}>
+          {t("spaces.approvalSpace")}
+          <select
+            value={espaceAdmission ?? ""}
+            onChange={(e) => setEspaceChoisi(e.target.value || null)}
+            style={{ flex: 1, minHeight: 36, borderRadius: 10, border: "1px solid var(--color-outline-variant)", background: "var(--color-surface)", color: "var(--color-on-surface)", fontFamily: "inherit", fontSize: 13 }}
+          >
+            {!espaceAdmission && <option value="">—</option>}
+            {espacesRejoints.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
+      {suggestion && espaceAdmission === suggestion && (
+        <p style={{ color: "var(--color-primary)", fontSize: 12, margin: 0 }}>{t("spaces.approvalSuggested")}</p>
+      )}
       {approvalError && <p role="alert" style={{ color: "var(--color-error)" }}>{approvalError}</p>}
       {/* Pending approvals */}
       <div style={{

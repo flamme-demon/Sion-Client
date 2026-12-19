@@ -15,6 +15,7 @@ mod administration;
 mod appels;
 mod coeur;
 mod coffre;
+mod demandes;
 mod confiance;
 mod differe;
 mod emission;
@@ -25,6 +26,7 @@ mod fil;
 mod fonctions_sion;
 mod gestion;
 mod horloge;
+mod inscription;
 mod lectures;
 mod rtc;
 mod medias;
@@ -41,8 +43,13 @@ mod voix;
 pub use acces::{nom_demande, regle_accepte_demande, ApercuAcces, DemandeAcces};
 pub use appels::{AppareilVocal, DeclarationAppel, UtilisateurVocal, TYPE_TEMOIN_APPEL};
 pub use gestion::{NavigationAdministration, SondeServeur};
+pub use inscription::{
+    est_invitation, jeton_valide, lire_invitation, mode_inscription, Invitation, ModeInscription, RegimeInscription, ETAPE_CAPTCHA,
+    ETAPE_FACTICE, ETAPE_TOKEN, PAGE_INVITATION,
+};
 pub use coeur::{CoeurMatrix, EtatConnexion};
 pub use coffre::{Coffre, CoffreMemoire};
+pub use demandes::{DemandeInvitation, ReponseDemande, TYPE_SALON_DEMANDES};
 pub use confiance::{EmojiSas, EtatVerification};
 pub use differe::CHAMP_DEPART_DIFFERE;
 pub use envoi::{InfosMedia, MiniatureMedia};

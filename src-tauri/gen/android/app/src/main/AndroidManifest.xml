@@ -46,6 +46,24 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Invitations à créer un compte. App Links vérifiés par
+                 web/join/.well-known/assetlinks.json (certificat des APK
+                 publiés) : seul /inscription est réclamé, les liens de salon
+                 (/#/…) restent au navigateur. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="join.sionchat.fr" android:path="/inscription" />
+            </intent-filter>
+            <!-- Bouton « Ouvrir l'invitation dans Sion » de la page. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sion" android:sspPrefix="inscription" />
+                <data android:scheme="sion" android:sspPrefix="//inscription" />
+            </intent-filter>
         </activity>
 
         <service

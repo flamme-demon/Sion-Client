@@ -307,6 +307,32 @@ enum UiAction {
     /// Ouvre ou referme le formulaire de token d'inscription.
     AdminTokenForm,
     AdminTokenSubmit,
+    /// « Inviter quelqu'un » : carte, durée, création, copie, mail, autre.
+    AdminInvite,
+    AdminInviteDuration(admin_menu::InviteDuration),
+    AdminInviteCreate,
+    AdminInviteCopy,
+    AdminInviteMail,
+    AdminInviteNew,
+    /// Demandes d'invitation des membres : relire, créer le lien, refuser.
+    AdminAsksRefresh,
+    AdminAskLink(String),
+    AdminAskRefuse(String),
+    AdminAskRefuseCancel,
+    AdminAskRefuseConfirm,
+    /// Fenêtre d'un espace, « Pas encore de compte ? » : lien créé par un
+    /// admin (créer, copier, mail, autre), ou demande d'un membre (envoyer,
+    /// copier et envoyer le lien revenu, refaire une demande).
+    SpaceInviteCreate,
+    SpaceInviteCopy,
+    SpaceInviteMail,
+    SpaceInviteAgain,
+    SpaceAskSend,
+    SpaceAskCopy,
+    SpaceAskMail,
+    SpaceAskAgain,
+    /// Formulaire de validation : espace où admettre le compte ("" : aucun).
+    AdminApproveSpace(String),
     AdminForm(FormKind, String),
     AdminRefresh,
     AdminRoomFilter(String),
@@ -688,6 +714,8 @@ enum UiAction {
     JoinSelected,
     /// Ouvrir la fenêtre d'espace sur l'onglet demandé : (espace, onglet).
     SpaceDialog(String, String),
+    /// « Inviter quelqu'un sans compte » : onglet Membres, bloc en tête.
+    SpaceNewcomer(String),
     /// Ouvrir « Choisir des salons » pour cet espace.
     SpaceBrowse(String),
     /// Cocher/décocher un réglage de création de salon d'espace.
@@ -2183,6 +2211,7 @@ impl SionApp {
             }
         }
         if self.admin_event(&event) {
+            self.asks_sync_ready(window);
             cx.notify();
             return;
         }
@@ -2220,6 +2249,14 @@ impl SionApp {
                 _ => false,
             };
         if admin_form_response && matches!(&event, Event::Completed { .. }) {
+            // Compte validé dans un espace : l'invitation utilisée pour cet
+            // espace n'est plus proposée.
+            if let Some(o) = self.overlay.as_ref().filter(|o| {
+                matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) && !o.room.is_empty()
+            }) {
+                let (space, user) = (o.room.clone(), o.target.clone());
+                self.invite_admitted(&space, &user);
+            }
             self.admin_refresh();
         }
         // Fixtures never open a Matrix session. Only local appearance/media
@@ -2670,6 +2707,7 @@ impl SionApp {
                 if !resumed {
                     self.saved_session = false;
                 }
+                self.open_deferred_invitation(window, cx);
             }
             Event::Connection(state) => {
                 // Une reprise de session garde `restoring` vrai pendant
@@ -2703,6 +2741,7 @@ impl SionApp {
                     // enregistrée (si elle existait) vient d'être effacée.
                     self.session_ouverte = false;
                 }
+                self.open_deferred_invitation(window, cx);
                 if matches!(state, EtatConnexion::Deconnecte) && !deconnecte_avant {
                     self.onboarding = None;
                     self.pending_onboarding = None;
@@ -3581,9 +3620,12 @@ impl SionApp {
                     self.board_scope = None;
                 }
                 // Inscription refusée : pas d'assistant, mot de passe oublié.
-                if self.login_busy && !self.session_ouverte {
+                let message = if self.login_busy && !self.session_ouverte {
                     self.pending_onboarding = None;
-                }
+                    login::auth_error_text(message)
+                } else {
+                    message
+                };
                 self.restoring = false;
                 self.login_busy = false;
                 let failed_remove_device = self.overlay.as_ref().is_some_and(|overlay| {
@@ -4478,6 +4520,29 @@ impl SionApp {
             }
             UiAction::AdminTokenForm => self.open_token_form(window, cx),
             UiAction::AdminTokenSubmit => self.submit_token_form(cx),
+            UiAction::AdminInvite => self.toggle_invite(window, cx),
+            UiAction::AdminInviteDuration(duration) => self.set_invite_duration(duration, cx),
+            UiAction::AdminInviteCreate => self.create_invite(window, cx),
+            UiAction::AdminInviteCopy => self.copy_invite(admin_menu::InviteSlot::Admin, cx),
+            UiAction::AdminInviteMail => self.mail_invite(admin_menu::InviteSlot::Admin, cx),
+            UiAction::AdminInviteNew => self.new_invite(window, cx),
+            UiAction::AdminAsksRefresh => {
+                self.asks_read();
+                cx.notify();
+            }
+            UiAction::AdminAskLink(request) => self.ask_link(request, cx),
+            UiAction::AdminAskRefuse(request) => self.ask_refuse(request, window, cx),
+            UiAction::AdminAskRefuseCancel => self.ask_refuse_cancel(cx),
+            UiAction::AdminAskRefuseConfirm => self.ask_refuse_confirm(cx),
+            UiAction::SpaceInviteCreate => self.space_invite_create(window, cx),
+            UiAction::SpaceInviteCopy => self.copy_invite(admin_menu::InviteSlot::Space, cx),
+            UiAction::SpaceInviteMail => self.mail_invite(admin_menu::InviteSlot::Space, cx),
+            UiAction::SpaceInviteAgain => self.space_invite_again(window, cx),
+            UiAction::SpaceAskSend => self.ask_send(cx),
+            UiAction::SpaceAskCopy => self.ask_copy(cx),
+            UiAction::SpaceAskMail => self.ask_mail(cx),
+            UiAction::SpaceAskAgain => self.ask_again(cx),
+            UiAction::AdminApproveSpace(space) => self.approve_space(space, cx),
             UiAction::AdminForm(k, target) => self.open_admin_form(k, target, window, cx),
             UiAction::AdminRefresh => self.admin_refresh(),
             UiAction::AdminRoomFilter(k) => self.admin_set_filter(k),
@@ -4861,6 +4926,12 @@ impl SionApp {
             }
             UiAction::SpaceDialog(espace, onglet) => {
                 self.open_space_dialog(espace, spaces::SpaceTab::parse(&onglet), window, cx);
+            }
+            UiAction::SpaceNewcomer(espace) => {
+                self.open_space_dialog(espace, spaces::SpaceTab::Members, window, cx);
+                if let Some(dialog) = &mut self.space_dialog {
+                    dialog.newcomer_first = true;
+                }
             }
             UiAction::SpaceBrowse(espace) => {
                 self.open_space_browse(espace);

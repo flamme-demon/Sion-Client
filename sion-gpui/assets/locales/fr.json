@@ -1131,6 +1131,29 @@
         "suspend": "Suspendre le compte",
         "resume": "Réactiver le compte",
         "note": "Un admin gère les inscriptions, les salons et les comptes du serveur. Suspendre empêche le compte de se connecter et d'écrire, sans rien supprimer ; Réactiver le rétablit."
+      },
+      "invite": {
+        "title": "Inviter quelqu'un",
+        "open": "Créer une invitation",
+        "close": "Fermer",
+        "explanation": "Un lien et un QR code qui servent à créer un seul compte sur ce serveur. Envoie-les par mail ou par message, ou montre le QR code.",
+        "duration": "Le lien reste valable",
+        "day": "1 jour",
+        "week": "7 jours",
+        "month": "30 jours",
+        "onceHelp": "Le lien sert pour un seul compte. Une fois le délai passé, Sion le révoque à ta prochaine visite dans Administration sur cet appareil.",
+        "create": "Créer le lien",
+        "creating": "Création…",
+        "ready": "Invitation prête",
+        "validUntil": "Valable jusqu'au {{date}}, pour un seul compte.",
+        "copy": "Copier le lien",
+        "copied": "Lien copié",
+        "mail": "Envoyer par mail",
+        "another": "Nouvelle invitation",
+        "scanHint": "Sur téléphone, le QR code se scanne avec l'appareil photo ou depuis Sion. Le lien ouvre l'inscription avec le serveur et l'invitation déjà remplis.",
+        "failed": "Le serveur n'a pas renvoyé de token. Réessaie, ou regarde la liste des tokens plus bas.",
+        "mailSubject": "Invitation sur Sion ({{server}})",
+        "mailBody": "Salut !\n\nVoici une invitation pour créer ton compte Sion sur {{server}}. Elle sert pour un seul compte et reste valable jusqu'au {{date}} :\n{{link}}\n\nSi Sion est installée, le lien l'ouvre directement ; sinon, la page propose de la télécharger.\n\nÀ bientôt sur Sion !"
       }
     },
     "login": {
@@ -1202,7 +1225,12 @@
       "afterApproval": "Une fois validé, tu rejoins l'Espace du serveur et ses salons communs. Tu peux fermer Sion en attendant.",
       "logout": "Se déconnecter",
       "waitingTitle": "Ton compte attend sa validation",
-      "waitingBody": "Le compte {{address}} attend qu'un admin de {{server}} l'accepte. Tu pourras entrer dans les salons dès qu'il l'aura fait."
+      "waitingBody": "Le compte {{address}} attend qu'un admin de {{server}} l'accepte. Tu pourras entrer dans les salons dès qu'il l'aura fait.",
+      "invitationDate": "{{day}} {{month}}",
+      "invitationUntil": "Invitation pour {{server}}, valable jusqu'au {{date}} et pour un seul compte.",
+      "invitationOnce": "Invitation pour {{server}}. Elle sert pour un seul compte.",
+      "invitationSpent": "Cette invitation ne vaut plus",
+      "invitationSpentHint": "Elle a déjà servi, a expiré ou a été révoquée. Demande un nouveau lien à un admin de {{server}}."
     },
     "links": {
       "unsupported": "Sion ne sait pas ouvrir ce lien : ce n’est ni un salon ni un espace.",
@@ -1210,7 +1238,8 @@
       "pendingAlias": "Après ta connexion, Sion ouvrira {{address}}.",
       "pendingRoom": "Après ta connexion, Sion ouvrira le salon partagé sur {{server}}.",
       "pendingAny": "Après ta connexion, Sion ouvrira le salon partagé.",
-      "forget": "Oublier ce lien"
+      "forget": "Oublier ce lien",
+      "invitationSignedIn": "Ce lien sert à créer un compte sur {{server}}. Une session est déjà ouverte ici : transmets-le à la personne invitée."
     },
     "downloads": {
       "title": "Téléchargements",
@@ -1351,6 +1380,45 @@
     "spaces": {
       "autoJoined_one": "1 salon de « {{name}} » rejoint",
       "autoJoined_other": "{{count}} salons de « {{name}} » rejoints"
+    },
+    "asks": {
+      "title": "Demandes d'invitation",
+      "refresh": "Relire les demandes",
+      "none": "Aucune demande. Un membre demande un lien depuis la fenêtre d'un espace, onglet Membres : « Pas encore de compte ? ».",
+      "noSpace": "Sans espace",
+      "forSpace": "Pour {{space}}",
+      "createLink": "Créer le lien",
+      "creating": "Création…",
+      "refuse": "Refuser",
+      "refuseNote": "Un mot pour {{name}} (facultatif)",
+      "refuseConfirm": "Confirmer le refus",
+      "linkSentBy": "Lien envoyé par {{name}}",
+      "refusedBy": "Refusée par {{name}}",
+      "validity": "Le lien créé reste valable {{duration}} (durée choisie dans « Inviter quelqu'un ») et pour un seul compte. Il revient au membre dans son salon de demandes.",
+      "body": "{{name}} demande une invitation pour l'espace {{space}}.",
+      "bodyNoSpace": "{{name}} demande une invitation sur {{server}}.",
+      "roomName": "Demandes d'invitation · {{name}}",
+      "replyBody": "Voici le lien d'invitation, valable jusqu'au {{date}} et pour un seul compte : {{link}}",
+      "refusedBody": "Demande d'invitation refusée.",
+      "refusedBodyNote": "Demande d'invitation refusée : {{note}}",
+      "newcomerTitle": "Pas encore de compte sur {{server}} ?",
+      "adminHint": "Crée un lien d'invitation : il sert pour un seul compte, reste valable {{duration}} et mène à cet espace une fois le compte validé.",
+      "adminCreate": "Créer un lien d'invitation",
+      "spaceReady": "Lien prêt pour cet espace",
+      "memberHint": "Seuls les admins du serveur créent les liens. Ta demande leur arrive dans un salon privé, et le lien revient ici.",
+      "note": "Un mot pour les admins (facultatif)",
+      "send": "Demander un lien aux admins",
+      "sending": "Envoi…",
+      "pending": "Demande envoyée le {{date}}, en attente d'un admin.",
+      "ready": "Ton lien est prêt",
+      "readyBy": "Créé par {{name}}. Envoie-le à la personne : il sert pour un seul compte.",
+      "refused": "Demande refusée par {{name}}.",
+      "refusedNote": "Demande refusée par {{name}} : « {{note}} »",
+      "again": "Nouvelle demande",
+      "noContacts": "Ton serveur ne publie aucun contact admin : demande un lien directement à un admin.",
+      "expired": "Le lien reçu a expiré.",
+      "admitSpace": "Espace où l'admettre",
+      "admitSuggested": "Proposé : une invitation pour cet espace vient de servir."
     }
   }
 }

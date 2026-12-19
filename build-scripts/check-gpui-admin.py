@@ -970,6 +970,7 @@ def english(window, process, log, destination):
     f.wait(lambda: state()["token_summary"] == "The token will be valid for a single registration.", "Single-use summary missing (EN)")
     assert state()["token_mode"] == "once"
     f.capture("en-token-form")
+    ensure_visible("admin-token-cancel")
     f.click("admin-token-cancel")
     f.wait(lambda: not state()["token_form"], "Token form did not close (EN)")
     for _ in range(3):

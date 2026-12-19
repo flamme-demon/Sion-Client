@@ -12,6 +12,7 @@ import type { UtilisateurAnnuaire } from "../../services/matrixCore";
 import { UserAvatar } from "./UserAvatar";
 import { ChoixLogoEspace } from "./ChoixLogoEspace";
 import { InvitationEspace } from "./InvitationEspace";
+import { PasEncoreDeCompte } from "./PasEncoreDeCompte";
 import { ConservationPanel } from "./ConservationPanel";
 import { ParcourirSalonsEspace } from "./ParcourirSalonsEspace";
 import { DepartEspace } from "./DepartEspace";
@@ -54,6 +55,7 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
   const adhesion = espace?.membership;
   const [onglet, setOnglet] = useState<"creer" | "rejoindre">("rejoindre");
   const rubrique = useEspacesStore((s) => s.rubrique);
+  const nouveauVenu = useEspacesStore((s) => s.nouveauVenu);
   const [nom, setNom] = useState(vue === "gerer" ? espace?.name ?? "" : "");
   const [nomModifie, setNomModifie] = useState(false);
   const [sujet, setSujet] = useState(vue === "gerer" ? espace?.topic ?? "" : "");
@@ -152,6 +154,10 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
   });
   const invitesEspace = espace?.membership === "invite";
   const enfants = hierarchie.filter((r) => r.room_id !== espaceId && r.room_type !== "m.space");
+  // « Pas encore de compte ? » est ouvert à tous les membres : un admin du
+  // serveur y crée le lien, les autres le demandent aux admins.
+  const pasEncoreDeCompte = espaceId && !invitesEspace
+    ? <section><PasEncoreDeCompte espaceId={espaceId} espaceNom={espace?.name ?? ""} /></section> : null;
   const changerRubrique = (id: RubriqueEspace) => {
     useEspacesStore.getState().ouvrir("gerer", id); setConfirmerDepart(false);
     const contenu = dialog.current?.querySelector<HTMLElement>('.sion-espaces-contenu');
@@ -260,7 +266,7 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
               <div className="sion-espaces-actions"><button type="submit">{t("spaces.link")}</button></div></form></section></>}
         </>}
         {rubrique === "bibliotheque" && <BibliothequeEspace espaceId={espaceId} onBusyChange={(busy) => { enCours.current = busy; setOccupe(busy); }} />}
-        {rubrique === "membres" && <><section><div className="sion-espaces-titre-liste"><h3>{t("spaces.members")}</h3>
+        {rubrique === "membres" && <>{nouveauVenu && pasEncoreDeCompte}<section><div className="sion-espaces-titre-liste"><h3>{t("spaces.members")}</h3>
           <button type="button" aria-label={t("spaces.refreshMembers")} onClick={() => void action(actualiser)}><RefreshIcon />{t("spaces.refresh")}</button></div>
           <div className="sion-espaces-liste">{membres.map((m) => <div className="sion-espaces-ligne" key={m.userId}><span>{m.displayName ?? m.userId}<small>{m.userId}</small></span>
           {gestion ? <select aria-label={t("spaces.roleFor", { user: m.displayName ?? m.userId })} value={m.powerLevel >= 100 ? 100 : m.powerLevel >= 50 ? 50 : 0} disabled={!Number.isFinite(m.powerLevel)} onChange={(e) => void action(async () => { const echecs = await espaces.changerRoleEspace(espaceId, m.userId, Number(e.target.value)); await actualiser(); if (echecs.length) throw new Error(t("spaces.rolePartial", { count: echecs.length })); })}>
@@ -287,6 +293,7 @@ function FenetreEspaces({ vue, espaceId }: { vue: "ajouter" | "gerer"; espaceId:
             await action(async () => { await inviteUser(espaceId, utilisateur); envoyee = true; setInfo(t("spaces.invited")); });
             return envoyee;
           }} /></section>}
+        {rubrique === "membres" && !nouveauVenu && pasEncoreDeCompte}
           </div>
         </div>
       </>}

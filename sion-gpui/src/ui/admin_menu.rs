@@ -2,7 +2,10 @@
 //! window itself (navigation and sections) lives in `window`.
 use super::*;
 
+mod asks;
+mod invite;
 mod window;
+pub(super) use invite::{own_server, space_address, InviteDuration, InviteSlot};
 pub(super) use window::{AccountFilter, AdminSection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,17 @@ pub(super) enum AdminRequest {
     TokenCreate,
     /// `!admin token revoke <token>`.
     TokenRevoke(String),
+    /// `!admin token issue --once` pour « Inviter quelqu'un », avec
+    /// l'échéance choisie (unix s) que Sion fera respecter, et où va le lien.
+    InviteCreate { expire: i64, target: invite::InviteTarget },
+    /// Lecture des demandes d'invitation.
+    Asks,
+    /// Demande d'invitation d'un membre.
+    AskSend,
+    /// Réponse d'un admin à une demande (son événement).
+    AskReply(String),
+    /// Révocation d'une invitation échue, sans message dans la carte.
+    InviteExpire(String),
 }
 /// Image du salon en création : nom d'origine, octets (pour le téléversement
 /// après création) et aperçu déjà décodé par la plateforme.
@@ -143,6 +157,10 @@ pub(super) struct AdminState {
     /// Dernière valeur copiée et dernier message de la carte.
     token_copied: Option<String>,
     token_notice: Option<String>,
+    /// Carte « Inviter quelqu'un ».
+    pub(super) invite: invite::InviteState,
+    /// Demandes d'invitation des membres.
+    pub(super) asks: asks::AskState,
     /// Image choisie pour le salon en cours de création.
     pub(super) form_avatar: Option<FormAvatar>,
     /// Avis d'inscription déjà comptés, et date de départ du suivi.
@@ -993,6 +1011,15 @@ impl SionApp {
         self.admin.tokens_loading = false;
         self.admin.generation += 1;
         for (id, r) in std::mem::take(&mut self.admin.requests) {
+            // Liens et demandes d'invitation servent aussi la fenêtre d'un
+            // espace : leur réponse est attendue même fenêtre fermée.
+            if matches!(
+                r,
+                AdminRequest::InviteCreate { .. } | AdminRequest::Asks | AdminRequest::AskSend | AdminRequest::AskReply(_)
+            ) {
+                self.admin.requests.insert(id, r);
+                continue;
+            }
             if matches!(r, AdminRequest::Read(_)) {
                 self.backend.dispatch(Action::CancelAdmin(id));
             }
@@ -1068,6 +1095,7 @@ impl SionApp {
             self.admin_read(r);
         }
         self.admin_tokens_read();
+        self.asks_read();
         let generation = self.admin.generation;
         cx.spawn_in(window, async move |view, cx| {
             let mut tick = 0u32;
@@ -1221,6 +1249,24 @@ impl SionApp {
                 }
                 return true;
             }
+            // La fenêtre d'un espace crée des liens et lit les demandes
+            // sans Administration ouverte.
+            AdminRequest::InviteCreate { expire, target } => {
+                self.invite_created(result, expire, target);
+                return true;
+            }
+            AdminRequest::Asks => {
+                self.asks_loaded(result);
+                return true;
+            }
+            AdminRequest::AskSend => {
+                self.ask_sent(result);
+                return true;
+            }
+            AdminRequest::AskReply(request) => {
+                self.ask_replied(request, result);
+                return true;
+            }
             _ => {}
         }
         if !self.admin.open {
@@ -1269,6 +1315,7 @@ impl SionApp {
                             self.admin.tokens.is_empty() && !token_list_reports_empty(&reply);
                         self.admin.tokens_raw = false;
                         self.admin.tokens_reply = Some(reply);
+                        self.revoke_expired_invitations();
                     }
                     Err(e) => {
                         self.admin.tokens_error = Some(e);
@@ -1328,6 +1375,24 @@ impl SionApp {
                         }
                     }
                     Err(e) => self.admin.token_form_error = Some(e),
+                }
+            }
+            // Traitées avant le filtre « fenêtre ouverte » (voir plus haut).
+            AdminRequest::InviteCreate { .. }
+            | AdminRequest::Asks
+            | AdminRequest::AskSend
+            | AdminRequest::AskReply(_) => {}
+            AdminRequest::InviteExpire(token) => {
+                self.admin.token_busy = false;
+                if result.is_ok() {
+                    self.admin.tokens.retain(|seen| seen.token != token);
+                    #[cfg(debug_assertions)]
+                    let preview = self.preview_mode;
+                    #[cfg(not(debug_assertions))]
+                    let preview = false;
+                    if !preview {
+                        self.admin_tokens_read();
+                    }
                 }
             }
             AdminRequest::Live { .. } | AdminRequest::Suspension(_) => {}
@@ -1472,7 +1537,7 @@ impl SionApp {
                     .join("preview-admin-token-action.json"),
                 &serde_json::to_vec(&json!({ "command": command })).unwrap_or_default(),
             );
-            let data = if matches!(request, AdminRequest::TokenCreate) {
+            let data = if matches!(request, AdminRequest::TokenCreate | AdminRequest::InviteCreate { .. }) {
                 json!({ "reply": "New registration token issued: `previewToken42`. Never expires." })
             } else {
                 json!({ "reply": "Token revoked successfully." })
@@ -1847,7 +1912,16 @@ impl SionApp {
             return;
         }
         let create = matches!(k, FormKind::CreateRoom);
+        let approve = matches!(k, FormKind::AdminAccount("approve"));
         self.open_form(k, target, window, cx);
+        // Une invitation pour un espace vient de servir : la validation le
+        // propose plutôt que l'espace actif.
+        if approve {
+            if let (Some(space), Some(o)) = (self.invite_suggestion(), self.overlay.as_mut()) {
+                o.room = space.clone();
+                o.data["suggested_space"] = json!(space);
+            }
+        }
         if create {
             self.admin.form_avatar = None;
             if let Some(o) = &mut self.overlay {
@@ -2529,6 +2603,11 @@ impl SionApp {
             if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount(_))) {
                 fields = fields.child(self.caption(t("gpui.adminConfirmAccount")));
             }
+            if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) {
+                if let Some(choice) = self.approve_space_choice(&o.room, o.data["suggested_space"].as_str(), busy, cx) {
+                    fields = fields.child(choice);
+                }
+            }
         }
         if let Some(e) = &o.error {
             fields = fields.child(
@@ -2609,7 +2688,7 @@ impl SionApp {
             "tokens_state":if !self.admin.tokens.is_empty(){"limited"}else if self.admin.tokens_unknown{"unknown"}else if self.admin.tokens_reply.is_some(){"open"}else{"unknown"},
             "tokens_unknown":self.admin.tokens_unknown,"tokens_raw":self.admin.tokens_raw,"tokens_loading":self.admin.tokens_loading,"tokens_error":self.admin.tokens_error,"tokens_reply":self.admin.tokens_reply,
             "token_form":self.admin.token_form.is_some(),"token_mode":self.admin.token_mode.key(),"token_summary":self.admin.token_summary,"token_notice":self.admin.token_notice,"token_copied":self.admin.token_copied,"token_confirm":self.admin.token_confirm,"token_busy":self.admin.token_busy,"token_form_error":self.admin.token_form_error,
-            "form_avatar":self.admin.form_avatar.as_ref().map(|a|a.name.clone()),
+            "form_avatar":self.admin.form_avatar.as_ref().map(|a|a.name.clone()),"invite":self.invite_status(),"asks":self.asks_status(),
             // Preuve d'occlusion : la molette dans une fenêtre admin ne doit
             // pas déplacer le fil derrière, alors que le panneau défile seul.
             "chat_top":self.list.logical_scroll_top().item_ix,

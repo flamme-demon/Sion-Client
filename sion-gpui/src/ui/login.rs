@@ -23,34 +23,18 @@ pub(super) enum Regime {
 }
 
 impl Regime {
-    /// Étapes que `CoeurMatrix::inscrire` sait franchir sans autre saisie.
-    const KNOWN: [&'static str; 2] = ["m.login.registration_token", "m.login.dummy"];
+    /// Étapes que `CoeurMatrix::inscrire` sait franchir sans autre saisie,
+    /// en plus du token. Le choix de la suite est commun avec Android
+    /// (`sion_matrix::mode_inscription`).
+    const KNOWN: [&'static str; 1] = [sion_matrix::ETAPE_FACTICE];
 
     pub(super) fn from_flows(flows: &Value, disabled: bool) -> Self {
-        if disabled {
-            return Self::Closed;
+        match sion_matrix::mode_inscription(flows, disabled, &Self::KNOWN).regime {
+            sion_matrix::RegimeInscription::Libre => Self::Open,
+            sion_matrix::RegimeInscription::Jeton => Self::Token,
+            sion_matrix::RegimeInscription::Fermee => Self::Closed,
+            sion_matrix::RegimeInscription::NonPrise => Self::Unsupported,
         }
-        let flows = flows.as_array().map(Vec::as_slice).unwrap_or_default();
-        if flows.is_empty() {
-            return Self::Closed;
-        }
-        let mut token = false;
-        for flow in flows {
-            let stages: Vec<&str> = flow["stages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            if !stages.iter().all(|stage| Self::KNOWN.contains(stage)) {
-                continue;
-            }
-            if !stages.contains(&"m.login.registration_token") {
-                return Self::Open;
-            }
-            token = true;
-        }
-        if token { Self::Token } else { Self::Unsupported }
     }
 
     #[cfg(debug_assertions)]
@@ -145,6 +129,12 @@ pub(super) struct LoginState {
     /// validation du compte.
     held_onboarding: Option<onboarding::HeldPassword>,
     held_name: Option<String>,
+    /// Invitation reçue par lien : serveur et token pré-remplis. Elle ne
+    /// vaut que tant que le champ du serveur la désigne encore.
+    pub invitation: Option<sion_matrix::Invitation>,
+    /// Invitation reçue pendant la reprise de la session : on ne sait pas
+    /// encore si un compte est ouvert sur cet appareil.
+    deferred_invitation: Option<sion_matrix::Invitation>,
 }
 
 impl LoginState {
@@ -173,6 +163,8 @@ impl LoginState {
             suspension_checked: false,
             held_onboarding: None,
             held_name: None,
+            invitation: None,
+            deferred_invitation: None,
         }
     }
 
@@ -220,6 +212,11 @@ impl LoginState {
             "awaiting_check": self.awaiting_check,
             "suspension_checked": self.suspension_checked,
             "held_name": self.held_name,
+            "invitation": self.invitation.as_ref().map(|invitation| json!({
+                "server": invitation.serveur,
+                "space": invitation.espace,
+                "expire": invitation.expire,
+            })),
         })
     }
 }
@@ -243,6 +240,23 @@ pub(super) fn valid_localpart(localpart: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._=-/+".contains(c))
 }
 
+/// Refus du serveur à l'inscription : le code Matrix devient une phrase
+/// (textes partagés avec Android). Un autre message reste tel quel.
+pub(super) fn auth_error_text(message: String) -> String {
+    let code = message
+        .split(|c: char| !(c.is_ascii_uppercase() || c == '_'))
+        .find(|mot| mot.starts_with("M_") && mot.len() > 2);
+    let cle = match code {
+        Some("M_USER_IN_USE") => "auth.errorUsernameExists",
+        Some("M_INVALID_USERNAME") => "auth.errorInvalidUsername",
+        Some("M_INVALID_TOKEN") => "auth.errorInvalidToken",
+        Some("M_EXCLUSIVE") => "auth.errorExclusive",
+        Some("M_WEAK_PASSWORD") => "auth.errorWeakPassword",
+        _ => return message,
+    };
+    t(cle).to_owned()
+}
+
 /// Nom du serveur tel qu'on le montre : sans schéma ni barre finale.
 pub(super) fn server_label(raw: &str) -> String {
     raw.trim()
@@ -250,6 +264,14 @@ pub(super) fn server_label(raw: &str) -> String {
         .trim_start_matches("http://")
         .trim_end_matches('/')
         .to_owned()
+}
+
+/// Échéance d'une invitation, en jour et mois (« 25 déc. »).
+pub(super) fn invitation_date(seconds: i64) -> Option<String> {
+    use chrono::Datelike;
+    let date = chrono::DateTime::from_timestamp(seconds, 0)?.with_timezone(&chrono::Local);
+    let month = t("gpui.shortMonths").split('|').nth(date.month0() as usize)?.to_owned();
+    Some(t_args("gpui.login.invitationDate", &[("day", date.day().to_string()), ("month", month)]))
 }
 
 impl SionApp {
@@ -273,6 +295,61 @@ impl SionApp {
 
     fn login_server(&self, cx: &App) -> String {
         server_label(&self.server.read(cx).value())
+    }
+
+    /// Invitation encore désignée par le champ du serveur.
+    fn current_invitation(&self, cx: &App) -> Option<&sion_matrix::Invitation> {
+        let server = self.login_server(cx);
+        self.login
+            .invitation
+            .as_ref()
+            .filter(|invitation| invitation.serveur.eq_ignore_ascii_case(&server))
+    }
+
+    /// La reprise de la session est terminée : l'invitation reçue entre-temps
+    /// est ouverte, ou signalée si un compte est déjà ouvert.
+    pub(super) fn open_deferred_invitation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.restoring
+            && let Some(invitation) = self.login.deferred_invitation.take()
+        {
+            self.open_invitation(invitation, window, cx);
+        }
+    }
+
+    /// Lien d'invitation reçu : l'inscription s'ouvre, serveur et token
+    /// remplis. Une session déjà ouverte n'est pas quittée pour autant :
+    /// le lien est fait pour quelqu'un d'autre.
+    pub(super) fn open_invitation(
+        &mut self,
+        invitation: sion_matrix::Invitation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.restoring {
+            self.login.deferred_invitation = Some(invitation);
+            return;
+        }
+        if self.compte().is_some() || self.session_ouverte || self.login.holds_screen() {
+            self.set_error(t_args("gpui.links.invitationSignedIn", &[("server", invitation.serveur)]));
+            cx.notify();
+            return;
+        }
+        if self.login_busy {
+            return;
+        }
+        log::info!("[Sion][inscription] invitation reçue pour {}", invitation.serveur);
+        self.register = true;
+        self.login.step = Step::Invitation;
+        self.login.token_check = TokenCheck::Idle;
+        self.login.tried = false;
+        self.login.server_edit = false;
+        self.error = None;
+        let (server, token) = (invitation.serveur.clone(), invitation.jeton.clone());
+        self.server.update(cx, |input, cx| input.set_value(server, window, cx));
+        self.registration_token.update(cx, |input, cx| input.set_value(token, window, cx));
+        self.login.invitation = Some(invitation);
+        self.ensure_server_probe(cx);
+        cx.notify();
     }
 
     /// Sonde le serveur saisi, une fois la frappe posée (450 ms) : le volet
@@ -378,10 +455,33 @@ impl SionApp {
             // attend la validation du compte.
             self.login.awaiting_check = true;
             self.login.held_onboarding = onboarding;
+            self.keep_invitation_space();
         } else if let Some(password) = onboarding {
             self.open_onboarding(password, window, cx);
         }
         self.request_suspension_check(window, cx);
+    }
+
+    /// Compte créé par une invitation qui mène à un espace : l'espace
+    /// devient le lien en attente, ouvert (rejoint, ou demandé) une fois le
+    /// compte validé. Un admin l'y a peut-être déjà fait entrer.
+    fn keep_invitation_space(&mut self) {
+        let Some(invitation) = &self.login.invitation else {
+            return;
+        };
+        let (Some(space), Some(server)) = (&invitation.espace, admin_menu::own_server(self.user_id())) else {
+            return;
+        };
+        if !invitation.serveur.eq_ignore_ascii_case(&server) {
+            return;
+        }
+        let link = admin_menu::space_address(space, &server);
+        self.incoming_links.pending = Some(incoming_links::PendingLink {
+            link,
+            received_at: chrono::Utc::now().timestamp_millis(),
+        });
+        self.incoming_links.save(&self.backend.directory);
+        log::info!("[Sion][inscription] espace de l'invitation gardé pour après la validation");
     }
 
     fn request_suspension_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1271,7 +1371,45 @@ impl SionApp {
                 hint.map(|h| h.relative().child(self.record_bounds("register-regime"))),
             )
             .into_any_element()];
-        if regime == Some(Regime::Closed) {
+        let invitation = self.current_invitation(cx).cloned();
+        // Le serveur n'offre l'étape du token que tant qu'un token valide
+        // existe : fermé malgré une invitation, c'est elle qui ne vaut plus.
+        let invitation_spent = invitation.as_ref().is_some_and(|invitation| {
+            regime == Some(Regime::Closed) || invitation.expiree(chrono::Utc::now().timestamp())
+        });
+        if let Some(invitation) = invitation.as_ref().filter(|_| !invitation_spent) {
+            let text = match invitation.expire.and_then(invitation_date) {
+                Some(date) => t_args(
+                    "gpui.login.invitationUntil",
+                    &[("server", invitation.serveur.clone()), ("date", date)],
+                ),
+                None => t_args("gpui.login.invitationOnce", &[("server", invitation.serveur.clone())]),
+            };
+            rows.push(
+                div()
+                    .relative()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(12.))
+                    .bg(p.secondary_container)
+                    .text_color(p.text)
+                    .text_size(px(12.))
+                    .line_height(relative(1.45))
+                    .child(div().pt(px(1.)).child(Icon::new(IconName::Check).size(px(16.)).text_color(p.green)))
+                    .child(div().flex_1().min_w_0().child(text))
+                    .child(self.record_bounds("register-invitation"))
+                    .into_any_element(),
+            );
+        }
+        if regime == Some(Regime::Closed) || invitation_spent {
+            let (title, hint) = if invitation_spent {
+                (t("gpui.login.invitationSpent"), t_args("gpui.login.invitationSpentHint", &[("server", server.clone())]))
+            } else {
+                (t("gpui.login.regimeClosed"), t_args("gpui.login.regimeClosedHint", &[("server", server.clone())]))
+            };
             rows.push(
                 div()
                     .relative()
@@ -1293,8 +1431,8 @@ impl SionApp {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("gpui.login.regimeClosed")))
-                            .child(t_args("gpui.login.regimeClosedHint", &[("server", server)])),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(hint),
                     )
                     .child(self.record_bounds("register-closed"))
                     .into_any_element(),
@@ -1328,6 +1466,7 @@ impl SionApp {
         }
         let checking = self.login.token_check == TokenCheck::Checking;
         let ready = match regime {
+            _ if invitation_spent => false,
             Some(Regime::Open) => true,
             Some(Regime::Token) => !token_value.is_empty() && !checking,
             _ => false,
@@ -1613,7 +1752,7 @@ fn preview_probe(server: &str) -> Probe {
 
 #[cfg(test)]
 mod tests {
-    use super::{Regime, localpart, server_label, valid_localpart};
+    use super::{Regime, auth_error_text, localpart, server_label, valid_localpart};
     use serde_json::json;
 
     #[test]
@@ -1628,6 +1767,16 @@ mod tests {
         assert_eq!(Regime::from_flows(&mixed, false), Regime::Token);
         assert_eq!(Regime::from_flows(&token, true), Regime::Closed);
         assert_eq!(Regime::from_flows(&json!([]), false), Regime::Closed);
+    }
+
+    #[test]
+    fn sign_up_refusals_become_sentences() {
+        let pris = auth_error_text("M_USER_IN_USE Username is not available.".into());
+        assert_eq!(pris, crate::i18n::t("auth.errorUsernameExists"));
+        let jeton = auth_error_text("M_INVALID_TOKEN Invalid registration token".into());
+        assert_eq!(jeton, crate::i18n::t("auth.errorInvalidToken"));
+        assert_eq!(auth_error_text("connexion refusée".into()), "connexion refusée");
+        assert_eq!(auth_error_text("M_FORBIDDEN Invalid password".into()), "M_FORBIDDEN Invalid password");
     }
 
     #[test]

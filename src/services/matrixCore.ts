@@ -391,6 +391,63 @@ export const changerBanniere = async (fichier: File | null) =>
 
 /** Étapes d'inscription (`getRegistrationFlows`), sans session. */
 export const etapesInscription = (serveur: string) => invoquer<RegistrationFlowInfo>("matrix_etapes_inscription", { serveur });
+/** Sonde d'inscription : serveur joignable et mode retenu d'après toutes ses
+ *  suites d'étapes (logique commune avec l'ordinateur,
+ *  sion-matrix/src/inscription.rs). */
+export interface SondeInscription {
+  joignable: boolean;
+  logiciel: string | null;
+  regime: "libre" | "jeton" | "fermee" | "nonPrise";
+  etapes: string[];
+  params: Record<string, unknown>;
+}
+export const sonderInscription = (serveur: string) => invoquer<SondeInscription>("matrix_sonder_inscription", { serveur });
+/** Le token vaut-il encore ? `null` : pas vérifiable, l'inscription tranchera. */
+export const jetonInscriptionValide = (serveur: string, jeton: string) =>
+  invoquer<boolean | null>("matrix_jeton_inscription_valide", { serveur, jeton });
+/** Invitation à créer un compte (lien de la page Sion, `sion:`, QR code). */
+export interface Invitation {
+  serveur: string;
+  jeton: string;
+  espace?: string;
+  expire?: number;
+}
+export const lireInvitation = (texte: string) => invoquer<Invitation | null>("matrix_lire_invitation", { texte });
+/** Lien de la page Sion pour une invitation (format de sion-matrix). */
+export const lienInvitation = (invitation: Invitation) => invoquer<string>("matrix_lien_invitation", { invitation });
+
+/** Réponse d'un admin à une demande d'invitation : un lien, ou un refus. */
+export interface ReponseDemande {
+  par: string;
+  ts: number;
+  lien?: string;
+  expire?: number;
+  note?: string;
+}
+/** Demande d'invitation d'un membre (sion-matrix › demandes). */
+export interface DemandeInvitation {
+  salon: string;
+  event_id: string;
+  auteur: string;
+  ts: number;
+  espace?: string;
+  espace_nom?: string;
+  note?: string;
+  reponse?: ReponseDemande;
+}
+/** Demandes des salons de demandes rejoints, et contacts admin publiés. */
+export const demandesInvitation = () =>
+  invoquer<{ requests: DemandeInvitation[]; contacts: string[] }>("matrix_demandes_invitation");
+/** Envoie une demande aux admins publiés ; `corps` et `nomSalon` déjà traduits. */
+export const demanderInvitation = (corps: string, nomSalon: string, espace?: string, espaceNom?: string, note?: string) =>
+  invoquer<{ room: string; event: string }>("matrix_demander_invitation", {
+    corps, nomSalon, espace: espace ?? null, espaceNom: espaceNom ?? null, note: note ?? null,
+  });
+/** Répond à une demande : le lien créé (et son échéance), ou un refus. */
+export const repondreDemande = (salon: string, demande: string, corps: string, lien?: string, expire?: number, note?: string) =>
+  invoquer<string>("matrix_repondre_demande", {
+    salon, demande, corps, lien: lien ?? null, expire: expire ?? null, note: note ?? null,
+  });
 /** Inscription puis connexion comme nouvel appareil (`registerUser` + `login`). */
 export const inscrire = (serveur: string, identifiant: string, motDePasse: string, jeton?: string, captcha?: string) =>
   invoquer<void>("matrix_inscrire", { serveur, identifiant, motDePasse, jeton: jeton ?? null, captcha: captcha ?? null });

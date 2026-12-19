@@ -514,7 +514,7 @@ impl SionApp {
     }
 
     /// Légende en capitales avec des contrôles à droite (actualiser, créer).
-    fn admin_caption_row(&self, caption: String, right: Vec<AnyElement>) -> Div {
+    pub(super) fn admin_caption_row(&self, caption: String, right: Vec<AnyElement>) -> Div {
         let p = self.palette;
         div()
             .flex()
@@ -943,7 +943,7 @@ impl SionApp {
         None
     }
 
-    fn admin_avatar(&self, id: &str, faded: bool) -> Div {
+    pub(super) fn admin_avatar(&self, id: &str, faded: bool) -> Div {
         let p = self.palette;
         div()
             .flex_shrink_0()
@@ -960,7 +960,7 @@ impl SionApp {
             .child(initial(id))
     }
 
-    fn admin_chip(&self, label: &str, bg: Hsla, fg: Hsla) -> Div {
+    pub(super) fn admin_chip(&self, label: &str, bg: Hsla, fg: Hsla) -> Div {
         div()
             .flex_shrink_0()
             .px(px(6.))
@@ -1167,6 +1167,8 @@ impl SionApp {
         if let Some(banner) = self.admin_regime_banner(cx) {
             column = column.child(banner);
         }
+        column = column.child(self.admin_invite_section(cx));
+        column = column.child(self.admin_asks_section(cx));
 
         // Inscriptions en attente : liste virtualisée, six lignes visibles.
         let indices: Vec<_> = self

@@ -7,6 +7,24 @@ import { useAdminStore } from "./useAdminStore";
 import { mirrorSessionToAppData } from "../services/sessionPersist";
 import { moteurRust } from "../services/moteur";
 import { viderCachesRendusMessages } from "../utils/cacheRendusMessages";
+import { sonderInscription, type SondeInscription } from "../services/matrixCore";
+
+/** Moteur JS : même règle que `mode_inscription` (sion-matrix) — la première
+ *  suite que Sion sait mener, une suite sans token avant une suite à token. */
+function modeDepuisFlows(info: RegistrationFlowInfo): SondeInscription {
+  const connues = ["m.login.dummy", "m.login.recaptcha"];
+  const base = { joignable: true, logiciel: null, params: info.params ?? {} };
+  if (info.disabled || !info.flows?.length) return { ...base, regime: "fermee", etapes: [] };
+  let avecToken: string[] | null = null;
+  for (const suite of info.flows) {
+    const etapes = suite.stages ?? [];
+    if (!etapes.every((e) => e === "m.login.registration_token" || connues.includes(e))) continue;
+    if (!etapes.includes("m.login.registration_token")) return { ...base, regime: "libre", etapes };
+    avecToken ??= etapes;
+  }
+  return avecToken ? { ...base, regime: "jeton", etapes: avecToken } : { ...base, regime: "nonPrise", etapes: [] };
+}
+let sondeCourante = 0;
 
 const STORAGE_KEY = "sion_auth_credentials";
 /** Moteur Rust : clé distincte, sans jeton (il reste dans le cœur), jamais
@@ -41,6 +59,8 @@ interface AuthState {
   isRegistering: boolean;
   recoveryKey: string | null; // Temporary, NOT persisted
   registrationFlows: RegistrationFlowInfo | null;
+  /** Mode d'inscription du serveur saisi (logique commune avec l'ordinateur). */
+  inscription: SondeInscription | null;
   isLoadingFlows: boolean;
   isSuspended: boolean;
   /** Moteur Rust : le trousseau du système n'a pas rendu la session (verrouillé,
@@ -124,6 +144,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isRegistering: false,
   recoveryKey: null,
   registrationFlows: null,
+  inscription: null,
   isLoadingFlows: false,
   isSuspended: false,
   keyringUnavailable: false,
@@ -246,12 +267,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   fetchRegistrationFlows: async (homeserver) => {
-    set({ isLoadingFlows: true, registrationFlows: null });
+    // Une sonde plus ancienne que la saisie ne s'affiche plus.
+    const ticket = ++sondeCourante;
+    set({ isLoadingFlows: true, registrationFlows: null, inscription: null });
     try {
-      const flows = await matrixService.getRegistrationFlows(homeserver);
-      set({ registrationFlows: flows, isLoadingFlows: false });
+      const inscription = moteurRust()
+        ? await sonderInscription(homeserver)
+        : modeDepuisFlows(await matrixService.getRegistrationFlows(homeserver));
+      if (ticket !== sondeCourante) return;
+      set({
+        inscription,
+        registrationFlows: { flows: [{ stages: inscription.etapes }], params: inscription.params, session: "", disabled: inscription.regime === "fermee" },
+        isLoadingFlows: false,
+      });
     } catch {
-      set({ registrationFlows: null, isLoadingFlows: false });
+      if (ticket !== sondeCourante) return;
+      // Pas de réponse : le serveur est injoignable, pas « fermé ».
+      set({
+        registrationFlows: null,
+        inscription: { joignable: false, logiciel: null, regime: "fermee", etapes: [], params: {} },
+        isLoadingFlows: false,
+      });
     }
   },
 

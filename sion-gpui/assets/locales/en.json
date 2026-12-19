@@ -1131,6 +1131,29 @@
         "suspend": "Suspend account",
         "resume": "Reactivate account",
         "note": "An admin manages the server's registrations, rooms and accounts. Suspending stops the account from signing in and writing without deleting anything; Reactivate restores it."
+      },
+      "invite": {
+        "title": "Invite someone",
+        "open": "Create an invitation",
+        "close": "Close",
+        "explanation": "A link and a QR code that create a single account on this server. Send them by email or message, or show the QR code.",
+        "duration": "The link stays valid for",
+        "day": "1 day",
+        "week": "7 days",
+        "month": "30 days",
+        "onceHelp": "The link works for a single account. Once the time is up, Sion revokes it the next time you open Administration on this device.",
+        "create": "Create the link",
+        "creating": "Creating…",
+        "ready": "Invitation ready",
+        "validUntil": "Valid until {{date}}, for a single account.",
+        "copy": "Copy the link",
+        "copied": "Link copied",
+        "mail": "Send by email",
+        "another": "New invitation",
+        "scanHint": "On a phone, scan the QR code with the camera or from Sion. The link opens sign-up with the server and the invitation already filled in.",
+        "failed": "The server did not return a token. Try again, or check the token list below.",
+        "mailSubject": "Invitation to Sion ({{server}})",
+        "mailBody": "Hi!\n\nHere is an invitation to create your Sion account on {{server}}. It works for a single account and stays valid until {{date}}:\n{{link}}\n\nIf Sion is installed, the link opens it directly; otherwise the page offers to download it.\n\nSee you on Sion!"
       }
     },
     "login": {
@@ -1202,7 +1225,12 @@
       "afterApproval": "Once approved, you join the server's Space and its shared rooms. You can close Sion in the meantime.",
       "logout": "Sign out",
       "waitingTitle": "Your account is waiting for approval",
-      "waitingBody": "The account {{address}} is waiting for an admin of {{server}} to accept it. You can enter the rooms as soon as they do."
+      "waitingBody": "The account {{address}} is waiting for an admin of {{server}} to accept it. You can enter the rooms as soon as they do.",
+      "invitationDate": "{{month}} {{day}}",
+      "invitationUntil": "Invitation to {{server}}, valid until {{date}} and for a single account.",
+      "invitationOnce": "Invitation to {{server}}. It works for a single account.",
+      "invitationSpent": "This invitation is no longer valid",
+      "invitationSpentHint": "It has already been used, has expired or was revoked. Ask an admin of {{server}} for a new link."
     },
     "links": {
       "unsupported": "Sion can’t open this link: it is neither a room nor a space.",
@@ -1210,7 +1238,8 @@
       "pendingAlias": "Once you’re signed in, Sion will open {{address}}.",
       "pendingRoom": "Once you’re signed in, Sion will open the room shared on {{server}}.",
       "pendingAny": "Once you’re signed in, Sion will open the shared room.",
-      "forget": "Forget this link"
+      "forget": "Forget this link",
+      "invitationSignedIn": "This link creates an account on {{server}}. A session is already open here: pass it on to the person you invited."
     },
     "downloads": {
       "title": "Downloads",
@@ -1351,6 +1380,45 @@
     "spaces": {
       "autoJoined_one": "Joined 1 room in “{{name}}”",
       "autoJoined_other": "Joined {{count}} rooms in “{{name}}”"
+    },
+    "asks": {
+      "title": "Invitation requests",
+      "refresh": "Reload requests",
+      "none": "No requests. Members ask for a link from a space's window, Members tab: “No account yet?”.",
+      "noSpace": "No space",
+      "forSpace": "For {{space}}",
+      "createLink": "Create the link",
+      "creating": "Creating…",
+      "refuse": "Decline",
+      "refuseNote": "A word for {{name}} (optional)",
+      "refuseConfirm": "Confirm",
+      "linkSentBy": "Link sent by {{name}}",
+      "refusedBy": "Declined by {{name}}",
+      "validity": "The link stays valid for {{duration}} (as chosen in “Invite someone”) and for a single account. It goes back to the member in their request room.",
+      "body": "{{name}} is asking for an invitation to the space {{space}}.",
+      "bodyNoSpace": "{{name}} is asking for an invitation to {{server}}.",
+      "roomName": "Invitation requests · {{name}}",
+      "replyBody": "Here is the invitation link, valid until {{date}} and for a single account: {{link}}",
+      "refusedBody": "Invitation request declined.",
+      "refusedBodyNote": "Invitation request declined: {{note}}",
+      "newcomerTitle": "No account on {{server}} yet?",
+      "adminHint": "Create an invitation link: it works for a single account, stays valid for {{duration}} and leads to this space once the account is approved.",
+      "adminCreate": "Create an invitation link",
+      "spaceReady": "Link ready for this space",
+      "memberHint": "Only the server's admins create links. Your request reaches them in a private room, and the link comes back here.",
+      "note": "A word for the admins (optional)",
+      "send": "Ask the admins for a link",
+      "sending": "Sending…",
+      "pending": "Request sent on {{date}}, waiting for an admin.",
+      "ready": "Your link is ready",
+      "readyBy": "Created by {{name}}. Send it to the person: it works for a single account.",
+      "refused": "Request declined by {{name}}.",
+      "refusedNote": "Request declined by {{name}}: “{{note}}”",
+      "again": "New request",
+      "noContacts": "Your server publishes no admin contact: ask an admin for a link directly.",
+      "expired": "The link you received has expired.",
+      "admitSpace": "Space to admit them to",
+      "admitSuggested": "Suggested: an invitation for this space was just used."
     }
   }
 }

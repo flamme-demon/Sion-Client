@@ -4,6 +4,8 @@ import { SettingsIcon, ArrowLeftIcon } from "../icons";
 import { AdminStats } from "../admin/AdminStats";
 import { PendingUsers } from "../admin/PendingUsers";
 import { RegistrationTokens } from "../admin/RegistrationTokens";
+import { InviterQuelquun } from "../admin/InviterQuelquun";
+import { DemandesInvitation } from "../admin/DemandesInvitation";
 import { AdminActions } from "../admin/AdminActions";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useAppStore } from "../../stores/useAppStore";
@@ -15,6 +17,8 @@ export function AdminPanel() {
   const toggleAdmin = useAppStore((s) => s.toggleAdmin);
   const panelRef = useRef<HTMLDivElement>(null);
   const [dialogueOuvert, setDialogueOuvert] = useState(false);
+  // Une invitation créée relit la liste des tokens.
+  const [relectureTokens, setRelectureTokens] = useState(0);
   // Click-outside-to-close — disabled on mobile (full-screen overlay, has its own back button)
   useClickOutside(panelRef, toggleAdmin, !isMobile && !dialogueOuvert);
 
@@ -56,7 +60,9 @@ export function AdminPanel() {
         <div style={{ display: 'flex', flexDirection: 'column', padding: '0 12px', gap: 8 }}>
           <AdminActions onDialogueChange={setDialogueOuvert} />
           <PendingUsers />
-          <RegistrationTokens />
+          <InviterQuelquun onCree={() => setRelectureTokens((n) => n + 1)} />
+          <DemandesInvitation onCree={() => setRelectureTokens((n) => n + 1)} />
+          <RegistrationTokens relecture={relectureTokens} />
           <AdminStats />
         </div>
       </div>
@@ -85,6 +91,9 @@ export function AdminPanel() {
       <div style={{ display: 'flex', flexDirection: 'column', padding: '0 12px', gap: 8 }}>
         <AdminActions onDialogueChange={setDialogueOuvert} />
         <PendingUsers />
+        <InviterQuelquun onCree={() => setRelectureTokens((n) => n + 1)} />
+        <DemandesInvitation onCree={() => setRelectureTokens((n) => n + 1)} />
+        <RegistrationTokens relecture={relectureTokens} />
         <AdminStats />
       </div>
     </div>

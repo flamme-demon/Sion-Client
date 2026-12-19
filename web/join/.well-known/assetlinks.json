@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sion.client",
+      "sha256_cert_fingerprints": [
+        "1B:43:B5:F1:1F:07:BA:15:60:FF:C6:92:9C:32:5C:89:09:EB:E4:EC:25:BD:78:59:FB:20:CB:EC:50:3F:CE:1E"
+      ]
+    }
+  }
+]

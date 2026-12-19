@@ -31,6 +31,10 @@ class MainActivity : TauriActivity() {
    *  notification, réponse tapée dedans). */
   private val enAttente = ArrayList<String>()
   private var rejeuEnCours = false
+  /** Liens d'invitation à confier à la page (`window.__SION_LIEN__`), posé
+   *  même sans session : c'est l'écran d'inscription qui les attend. */
+  private val liensEnAttente = ArrayList<String>()
+  private var rejeuLiensEnCours = false
 
   // Le pont `__SION__` doit être posé AVANT le chargement de la page : un
   // objet ajouté ensuite n'apparaît qu'au chargement suivant. Posé par un
@@ -69,7 +73,10 @@ class MainActivity : TauriActivity() {
     SionNatif.initialiser(applicationContext)
     // Avant Tauri aussi : son module de notifications lit l'intention au
     // chargement, quand la page n'écoute pas encore.
-    if (savedInstanceState == null) reprendreNotificationInterface(intent)
+    if (savedInstanceState == null) {
+      reprendreNotificationInterface(intent)
+      transmettreLien(intent)
+    }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     vivante = true
@@ -89,6 +96,7 @@ class MainActivity : TauriActivity() {
         if (webView != null) {
           cachedWebView = webView
           rejouer()
+          rejouerLiens()
         } else {
           window.decorView.postDelayed(this, 200)
         }
@@ -182,6 +190,50 @@ class MainActivity : TauriActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     handleNotificationIntent(intent)
+    transmettreLien(intent)
+  }
+
+  /**
+   * Invitation à créer un compte : `https://join.sionchat.fr/inscription#…`
+   * (App Links, `web/join/.well-known/assetlinks.json`) ou
+   * `sion:inscription?…`. La page la lit par le cœur Rust, qui refuse tout
+   * autre lien. Jamais journalisée : son token crée un compte.
+   */
+  private fun transmettreLien(intent: Intent?) {
+    if (intent == null || depuisRecentes(intent) || intent.action != Intent.ACTION_VIEW) return
+    val lien = intent.dataString ?: return
+    val donnees = intent.data ?: return
+    val pageSion = donnees.scheme == "https" && donnees.host == "join.sionchat.fr" && donnees.path == "/inscription"
+    if (!pageSion && donnees.scheme != "sion") return
+    android.util.Log.i("SionLien", "invitation reçue (${donnees.scheme})")
+    liensEnAttente.add(lien)
+    rejouerLiens()
+  }
+
+  private fun rejouerLiens() {
+    val webView = cachedWebView ?: return
+    if (rejeuLiensEnCours || liensEnAttente.isEmpty()) return
+    rejeuLiensEnCours = true
+    var attempts = 0
+    val poller = object : Runnable {
+      override fun run() {
+        attempts++
+        webView.evaluateJavascript("typeof window.__SION_LIEN__ === 'function' ? 'ready' : 'no'") { result ->
+          if (result.contains("ready")) {
+            for (lien in liensEnAttente) webView.evaluateJavascript("window.__SION_LIEN__(${JSONObject.quote(lien)})", null)
+            liensEnAttente.clear()
+            rejeuLiensEnCours = false
+          } else if (attempts < 60) {
+            webView.postDelayed(this, 1000)
+          } else {
+            android.util.Log.w("SionLien", "page jamais prête : ${liensEnAttente.size} lien(s) abandonné(s)")
+            liensEnAttente.clear()
+            rejeuLiensEnCours = false
+          }
+        }
+      }
+    }
+    webView.post(poller)
   }
 
   /** Relancé depuis les applis récentes, Android redonne l'intention

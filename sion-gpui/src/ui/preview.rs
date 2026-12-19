@@ -119,7 +119,9 @@ impl SionApp {
             })
             .detach();
         }
-        if scenario.starts_with("parity-spaces") {
+        // Les scénarios d'administration ouvrent aussi la fenêtre d'un
+        // espace (« Pas encore de compte ? » des invitations).
+        if scenario.starts_with("parity-spaces") || scenario.starts_with("parity-admin-") {
             let command = self.backend.directory.join("preview-spaces-command.json");
             cx.spawn_in(window, async move |view, cx| {
                 loop {

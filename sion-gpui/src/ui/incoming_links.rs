@@ -51,7 +51,7 @@ impl IncomingLinks {
         }
     }
 
-    fn save(&self, directory: &std::path::Path) {
+    pub(super) fn save(&self, directory: &std::path::Path) {
         match &self.pending {
             Some(pending) => {
                 if let Ok(bytes) = serde_json::to_vec(pending) {
@@ -142,6 +142,13 @@ impl SionApp {
     }
 
     fn accept_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Invitation à créer un compte : jamais gardée sur disque ni écrite
+        // dans un journal, elle porte un token d'inscription.
+        if let Some(invitation) = sion_matrix::lire_invitation(&link) {
+            self.log_preview_link(&format!("invitation:{}", invitation.serveur), "invitation");
+            self.open_invitation(invitation, window, cx);
+            return;
+        }
         if crate::backend::adresse_espace(&link).is_err() {
             self.log_preview_link(&link, "rejected");
             self.set_error(t("gpui.links.unsupported").to_owned());

@@ -822,6 +822,97 @@ pub mod commandes {
         serde_json::to_value(sion_matrix::CoeurMatrix::etapes_inscription(&serveur).await).map_err(|e| e.to_string())
     }
 
+    /// Écran d'inscription : serveur joignable, et mode d'inscription d'après
+    /// toutes ses suites d'étapes (logique commune avec l'ordinateur, qui ne
+    /// sait pas afficher le captcha).
+    #[tauri::command]
+    pub async fn matrix_sonder_inscription(serveur: String) -> Result<serde_json::Value, String> {
+        let sonde = sion_matrix::CoeurMatrix::sonder_serveur(&serveur).await;
+        let mode = sion_matrix::mode_inscription(
+            &sonde.etapes.flows,
+            sonde.etapes.disabled,
+            &[sion_matrix::ETAPE_FACTICE, sion_matrix::ETAPE_CAPTCHA],
+        );
+        Ok(serde_json::json!({
+            "joignable": sonde.joignable,
+            "logiciel": sonde.logiciel,
+            "regime": mode.regime,
+            "etapes": mode.etapes,
+            "params": sonde.etapes.params,
+        }))
+    }
+
+    /// Le token vaut-il encore ? `None` : pas vérifiable ici, l'inscription
+    /// tranchera.
+    #[tauri::command]
+    pub async fn matrix_jeton_inscription_valide(serveur: String, jeton: String) -> Result<Option<bool>, String> {
+        Ok(sion_matrix::CoeurMatrix::jeton_inscription_valide(&serveur, &jeton).await.ok())
+    }
+
+    /// Invitation à créer un compte lue dans un lien (page Sion, `sion:`, QR).
+    #[tauri::command]
+    pub fn matrix_lire_invitation(texte: String) -> Option<sion_matrix::Invitation> {
+        sion_matrix::lire_invitation(&texte)
+    }
+
+    /// Lien de la page Sion pour une invitation créée par un admin.
+    #[tauri::command]
+    pub fn matrix_lien_invitation(invitation: sion_matrix::Invitation) -> Result<String, String> {
+        if !sion_matrix::jeton_valide(&invitation.jeton) {
+            return Err("token d'inscription invalide".into());
+        }
+        Ok(invitation.lien())
+    }
+
+    /// Demandes d'invitation des salons de demandes rejoints, et contacts
+    /// admin publiés par le serveur (vides s'ils sont illisibles).
+    #[tauri::command]
+    pub async fn matrix_demandes_invitation() -> Result<serde_json::Value, String> {
+        let coeur = coeur()?;
+        let (demandes, contacts) = tokio::join!(coeur.demandes_invitation(), coeur.contacts_admin_serveur());
+        let contacts = contacts.unwrap_or_else(|e| {
+            log::warn!("[Sion][invitation] contacts du serveur illisibles : {e}");
+            Vec::new()
+        });
+        Ok(serde_json::json!({ "requests": demandes.map_err(erreur)?, "contacts": contacts }))
+    }
+
+    /// Demande d'invitation d'un membre aux admins de son serveur.
+    #[tauri::command]
+    pub async fn matrix_demander_invitation(
+        corps: String,
+        nom_salon: String,
+        espace: Option<String>,
+        espace_nom: Option<String>,
+        note: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let (salon, evenement) = coeur()?
+            .demander_invitation(&corps, &nom_salon, espace.as_deref(), espace_nom.as_deref(), note.as_deref())
+            .await
+            .map_err(erreur)?;
+        log::info!("[Sion][invitation] demande envoyée aux admins du serveur");
+        Ok(serde_json::json!({ "room": salon, "event": evenement }))
+    }
+
+    /// Réponse d'un admin : le lien créé, ou un refus (`lien` absent).
+    #[tauri::command]
+    pub async fn matrix_repondre_demande(
+        salon: String,
+        demande: String,
+        corps: String,
+        lien: Option<String>,
+        expire: Option<i64>,
+        note: Option<String>,
+    ) -> Result<String, String> {
+        let refus = lien.is_none();
+        let evenement = coeur()?
+            .repondre_demande(&salon, &demande, &corps, lien.as_deref(), expire, note.as_deref())
+            .await
+            .map_err(erreur)?;
+        log::info!("[Sion][invitation] demande {} : {salon}", if refus { "refusée" } else { "lien envoyé" });
+        Ok(evenement)
+    }
+
     #[tauri::command]
     pub async fn matrix_inscrire(serveur: String, identifiant: String, mot_de_passe: String, jeton: Option<String>, captcha: Option<String>) -> Result<(), String> {
         coeur()?.inscrire(&serveur, &identifiant, &mot_de_passe, jeton.as_deref(), captcha.as_deref()).await.map_err(erreur)
@@ -1429,6 +1520,54 @@ pub mod commandes {
 
     #[tauri::command]
     pub async fn matrix_etapes_inscription(_serveur: String) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_sonder_inscription(_serveur: String) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_jeton_inscription_valide(_serveur: String, _jeton: String) -> Result<Option<bool>, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub fn matrix_lire_invitation(_texte: String) -> Option<serde_json::Value> {
+        None
+    }
+
+    #[tauri::command]
+    pub fn matrix_lien_invitation(_invitation: serde_json::Value) -> Result<String, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_demandes_invitation() -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_demander_invitation(
+        _corps: String,
+        _nom_salon: String,
+        _espace: Option<String>,
+        _espace_nom: Option<String>,
+        _note: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_repondre_demande(
+        _salon: String,
+        _demande: String,
+        _corps: String,
+        _lien: Option<String>,
+        _expire: Option<i64>,
+        _note: Option<String>,
+    ) -> Result<String, String> {
         Err(INACTIF.into())
     }
 

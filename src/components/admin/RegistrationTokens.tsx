@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { sendAdminCommand } from "../../services/adminCommandService";
+import { revoquerInvitationsEchues } from "../../services/invitationsEmises";
 
 /**
  * Extract token identifiers from the bot's `!admin token list` response.
@@ -43,7 +44,7 @@ function hasTokens(extracted: string[]): boolean {
   return extracted.length > 0;
 }
 
-export function RegistrationTokens() {
+export function RegistrationTokens({ relecture = 0 }: { relecture?: number }) {
   const { t } = useTranslation();
   const [response, setResponse] = useState<string | null>(null);
   const [tokens, setTokens] = useState<string[]>([]);
@@ -54,7 +55,9 @@ export function RegistrationTokens() {
     setLoading(true);
     setError(null);
     try {
-      const raw = await sendAdminCommand("!admin token list");
+      let raw = await sendAdminCommand("!admin token list");
+      // Invitations échues créées ici : révoquées, puis la liste est relue.
+      if (await revoquerInvitationsEchues(extractTokens(raw))) raw = await sendAdminCommand("!admin token list");
       setResponse(raw);
       setTokens(extractTokens(raw));
     } catch (err) {
@@ -68,7 +71,7 @@ export function RegistrationTokens() {
 
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, relecture]);
 
   const hasAnyTokens = response !== null && hasTokens(tokens);
 

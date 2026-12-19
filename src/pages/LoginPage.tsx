@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { useAuthStore } from "../stores/useAuthStore";
+import { useMatrixStore } from "../stores/useMatrixStore";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { EyeIcon, EyeOffIcon } from "../components/icons";
 import { moteurRust } from "../services/moteur";
@@ -9,13 +10,18 @@ import { lireConnexionQr, type ConnexionQr } from "../services/connexionQr";
 import { ScannerQr, type QrLu } from "../components/qr/ScannerQr";
 import { SUR_ANDROID } from "../utils/plateforme";
 import { terminerDemarrage } from "../services/demarrage";
+import { jetonInscriptionValide, type Invitation } from "../services/matrixCore";
+import { lireTexteInvitation, ouvrirEspaceInvitation, retenirEspaceInvitation, useInvitationStore } from "../services/invitationEntrante";
+
+/** `https://sionchat.fr/` → `sionchat.fr` : le nom que porte une invitation. */
+const nomServeur = (adresse: string) => adresse.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "").toLowerCase();
 
 type AuthMode = "login" | "register";
 
 export function LoginPage() {
   useEffect(terminerDemarrage, []);
   const { t } = useTranslation();
-  const { login, loginJeton, register, isLoading, error, clearError, fetchRegistrationFlows, registrationFlows, isLoadingFlows, keyringUnavailable, restoreSession } = useAuthStore();
+  const { login, loginJeton, register, isLoading, error, clearError, fetchRegistrationFlows, registrationFlows, inscription, isLoadingFlows, keyringUnavailable, restoreSession } = useAuthStore();
   // Mobile sign-in using a QR code displayed by another device.
   const [scanConnexion, setScanConnexion] = useState(false);
   const [connexionQr, setConnexionQr] = useState<ConnexionQr | null>(null);
@@ -46,12 +52,61 @@ export function LoginPage() {
   const [captchaResponse, setCaptchaResponse] = useState("");
   const captchaRef = useRef<HTMLDivElement>(null);
 
-  // Detect required stages from flows
-  const requiredStages = registrationFlows?.flows?.[0]?.stages || [];
-  const needsToken = requiredStages.includes("m.login.registration_token");
+  // Mode d'inscription : toutes les suites du serveur, même règle que
+  // l'ordinateur (sion-matrix/src/inscription.rs).
+  const requiredStages = inscription?.etapes ?? [];
+  const regime = inscription?.regime;
+  const unreachable = inscription !== null && !inscription.joignable;
+  const needsToken = regime === "jeton";
   const needsCaptcha = requiredStages.includes("m.login.recaptcha");
-  const isDisabled = registrationFlows?.disabled === true;
+  const isDisabled = inscription !== null && (unreachable || regime === "fermee" || regime === "nonPrise");
   const captchaSiteKey = (registrationFlows?.params as Record<string, Record<string, string>>)?.["m.login.recaptcha"]?.public_key;
+
+  // Invitation à créer un compte : lien ouvert par Android, QR code scanné ou
+  // lien collé dans le champ du token. Elle vaut tant que le serveur saisi
+  // est le sien.
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [scanInvitation, setScanInvitation] = useState(false);
+  const [invitationErreur, setInvitationErreur] = useState<string | null>(null);
+  // Échéance jugée à la réception : la page ne reste pas ouverte des jours.
+  const [invitationEchue, setInvitationEchue] = useState(false);
+  const invitationActive = invitation && nomServeur(homeserver) === invitation.serveur ? invitation : null;
+  const invitationUsee = !!invitationActive && (invitationEchue || (regime === "fermee" && !unreachable));
+  const appliquerInvitation = useCallback((lue: Invitation) => {
+    setMode("register");
+    setHomeserver(`https://${lue.serveur}`);
+    setRegToken(lue.jeton);
+    setInvitation(lue);
+    setInvitationEchue(!!lue.expire && lue.expire * 1000 <= Date.now());
+    setInvitationErreur(null);
+    clearError();
+  }, [clearError]);
+  // Invitations ouvertes par Android, reçues avant ou pendant l'affichage.
+  useEffect(() => {
+    const prendre = (lue: Invitation | null) => {
+      if (!lue) return;
+      useInvitationStore.getState().oublier();
+      appliquerInvitation(lue);
+    };
+    queueMicrotask(() => prendre(useInvitationStore.getState().invitation));
+    return useInvitationStore.subscribe((etat) => prendre(etat.invitation));
+  }, [appliquerInvitation]);
+  const lireQrInvitation = async ({ texte }: QrLu): Promise<string | null> => {
+    const lue = await lireTexteInvitation(texte);
+    if (!lue) return t("auth.notInvitationCode");
+    appliquerInvitation(lue);
+    return null;
+  };
+  // Un lien entier collé dans le champ du token remplit le serveur aussi.
+  const changerToken = (valeur: string) => {
+    setRegToken(valeur);
+    setInvitationErreur(null);
+    if (!/inscription/i.test(valeur)) return;
+    void lireTexteInvitation(valeur).then((lue) => { if (lue) appliquerInvitation(lue); });
+  };
+  const dateInvitation = invitationActive?.expire
+    ? new Date(invitationActive.expire * 1000).toLocaleDateString(i18n.language, { day: "numeric", month: "long" })
+    : null;
 
   // Fetch flows when switching to register mode or changing homeserver
   const fetchFlowsDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -100,12 +155,26 @@ export function LoginPage() {
     clearError();
     try {
       if (mode === "register") {
+        // Le token est vérifié avant de créer le compte (comme l'ordinateur).
+        if (needsToken && moteurRust()) {
+          const valable = await jetonInscriptionValide(homeserver, regToken.trim()).catch(() => null);
+          if (valable === false) {
+            setInvitationErreur(invitationActive ? t("auth.invitationSpent") : t("auth.errorInvalidToken"));
+            return;
+          }
+        }
         await register(
           homeserver, username, password,
           displayName || undefined,
-          needsToken ? regToken : undefined,
+          needsToken ? regToken.trim() : undefined,
           needsCaptcha ? captchaResponse : undefined,
         );
+        const compte = useAuthStore.getState();
+        retenirEspaceInvitation(invitationActive, compte.credentials?.userId);
+        // Serveur sans validation déjà synchronisé : l'espace s'ouvre tout de suite.
+        if (compte.credentials && !compte.isSuspended && useMatrixStore.getState().connectionStatus === "connected") {
+          void ouvrirEspaceInvitation(compte.credentials.userId);
+        }
       } else {
         await login(homeserver, username, password);
       }
@@ -321,6 +390,14 @@ export function LoginPage() {
             </div>
           </>
         )}
+        {scanInvitation && (
+          <ScannerQr
+            titre={t("auth.scanInvitation")}
+            aide={t("auth.scanInvitationHelp")}
+            onLu={lireQrInvitation}
+            onFermer={() => setScanInvitation(false)}
+          />
+        )}
         {scanConnexion && (
           <ScannerQr
             titre={t("qr.scanLogin")}
@@ -358,6 +435,10 @@ export function LoginPage() {
               onChange={(e) => setUsername(e.target.value)}
               placeholder="neo"
               required
+              // Le clavier du téléphone mettrait une majuscule que le serveur refuse.
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               // Use standard field metadata for Android password-manager autofill.
               autoComplete={SUR_ANDROID ? "username" : "off"}
               name={SUR_ANDROID ? "username" : "sion-identity"}
@@ -405,25 +486,61 @@ export function LoginPage() {
                 </div>
               )}
 
-              {isDisabled && (
-                <div style={styles.errorBox}>
-                  {t("auth.errorRegistrationDisabled")}
+              {invitationActive && !invitationUsee && (
+                <div style={styles.noticeBox}>
+                  {dateInvitation
+                    ? t("auth.invitationUntil", { server: invitationActive.serveur, date: dateInvitation })
+                    : t("auth.invitationOnce", { server: invitationActive.serveur })}
                 </div>
               )}
 
-              {needsToken && (
+              {invitationUsee ? (
+                <div style={styles.errorBox}>
+                  <strong>{t("auth.invitationSpent")}</strong>
+                  <div>{t("auth.invitationSpentHint", { server: invitationActive?.serveur ?? "" })}</div>
+                </div>
+              ) : isDisabled && (
+                <div style={styles.errorBox}>
+                  {unreachable
+                    ? t("auth.errorServerUnreachable")
+                    : regime === "nonPrise"
+                      ? t("auth.registrationUnsupported")
+                      : t("auth.errorRegistrationDisabled")}
+                </div>
+              )}
+
+              {needsToken && !invitationUsee && (
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>{t("auth.registrationToken")}</label>
                   <input
                     style={styles.input}
                     type="text"
                     value={regToken}
-                    onChange={(e) => setRegToken(e.target.value)}
-                    placeholder={t("auth.registrationTokenPlaceholder")}
+                    onChange={(e) => changerToken(e.target.value)}
+                    placeholder={t("auth.registrationTokenOrLink")}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                   />
+                  {!invitationActive && (
+                    <div style={{ fontSize: 12, lineHeight: 1.45, color: "var(--color-on-surface-variant)", margin: "8px 4px 0" }}>
+                      {t("auth.invitationNeeded")}
+                    </div>
+                  )}
+                  {SUR_ANDROID && moteurRust() && !invitationActive && (
+                    <button
+                      type="button"
+                      style={{ ...styles.submitBtn, marginTop: 12, background: "var(--color-secondary-container)", color: "var(--color-on-secondary-container)" }}
+                      onClick={() => { clearError(); setScanInvitation(true); }}
+                    >
+                      {t("auth.scanInvitation")}
+                    </button>
+                  )}
                 </div>
               )}
+
+              {invitationErreur && <div style={styles.errorBox}>{invitationErreur}</div>}
 
               {needsCaptcha && captchaSiteKey && (
                 <div style={{ ...styles.fieldGroup, display: "flex", justifyContent: "center" }}>
@@ -436,7 +553,7 @@ export function LoginPage() {
           <button
             type="submit"
             style={styles.submitBtn}
-            disabled={isLoading || (mode === "register" && isDisabled) || (mode === "register" && isLoadingFlows)}
+            disabled={isLoading || (mode === "register" && (isDisabled || invitationUsee || isLoadingFlows))}
           >
             {isLoading && <span style={styles.spinner} />}
             {isLoading

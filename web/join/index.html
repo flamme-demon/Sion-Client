@@ -68,6 +68,52 @@
     </aside>
   </section>
 
+  <section class="invite" id="signup" hidden>
+    <article class="card target" aria-live="polite">
+      <div class="head">
+        <div class="mono big" id="signup-mono" aria-hidden="true"></div>
+        <div class="names">
+          <h1 data-t="signupTitle">Une invitation pour créer ton compte</h1>
+          <p class="addr"><span id="signup-server"></span></p>
+        </div>
+      </div>
+      <ul class="facts" id="signup-facts"></ul>
+      <p class="note warn" id="signup-note" hidden></p>
+
+      <div class="night">
+        <div class="night-head">
+          <img src="logo.webp" alt="" width="52" height="52">
+          <div><strong>Sion</strong><span id="signup-tag"></span></div>
+        </div>
+        <div class="actions">
+          <a class="btn primary" id="signup-open" href="#" data-t="signupOpen">Ouvrir l'invitation dans Sion</a>
+          <button type="button" class="btn ghost" id="signup-copy" data-t="copyLink">Copier le lien</button>
+        </div>
+        <p class="hint" id="signup-hint" hidden data-t="signupHint">Rien ne s'est ouvert ? Installe Sion, lance-le une fois, puis rouvre ce lien.</p>
+        <div class="get" data-get></div>
+      </div>
+    </article>
+
+    <aside class="card others">
+      <h2 data-t="stepsTitle">Comment ça se passe</h2>
+      <ol class="steps">
+        <li data-t="step1">Installe Sion sur ton téléphone ou ton ordinateur.</li>
+        <li data-t="step2">Ouvre l'invitation dans Sion : le serveur et le token sont déjà remplis.</li>
+        <li data-t="step3">Choisis ton nom et ton mot de passe. Un admin du serveur valide ensuite ton compte.</li>
+      </ol>
+      <div class="manual" id="signup-manual">
+        <h2 data-t="otherTitle">Avec une autre application Matrix</h2>
+        <p class="lead" data-t="otherLead">Toute application qui gère les tokens d'inscription peut créer le compte avec ces deux informations.</p>
+        <dl class="pairs">
+          <div><dt data-t="serverLabel">Serveur</dt><dd><code id="signup-server-value"></code>
+            <button type="button" class="btn sm" id="signup-copy-server" data-t="copy">Copier</button></dd></div>
+          <div><dt data-t="tokenLabel">Token d'invitation</dt><dd><code id="signup-token"></code>
+            <button type="button" class="btn sm" id="signup-copy-token" data-t="copy">Copier</button></dd></div>
+        </dl>
+      </div>
+    </aside>
+  </section>
+
   <section class="home" id="home" hidden>
     <div class="card welcome">
       <h1 data-t="homeTitle">Les invitations Sion s'ouvrent ici</h1>
@@ -92,7 +138,7 @@
 </main>
 
 <footer class="wrap foot">
-  <p data-t="privacy">Aucun suivi : ton navigateur demande l'aperçu directement au serveur du salon.</p>
+  <p id="privacy" data-t="privacy">Aucun suivi : ton navigateur demande l'aperçu directement au serveur du salon.</p>
   <p><a href="https://github.com/flamme-demon/Sion-Client" rel="noopener" data-t="source">Code source</a></p>
 </footer>
 <script src="app.js"></script>

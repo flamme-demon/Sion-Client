@@ -236,7 +236,8 @@ def exercise(window, process, log, destination, suffixe=""):
         f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée")
     geste = ouvrir_menu(ADMIN)
     print(f"menu de l'espace ouvert par {geste}", flush=True)
-    f.wait(lambda: has("space-menu-space-share-invite"), "entrée « Partager l'invitation » absente")
+    f.wait(lambda: has("space-menu-space-share-invite"), "entrée « Copier le lien de l'espace » absente")
+    f.wait(lambda: has("space-menu-space-newcomer"), "entrée « Inviter quelqu'un sans compte » absente")
     f.wait(lambda: has("space-menu-space-members"), "entrée « Membres » absente")
     f.wait(lambda: has("space-menu") and has("workspace"), "bornes du menu absentes")
     menu = f.bounds("space-menu")
@@ -263,9 +264,23 @@ def exercise(window, process, log, destination, suffixe=""):
     ouvrir_menu(INVITATION)
     assert not has("space-menu-space-members"), "« Membres » proposé pour une invitation"
     assert not has("space-menu-space-manage"), "« Gérer l'Espace » proposé pour une invitation"
+    assert not has("space-menu-space-newcomer"), "« Inviter quelqu'un sans compte » proposé pour une invitation"
     assert has("space-menu-space-view-invitation"), "« Voir l'invitation » absent"
     capture("menu-invitation")
     fermer_menu()
+
+    # 3 bis. « Inviter quelqu'un sans compte » ouvre Membres, « Pas encore de
+    # compte ? » en tête, avant la liste des membres.
+    ouvrir_menu(ADMIN)
+    f.click("space-menu-space-newcomer")
+    f.wait(lambda: has("space-tab-members") and has("space-newcomer") and has("space-members-list"),
+           "Membres sans « Pas encore de compte ? »")
+    nouveau = f.bounds("space-newcomer")
+    liste = f.bounds("space-members-list")
+    assert nouveau[1] + nouveau[3] <= liste[1], (nouveau, liste)
+    capture("newcomer-first")
+    command("close")
+    f.wait(lambda: not has("space-dialog"), "fenêtre d'espace non refermée après l'invitation sans compte")
 
     # 4. « Gérer l'Espace » ouvre la fenêtre sur Général.
     ouvrir_menu(ADMIN)

@@ -1297,6 +1297,18 @@ impl CoeurMatrix {
         captcha: Option<&str>,
     ) -> Resultat<()> {
         let base = adresse_serveur(serveur).await?;
+        let identifiant = nom_inscription(identifiant);
+        // Continuwuity consomme le token avant de vérifier le nom : un nom pris
+        // ou mal formé brûlerait l'invitation sans créer de compte. Le nom est
+        // donc vérifié d'abord, sans token (`/register/available`).
+        let disponible = matrix_sdk::reqwest::Url::parse_with_params(
+            &format!("{base}/_matrix/client/v3/register/available"),
+            &[("username", identifiant.as_str())],
+        )
+        .map_err(|e| Erreur::Autre(e.to_string()))?;
+        if let Ok(r) = http("GET", disponible.as_str(), None, None).await {
+            nom_disponible(&r)?;
+        }
         let url = format!("{base}/_matrix/client/v3/register");
         let corps = |auth: Option<Value>| {
             let mut c = json!({ "username": identifiant, "password": mot_de_passe, "inhibit_login": true });
@@ -1305,27 +1317,24 @@ impl CoeurMatrix {
             }
             c
         };
-        // Chaque étape : 200 = compte créé (s'arrêter là, sinon M_USER_IN_USE),
-        // 401 + session = étape suivante, autre chose = erreur.
         let etape = |auth: Option<Value>| {
             let url = url.clone();
             let c = corps(auth);
-            async move {
-                let r = http("POST", &url, None, Some(&c)).await?;
-                match (r.status, r.corps.get("session").and_then(Value::as_str)) {
-                    (200, _) => Ok(None),
-                    (401, Some(s)) => Ok(Some(s.to_owned())),
-                    _ => Err(Erreur::Autre(format!(
-                        "{} {}",
-                        r.corps.get("errcode").and_then(Value::as_str).unwrap_or("M_UNKNOWN"),
-                        r.corps.get("error").and_then(Value::as_str).unwrap_or("inscription refusée")
-                    ))),
-                }
-            }
+            async move { issue_etape(&http("POST", &url, None, Some(&c)).await?) }
         };
         let mut session = etape(None).await?;
         if let (Some(s), Some(j)) = (session.clone(), jeton) {
-            session = etape(Some(json!({ "type": "m.login.registration_token", "token": j, "session": s }))).await?;
+            // Refusé, le token ne passe pas à l'étape suivante : l'étape
+            // « dummy » masquerait la cause (« No flows include the supplied
+            // stage »).
+            session = etape(Some(json!({ "type": "m.login.registration_token", "token": j.trim(), "session": s })))
+                .await
+                .map_err(|e| match e {
+                    Erreur::Autre(texte) if texte.starts_with("M_FORBIDDEN") => {
+                        Erreur::Autre(format!("M_INVALID_TOKEN {}", texte.trim_start_matches("M_FORBIDDEN").trim()))
+                    }
+                    autre => autre,
+                })?;
         }
         if let (Some(s), Some(c)) = (session.clone(), captcha) {
             session = etape(Some(json!({ "type": "m.login.recaptcha", "response": c, "session": s }))).await?;
@@ -1335,7 +1344,7 @@ impl CoeurMatrix {
                 return Err(Erreur::Autre("inscription incomplète : étapes inattendues".into()));
             }
         }
-        self.connecter(serveur, identifiant, mot_de_passe).await
+        self.connecter(serveur, &identifiant, mot_de_passe).await
     }
 
     // ── Administration du serveur ────────────────────────────────────────────
@@ -1491,6 +1500,42 @@ fn logiciel_serveur(corps: &Value) -> Option<String> {
         Some(version) => format!("{nom} {version}"),
         None => nom.to_owned(),
     })
+}
+
+/// Partie locale demandée à l'inscription : « @Léa:serveur » → « léa »,
+/// « Narkow » → « narkow ». Les claviers de téléphone mettent une majuscule
+/// au début, que le serveur refuse (M_INVALID_USERNAME).
+fn nom_inscription(identifiant: &str) -> String {
+    identifiant.trim().trim_start_matches('@').split(':').next().unwrap_or_default().to_lowercase()
+}
+
+/// Réponse de `/register/available` : un refus explicite (nom pris, mal formé,
+/// réservé) arrête l'inscription avant le token ; un serveur qui ne connaît
+/// pas la route laisse l'inscription trancher.
+fn nom_disponible(r: &ReponseServeur) -> Resultat<()> {
+    match r.corps.get("errcode").and_then(Value::as_str) {
+        Some(code @ ("M_USER_IN_USE" | "M_INVALID_USERNAME" | "M_EXCLUSIVE" | "M_FORBIDDEN")) => Err(Erreur::Autre(format!(
+            "{code} {}",
+            r.corps.get("error").and_then(Value::as_str).unwrap_or("nom refusé")
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Une étape d'inscription : 200 = compte créé, 401 + session sans erreur =
+/// étape suivante. Un 401 qui porte `errcode` est une étape refusée (spec,
+/// User-Interactive Authentication) ; le reste est une erreur.
+fn issue_etape(r: &ReponseServeur) -> Resultat<Option<String>> {
+    let errcode = r.corps.get("errcode").and_then(Value::as_str);
+    match (r.status, r.corps.get("session").and_then(Value::as_str), errcode) {
+        (200, _, _) => Ok(None),
+        (401, Some(session), None) => Ok(Some(session.to_owned())),
+        _ => Err(Erreur::Autre(format!(
+            "{} {}",
+            errcode.unwrap_or("M_UNKNOWN"),
+            r.corps.get("error").and_then(Value::as_str).unwrap_or("inscription refusée")
+        ))),
+    }
 }
 
 fn administration_etapes(r: ReponseServeur) -> EtapesInscription {
@@ -1775,5 +1820,38 @@ mod tests {
         assert_eq!(v["type"], "m.login.password");
         assert_eq!(v["identifier"], json!({ "type": "m.id.user", "user": "@a:hs" }));
         assert_eq!(v["session"], "s1");
+    }
+
+    fn reponse(status: u16, corps: Value) -> ReponseServeur {
+        ReponseServeur { status, corps }
+    }
+
+    #[test]
+    fn le_nom_d_inscription_est_en_minuscules_sans_serveur() {
+        assert_eq!(nom_inscription(" Narkowmob "), "narkowmob");
+        assert_eq!(nom_inscription("@Lea:sionchat.fr"), "lea");
+    }
+
+    #[test]
+    fn un_nom_refuse_arrete_l_inscription_avant_le_token() {
+        assert!(nom_disponible(&reponse(200, json!({ "available": true }))).is_ok());
+        for code in ["M_USER_IN_USE", "M_INVALID_USERNAME", "M_EXCLUSIVE"] {
+            let refus = nom_disponible(&reponse(400, json!({ "errcode": code, "error": "non" })));
+            assert!(matches!(refus, Err(Erreur::Autre(ref t)) if t.starts_with(code)), "{code}");
+        }
+        // Route inconnue ou limite de débit : l'inscription tranchera.
+        assert!(nom_disponible(&reponse(404, json!({ "errcode": "M_UNRECOGNIZED" }))).is_ok());
+        assert!(nom_disponible(&reponse(429, json!({ "errcode": "M_LIMIT_EXCEEDED" }))).is_ok());
+    }
+
+    #[test]
+    fn une_etape_refusee_n_ouvre_pas_l_etape_suivante() {
+        assert_eq!(issue_etape(&reponse(200, json!({}))).ok(), Some(None));
+        let suite = json!({ "flows": [{ "stages": ["m.login.registration_token"] }], "session": "s" });
+        assert_eq!(issue_etape(&reponse(401, suite)).ok(), Some(Some("s".to_owned())));
+        // Token déjà servi : 401 avec session ET errcode.
+        let refus = json!({ "errcode": "M_FORBIDDEN", "error": "Invalid registration token", "session": "s", "flows": [] });
+        assert!(matches!(issue_etape(&reponse(401, refus)), Err(Erreur::Autre(t)) if t == "M_FORBIDDEN Invalid registration token"));
+        assert!(issue_etape(&reponse(403, json!({ "errcode": "M_FORBIDDEN" }))).is_err());
     }
 }

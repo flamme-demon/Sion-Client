@@ -1839,7 +1839,8 @@ impl SionApp {
 }
 
 impl SionApp {
-    /// Menu contextuel d'un espace : les trois entrées du client Tauri.
+    /// Menu contextuel d'un espace : lien de l'espace (qui a déjà un compte),
+    /// invitation sans compte, gestion et membres.
     pub(super) fn render_space_menu(
         &mut self,
         space: &str,
@@ -1858,8 +1859,8 @@ impl SionApp {
             .unwrap_or(false);
         // Le menu doit tenir dans la fenêtre : près d'un bord bas ou droit, il
         // sortait de l'écran. On le ramène à l'intérieur, marge de 8 px.
-        let largeur = px(220.);
-        let hauteur = px(if invitation { 96. } else { 132. });
+        let largeur = px(260.);
+        let hauteur = px(if invitation { 96. } else { 168. });
         let x = position.x.min(fenetre.width - largeur - px(8.)).max(px(8.));
         let y = position
             .y
@@ -1870,7 +1871,7 @@ impl SionApp {
             .absolute()
             .left(x)
             .top(y)
-            .w(px(220.))
+            .w(largeur)
             .p(px(6.))
             .rounded(px(12.))
             .border_1()
@@ -1885,7 +1886,7 @@ impl SionApp {
             (
                 "space-share-invite",
                 IconName::Send,
-                t("spaces.shareInvitation"),
+                t("spaces.copySpaceLink"),
                 UiAction::CopyInvite(identifiant.clone()),
             ),
             // Rien à gérer avant d'avoir rejoint : l'invitation s'ouvre.
@@ -1906,6 +1907,13 @@ impl SionApp {
             },
         ];
         if !invitation {
+            // Le lien de l'espace ne sert qu'à qui a déjà un compte.
+            entrees.push((
+                "space-newcomer",
+                IconName::UserPlus,
+                t("spaces.inviteWithoutAccount"),
+                UiAction::SpaceNewcomer(identifiant.clone()),
+            ));
             entrees.push((
                 "space-members",
                 IconName::Users,
@@ -1934,7 +1942,9 @@ impl SionApp {
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                             this.space_menu = None;
-                            if matches!(action, UiAction::SpaceDialog(_, _)) && !invitation {
+                            if matches!(action, UiAction::SpaceDialog(_, _) | UiAction::SpaceNewcomer(_))
+                                && !invitation
+                            {
                                 // La fenêtre vise cet espace, pas celui qui
                                 // était actif avant le clic droit.
                                 this.act(UiAction::Space(Some(action_id.clone())), window, cx);

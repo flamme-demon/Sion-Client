@@ -19,6 +19,10 @@ for font in outfit-latin outfit-latin-ext roboto-latin roboto-latin-ext; do
   cp "$root/public/fonts/$font.woff2" "$out/fonts/"
 done
 cp "$root"/public/fonts/{Outfit,Roboto}-OFL.txt "$out/fonts/"
+# App Links Android : le certificat des APK publiés (verifier-cle-android.sh)
+# autorise Sion à ouvrir directement les liens de la page.
+mkdir -p "$out/.well-known"
+cp "$root/web/join/.well-known/assetlinks.json" "$out/.well-known/"
 
 if [ "$preview" = "--preview" ]; then
   cp "$root/web/join/preview/sample.js" "$out/"
@@ -29,3 +33,7 @@ elif [ -n "$preview" ]; then
 else
   rm -f "$out/sample.js"
 fi
+
+# /inscription : invitations à créer un compte (App Links Android). GitHub
+# Pages sert inscription.html à cette adresse.
+cp "$out/index.html" "$out/inscription.html"

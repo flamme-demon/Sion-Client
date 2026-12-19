@@ -84,6 +84,7 @@ import * as matrixService from "./services/matrixService";
 import { moteurRust } from "./services/moteur";
 import { enregistrerRejoindre } from "./services/reconnexionVocale";
 import { CarteReconnexion } from "./components/sidebar/CarteReconnexion";
+import { installerLiensEntrants, ouvrirEspaceInvitation, useInvitationStore } from "./services/invitationEntrante";
 
 export default function App() {
   useEspaces();
@@ -96,9 +97,11 @@ export default function App() {
   const closeUserContextMenu = useAppStore((s) => s.closeUserContextMenu);
   const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
   const credentials = useAuthStore((s) => s.credentials);
-  const isLoading = useAuthStore((s) => s.isLoading);
   const isSuspended = useAuthStore((s) => s.isSuspended);
   const restoreSession = useAuthStore((s) => s.restoreSession);
+  // Invitations à créer un compte ouvertes par Android (MainActivity).
+  useEffect(() => installerLiensEntrants(() => useAuthStore.getState().credentials !== null), []);
+  const invitationDejaConnecte = useInvitationStore((s) => s.dejaConnecte);
   const initSync = useMatrixStore((s) => s.initSync);
   const initRust = useMatrixStore((s) => s.initRust);
   // Préchauffe les écrans paresseux peu après la connexion (le survol du
@@ -110,6 +113,11 @@ export default function App() {
   }, [credentials]);
 
   const connectionStatus = useMatrixStore((s) => s.connectionStatus);
+  // Compte créé avec une invitation à un espace : ouvert une fois validé.
+  const utilisateurConnecte = credentials?.userId;
+  useEffect(() => {
+    if (utilisateurConnecte && !isSuspended && connectionStatus === "connected") void ouvrirEspaceInvitation(utilisateurConnecte);
+  }, [utilisateurConnecte, isSuspended, connectionStatus]);
   const fetchAdminData = useAdminStore((s) => s.fetchAdminData);
   const adminInitialized = useAdminStore((s) => s.initialized);
   const isAdmin = useAdminStore((s) => s.isAdmin);
@@ -330,8 +338,10 @@ export default function App() {
     }
   }, [isAdmin, connectionStatus, startPendingListener, stopPendingListener]);
 
-  // Show loading spinner while checking session
-  if (!sessionChecked || (isLoading && !credentials)) {
+  // Roue seulement pendant la reprise de session. Une connexion ou une
+  // inscription en cours garde l'écran de connexion (son bouton attend) : le
+  // démonter effaçait mode, serveur, nom et token au premier refus.
+  if (!sessionChecked) {
     return (
       <div className="app-loading">
         <div className="app-spinner" />
@@ -422,6 +432,26 @@ export default function App() {
     }>
       <div className={`app-root${isMobile ? "" : " app-root--desktop"}`}>
         <InterfacePrete />
+        {invitationDejaConnecte && (
+          <div
+            role="status"
+            style={{
+              position: "fixed", left: 12, right: 12, top: "calc(env(safe-area-inset-top, 0px) + 12px)", zIndex: 1000,
+              display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderRadius: 16,
+              background: "var(--color-secondary-container)", color: "var(--color-on-secondary-container)",
+              fontSize: 13, lineHeight: 1.45, boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+            }}
+          >
+            <span style={{ flex: 1 }}>{t("auth.invitationSignedIn", { server: invitationDejaConnecte })}</span>
+            <button
+              type="button"
+              onClick={() => useInvitationStore.getState().oublier()}
+              style={{ border: "none", background: "transparent", color: "inherit", fontWeight: 600, fontFamily: "inherit", cursor: "pointer", padding: 8 }}
+            >
+              {t("qr.close")}
+            </button>
+          </div>
+        )}
         <GestionEspaces />
         {isMobile ? <NavigationMobile /> : <>
           {sidebarSide === "left" && <Sidebar />}

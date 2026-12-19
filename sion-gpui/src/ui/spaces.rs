@@ -138,6 +138,9 @@ pub(super) struct SpaceDialog {
     pub leave_selection: HashSet<String>,
     pub conservation_unlimited: bool,
     pub conservation_days: Entity<InputState>,
+    /// Ouverte par « Inviter quelqu'un sans compte » : l'onglet Membres
+    /// commence par « Pas encore de compte ? ».
+    pub newcomer_first: bool,
 }
 
 impl SpaceDialog {
@@ -232,6 +235,7 @@ impl SpaceDialog {
             confirm_leave: false,
             leave_with_rooms: true,
             leave_selection: HashSet::new(),
+            newcomer_first: false,
             conservation_unlimited: false,
             conservation_days,
         }
@@ -552,6 +556,9 @@ impl SionApp {
             self.space_request(SpaceRequest::Rooms);
             if tab == SpaceTab::Members {
                 self.space_request(SpaceRequest::Known);
+                if let Some(space) = self.space_dialog.as_ref().map(|dialog| dialog.space.clone()) {
+                    self.asks_open_space(&space, window, cx);
+                }
             }
         }
         cx.notify();
@@ -576,6 +583,7 @@ impl SionApp {
 
     pub(super) fn close_space_dialog(&mut self) {
         self.clear_space_bounds();
+        self.asks_release();
         self.space_dialog = None;
         self.space_browse = None;
         self.space_rooms = None;
@@ -1355,7 +1363,7 @@ impl SionApp {
     pub(super) fn space_select_tab(
         &mut self,
         tab: SpaceTab,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let change = self
@@ -1366,6 +1374,9 @@ impl SionApp {
             self.clear_space_bounds();
         }
         if let Some(dialog) = &mut self.space_dialog {
+            if change {
+                dialog.newcomer_first = false;
+            }
             dialog.tab = tab;
             dialog.status = None;
             dialog.confirm_leave = false;
@@ -1384,6 +1395,9 @@ impl SionApp {
         }
         if tab == SpaceTab::Members {
             self.space_request(SpaceRequest::Known);
+            if let Some(space) = self.space_dialog.as_ref().map(|dialog| dialog.space.clone()) {
+                self.asks_open_space(&space, window, cx);
+            }
         }
         cx.notify();
     }
@@ -2374,12 +2388,18 @@ impl SionApp {
         let overview = dialog.cached(&dialog.overview).cloned();
         let gestion = dialog.gestion();
         let choix = dialog.invite_choice.clone();
+        let nouveau_venu_devant = dialog.newcomer_first;
         let Some(overview) = overview else {
             return self.space_loading();
         };
         let membres = overview["membres"].as_array().cloned().unwrap_or_default();
         let invitations = space_pending_invitations(Some(&overview));
         let mut body = div().flex().flex_col().gap(px(12.));
+        // « Pas encore de compte ? » est ouvert à tous les membres : un admin
+        // du serveur y crée le lien, les autres le demandent aux admins.
+        if nouveau_venu_devant {
+            body = body.child(self.space_newcomer_section(space, cx));
+        }
         body = body.child(
             div()
                 .flex()
@@ -2554,6 +2574,9 @@ impl SionApp {
         body = body.child(attente);
         if gestion {
             body = body.child(self.space_invite_section(space, choix, cx));
+        }
+        if !nouveau_venu_devant {
+            body = body.child(self.space_newcomer_section(space, cx));
         }
         self.space_tab_content("members", body.into_any_element())
     }

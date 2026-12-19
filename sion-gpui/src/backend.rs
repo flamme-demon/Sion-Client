@@ -100,6 +100,10 @@ pub enum Query {
     /// Où mène un lien d'invitation (`term`) : salon, espace et adhésion,
     /// sans le rejoindre. Un alias ne se résout qu'auprès du serveur.
     LinkTarget,
+    /// Demandes d'invitation des salons de demandes rejoints (les miennes
+    /// et, pour un admin, celles des membres), et les contacts admin que
+    /// publie mon serveur.
+    InviteRequests,
 }
 
 #[derive(Clone, Debug)]
@@ -189,6 +193,10 @@ pub enum Mutation {
     /// Publier (alias non vide) ou retirer l'adresse du salon :
     /// `PUT`/`DELETE /directory/room/{alias}` puis `m.room.canonical_alias`.
     RoomAlias,
+    /// Demande d'invitation d'un membre aux admins de son serveur.
+    InviteRequest,
+    /// Réponse d'un admin à une demande : le lien créé, ou un refus.
+    InviteReply,
 }
 
 pub enum Action {
@@ -2732,6 +2740,17 @@ impl Backend {
                 let apercu = self.core.apercu_acces(&adresse.adresse, adresse.via).await?;
                 json!({ "room": apercu.id, "space": apercu.espace, "membership": apercu.adhesion })
             }
+            Query::InviteRequests => {
+                // Sans contacts publiés, le membre ne peut rien demander :
+                // l'échec de cette lecture n'empêche pas de voir les demandes.
+                let (requests, contacts) =
+                    tokio::join!(self.core.demandes_invitation(), self.core.contacts_admin_serveur());
+                let contacts = contacts.unwrap_or_else(|error| {
+                    log::warn!("[Sion][invitation] contacts du serveur illisibles : {error}");
+                    Vec::new()
+                });
+                json!({ "requests": requests?, "contacts": contacts })
+            }
         })
     }
 
@@ -3624,6 +3643,35 @@ impl Backend {
                     }
                     return Err(error.into());
                 }
+            }
+            Mutation::InviteRequest => {
+                let optional = |key: &str| Some(text(key)).filter(|value| !value.trim().is_empty());
+                let (room, event) = self
+                    .core
+                    .demander_invitation(
+                        text("body"),
+                        text("room_name"),
+                        optional("space"),
+                        optional("space_name"),
+                        optional("note"),
+                    )
+                    .await?;
+                log::info!("[Sion][invitation] demande envoyée aux admins du serveur");
+                result = json!({ "room": room, "event": event });
+            }
+            Mutation::InviteReply => {
+                let link = Some(text("link")).filter(|link| !link.is_empty());
+                let note = Some(text("note")).filter(|note| !note.trim().is_empty());
+                let event = self
+                    .core
+                    .repondre_demande(room, target, text("body"), link, fields["expire"].as_i64(), note)
+                    .await?;
+                log::info!(
+                    "[Sion][invitation] demande {} : {}",
+                    if link.is_some() { "lien envoyé" } else { "refusée" },
+                    room
+                );
+                result = json!({ "event": event });
             }
         }
         Ok(result)
