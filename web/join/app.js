@@ -1,5 +1,11 @@
 /* Page d'invitation de Sion (join.sionchat.fr).
  *
+ * Sert aussi les invitations à créer un compte, sur sa propre adresse :
+ * /inscription#serveur=…&jeton=…[&espace=…][&expire=…] (format de
+ * src-tauri/sion-matrix/src/inscription.rs). Tout est après le « # » : le
+ * token n'atteint jamais le serveur de la page. Ce chemin est le seul que
+ * l'app Android ouvre directement (App Links, .well-known/assetlinks.json).
+ *
  * Lit un lien au format de matrix.to : #/<adresse>[/<événement>]?via=…,
  * demande l'aperçu du salon à son serveur (room_summary, sans compte), puis
  * propose Sion et les autres applications Matrix. Les liens vers les autres
@@ -16,6 +22,8 @@
   const WITH_PRERELEASES = true;
   const MAX_SERVERS = 8;
   const SAMPLE = window.SION_JOIN_SAMPLE || null;
+  // inscription.html, copie de index.html servie sous /inscription.
+  const SIGNUP_PAGE = /\/inscription(?:\.html)?$/.test(location.pathname);
 
   const STRINGS = {
     fr: {
@@ -78,6 +86,28 @@
       nheko: 'Application de bureau native.',
       fractal: "L'application Matrix de GNOME.",
       neochat: "L'application Matrix de KDE.",
+      signupDoc: 'Invitation à créer un compte · Sion',
+      signupTitle: 'Une invitation pour créer ton compte',
+      signupTag: 'Crée ton compte sur {server} avec cette invitation.',
+      signupOpen: "Ouvrir l'invitation dans Sion",
+      signupOnce: 'Pour un seul compte',
+      signupUntil: "Valable jusqu'au {date}",
+      signupChecking: "Vérification de l'invitation…",
+      signupValid: 'Invitation valable',
+      signupSpent: 'Ne vaut plus',
+      signupSpentNote: 'Cette invitation a déjà servi, a expiré ou a été révoquée. Demande un nouveau lien à un admin de {server}.',
+      signupHint: "Rien ne s'est ouvert ? Installe Sion, lance-le une fois, puis rouvre ce lien. Sion peut aussi scanner le QR code de l'invitation.",
+      stepsTitle: 'Comment ça se passe',
+      step1: 'Installe Sion sur ton téléphone ou ton ordinateur.',
+      step2: "Ouvre l'invitation dans Sion : le serveur et le token sont déjà remplis.",
+      step3: 'Choisis ton nom et ton mot de passe. Un admin du serveur valide ensuite ton compte.',
+      otherTitle: 'Avec une autre application Matrix',
+      otherLead: "Toute application qui gère les tokens d'inscription peut créer le compte avec ces deux informations.",
+      serverLabel: 'Serveur',
+      tokenLabel: "Token d'invitation",
+      copy: 'Copier',
+      privacySignup: "Aucun suivi : ton navigateur demande seulement au serveur de l'invitation si elle vaut encore.",
+      badSignup: "Ce lien d'invitation est incomplet ou abîmé. Demande-le à nouveau à la personne qui te l'a envoyé.",
     },
     en: {
       docTitle: 'Sion invitation',
@@ -139,6 +169,28 @@
       nheko: 'A native desktop app.',
       fractal: 'The GNOME Matrix app.',
       neochat: 'The KDE Matrix app.',
+      signupDoc: 'Invitation to create an account · Sion',
+      signupTitle: 'An invitation to create your account',
+      signupTag: 'Create your account on {server} with this invitation.',
+      signupOpen: 'Open the invitation in Sion',
+      signupOnce: 'For a single account',
+      signupUntil: 'Valid until {date}',
+      signupChecking: 'Checking the invitation…',
+      signupValid: 'Valid invitation',
+      signupSpent: 'No longer valid',
+      signupSpentNote: 'This invitation has already been used, has expired or was revoked. Ask an admin of {server} for a new link.',
+      signupHint: "Nothing opened? Install Sion, launch it once, then open this link again. Sion can also scan the invitation's QR code.",
+      stepsTitle: 'How it works',
+      step1: 'Install Sion on your phone or computer.',
+      step2: 'Open the invitation in Sion: the server and the token are already filled in.',
+      step3: 'Choose your name and password. A server admin then approves your account.',
+      otherTitle: 'With another Matrix app',
+      otherLead: 'Any app that supports registration tokens can create the account with these two details.',
+      serverLabel: 'Server',
+      tokenLabel: 'Invitation token',
+      copy: 'Copy',
+      privacySignup: "No tracking: your browser only asks the invitation's server whether it is still valid.",
+      badSignup: 'This invitation link is incomplete or damaged. Ask the person who sent it for it again.',
     },
   };
 
@@ -197,8 +249,45 @@
     return { id, event: event || null, servers: servers.slice(0, MAX_SERVERS) };
   }
 
+  // Invitation à créer un compte : mêmes règles que lire_invitation
+  // (sion-matrix/src/inscription.rs).
+  const TOKEN = /^[A-Za-z0-9._~-]{1,64}$/;
+  function signupFrom(query) {
+    const fields = {};
+    for (const pair of query.split('&')) {
+      if (!pair) continue;
+      const i = pair.indexOf('=');
+      if (i === -1) return 'bad';
+      const key = pair.slice(0, i);
+      const raw = pair.slice(i + 1);
+      // Recopié depuis la barre d'adresse, un lien arrive souvent décodé
+      // (« ! » au lieu de « %21 ») : seuls les champs décodés sont vérifiés.
+      if (!['serveur', 'jeton', 'espace', 'expire'].includes(key) || key in fields || /\s/.test(raw)) return 'bad';
+      const value = decode(raw);
+      if (value === null) return 'bad';
+      fields[key] = value;
+    }
+    const { serveur, jeton, espace, expire } = fields;
+    if (!serveur || !SERVER.test(serveur) || !jeton || !TOKEN.test(jeton)) return 'bad';
+    // valid() : un alias a toujours son serveur, un ID v12 n'en a plus.
+    if (espace !== undefined && !(/^[!#]/.test(espace) && valid(espace))) return 'bad';
+    if (expire !== undefined && !/^\d{1,12}$/.test(expire)) return 'bad';
+    return { signup: true, server: serveur.toLowerCase(), token: jeton, space: espace || null, expire: expire === undefined ? null : Number(expire) };
+  }
+
+  const signupLink = (invite) => `${SITE}inscription#${signupQuery(invite)}`;
+
+  function signupQuery(invite) {
+    const enc = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    let q = `serveur=${enc(invite.server)}&jeton=${enc(invite.token)}`;
+    if (invite.space) q += `&espace=${enc(invite.space)}`;
+    if (invite.expire != null) q += `&expire=${invite.expire}`;
+    return q;
+  }
+
   // #/<adresse>[/<événement>]?via=a&via=b (matrix.to, join.sionchat.fr).
   function fromFragment(hash) {
+    if (SIGNUP_PAGE) return signupFrom(hash.replace(/^#/, ''));
     const rest = hash.replace(/^#\/?/, '');
     if (!rest) return null;
     const q = rest.indexOf('?');
@@ -214,12 +303,16 @@
   function fromText(text) {
     const s = text.trim();
     if (!s) return null;
+    const signup = s.startsWith(SITE) && /^inscription\/?#(.*)$/i.exec(s.slice(SITE.length));
+    if (signup) return signupFrom(signup[1]);
     for (const page of ['https://matrix.to/', 'https://www.matrix.to/', SITE]) {
       if (s.startsWith(page)) {
         const i = s.indexOf('#');
         return i === -1 ? 'bad' : fromFragment(s.slice(i));
       }
     }
+    const invitation = /^sion:(?:\/\/)?inscription\?([^#]*)$/i.exec(s);
+    if (invitation) return signupFrom(invitation[1]);
     const m = /^(?:matrix|sion):(r|roomid|u)\/([^/?#]+)(?:\/e\/([^/?#]+))?(?:\?([^#]*))?$/.exec(s);
     if (m) {
       const id = decode(m[2]);
@@ -315,6 +408,15 @@
     if (SAMPLE) return SAMPLE.profile && SAMPLE.profile.user_id === target.id ? SAMPLE.profile : Promise.reject(new Error('profil'));
     const base = await homeserver(serverOf(target.id));
     return get(`${base}/_matrix/client/v3/profile/${encodeURIComponent(target.id)}`);
+  }
+
+  // Le token vaut-il encore ? Seul le serveur de l'invitation est interrogé.
+  async function tokenValid(invite) {
+    if (SAMPLE) return SAMPLE.tokenValid !== false;
+    const base = await homeserver(invite.server);
+    const j = await get(`${base}/_matrix/client/v1/register/m.login.registration_token/validity?token=${encodeURIComponent(invite.token)}`);
+    if (!j || typeof j.valid !== 'boolean') throw new Error('validité');
+    return j.valid;
   }
 
   async function latestRelease() {
@@ -468,6 +570,42 @@
     $('elsewhere-title').textContent = t('elsewhere', { n: away.length });
   }
 
+  function renderSignup() {
+    const invite = state.target;
+    const now = Date.now() / 1000;
+    const expired = invite.expire != null && invite.expire <= now;
+    const spent = expired || state.info === false;
+    $('signup-mono').textContent = initial(invite.server);
+    $('signup-mono').style.setProperty('--h', hue(invite.server));
+    $('signup-server').textContent = invite.server;
+    $('signup-tag').textContent = t('signupTag', { server: invite.server });
+    document.title = t('signupDoc');
+
+    const facts = [h('li', { class: 'kind' }, t('signupOnce'))];
+    if (invite.expire != null && !expired) {
+      const date = new Date(invite.expire * 1000).toLocaleDateString(lang, { day: 'numeric', month: 'long' });
+      facts.push(h('li', null, t('signupUntil', { date })));
+    }
+    if (spent) facts.push(h('li', { class: 'bad' }, t('signupSpent')));
+    else if (state.info === 'wait') facts.push(h('li', { class: 'wait' }, t('signupChecking')));
+    else if (state.info === true) facts.push(h('li', { class: 'ok' }, t('signupValid')));
+    $('signup-facts').replaceChildren(...facts);
+    $('signup-note').textContent = spent ? t('signupSpentNote', { server: invite.server }) : '';
+    $('signup-note').hidden = !spent;
+    for (const id of ['signup-facts', 'signup-note']) $(id).classList.toggle('fade', state.fresh);
+    state.fresh = false;
+
+    const open = $('signup-open');
+    open.hidden = spent || platform === 'mac' || platform === 'ios';
+    open.href = `sion:inscription?${signupQuery(invite)}`;
+    $('signup-copy').hidden = spent;
+    $('signup-hint').hidden = !state.opened;
+    $('signup-hint').classList.toggle('lit', state.opened);
+    $('signup-server-value').textContent = invite.server;
+    $('signup-token').textContent = invite.token;
+    $('signup-manual').hidden = spent;
+  }
+
   function render() {
     document.documentElement.lang = lang;
     for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
@@ -479,8 +617,12 @@
     $('paste-input').placeholder = t('pastePlaceholder');
     $('home').hidden = state.view !== 'home';
     $('invite').hidden = state.view !== 'invite';
+    $('signup').hidden = state.view !== 'signup';
     $('home-error').hidden = !state.bad;
+    $('home-error').textContent = t(SIGNUP_PAGE ? 'badSignup' : 'badLink');
+    $('privacy').textContent = t(state.view === 'signup' ? 'privacySignup' : 'privacy');
     if (state.view === 'invite') renderInvite();
+    else if (state.view === 'signup') renderSignup();
     else document.title = t('docTitle');
     for (const box of document.querySelectorAll('[data-get]')) renderGet(box);
   }
@@ -494,6 +636,20 @@
     if (target === null || target === 'bad') {
       Object.assign(state, { view: 'home', bad: target === 'bad', target: null, info: null });
       render();
+      return;
+    }
+    if (target.signup) {
+      const expired = target.expire != null && target.expire <= Date.now() / 1000;
+      Object.assign(state, { view: 'signup', bad: false, target, info: expired ? null : 'wait' });
+      render();
+      if (expired) return;
+      // Pas de réponse lisible : rien n'est affirmé, Sion vérifiera.
+      tokenValid(target).then((valid) => valid, () => null).then((valid) => {
+        if (mine !== ticket) return;
+        state.info = valid;
+        state.fresh = true;
+        render();
+      });
       return;
     }
     Object.assign(state, { view: 'invite', bad: false, target, info: 'wait' });
@@ -517,7 +673,7 @@
   /* ---- Événements ---- */
 
   let openTimer;
-  $('open-sion').addEventListener('click', () => {
+  const watchOpen = () => {
     let left = false;
     const away = () => { left = true; };
     window.addEventListener('blur', away, { once: true });
@@ -526,10 +682,21 @@
     openTimer = setTimeout(() => {
       window.removeEventListener('blur', away);
       document.removeEventListener('visibilitychange', away);
-      if (left || state.view !== 'invite') return;
+      if (left || (state.view !== 'invite' && state.view !== 'signup')) return;
       state.opened = true;
       render();
     }, 1800);
+  };
+  $('open-sion').addEventListener('click', watchOpen);
+  $('signup-open').addEventListener('click', watchOpen);
+  $('signup-copy').addEventListener('click', (e) => {
+    if (state.target && state.target.signup) copy(signupLink(state.target), e.currentTarget, 'copyLink');
+  });
+  $('signup-copy-server').addEventListener('click', (e) => {
+    if (state.target && state.target.signup) copy(state.target.server, e.currentTarget, 'copy');
+  });
+  $('signup-copy-token').addEventListener('click', (e) => {
+    if (state.target && state.target.signup) copy(state.target.token, e.currentTarget, 'copy');
   });
   $('copy-link').addEventListener('click', (e) => {
     if (state.target) copy(SITE + fragment(state.target), e.currentTarget, 'copyLink');
@@ -543,6 +710,11 @@
     if (!target || target === 'bad') {
       state.bad = true;
       render();
+      return;
+    }
+    if (target.signup || SIGNUP_PAGE) {
+      // Chaque sorte de lien a sa page : on y va.
+      location.assign(target.signup ? signupLink(target) : `${SIGNUP_PAGE ? './' : ''}${fragment(target)}`);
       return;
     }
     const hash = fragment(target);

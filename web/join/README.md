@@ -11,6 +11,15 @@ matrix.to : `https://join.sionchat.fr/#/<adresse>[/<événement>]?via=…`.
   installeurs). Le format est celui des URI `matrix:`, lu par `adresse_espace`.
 - Les autres applications Matrix suivent les formats de lien de matrix.to
   (`src/open/clients`, Apache-2.0).
+- `https://join.sionchat.fr/inscription#serveur=…&jeton=…[&expire=…]` :
+  invitation à créer un compte, créée par un admin dans Sion (format de
+  `src-tauri/sion-matrix/src/inscription.rs`). `inscription.html` est une
+  copie de `index.html` ; le token reste après le `#`, la page ne demande
+  au serveur de l'invitation que sa validité. C'est la seule adresse que
+  l'app Android ouvre directement (App Links) : `.well-known/assetlinks.json`
+  porte l'empreinte du certificat des APK publiés (celle que vérifie
+  `build-scripts/verifier-cle-android.sh`). Le workflow publie ce dossier
+  caché (`include-hidden-files`).
 - Les téléchargements viennent de la dernière version publiée sur GitHub,
   bêta comprise : voir `WITH_PRERELEASES` dans `app.js`.
 

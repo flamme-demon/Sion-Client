@@ -32,6 +32,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+          # .well-known/assetlinks.json (App Links Android) : les fichiers
+          # cachés sont exclus par défaut depuis la v4.
+          include-hidden-files: true
 
   deploy:
     needs: build

@@ -14,6 +14,7 @@ window.SION_JOIN_SAMPLE = {
     encryption: null,
   },
   profile: { user_id: '@camille:sionchat.fr', displayname: 'Camille' },
+  tokenValid: true,
   release: {
     version: '2.1.0-beta.4',
     prerelease: true,
@@ -33,6 +34,8 @@ addEventListener('DOMContentLoaded', () => {
     ['Personne', '#/%40camille%3Asionchat.fr'],
     ['Accueil', ''],
     ['Lien invalide', '#/n-importe-quoi'],
+    ['Créer un compte', 'inscription.html#serveur=sionchat.fr&jeton=EXEMPLE-MAQUETTE&expire=1830000000'],
+    ['Invitation échue', 'inscription.html#serveur=sionchat.fr&jeton=EXEMPLE-MAQUETTE&expire=1700000000'],
   ];
   const bar = document.createElement('p');
   bar.className = 'sample';
@@ -41,7 +44,13 @@ addEventListener('DOMContentLoaded', () => {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
-    button.addEventListener('click', () => window.sionJoin.route(hash));
+    // L'invitation à créer un compte a sa propre page (/inscription).
+    const page = /^inscription\.html#/.test(hash);
+    const here = /\/inscription(?:\.html)?$/.test(location.pathname);
+    button.addEventListener('click', () => {
+      if (page || here) location.assign(page ? hash : `./${hash}`);
+      else window.sionJoin.route(hash);
+    });
     bar.append(button);
   }
   document.querySelector('main').before(bar);

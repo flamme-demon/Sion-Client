@@ -25,6 +25,7 @@
   --pri: light-dark(#285ea8, #a8c7fa);
   --on-pri: light-dark(#ffffff, #0b3d91);
   --err: light-dark(#ba1a1a, #f2b8b5);
+  --ok: light-dark(#1e7a46, #8fd6a8);
   --night: #0d0e13;
   --night-raise: #1d2024;
   --night-line: #2c2f35;
@@ -136,6 +137,20 @@ h2 { font-weight: 600; font-size: 22px; line-height: 1.2; }
 .showcase p { color: var(--night-soft); margin: 6px 0 0; }
 .showcase .get { margin-top: auto; width: 100%; }
 .showcase > p { margin-bottom: 24px; }
+
+.facts li.ok { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ink); }
+.facts li.bad { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--ink); }
+.note.warn { padding: 12px 16px; border-radius: 14px; background: color-mix(in srgb, var(--err) 14%, transparent); color: var(--ink); }
+.steps { margin: 18px 0 0; padding-left: 22px; color: var(--soft); }
+.steps li { padding: 4px 0 4px 4px; }
+.steps li::marker { color: var(--pri); font-weight: 600; }
+.manual { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.pairs { margin: 16px 0 0; display: grid; gap: 12px; }
+.pairs dt { font-size: 14px; color: var(--dim); }
+.pairs dd { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pairs code { padding: 6px 10px; border-radius: 10px; background: var(--raise); font-size: 15px; overflow-wrap: anywhere; }
+.pairs .btn { background: none; color: var(--pri); border-color: var(--line); }
+.pairs .btn:hover { background: var(--raise); }
 
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; padding-top: 28px; padding-bottom: 36px; color: var(--dim); font-size: 14px; }
 .foot p { margin: 0; }
