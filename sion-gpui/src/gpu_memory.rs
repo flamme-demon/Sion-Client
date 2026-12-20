@@ -18,6 +18,8 @@ pub struct Sample {
     jemalloc_heap: Option<crate::jemalloc_heap::Heap>,
     drm_clients: Vec<Client>,
     system_cards: Vec<Card>,
+    /// Connexions de Sion aux serveurs audio du système.
+    audio_server_connections: AudioConnections,
     /// Images de l'interface et atlas de GPUI (debug), relevés par la fenêtre.
     #[cfg(debug_assertions)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,6 +109,97 @@ fn drm_client(text: &str) -> Option<Client> {
             .collect(),
     })
 }
+/// Connexions ouvertes par Sion vers les serveurs audio. Le serveur
+/// PulseAudio de PipeWire n'en accepte que 64 pour toute la session : des
+/// connexions oubliées finissent par couper le son de toute la machine
+/// (PipeWire saturé chez un membre, 20/12). Le relevé dit si Sion en accumule.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub(crate) struct AudioConnections {
+    pub(crate) pulse: u32,
+    pub(crate) pipewire: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum AudioServer {
+    Pulse,
+    PipeWire,
+}
+
+/// Serveur audio d'après le chemin de sa socket : `…/pulse/native` pour
+/// PulseAudio (ou son équivalent PipeWire), `…/pipewire-0` pour PipeWire.
+fn audio_server(path: &Path) -> Option<AudioServer> {
+    if path.ends_with("pulse/native") {
+        return Some(AudioServer::Pulse);
+    }
+    path.file_name()?
+        .to_str()?
+        .starts_with("pipewire-")
+        .then_some(AudioServer::PipeWire)
+}
+
+/// Sockets ouvertes par Sion vers un serveur audio : identifiant
+/// (`socket:[inode]`) et serveur.
+fn audio_sockets() -> Vec<(String, AudioServer)> {
+    use std::mem::ManuallyDrop;
+    use std::os::unix::{io::FromRawFd, net::UnixStream};
+    let mut sockets = Vec::new();
+    for entry in fs::read_dir("/proc/self/fd")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(4096)
+    {
+        let Some(target) = fs::read_link(entry.path())
+            .ok()
+            .map(|target| target.to_string_lossy().into_owned())
+            .filter(|target| target.starts_with("socket:"))
+        else {
+            continue;
+        };
+        let Some(fd) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+            .filter(|fd| *fd >= 0)
+        else {
+            continue;
+        };
+        // SAFETY: on ne prend jamais possession du descripteur : ManuallyDrop
+        // ne le ferme pas, et seul `getpeername` est appelé. Fermé et réutilisé
+        // entre-temps, il répond au pire une erreur ou une autre adresse.
+        let stream = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(fd) });
+        let Ok(peer) = stream.peer_addr() else {
+            continue;
+        };
+        if let Some(server) = peer.as_pathname().and_then(audio_server) {
+            sockets.push((target, server));
+        }
+    }
+    sockets
+}
+
+pub(crate) fn audio_connections() -> AudioConnections {
+    let mut connections = AudioConnections::default();
+    for (_, server) in audio_sockets() {
+        match server {
+            AudioServer::Pulse => connections.pulse += 1,
+            AudioServer::PipeWire => connections.pipewire += 1,
+        }
+    }
+    connections
+}
+
+/// Identifiants des sockets PulseAudio de Sion : une reconstruction du moteur
+/// audio doit en changer, pas en ajouter.
+#[cfg(test)]
+pub(crate) fn pulse_socket_ids() -> Vec<String> {
+    audio_sockets()
+        .into_iter()
+        .filter(|(_, server)| *server == AudioServer::Pulse)
+        .map(|(id, _)| id)
+        .collect()
+}
+
 fn number(path: impl AsRef<Path>) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
@@ -154,6 +247,7 @@ pub fn sample() -> Sample {
         jemalloc_heap: crate::jemalloc_heap::sample(),
         drm_clients,
         system_cards,
+        audio_server_connections: audio_connections(),
         #[cfg(debug_assertions)]
         ui: UI.lock().ok().and_then(|ui| ui.clone()),
     }
@@ -162,6 +256,48 @@ pub fn sample() -> Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnait_les_sockets_des_serveurs_audio() {
+        assert_eq!(
+            audio_server(Path::new("/run/user/1000/pulse/native")),
+            Some(AudioServer::Pulse)
+        );
+        assert_eq!(
+            audio_server(Path::new("/run/user/1000/pipewire-0")),
+            Some(AudioServer::PipeWire)
+        );
+        assert_eq!(
+            audio_server(Path::new("/run/user/1000/pipewire-0-manager")),
+            Some(AudioServer::PipeWire)
+        );
+        assert_eq!(audio_server(Path::new("/run/user/1000/bus")), None);
+        assert_eq!(audio_server(Path::new("/tmp/native")), None);
+    }
+
+    #[test]
+    fn compte_les_connexions_de_ce_processus_vers_un_serveur_audio() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let dossier = std::env::temp_dir().join(format!(
+            "sion-audio-connexions-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(dossier.join("pulse")).unwrap();
+        let pulse = UnixListener::bind(dossier.join("pulse/native")).unwrap();
+        let pipewire = UnixListener::bind(dossier.join("pipewire-0")).unwrap();
+        let avant = audio_connections();
+        let client_pulse = UnixStream::connect(dossier.join("pulse/native")).unwrap();
+        let client_pipewire = UnixStream::connect(dossier.join("pipewire-0")).unwrap();
+        let (_serveur_pulse, _) = pulse.accept().unwrap();
+        let (_serveur_pipewire, _) = pipewire.accept().unwrap();
+        let pendant = audio_connections();
+        // D'autres tests du processus peuvent ouvrir leurs propres sockets.
+        assert!(pendant.pulse > avant.pulse, "{avant:?} -> {pendant:?}");
+        assert!(pendant.pipewire > avant.pipewire, "{avant:?} -> {pendant:?}");
+        drop((client_pulse, client_pipewire));
+        let _ = fs::remove_dir_all(&dossier);
+    }
     #[test]
     fn reads_per_client_drm_counters_without_assuming_a_fixed_gpu() {
         let text = "pos:\t0\nflags:\t02000002\ndrm-driver:\tamdgpu\ndrm-pdev:\t0000:04:00.0\ndrm-client-id:\t72\ndrm-memory-vram:\t3072 KiB\ndrm-memory-gtt:\t128 KiB\ndrm-engine-gfx:\t123 ns\ndrm-resident-vram:\t2048 KiB\n";

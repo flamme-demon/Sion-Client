@@ -30,6 +30,22 @@ marqué `Sion`/`// Sion:` dans les sources.
   **Retirer quand** l'amont réinitialise lui-même un ADM terminé
   (`Initialized()` faux) dans `AcquirePlatformAdm()`.
 
+- **Reconstruction de l'ADM coupé par le serveur audio** (0005) —
+  `include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`,
+  `include/livekit/audio_device_controller.h`,
+  `src/audio_device_controller.{cpp,rs}`.
+  Le 19/12, PipeWire saturé (64 clients) a coupé la connexion PulseAudio de
+  l'ADM chez un membre : « playout stream failed, err=11 », puis err=15 à
+  chaque démarrage, appel muet jusqu'à le quitter. Un démarrage de lecture ou
+  de capture qui échoue reconstruit l'ADM une fois (`RebuildPlatformAdm` :
+  Terminate puis Init, état rebranché par `ApplyPlatformAdmState`), et
+  `restart_platform_adm()` expose la reconstruction (libwebrtc 0002,
+  livekit 0003 : `PlatformAudio::restart()`), appelée par la garde du micro
+  de sion-gpui. Le test ignoré `moteur_audio_sans_fuite_de_connexion` vérifie
+  qu'elle remplace la connexion sans en ajouter.
+  **Retirer quand** l'amont reconnecte lui-même un ADM dont le serveur audio
+  a coupé la connexion.
+
 - **`CUDA_HOME` dans `rerun-if-env-changed`** — `build.rs`.
   Définir `CUDA_HOME` après un premier build ne relançait pas le script : les
   objets C++ restaient compilés sans NVENC (CI Windows du 2026-09-13).

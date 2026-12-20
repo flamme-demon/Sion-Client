@@ -124,7 +124,9 @@ fn benign_message(message: &str) -> bool {
 /// `LS_WARNING` uniquement pour traverser les filtres par défaut de libwebrtc :
 /// pour ce puits ce sont des jalons, donc de l'info, pas des avertissements.
 fn sion_diagnostic(message: &str) -> bool {
-    message.contains("[Sion][capture]") || message.contains("[Sion][réseau]")
+    message.contains("[Sion][capture]")
+        || message.contains("[Sion][réseau]")
+        || message.contains("[Sion][audio]")
 }
 
 /// Fichiers dont un WARN reste utile (capture, portail, encodeurs).
@@ -478,6 +480,28 @@ mod tests {
                 true
             ),
             Relay::Warn
+        );
+    }
+
+    #[test]
+    fn la_reconstruction_du_moteur_audio_reste_dans_le_journal() {
+        // Émise en LS_WARNING par l'AdmProxy Sion : un jalon, gardé en info.
+        assert_eq!(
+            classify(
+                "(adm_proxy.cpp:230): [Sion][audio] AdmProxy: platform ADM rebuilt\n",
+                LoggingSeverity::Warning,
+                false
+            ),
+            Relay::Info
+        );
+        // Son échec est une ERROR, relayée comme les autres.
+        assert_eq!(
+            classify(
+                "(adm_proxy.cpp:217): [Sion][audio] AdmProxy: platform ADM rebuild failed, Init() error=-1\n",
+                LoggingSeverity::Error,
+                false
+            ),
+            Relay::Error
         );
     }
 

@@ -1,0 +1,51 @@
+Sion : PlatformAudio::restart(), reconstruction de l'ADM de la plateforme
+
+Le serveur audio peut couper la connexion de l'ADM de la plateforme : chez
+un membre, PipeWire saturé (64 clients) l'a fait le 19/12 en plein appel
+(« playout stream failed, err=11 », puis err=15 à chaque démarrage). Le
+contexte PulseAudio restait mort et l'appel muet jusqu'à le quitter.
+PlatformAudio::restart() reconstruit l'ADM (webrtc-sys 0005, libwebrtc 0002)
+et reprend la lecture et la capture en cours. sion-gpui l'appelle quand le
+micro ne livre plus de trames en plein appel. Pas en amont.
+
+diff --git a/src/platform_audio/mod.rs b/src/platform_audio/mod.rs
+index 055adf0..d8a5347 100644
+--- a/src/platform_audio/mod.rs
++++ b/src/platform_audio/mod.rs
+@@ -1136,6 +1136,18 @@ impl PlatformAudio {
+         self.handle.runtime.recording_is_initialized()
+     }
+ 
++    /// Sion : reconstruit l'ADM de la plateforme, avec une nouvelle connexion
++    /// au serveur audio, et reprend la lecture et la capture en cours. Sert
++    /// quand le serveur a coupé la connexion de l'ADM, resté muet sinon
++    /// jusqu'à la fin de l'appel.
++    pub fn restart(&self) -> AudioResult<()> {
++        if self.handle.runtime.restart_platform_adm() {
++            Ok(())
++        } else {
++            Err(AudioError::OperationFailed("restart_platform_adm failed".to_string()))
++        }
++    }
++
+     // =========================================================================
+     // Lifecycle Management
+     // =========================================================================
+diff --git a/src/rtc_engine/lk_runtime.rs b/src/rtc_engine/lk_runtime.rs
+index 403fc4d..f9ebfc5 100644
+--- a/src/rtc_engine/lk_runtime.rs
++++ b/src/rtc_engine/lk_runtime.rs
+@@ -308,6 +308,13 @@ impl LkRuntime {
+         self.pc_factory.release_platform_adm()
+     }
+ 
++    /// Sion : reconstruit l'ADM de la plateforme (connexion au serveur audio
++    /// coupée) et reprend la lecture et la capture en cours.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn restart_platform_adm(&self) -> bool {
++        self.pc_factory.restart_platform_adm()
++    }
++
+     /// Returns the current reference count for the Platform ADM.
+     #[cfg(not(target_arch = "wasm32"))]
+     pub(crate) fn platform_adm_ref_count(&self) -> i32 {

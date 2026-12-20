@@ -2238,9 +2238,17 @@ impl VoiceService {
                         self.arreter_reprise("salon rejoint");
                     }
                     Ok(()) => {}
-                    Err(error) => log::warn!(
-                        "[Sion][voix] reconnexion : essai échoué pour {room} ({error:#})"
-                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "[Sion][voix] reconnexion : essai échoué pour {room} ({error:#})"
+                        );
+                        // Réessayer ne lèverait pas ce refus (service audio
+                        // absent, accès refusé) : on le dit une fois.
+                        if echec_connexion_definitif(error) {
+                            self.arreter_reprise("échec définitif");
+                            self.emit(VoiceEvent::Error(format!("{error:#}"))).await;
+                        }
+                    }
                 }
                 self.noter_resultat_reprise(ok);
             }
@@ -2397,7 +2405,7 @@ impl VoiceService {
             }
             VoiceCommand::Enumerate => {
                 let devices = tokio::task::spawn_blocking(|| -> Result<Value> {
-                    let audio = PlatformAudio::new().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                    let audio = ouvrir_audio()?;
                     let mut devices = audio_device_list(&audio);
                     devices["camera"] = json!(crate::camera::devices().unwrap_or_default());
                     Ok(devices)
@@ -5025,6 +5033,7 @@ impl VoiceService {
             let mut detector = crate::speaking::RmsSpeakingDetector::new();
             let mut muted_alert = settings::MutedSpeakDetector::default();
             let mut sequence = sion_native_audio::capture_level().0;
+            let mut garde = GardeCapture::new(Instant::now());
             let mut clock = tokio::time::interval(Duration::from_millis(50));
             clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -5037,6 +5046,18 @@ impl VoiceService {
                 }
                 let (next, rms) = sion_native_audio::capture_level();
                 let fresh = next != sequence;
+                let maintenant = Instant::now();
+                if fresh {
+                    garde.trame(maintenant);
+                } else if let Some(essai) =
+                    garde.reconstruire(maintenant, sion_native_audio::device_interrupted())
+                {
+                    let service = service.clone();
+                    service
+                        .runtime
+                        .clone()
+                        .spawn(service.reconstruire_audio(essai, generation));
+                }
                 let alert = {
                     let controls = service.controls.lock_or_recover();
                     let preferences = service.preferences.lock_or_recover();
@@ -5316,6 +5337,42 @@ impl VoiceService {
         }
     }
 
+    /// Reconstruit le moteur audio quand le micro ne livre plus rien en plein
+    /// appel (voir `GardeCapture`) : nouvelle connexion au serveur audio,
+    /// lecture et capture reprises. Un premier échec est signalé.
+    async fn reconstruire_audio(self: Arc<Self>, essai: usize, generation: u64) {
+        let audio = match self.session.lock().await.as_ref() {
+            Some(session) => session.audio.clone(),
+            None => return,
+        };
+        if generation != self.generation.load(Ordering::Acquire) {
+            return;
+        }
+        log::warn!(
+            "[Sion][vocal] micro muet depuis {} s : reconstruction du moteur audio (essai {essai})",
+            SILENCE_CAPTURE.as_secs()
+        );
+        match tokio::task::spawn_blocking(move || audio.restart()).await {
+            Ok(Ok(())) => {
+                log::info!("[Sion][vocal] moteur audio reconstruit (essai {essai})")
+            }
+            Ok(Err(error)) => {
+                log::warn!(
+                    "[Sion][vocal] reconstruction du moteur audio échouée (essai {essai}) : {error}"
+                );
+                if essai == 1 && generation == self.generation.load(Ordering::Acquire) {
+                    self.emit(VoiceEvent::Error(
+                        t("gpui.voiceAudioServerUnavailable").to_owned(),
+                    ))
+                    .await;
+                }
+            }
+            Err(error) => log::warn!(
+                "[Sion][vocal] reconstruction du moteur audio interrompue (essai {essai}) : {error}"
+            ),
+        }
+    }
+
     fn reprise_courante(&self) -> Option<RepriseVocale> {
         self.reprise
             .lock_or_recover()
@@ -5464,12 +5521,7 @@ impl VoiceService {
             .err()
             .map(|error| format!("{error:#}"))
             .unwrap_or_default();
-        let definitif = result
-            .as_ref()
-            .err()
-            .and_then(|error| error.downcast_ref::<EchecConnexion>())
-            .is_some_and(|echec| echec.definitif)
-            || echec_definitif(&message);
+        let definitif = result.as_ref().err().is_some_and(echec_connexion_definitif);
         if definitif {
             log::info!("[Sion][voix] reconnexion : échec définitif, pas de reprise ({message})");
             return;
@@ -8953,9 +9005,7 @@ fn audio_device_list(audio: &PlatformAudio) -> Value {
 /// (l'énumération ADM fonctionne sans capture), puis `activate_audio` reprend
 /// la main après la création de la PeerConnection.
 fn prepare_audio(preferences: &Preferences) -> Result<PlatformAudio> {
-    let audio = PlatformAudio::new()
-        .map_err(|e| anyhow::anyhow!(e.to_string()))
-        .context(t("gpui.ui.initializing_the_audio_engine"))?;
+    let audio = ouvrir_audio()?;
     // Une capture résiduelle (compteur des réglages, tentative précédente)
     // ferait échouer la reprise de l'ADM par le moteur vocal.
     if audio.is_recording_initialized() {
@@ -8995,9 +9045,7 @@ fn activate_audio(
 }
 
 fn initialize_audio(preferences: &Preferences) -> Result<PlatformAudio> {
-    let audio = PlatformAudio::new()
-        .map_err(|e| anyhow::anyhow!(e.to_string()))
-        .context(t("gpui.ui.initializing_the_audio_engine"))?;
+    let audio = ouvrir_audio()?;
     // Enumeration can be empty or expose provisional GUIDs until ADM wakes.
     // A failed first start is recoverable; it must not abort joining the room.
     let _ = audio.start_recording();
@@ -9781,6 +9829,125 @@ fn resolve_display_name(
     }
 }
 
+/// Ouvre le moteur audio de la plateforme. S'il ne s'ouvre pas, c'est que le
+/// service audio du système refuse la connexion (PipeWire saturé chez un
+/// membre, 20/12 : « Failed to initialize platform audio » toutes les 5 s).
+/// Le message dit quoi faire sans donner de commande, et le refus est
+/// définitif : la reprise ne réessaie pas en boucle.
+fn ouvrir_audio() -> Result<PlatformAudio> {
+    PlatformAudio::new().map_err(|error| {
+        log::warn!("[Sion][vocal] moteur audio indisponible : {error}");
+        anyhow::Error::new(EchecConnexion {
+            message: t("gpui.voiceAudioServerUnavailable").to_owned(),
+            definitif: true,
+        })
+    })
+}
+
+/// Refus qu'une reprise ne lèvera pas : jeton refusé, service audio absent…
+fn echec_connexion_definitif(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<EchecConnexion>()
+        .is_some_and(|echec| echec.definitif)
+        || echec_definitif(&format!("{error:#}"))
+}
+
+/// Silence du micro au-delà duquel le moteur audio est tenu pour coupé.
+const SILENCE_CAPTURE: Duration = Duration::from_secs(8);
+/// Pauses entre reconstructions du moteur audio, en secondes. Après la
+/// dernière, on attend que le micro livre de nouveau des trames.
+const PAUSES_RECONSTRUCTION_S: [u64; 5] = [10, 30, 60, 120, 300];
+
+/// Garde du micro en plein appel. Le serveur audio peut couper la connexion
+/// du moteur audio (PipeWire saturé chez un membre, 19/12) : plus aucune
+/// trame, ni micro ni son de l'appel, jusqu'à quitter l'appel. La capture
+/// tourne pendant tout l'appel, sourdine comprise (la porte s'applique après
+/// la mesure). Après des trames reçues, un silence de `SILENCE_CAPTURE`
+/// demande une reconstruction, puis d'autres de plus en plus espacées.
+struct GardeCapture {
+    derniere_trame: Instant,
+    trames_vues: bool,
+    essais: usize,
+    prochain_essai: Option<Instant>,
+}
+
+impl GardeCapture {
+    fn new(maintenant: Instant) -> Self {
+        Self {
+            derniere_trame: maintenant,
+            trames_vues: false,
+            essais: 0,
+            prochain_essai: None,
+        }
+    }
+
+    fn trame(&mut self, maintenant: Instant) {
+        self.derniere_trame = maintenant;
+        self.trames_vues = true;
+        self.essais = 0;
+        self.prochain_essai = None;
+    }
+
+    /// Numéro de la reconstruction à lancer maintenant, s'il en faut une.
+    fn reconstruire(&mut self, maintenant: Instant, interrompu: bool) -> Option<usize> {
+        if !self.trames_vues
+            || interrompu
+            || self.essais >= PAUSES_RECONSTRUCTION_S.len()
+            || maintenant.saturating_duration_since(self.derniere_trame) < SILENCE_CAPTURE
+            || self.prochain_essai.is_some_and(|essai| maintenant < essai)
+        {
+            return None;
+        }
+        let pause = PAUSES_RECONSTRUCTION_S[self.essais];
+        self.essais += 1;
+        self.prochain_essai = Some(maintenant + Duration::from_secs(pause));
+        Some(self.essais)
+    }
+}
+
+#[cfg(test)]
+mod garde_capture_tests {
+    use super::{GardeCapture, PAUSES_RECONSTRUCTION_S, SILENCE_CAPTURE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn un_micro_qui_n_a_jamais_livre_de_trames_ne_declenche_rien() {
+        let debut = Instant::now();
+        let mut garde = GardeCapture::new(debut);
+        assert_eq!(garde.reconstruire(debut + Duration::from_secs(600), false), None);
+    }
+
+    #[test]
+    fn un_silence_apres_des_trames_reconstruit_de_plus_en_plus_espace() {
+        let debut = Instant::now();
+        let mut garde = GardeCapture::new(debut);
+        garde.trame(debut);
+        let silence = debut + SILENCE_CAPTURE;
+        assert_eq!(garde.reconstruire(silence - Duration::from_millis(50), false), None);
+        // Un périphérique signalé interrompu a son propre chemin.
+        assert_eq!(garde.reconstruire(silence, true), None);
+        assert_eq!(garde.reconstruire(silence, false), Some(1));
+        assert_eq!(garde.reconstruire(silence, false), None);
+        let mut instant = silence;
+        for (index, pause) in PAUSES_RECONSTRUCTION_S.iter().enumerate().skip(1) {
+            let precedente = PAUSES_RECONSTRUCTION_S[index - 1];
+            instant += Duration::from_secs(precedente);
+            assert_eq!(
+                garde.reconstruire(instant - Duration::from_millis(1), false),
+                None,
+                "pause {pause}"
+            );
+            assert_eq!(garde.reconstruire(instant, false), Some(index + 1));
+        }
+        // Plafond atteint : plus rien tant que le micro reste muet.
+        assert_eq!(garde.reconstruire(instant + Duration::from_secs(3600), false), None);
+        // Des trames qui reviennent remettent la garde à zéro.
+        let reprise = instant + Duration::from_secs(3600);
+        garde.trame(reprise);
+        assert_eq!(garde.reconstruire(reprise + SILENCE_CAPTURE, false), Some(1));
+    }
+}
+
 /// Pauses entre essais de reprise, en secondes ; la dernière se répète.
 const PAUSES_REPRISE_S: [u64; 5] = [3, 5, 10, 20, 30];
 /// Au-delà, on cesse de retenter (comme `reconnexionVocale.ts`).
@@ -10490,6 +10657,50 @@ mod tests {
         // Et la capture doit rester démarrable juste après.
         assert!(audio.start_recording().is_ok());
         let _ = audio.stop_recording();
+    }
+
+    /// Fuite de connexions vers le serveur audio (PipeWire saturé chez un
+    /// membre, 20/12) : ouvrir, reconstruire puis libérer le moteur audio ne
+    /// doit pas accumuler de connexions. Serveur audio réel, à lancer seul :
+    /// `run-gpui.sh --test moteur_audio_sans_fuite -- --ignored`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "serveur audio réel, à lancer seul"]
+    fn moteur_audio_sans_fuite_de_connexion() {
+        let connexions = || crate::gpu_memory::audio_connections().pulse;
+        let depart = connexions();
+        let mut liberes = Vec::new();
+        for cycle in 1..=5 {
+            let Ok(audio) = super::PlatformAudio::new() else {
+                return;
+            };
+            let ouvert = connexions();
+            for essai in 1..=3 {
+                let avant = crate::gpu_memory::pulse_socket_ids();
+                audio.restart().expect("reconstruction du moteur audio");
+                let apres = crate::gpu_memory::pulse_socket_ids();
+                assert_eq!(
+                    connexions(),
+                    ouvert,
+                    "cycle {cycle}, reconstruction {essai} : connexion en trop"
+                );
+                // Une vraie reconstruction : nouvelle connexion, ancienne fermée.
+                assert!(
+                    avant.iter().all(|id| !apres.contains(id)),
+                    "cycle {cycle}, reconstruction {essai} : connexion inchangée {avant:?}"
+                );
+            }
+            drop(audio);
+            let libere = connexions();
+            eprintln!(
+                "cycle {cycle} : départ {depart}, moteur ouvert {ouvert}, libéré {libere}"
+            );
+            liberes.push(libere);
+        }
+        assert!(
+            liberes.windows(2).all(|paire| paire[1] <= paire[0]),
+            "connexions accumulées d'un cycle à l'autre : {liberes:?}"
+        );
     }
 
     /// Reproduit la condition exacte de « Unable to set recording device » :

@@ -1,0 +1,51 @@
+Sion : exposer la reconstruction de l'ADM de la plateforme
+
+Le serveur audio peut couper la connexion de l'ADM de la plateforme : chez
+un membre, PipeWire saturé (64 clients) l'a fait le 19/12 en plein appel
+(« playout stream failed, err=11 », puis err=15 à chaque démarrage). Le
+contexte PulseAudio restait mort et l'appel muet jusqu'à le quitter.
+PeerConnectionFactory::restart_platform_adm() relaie l'appel ajouté à
+webrtc-sys (vendor-patches/sion-gpui/webrtc-sys/0005). Pas en amont.
+
+diff --git a/src/native/peer_connection_factory.rs b/src/native/peer_connection_factory.rs
+index 422ea00..dc7e6c3 100644
+--- a/src/native/peer_connection_factory.rs
++++ b/src/native/peer_connection_factory.rs
+@@ -364,6 +364,12 @@ impl PeerConnectionFactory {
+         self.sys_handle.audio_device().release_platform_adm()
+     }
+ 
++    /// Sion : reconstruit l'ADM de la plateforme quand le serveur audio a
++    /// coupé sa connexion, puis reprend la lecture et la capture en cours.
++    pub fn restart_platform_adm(&self) -> bool {
++        self.sys_handle.audio_device().restart_platform_adm()
++    }
++
+     /// Returns the current reference count for the Platform ADM.
+     pub fn platform_adm_ref_count(&self) -> i32 {
+         self.sys_handle.audio_device().platform_adm_ref_count()
+diff --git a/src/peer_connection_factory.rs b/src/peer_connection_factory.rs
+index 8e50457..7ed57ad 100644
+--- a/src/peer_connection_factory.rs
++++ b/src/peer_connection_factory.rs
+@@ -286,6 +286,9 @@ pub mod native {
+         fn release_platform_adm(&self);
+         fn platform_adm_ref_count(&self) -> i32;
+         fn is_platform_adm_active(&self) -> bool;
++        // Sion : reconstruit l'ADM de la plateforme (connexion au serveur
++        // audio coupée) et reprend la lecture et la capture en cours.
++        fn restart_platform_adm(&self) -> bool;
+     }
+ 
+     impl PeerConnectionFactoryExt for PeerConnectionFactory {
+@@ -421,6 +424,10 @@ pub mod native {
+             self.handle.release_platform_adm()
+         }
+ 
++        fn restart_platform_adm(&self) -> bool {
++            self.handle.restart_platform_adm()
++        }
++
+         fn platform_adm_ref_count(&self) -> i32 {
+             self.handle.platform_adm_ref_count()
+         }

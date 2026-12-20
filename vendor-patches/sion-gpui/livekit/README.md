@@ -62,3 +62,7 @@ ceux d'un futur patch Sion, à relire avec `cargo build` sans lui.
   résout toujours vers `sion-gpui/vendor/libwebrtc` (0.5.0) et que
   `sion-gpui/vendor/webrtc-sys` reste à la version exigée par ce
   `libwebrtc` (0.4.0).
+
+- **`PlatformAudio::restart()`** (0003) — `src/platform_audio/mod.rs`, `src/rtc_engine/lk_runtime.rs`.
+  Reconstruit l'ADM de la plateforme quand le serveur audio a coupé sa
+  connexion (voir webrtc-sys 0005). **Retirer avec** webrtc-sys 0005.

@@ -238,3 +238,7 @@ décimale ; tableaux et chaînes intacts), puis le relit. Test :
 `voice_engine::tests::des_statistiques_a_virgule_decimale_se_lisent`.
 
 À une mise à jour du SDK : retirer si l'amont ne fait plus `unwrap()`.
+
+- **`restart_platform_adm()`** (0002) — `src/peer_connection_factory.rs`, `src/native/peer_connection_factory.rs`.
+  Relaie la reconstruction de l'ADM ajoutée à webrtc-sys 0005.
+  **Retirer avec** webrtc-sys 0005.

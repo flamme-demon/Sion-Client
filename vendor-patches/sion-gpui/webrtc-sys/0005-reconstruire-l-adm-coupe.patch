@@ -1,0 +1,236 @@
+Sion : reconstruire l'ADM de la plateforme quand le serveur audio le coupe
+
+Le serveur audio peut couper la connexion de l'ADM de la plateforme : chez
+un membre, PipeWire saturé (64 clients) l'a fait le 19/12 en plein appel
+(« playout stream failed, err=11 », puis err=15 à chaque démarrage). Le
+contexte PulseAudio restait mort et l'appel muet jusqu'à le quitter.
+Un démarrage de lecture ou de capture qui échoue reconstruit l'ADM une fois
+(Terminate puis Init : l'ancienne connexion fermée, une neuve ouverte, état
+rebranché). RestartPlatformAdm() / restart_platform_adm() exposent la même
+reconstruction à Rust. Pas en amont.
+
+diff --git a/include/livekit/adm_proxy.h b/include/livekit/adm_proxy.h
+index 00b2828..870de05 100644
+--- a/include/livekit/adm_proxy.h
++++ b/include/livekit/adm_proxy.h
+@@ -118,6 +118,14 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+   /// Returns true if Platform ADM is currently active (ref_count > 0).
+   bool is_platform_adm_active() const;
+ 
++  /// Sion : reconstruit l'ADM de la plateforme (Terminate puis Init, donc une
++  /// nouvelle connexion au serveur audio, l'ancienne libérée) et reprend la
++  /// lecture et la capture qui tournaient. Le serveur audio peut couper la
++  /// connexion de l'ADM (PipeWire saturé, 19/12) : l'ADM restait alors muet
++  /// jusqu'à la fin de l'appel. Renvoie false sans ADM actif, ou si la
++  /// reconstruction ou la reprise échoue.
++  bool RestartPlatformAdm();
++
+   // ===========================================================================
+   // Recording/Playout Control
+   // ===========================================================================
+@@ -282,6 +290,20 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+   // laissé non initialisé (il répond alors « -1 périphérique » pour toujours).
+   void ReinitPlatformAdmIfTerminated() RTC_RUN_ON(worker_thread_);
+ 
++  // Sion : rebranche le transport, les périphériques choisis, l'observateur
++  // et les canaux sur l'ADM de la plateforme, après sa création ou sa
++  // reconstruction.
++  void ApplyPlatformAdmState() RTC_RUN_ON(worker_thread_);
++
++  // Sion : Terminate puis Init de l'ADM de la plateforme, état rebranché,
++  // lecture et capture reprises si elles tournaient.
++  bool RebuildPlatformAdm() RTC_RUN_ON(worker_thread_);
++
++  // Sion : démarre la lecture ou la capture de la plateforme ; un échec
++  // (connexion coupée par le serveur audio) reconstruit l'ADM une fois.
++  int32_t StartPlatformPlayout() RTC_RUN_ON(worker_thread_);
++  int32_t StartPlatformRecording() RTC_RUN_ON(worker_thread_);
++
+   const webrtc::Environment env_;
+   webrtc::Thread* const worker_thread_;
+ 
+diff --git a/include/livekit/audio_device_controller.h b/include/livekit/audio_device_controller.h
+index 1ea994a..3757c8d 100644
+--- a/include/livekit/audio_device_controller.h
++++ b/include/livekit/audio_device_controller.h
+@@ -78,6 +78,9 @@ class AudioDeviceController {
+   void release_platform_adm() const;
+   int platform_adm_ref_count() const;
+   bool is_platform_adm_active() const;
++  // Sion : reconstruit l'ADM de la plateforme (connexion au serveur audio
++  // coupée) et reprend la lecture et la capture en cours.
++  bool restart_platform_adm() const;
+ 
+  private:
+   // The AdmProxy marshals its calls onto the runtime's worker thread, keep
+diff --git a/src/adm_proxy.cpp b/src/adm_proxy.cpp
+index cfaff0b..44f37c1 100644
+--- a/src/adm_proxy.cpp
++++ b/src/adm_proxy.cpp
+@@ -134,6 +134,11 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+     return false;
+   }
+ 
++  ApplyPlatformAdmState();
++  return true;
++}
++
++void AdmProxy::ApplyPlatformAdmState() {
+   // WebRTC registered its audio transport before the ADM existed,
+   // pass it along so recorded audio actually reaches the pipeline
+   if (audio_transport_) {
+@@ -171,8 +176,6 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+   if (selected_stereo_recording_.has_value()) {
+     platform_adm_->SetStereoRecording(*selected_stereo_recording_);
+   }
+-
+-  return true;
+ }
+ 
+ // Sion : l'ADM de la plateforme, une fois créé, peut avoir été TERMINÉ depuis
+@@ -197,6 +200,79 @@ void AdmProxy::ReinitPlatformAdmIfTerminated() {
+   }
+ }
+ 
++// Sion : quand le serveur audio coupe la connexion de l'ADM (PipeWire saturé
++// chez un membre, 19/12 : « playout stream failed, err=11 » puis
++// « paOperation NULL », err=15 à chaque essai), le contexte PulseAudio reste
++// mort et chaque démarrage échoue jusqu'à quitter l'appel. Terminate libère
++// l'ancienne connexion, Init en ouvre une neuve.
++bool AdmProxy::RebuildPlatformAdm() {
++  if (!platform_adm_) {
++    return false;
++  }
++  platform_adm_->StopPlayout();
++  platform_adm_->StopRecording();
++  platform_adm_->Terminate();
++  int32_t init_result = platform_adm_->Init();
++  if (init_result != 0) {
++    RTC_LOG(LS_ERROR) << "[Sion][audio] AdmProxy: platform ADM rebuild failed, Init() error="
++                      << init_result;
++    return false;
++  }
++  ApplyPlatformAdmState();
++  bool resumed = true;
++  if (playing_ && IsPlatformPlayoutActive()) {
++    resumed = platform_adm_->InitPlayout() == 0 && platform_adm_->StartPlayout() == 0;
++  }
++  if (recording_ && RecordingAdm()) {
++    resumed = platform_adm_->InitRecording() == 0 &&
++              platform_adm_->StartRecording() == 0 && resumed;
++  }
++  if (resumed) {
++    RTC_LOG(LS_WARNING) << "[Sion][audio] AdmProxy: platform ADM rebuilt";
++  } else {
++    RTC_LOG(LS_ERROR) << "[Sion][audio] AdmProxy: platform ADM rebuilt, restart failed";
++  }
++  return resumed;
++}
++
++int32_t AdmProxy::StartPlatformPlayout() {
++  int32_t result =
++      platform_adm_->PlayoutIsInitialized() ? 0 : platform_adm_->InitPlayout();
++  if (result == 0) {
++    result = platform_adm_->StartPlayout();
++  }
++  if (result == 0) {
++    return 0;
++  }
++  RTC_LOG(LS_WARNING) << "[Sion][audio] AdmProxy: platform playout did not start ("
++                      << result << "), rebuilding the platform ADM";
++  return RebuildPlatformAdm() ? 0 : -1;
++}
++
++int32_t AdmProxy::StartPlatformRecording() {
++  int32_t result =
++      platform_adm_->RecordingIsInitialized() ? 0 : platform_adm_->InitRecording();
++  if (result == 0) {
++    result = platform_adm_->StartRecording();
++  }
++  if (result == 0) {
++    return 0;
++  }
++  RTC_LOG(LS_WARNING) << "[Sion][audio] AdmProxy: platform recording did not start ("
++                      << result << "), rebuilding the platform ADM";
++  return RebuildPlatformAdm() ? 0 : -1;
++}
++
++bool AdmProxy::RestartPlatformAdm() {
++  return RunOnWorker([this] {
++    RTC_DCHECK_RUN_ON(worker_thread_);
++    if (!platform_adm_ || platform_adm_ref_count_ <= 0) {
++      return false;
++    }
++    return RebuildPlatformAdm();
++  });
++}
++
+ bool AdmProxy::AcquirePlatformAdm() {
+   return RunOnWorker([this] {
+     RTC_DCHECK_RUN_ON(worker_thread_);
+@@ -312,8 +388,7 @@ void AdmProxy::SwitchPlayoutMode() {
+       synthetic_adm_->StopPlayout();
+     }
+     if (platform_adm_) {
+-      platform_adm_->InitPlayout();
+-      platform_adm_->StartPlayout();
++      StartPlatformPlayout();
+     }
+   } else {
+     // Switch to synthetic mode - stop platform ADM, start synthetic ADM
+@@ -333,10 +408,8 @@ void AdmProxy::SwitchRecordingAdm() {
+   if (platform_adm_) platform_adm_->StopRecording();
+ 
+   // Start if new ADM supports recording
+-  auto* adm = RecordingAdm();
+-  if (adm) {
+-    adm->InitRecording();
+-    adm->StartRecording();
++  if (RecordingAdm()) {
++    StartPlatformRecording();
+   } else {
+     recording_ = false;
+   }
+@@ -561,7 +634,7 @@ int32_t AdmProxy::StartPlayout() {
+     playing_ = true;
+ 
+     if (IsPlatformPlayoutActive()) {
+-      return platform_adm_->StartPlayout();
++      return StartPlatformPlayout();
+     }
+     // Synthetic mode
+     if (synthetic_adm_) {
+@@ -606,7 +679,7 @@ int32_t AdmProxy::StartRecording() {
+       return 0;
+     }
+     recording_ = true;
+-    return adm->StartRecording();
++    return StartPlatformRecording();
+   });
+ }
+ 
+diff --git a/src/audio_device_controller.cpp b/src/audio_device_controller.cpp
+index ea777c6..2bb0192 100644
+--- a/src/audio_device_controller.cpp
++++ b/src/audio_device_controller.cpp
+@@ -274,4 +274,8 @@ bool AudioDeviceController::is_platform_adm_active() const {
+   return adm_proxy_->is_platform_adm_active();
+ }
+ 
++bool AudioDeviceController::restart_platform_adm() const {
++  return adm_proxy_->RestartPlatformAdm();
++}
++
+ }  // namespace livekit_ffi
+diff --git a/src/audio_device_controller.rs b/src/audio_device_controller.rs
+index f90eaa4..69e5eeb 100644
+--- a/src/audio_device_controller.rs
++++ b/src/audio_device_controller.rs
+@@ -66,6 +66,7 @@ pub mod ffi {
+         fn release_platform_adm(self: &AudioDeviceController);
+         fn platform_adm_ref_count(self: &AudioDeviceController) -> i32;
+         fn is_platform_adm_active(self: &AudioDeviceController) -> bool;
++        fn restart_platform_adm(self: &AudioDeviceController) -> bool;
+     }
+ }
+ 
