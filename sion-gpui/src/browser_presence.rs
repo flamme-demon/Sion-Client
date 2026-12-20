@@ -83,10 +83,15 @@ fn data_dirs(browser: Browser) -> Vec<PathBuf> {
         let home = base.home_dir();
         let config = base.config_dir();
         match browser {
+            // Mêmes dossiers que yt-dlp (`_firefox_browser_dirs`) : depuis
+            // Firefox 147, une nouvelle installation range ses profils dans
+            // le dossier de configuration XDG, Flatpak compris.
             Browser::Firefox => vec![
+                config.join("mozilla/firefox"),
                 home.join(".mozilla/firefox"),
-                home.join("snap/firefox/common/.mozilla/firefox"),
+                home.join(".var/app/org.mozilla.firefox/config/mozilla/firefox"),
                 home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+                home.join("snap/firefox/common/.mozilla/firefox"),
             ],
             Browser::Chrome => vec![config.join("google-chrome")],
             Browser::Brave => vec![config.join("BraveSoftware/Brave-Browser")],
@@ -287,5 +292,14 @@ mod tests {
         for browser in Browser::ALL {
             assert!(!data_dirs(browser).is_empty(), "{browser:?}");
         }
+    }
+
+    #[test]
+    fn firefox_147_xdg_profiles_are_found_like_yt_dlp() {
+        let dirs = data_dirs(Browser::Firefox);
+        let config = directories::BaseDirs::new().unwrap().config_dir().join("mozilla/firefox");
+        assert_eq!(dirs.first(), Some(&config));
+        assert!(dirs.iter().any(|dir| dir.ends_with(".var/app/org.mozilla.firefox/config/mozilla/firefox")));
+        assert!(dirs.iter().any(|dir| dir.ends_with(".mozilla/firefox")));
     }
 }
