@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../stores/useAppStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useEntreMembresStore, rafraichirIgnores } from "../../stores/useEntreMembresStore";
+import { useMatrixStore } from "../../stores/useMatrixStore";
 
 const bouton: React.CSSProperties = {
   width: "100%", padding: "8px 12px", borderRadius: 12,
@@ -117,6 +119,42 @@ export function Ignores() {
               <button style={petitBouton} disabled={occupe === id} onClick={() => void liberer(id)}>{t("contextMenu.unignore")}</button>
             </div>
           ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Déconnexion de cet appareil, confirmée sur place. Sous Android, l'avatar
+ *  ouvre directement cette page : elle seule porte la déconnexion. */
+export function Deconnexion() {
+  const { t } = useTranslation();
+  const [ouvert, setOuvert] = useState(false);
+
+  const deconnecter = () => {
+    const app = useAppStore.getState();
+    if (app.showAccountPanel) app.toggleAccountPanel();
+    useMatrixStore.getState().reset();
+    useAuthStore.getState().logout();
+  };
+
+  return (
+    <>
+      <button style={{ ...bouton, color: "var(--color-error)" }} onClick={() => setOuvert(!ouvert)}>
+        {t("auth.logout")}
+      </button>
+      {ouvert && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: 10, borderRadius: 12, border: "1px solid var(--color-outline-variant)" }}>
+          <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-on-surface)" }}>{t("auth.logoutConfirmMessage")}</div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button style={petitBouton} onClick={() => setOuvert(false)}>{t("auth.cancel")}</button>
+            <button
+              onClick={deconnecter}
+              style={{ ...petitBouton, border: "none", background: "var(--color-error)", color: "var(--color-on-error)", fontWeight: 600 }}
+            >
+              {t("auth.logoutConfirm")}
+            </button>
+          </div>
         </div>
       )}
     </>

@@ -9,7 +9,7 @@ import { ArrowLeftIcon, PhoneIcon } from "../icons";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { SIDEBAR_RAIL_WIDTH } from "../../stores/useLayoutStore";
 import { ImageCropper } from "../chat/ImageCropper";
-import { Banniere, Ignores, SuppressionCompte } from "./SectionsCompteRust";
+import { Banniere, Deconnexion, Ignores, SuppressionCompte } from "./SectionsCompteRust";
 import { moteurRust } from "../../services/moteur";
 import { SUR_ANDROID } from "../../utils/plateforme";
 import { ConnexionTelephoneModal } from "../qr/ConnexionTelephoneModal";
@@ -726,6 +726,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
         </div>
       )}
       {moteurRust() && <Ignores />}
+      <Deconnexion />
       </SectionCompte>
       {moteurRust() && <SectionCompte title={t("account.deleteSection")}>
         <SuppressionCompte />
