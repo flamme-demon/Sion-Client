@@ -183,14 +183,15 @@ fn sweep(records: Vec<InviteRecord>, listed: &[&str], now: i64) -> (Vec<InviteRe
 /// Espace à proposer à la validation d'un compte : celui de l'invitation
 /// utilisée le plus récemment, pas encore attribuée, parmi les espaces
 /// rejoints.
-pub(super) fn suggested_space(records: &[InviteRecord], spaces: &[&str]) -> Option<String> {
+/// Rend l'espace et le moment (unix s) où l'invitation a été vue utilisée.
+pub(super) fn suggested_space(records: &[InviteRecord], spaces: &[&str]) -> Option<(String, i64)> {
     records
         .iter()
         .filter(|record| record.admitted.is_none())
         .filter_map(|record| Some((record.used?, record.space.as_deref()?)))
         .filter(|(_, space)| spaces.contains(space))
         .max_by_key(|(used, _)| *used)
-        .map(|(_, space)| space.to_owned())
+        .map(|(used, space)| (space.to_owned(), used))
 }
 
 /// Le compte validé dans `space` consomme l'invitation utilisée la plus
@@ -390,7 +391,7 @@ impl SionApp {
     }
 
     /// Espace proposé pour valider un compte (voir `suggested_space`).
-    pub(super) fn invite_suggestion(&self) -> Option<String> {
+    pub(super) fn invite_suggestion(&self) -> Option<(String, i64)> {
         let spaces: Vec<&str> = self
             .rooms
             .iter()
@@ -670,11 +671,11 @@ mod tests {
         assert_eq!(kept[0].used, Some(200));
         assert_eq!(kept[1].used, Some(500));
         // L'espace rejoint le plus récent l'emporte ; un espace quitté non.
-        assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).as_deref(), Some("!musique:s"));
-        assert_eq!(suggested_space(&kept, &["!jeux:s"]).as_deref(), Some("!jeux:s"));
+        assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).map(|(space, _)| space).as_deref(), Some("!musique:s"));
+        assert_eq!(suggested_space(&kept, &["!jeux:s"]).map(|(space, _)| space).as_deref(), Some("!jeux:s"));
         assert!(mark_admitted(&mut kept, "!musique:s", "@lea:s"));
         assert!(!mark_admitted(&mut kept, "!musique:s", "@paul:s"));
-        assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).as_deref(), Some("!jeux:s"));
+        assert_eq!(suggested_space(&kept, &["!jeux:s", "!musique:s"]).map(|(space, _)| space).as_deref(), Some("!jeux:s"));
         // Attribuée, la fiche s'oublie ; utilisée depuis plus de 30 jours aussi.
         let (kept, _) = sweep(kept, &[], 500 + 31 * 24 * 3600);
         assert!(kept.is_empty());

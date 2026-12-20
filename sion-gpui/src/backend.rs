@@ -72,6 +72,9 @@ pub enum Query {
     AdminHealth,
     AdminRooms,
     AdminAccounts,
+    /// Espaces où valider un compte, avec les salons que la validation
+    /// peut ouvrir dans chacun.
+    AdminAdmission,
     SpaceHierarchy,
     /// Détails d'un espace : droits, membres, invitations, bibliothèque.
     SpaceOverview,
@@ -1459,7 +1462,11 @@ impl Backend {
             Action::Query {
                 id,
                 kind:
-                    Query::AdminAccounts | Query::AdminStats | Query::AdminHealth | Query::AdminRooms,
+                    Query::AdminAccounts
+                        | Query::AdminAdmission
+                        | Query::AdminStats
+                        | Query::AdminHealth
+                        | Query::AdminRooms,
                 ..
             } => Some(*id),
             _ => None,
@@ -2686,6 +2693,7 @@ impl Backend {
                 json!({ "admins": self.core.admins_serveur().await?, "admin_room": self.core.salon_admin().await? })
             }
             Query::AdminAccounts => self.admin_accounts(room).await?,
+            Query::AdminAdmission => self.admin_admission().await?,
             Query::AdminStats => self.admin_stats().await?,
             Query::AdminHealth => self.admin_health().await?,
             Query::AdminRooms => self.admin_rooms().await?,
@@ -3064,7 +3072,8 @@ impl Backend {
                 result = if action == "demote" {
                     self.admin_force_demote(target).await?
                 } else {
-                    self.admin_account_action(target, action, room).await?
+                    self.admin_account_action(target, action, room, fields.get("admission"))
+                        .await?
                 };
             }
             Mutation::PublishImport => result = self.publish_import(fields.clone()).await?,

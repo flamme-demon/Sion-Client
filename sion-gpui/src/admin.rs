@@ -5,11 +5,35 @@ use crate::i18n::t;
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
+use sion_matrix::Salon;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+/// Salon qu'une validation peut ouvrir dans un espace.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct AdmissionRoom {
+    pub id: String,
+    pub name: String,
+    /// Coché d'office : salon commun (suggéré) ou bibliothèque de l'espace.
+    pub default: bool,
+}
+
+/// Règle d'accès (`m.room.join_rules`) qui laisse entrer les membres de
+/// `space` : salon public, ou réservé aux membres de l'espace.
+fn open_to_members(rule: &Value, space: &str) -> bool {
+    rule["join_rule"] == "public"
+        || (matches!(
+            rule["join_rule"].as_str(),
+            Some("restricted" | "knock_restricted")
+        ) && rule["allow"].as_array().is_some_and(|allow| {
+            allow
+                .iter()
+                .any(|entry| entry["type"] == "m.room_membership" && entry["room_id"] == space)
+        }))
+}
 
 pub(crate) fn plain_reply(reply: &str) -> String {
     let mut plain = String::new();
@@ -350,18 +374,7 @@ impl Backend {
                     continue;
                 }
                 let rules = self.core.etats(id, "m.room.join_rules").await?;
-                let common = rules.iter().any(|rule| {
-                    rule.content["join_rule"] == "public"
-                        || (matches!(
-                            rule.content["join_rule"].as_str(),
-                            Some("restricted" | "knock_restricted")
-                        ) && rule.content["allow"].as_array().is_some_and(|allow| {
-                            allow.iter().any(|entry| {
-                                entry["type"] == "m.room_membership" && entry["room_id"] == space
-                            })
-                        }))
-                });
-                if common {
+                if rules.iter().any(|rule| open_to_members(&rule.content, space)) {
                     targets.push(id.clone());
                 }
             }
@@ -388,6 +401,114 @@ impl Backend {
                 == Some("public")
             {
                 targets.push(room.id.clone());
+            }
+        }
+        Ok(targets)
+    }
+
+    /// Salons d'un espace qu'une validation peut ouvrir : ses salons rejoints,
+    /// publics ou réservés à ses membres. Les salons communs (suggérés) et la
+    /// bibliothèque sont proposés d'office, comme le faisait la validation
+    /// dans un seul espace. Les salons privés n'y figurent pas.
+    async fn admission_candidates(
+        &self,
+        scope: &Salon,
+        rooms: &[Salon],
+    ) -> Result<Vec<AdmissionRoom>> {
+        // Droits lus dans l'état local : la liste complète des membres
+        // (requête réseau, lourde pour un grand espace fédéré) n'est pas utile.
+        let details = self.core.details_salon(&scope.id).await?;
+        anyhow::ensure!(
+            details.moi >= details.niveau_etat,
+            t("gpui.ui.you_must_manage_this_space")
+        );
+        let mut candidates: Vec<AdmissionRoom> = Vec::new();
+        for id in &scope.space_children {
+            if candidates.iter().any(|room| &room.id == id) {
+                continue;
+            }
+            let Some(room) = rooms.iter().find(|room| &room.id == id) else {
+                continue;
+            };
+            if room.is_space || room.is_dm || room.is_transcript || room.membership != "join" {
+                continue;
+            }
+            // Un salon illisible n'est pas proposé : la validation ne bloque
+            // pas pour lui.
+            let Ok(rules) = self.core.etats(id, "m.room.join_rules").await else {
+                continue;
+            };
+            if !rules.iter().any(|rule| open_to_members(&rule.content, &scope.id)) {
+                continue;
+            }
+            candidates.push(AdmissionRoom {
+                id: id.clone(),
+                name: room.name.clone(),
+                default: scope.common_room_ids.contains(id)
+                    || scope.board_room_id.as_ref() == Some(id),
+            });
+        }
+        Ok(candidates)
+    }
+
+    /// Espaces rejoints où valider un compte, chacun avec ses salons
+    /// proposés (`admission_candidates`) ou la raison de son refus.
+    pub async fn admin_admission(&self) -> Result<Value> {
+        self.require_server_admin().await?;
+        let rooms = self.core.salons_actuels();
+        let mut spaces = Vec::new();
+        for scope in rooms
+            .iter()
+            .filter(|room| room.is_space && room.membership == "join")
+        {
+            let (candidates, error) = match self.admission_candidates(scope, &rooms).await {
+                Ok(candidates) => (candidates, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
+            spaces.push(json!({
+                "id": scope.id,
+                "name": scope.name,
+                "rooms": candidates,
+                "error": error,
+            }));
+        }
+        Ok(json!({ "spaces": spaces }))
+    }
+
+    /// Salons à ouvrir pour une validation dans plusieurs espaces : chaque
+    /// espace choisi, puis ceux de ses salons proposés qui ont été cochés.
+    /// Un salon coché qui n'est proposé par aucun espace choisi est ignoré.
+    async fn admission_targets(&self, choice: &Value) -> Result<Vec<String>> {
+        let list = |key: &str| -> Vec<String> {
+            choice[key]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let (spaces, wanted) = (list("spaces"), list("rooms"));
+        anyhow::ensure!(!spaces.is_empty(), t("gpui.admission.pickSpace"));
+        let rooms = self.core.salons_actuels();
+        let mut targets: Vec<String> = Vec::new();
+        for space in &spaces {
+            let scope = rooms
+                .iter()
+                .find(|room| &room.id == space && room.is_space && room.membership == "join")
+                .context("Choisis un espace rejoint")?;
+            let candidates = self.admission_candidates(scope, &rooms).await?;
+            // Espace d'abord : ses salons restreints s'ouvrent à ses membres.
+            if !targets.contains(&scope.id) {
+                targets.push(scope.id.clone());
+            }
+            for room in candidates {
+                if wanted.contains(&room.id) && !targets.contains(&room.id) {
+                    targets.push(room.id);
+                }
             }
         }
         Ok(targets)
@@ -471,11 +592,14 @@ impl Backend {
         )
     }
 
+    /// `admission` : choix du formulaire de validation (espaces et salons
+    /// cochés). Absent, la validation ouvre `space` et ses salons communs.
     pub async fn admin_account_action(
         &self,
         user: &str,
         action: &str,
         space: &str,
+        admission: Option<&Value>,
     ) -> Result<Value> {
         let own = self.require_server_admin().await?;
         anyhow::ensure!(
@@ -490,10 +614,10 @@ impl Backend {
         let reply = match action {
             "approve" | "suspend" | "resume" => {
                 // Validate the entire scope before changing a suspension.
-                let rooms = if action == "approve" {
-                    self.admission_rooms(space).await?
-                } else {
-                    vec![]
+                let rooms = match (action, admission) {
+                    ("approve", Some(choice)) => self.admission_targets(choice).await?,
+                    ("approve", None) => self.admission_rooms(space).await?,
+                    _ => vec![],
                 };
                 let response = self
                     .core
@@ -604,6 +728,20 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn admission_opens_public_rooms_and_rooms_reserved_to_the_space_only() {
+        let space = "!espace:s";
+        let reserved = |rule: &str, room: &str| {
+            json!({"join_rule": rule, "allow": [{"type": "m.room_membership", "room_id": room}]})
+        };
+        assert!(open_to_members(&json!({"join_rule": "public"}), space));
+        assert!(open_to_members(&reserved("restricted", space), space));
+        assert!(open_to_members(&reserved("knock_restricted", space), space));
+        assert!(!open_to_members(&reserved("restricted", "!autre:s"), space));
+        assert!(!open_to_members(&json!({"join_rule": "invite"}), space));
+        assert!(!open_to_members(&json!({"join_rule": "knock"}), space));
+        assert!(!open_to_members(&Value::Null, space));
+    }
     #[test]
     fn room_list_accepts_ids_and_metadata_but_rejects_command_separators_and_duplicates() {
         let rooms=room_entries(&json!({"rooms":["!a:server",{"room_id":"!b:server","name":"General","creator":"@chef:server","avatar_url":"mxc://server/logo"},"!a:server","not-a-room","!x\n!admin"]})).unwrap();

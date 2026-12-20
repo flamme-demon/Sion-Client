@@ -331,8 +331,14 @@ enum UiAction {
     SpaceAskCopy,
     SpaceAskMail,
     SpaceAskAgain,
-    /// Formulaire de validation : espace où admettre le compte ("" : aucun).
+    /// Formulaire de validation : coche ou décoche un espace.
     AdminApproveSpace(String),
+    /// Déplie ou replie la liste des salons d'un espace coché.
+    AdmissionUnfold(String),
+    /// Coche ou décoche un salon.
+    AdmissionRoom(String),
+    /// Coche (`true`) ou décoche les salons affichés d'un espace.
+    AdmissionAll(String, bool),
     AdminForm(FormKind, String),
     AdminRefresh,
     AdminRoomFilter(String),
@@ -2249,13 +2255,15 @@ impl SionApp {
                 _ => false,
             };
         if admin_form_response && matches!(&event, Event::Completed { .. }) {
-            // Compte validé dans un espace : l'invitation utilisée pour cet
-            // espace n'est plus proposée.
+            // Compte validé : l'invitation qu'il a utilisée n'est plus
+            // proposée (celle de l'espace proposé, s'il a été coché).
             if let Some(o) = self.overlay.as_ref().filter(|o| {
-                matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) && !o.room.is_empty()
+                matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve")))
             }) {
-                let (space, user) = (o.room.clone(), o.target.clone());
-                self.invite_admitted(&space, &user);
+                let user = o.target.clone();
+                if let Some(space) = self.admission_consumed_invite(&o.room) {
+                    self.invite_admitted(&space, &user);
+                }
             }
             self.admin_refresh();
         }
@@ -4542,7 +4550,10 @@ impl SionApp {
             UiAction::SpaceAskCopy => self.ask_copy(cx),
             UiAction::SpaceAskMail => self.ask_mail(cx),
             UiAction::SpaceAskAgain => self.ask_again(cx),
-            UiAction::AdminApproveSpace(space) => self.approve_space(space, cx),
+            UiAction::AdminApproveSpace(space) => self.admission_toggle_space(space, cx),
+            UiAction::AdmissionUnfold(space) => self.admission_unfold(space, window, cx),
+            UiAction::AdmissionRoom(room) => self.admission_toggle_room(room, cx),
+            UiAction::AdmissionAll(space, on) => self.admission_mark(space, on, cx),
             UiAction::AdminForm(k, target) => self.open_admin_form(k, target, window, cx),
             UiAction::AdminRefresh => self.admin_refresh(),
             UiAction::AdminRoomFilter(k) => self.admin_set_filter(k),

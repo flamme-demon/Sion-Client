@@ -925,17 +925,13 @@ impl SionApp {
         column.child(todo).child(tools)
     }
 
-    /// Périmètre de la validation : l'Espace actif, ou l'avertissement quand
-    /// des Espaces existent sans qu'aucun soit actif.
+    /// Périmètre de la validation : les espaces se choisissent dans le
+    /// formulaire ; sans Espace actif, l'avertissement sur la liste des
+    /// inscriptions en attente (calculée pour l'Espace actif).
     fn admin_scope_hint(&self) -> Option<SharedString> {
         let scope = &self.admin.scope;
-        if let Some(name) = self
-            .rooms
-            .iter()
-            .find(|room| &room.id == scope)
-            .map(|room| room.name.clone())
-        {
-            return Some(t_args("spaces.approvalScope", &[("name", name)]).into());
+        if self.rooms.iter().any(|room| &room.id == scope) {
+            return Some(t("gpui.admission.scopeHint").into());
         }
         if self.rooms.iter().any(|room| room.is_space) {
             return Some(t("gpui.adminNoActiveSpace").into());

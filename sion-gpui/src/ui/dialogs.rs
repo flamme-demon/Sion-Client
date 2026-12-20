@@ -70,7 +70,7 @@ impl SionApp {
             FormKind::Poll => t("poll.create"),
             FormKind::AdminCommand => t("gpui.ui.administration_command"),
             FormKind::AdminAccount(action) => match action {
-                "approve" => t("gpui.ui.admit_to_this_space"),
+                "approve" => t("gpui.admission.title"),
                 "suspend" => t("contextMenu.suspend"),
                 "resume" => t("contextMenu.unsuspend"),
                 "deactivate" => t("gpui.ui.deactivate_account"),
@@ -911,6 +911,8 @@ impl SionApp {
         // Cloné avant l'emprunt mutable de l'overlay : l'icône du salon en
         // création part dans les champs du formulaire.
         let new_room_avatar = self.admin.form_avatar.clone();
+        // Espaces et salons cochés dans le formulaire de validation.
+        let admission = self.admission_fields();
         let Some(overlay) = &mut self.overlay else {
             return;
         };
@@ -953,6 +955,19 @@ impl SionApp {
         let mut fields = serde_json::Map::new();
         if let FormKind::AdminAccount(action) = &kind {
             fields.insert("action".into(), json!(action));
+            if *action == "approve" {
+                match admission {
+                    Some(Ok(choice)) => {
+                        fields.insert("admission".into(), choice);
+                    }
+                    Some(Err(message)) => {
+                        overlay.error = Some(message.into());
+                        cx.notify();
+                        return;
+                    }
+                    None => {}
+                }
+            }
         }
         for field in &overlay.fields {
             let value = field.input.value(cx).to_string();

@@ -2,6 +2,7 @@
 //! window itself (navigation and sections) lives in `window`.
 use super::*;
 
+mod admission;
 mod asks;
 mod invite;
 mod window;
@@ -60,6 +61,8 @@ pub(super) enum AdminRequest {
     AskSend,
     /// Réponse d'un admin à une demande (son événement).
     AskReply(String),
+    /// Espaces et salons proposés par le formulaire de validation.
+    Admission,
     /// Révocation d'une invitation échue, sans message dans la carte.
     InviteExpire(String),
 }
@@ -161,6 +164,8 @@ pub(super) struct AdminState {
     pub(super) invite: invite::InviteState,
     /// Demandes d'invitation des membres.
     pub(super) asks: asks::AskState,
+    /// Formulaire de validation : espaces et salons cochés.
+    pub(super) admission: admission::AdmissionState,
     /// Image choisie pour le salon en cours de création.
     pub(super) form_avatar: Option<FormAvatar>,
     /// Avis d'inscription déjà comptés, et date de départ du suivi.
@@ -1020,11 +1025,12 @@ impl SionApp {
                 self.admin.requests.insert(id, r);
                 continue;
             }
-            if matches!(r, AdminRequest::Read(_)) {
+            if matches!(r, AdminRequest::Read(_) | AdminRequest::Admission) {
                 self.backend.dispatch(Action::CancelAdmin(id));
             }
             self.admin.retired.insert(id);
         }
+        self.admission_close();
         while self.admin.retired.len() > 256 {
             self.admin.retired.pop_first();
         }
@@ -1267,6 +1273,14 @@ impl SionApp {
                 self.ask_replied(request, result);
                 return true;
             }
+            AdminRequest::Admission => {
+                // Une lecture d'un formulaire refermé ou rouvert depuis ne
+                // compte plus.
+                if self.admin.admission.request == Some(id) {
+                    self.admission_loaded(result);
+                }
+                return true;
+            }
             _ => {}
         }
         if !self.admin.open {
@@ -1381,7 +1395,8 @@ impl SionApp {
             AdminRequest::InviteCreate { .. }
             | AdminRequest::Asks
             | AdminRequest::AskSend
-            | AdminRequest::AskReply(_) => {}
+            | AdminRequest::AskReply(_)
+            | AdminRequest::Admission => {}
             AdminRequest::InviteExpire(token) => {
                 self.admin.token_busy = false;
                 if result.is_ok() {
@@ -1914,13 +1929,13 @@ impl SionApp {
         let create = matches!(k, FormKind::CreateRoom);
         let approve = matches!(k, FormKind::AdminAccount("approve"));
         self.open_form(k, target, window, cx);
-        // Une invitation pour un espace vient de servir : la validation le
-        // propose plutôt que l'espace actif.
+        // Validation : les espaces se cochent dans le formulaire ; celui
+        // d'une invitation qui vient de servir est proposé. Sans espace
+        // rejoint, la validation garde l'espace du formulaire.
         if approve {
-            if let (Some(space), Some(o)) = (self.invite_suggestion(), self.overlay.as_mut()) {
-                o.room = space.clone();
-                o.data["suggested_space"] = json!(space);
-            }
+            self.admission_open();
+        } else {
+            self.admission_close();
         }
         if create {
             self.admin.form_avatar = None;
@@ -2404,6 +2419,7 @@ impl SionApp {
         };
         let p = self.palette;
         let create = matches!(o.kind, OverlayKind::Form(FormKind::CreateRoom));
+        let approve = matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve")));
         let busy = o.request.is_some();
         let mut fields = div()
             .id("admin-form-fields")
@@ -2433,7 +2449,9 @@ impl SionApp {
                 fields = fields.child(self.caption(t("gpui.ui.some_channels_could_not_be_joined")));
             }
         } else {
-            for f in &o.fields {
+            // La validation montre le compte en fiche : son identifiant reste
+            // le champ envoyé, sans être modifiable.
+            for f in o.fields.iter().filter(|_| !approve) {
                 fields = fields.child(
                     div()
                         .flex()
@@ -2600,13 +2618,10 @@ impl SionApp {
                 }
                 fields = fields.child(icon_row);
             }
-            if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount(_))) {
+            if approve {
+                fields = fields.child(self.render_admission(&o.target, busy, cx));
+            } else if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount(_))) {
                 fields = fields.child(self.caption(t("gpui.adminConfirmAccount")));
-            }
-            if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) {
-                if let Some(choice) = self.approve_space_choice(&o.room, o.data["suggested_space"].as_str(), busy, cx) {
-                    fields = fields.child(choice);
-                }
             }
         }
         if let Some(e) = &o.error {
@@ -2618,6 +2633,7 @@ impl SionApp {
             );
         }
         let done = o.data["reply"].is_string();
+        let admission = approve.then(|| self.admission_submit()).flatten();
         let footer = div()
             .flex()
             .justify_end()
@@ -2632,25 +2648,26 @@ impl SionApp {
                 .disabled(busy),
             )
             .children((!done).then(|| {
-                self.admin_button(
-                    "admin-form-submit",
-                    t(if busy {
-                        "gpui.ui.loading"
-                    } else if create {
-                        "admin.actions.createRoom"
-                    } else {
-                        "admin.actions.confirmYes"
-                    }),
-                    UiAction::Submit,
-                    cx,
-                )
-                .primary()
-                .text_color(p.on_accent)
-                .disabled(busy)
+                let (label, enabled) = match &admission {
+                    _ if busy => (t("gpui.ui.loading").to_owned(), false),
+                    Some((label, enabled)) => (label.clone(), *enabled),
+                    None if create => (t("admin.actions.createRoom").to_owned(), true),
+                    None => (t("admin.actions.confirmYes").to_owned(), true),
+                };
+                self.admin_button("admin-form-submit", label, UiAction::Submit, cx)
+                    .primary()
+                    .text_color(p.on_accent)
+                    .disabled(!enabled)
             }));
         self.admin_shell(
             o.title.clone(),
-            if create { 440. } else { 480. },
+            if create {
+                440.
+            } else if approve {
+                520.
+            } else {
+                480.
+            },
             0.,
             div()
                 .min_h_0()
@@ -2698,6 +2715,7 @@ impl SionApp {
             "scope":self.admin.scope,"section":self.admin.section.id(),"account_filter":self.admin.account_filter.id(),"global_error":self.error,"form":self.overlay.as_ref().map(|o|json!({"flags":o.flags,"room":o.room,"error":o.error,"busy":o.request.is_some(),"done":o.data["reply"].is_string()})),
             "errors":self.admin.errors,"requests":self.admin.requests.keys().collect::<Vec<_>>(),"deleting":self.admin.deleting,"filter":self.admin.room_filter,"confirm":self.admin.confirm_room,
             "rooms_summary":self.admin_rooms_summary()});
+        status["admission"] = self.admission_status();
         // Unités insécables déjà calculées pour la vue : le harnais compare le
         // texte exact et vérifie qu'aucune n'est coupée sur deux lignes.
         status["tokens_detail"] = json!(

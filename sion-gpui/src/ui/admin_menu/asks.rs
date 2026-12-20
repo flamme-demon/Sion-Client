@@ -802,69 +802,6 @@ impl SionApp {
         block.into_any_element()
     }
 
-    /// Formulaire de validation : espace où admettre le compte.
-    pub(in crate::ui) fn approve_space(&mut self, space: String, cx: &mut Context<Self>) {
-        let joined = self.rooms.iter().any(|room| room.id == space && room.is_space && room.membership == "join");
-        if let (true, Some(o)) = (joined, self.overlay.as_mut()) {
-            if matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve"))) && o.request.is_none() {
-                o.room = space;
-                o.error = None;
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn approve_space_choice(
-        &self,
-        selected: &str,
-        suggested: Option<&str>,
-        busy: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let p = self.palette;
-        let mut spaces: Vec<&Salon> = self
-            .rooms
-            .iter()
-            .filter(|room| room.is_space && room.membership == "join" && !crate::ui::salon_masque(room))
-            .collect();
-        if spaces.is_empty() {
-            return None;
-        }
-        spaces.sort_by_key(|room| room.name.to_lowercase());
-        let mut chips = div().flex().flex_wrap().gap(px(6.));
-        for (index, room) in spaces.iter().take(16).enumerate() {
-            let on = room.id == selected;
-            chips = chips.child(self.kit_button(
-                format!("admin-approve-space-{index}"),
-                room.name.clone(),
-                UiAction::AdminApproveSpace(room.id.clone()),
-                if on { KitButton::Accent } else { KitButton::Ghost },
-                !busy,
-                cx,
-            ));
-        }
-        let mut block = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(self.record_bounds("admin-approve-spaces"))
-            .child(div().text_size(px(12.)).text_color(p.muted).child(t("gpui.asks.admitSpace")))
-            .child(chips);
-        if suggested.is_some_and(|space| space == selected) {
-            block = block.child(
-                div()
-                    .relative()
-                    .text_size(px(11.))
-                    .line_height(relative(1.4))
-                    .text_color(p.green)
-                    .child(t("gpui.asks.admitSuggested"))
-                    .child(self.record_bounds("admin-approve-suggested")),
-            );
-        }
-        Some(block.into_any_element())
-    }
-
     #[cfg(debug_assertions)]
     pub(super) fn asks_status(&self) -> Value {
         json!({
