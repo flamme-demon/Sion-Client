@@ -420,8 +420,20 @@ impl Backend {
         let admission = self.admission_rooms(space).await;
         let mut integrated = HashSet::new();
         if let Ok(rooms) = &admission {
-            for room in rooms {
-                for member in self.core.details_salon_complet(room).await?.membres {
+            // Un compte validé dans un autre espace que celui affiché n'attend
+            // plus : les membres de tous les espaces rejoints comptent.
+            let spaces = self
+                .core
+                .salons_actuels()
+                .into_iter()
+                .filter(|room| room.is_space && room.membership == "join")
+                .map(|room| room.id);
+            let mut read = HashSet::new();
+            for room in rooms.iter().cloned().chain(spaces) {
+                if !read.insert(room.clone()) {
+                    continue;
+                }
+                for member in self.core.details_salon_complet(&room).await?.membres {
                     integrated.insert(member.user_id);
                 }
             }
@@ -506,12 +518,10 @@ impl Backend {
                         )]
                     )
                 );
+                // Espace d'abord : ses salons restreints s'ouvrent à ses membres.
                 for room in rooms {
-                    if let Err(error) = self
-                        .core
-                        .commande_admin(&format!("!admin users force-join-room {user} {room}"))
-                        .await
-                    {
+                    if let Err(error) = self.core.forcer_entree(user, &room).await {
+                        log::warn!("[Sion][admin] {user} pas ajouté à {room} : {error}");
                         failures.push(format!("{room} : {error}"));
                     }
                 }
@@ -529,11 +539,8 @@ impl Backend {
                     .await?;
                 let admin = self.core.salon_admin().await?;
                 if let Some(room) = &admin {
-                    if let Err(error) = self
-                        .core
-                        .commande_admin(&format!("!admin users force-join-room {user} {room}"))
-                        .await
-                    {
+                    if let Err(error) = self.core.forcer_entree(user, room).await {
+                        log::warn!("[Sion][admin] {user} pas ajouté à {room} : {error}");
                         failures.push(format!("{room} : {error}"));
                     }
                 }
@@ -547,14 +554,8 @@ impl Backend {
                         continue;
                     }
                     if !details.membres.iter().any(|m| m.user_id == user) {
-                        if let Err(error) = self
-                            .core
-                            .commande_admin(&format!(
-                                "!admin users force-join-room {user} {}",
-                                room.id
-                            ))
-                            .await
-                        {
+                        if let Err(error) = self.core.forcer_entree(user, &room.id).await {
+                            log::warn!("[Sion][admin] {user} pas ajouté à {} : {error}", room.id);
                             failures.push(format!("{} : {error}", room.id));
                             continue;
                         }

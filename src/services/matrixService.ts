@@ -257,15 +257,16 @@ export async function checkSuspended(): Promise<boolean> {
   try {
     const baseUrl = matrixClient.getHomeserverUrl();
     const token = matrixClient.getAccessToken();
+    // Depuis Continuwuity 26.11, un compte suspendu peut changer son nom :
+    // rejoindre, refusé avant tout le reste, sert de sonde (même règle que
+    // `CoeurMatrix::est_suspendu`). L'adresse visée n'existe pas.
+    const sonde = `#sion-sonde-${crypto.randomUUID().replace(/-/g, "")}:${userId.slice(userId.indexOf(":") + 1)}`;
     const res = await fetch(
-      `${baseUrl}/_matrix/client/v3/profile/${encodeURIComponent(userId)}/displayname`,
-      { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ displayname: userId.slice(1, userId.indexOf(":")) }) },
+      `${baseUrl}/_matrix/client/v3/join/${encodeURIComponent(sonde)}`,
+      { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "{}" },
     );
-    if (res.status === 403) {
-      const data = await res.json().catch(() => ({}));
-      return data.errcode === "M_USER_SUSPENDED";
-    }
-    return false;
+    const data = await res.json().catch(() => ({}));
+    return data.errcode === "M_USER_SUSPENDED";
   } catch {
     return false;
   }

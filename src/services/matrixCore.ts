@@ -330,6 +330,8 @@ export const supprimerAppareil = (appareil: string, motDePasse: string) =>
   invoquer<void>("matrix_supprimer_appareil", { appareil, motDePasse });
 /** Compte suspendu ? (sans changer le nom d'affichage, contrairement au JS). */
 export const estSuspendu = () => invoquer<boolean>("matrix_est_suspendu");
+/** Ajout par le robot, invitation d'abord hors salon public, adhésion vérifiée. */
+export const forcerEntree = (cible: string, salon: string) => invoquer<void>("matrix_forcer_entree", { cible, salon });
 /** Suppression DÉFINITIVE du compte ; `effacer` retire aussi ses messages.
  *  La session locale est oubliée ensuite, comme à la déconnexion. */
 export const supprimerCompte = (motDePasse: string, effacer: boolean) =>

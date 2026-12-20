@@ -483,6 +483,7 @@ pub fn run() {
         matrix_pont::commandes::matrix_changer_mot_de_passe,
         matrix_pont::commandes::matrix_supprimer_appareil,
         matrix_pont::commandes::matrix_est_suspendu,
+        matrix_pont::commandes::matrix_forcer_entree,
         matrix_pont::commandes::matrix_ecrire,
         matrix_pont::commandes::matrix_connecter_jeton,
         matrix_pont::commandes::matrix_jeton_connexion,

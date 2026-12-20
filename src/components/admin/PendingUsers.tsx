@@ -7,7 +7,7 @@ import { espaceSuggere, marquerAdmis } from "../../services/invitationsEmises";
 import { useTranslation } from "react-i18next";
 import { checkUserSuspended, suspendUser, getRoomsList, clearDeactivatedCache } from "../../services/adminService";
 import { getMatrixClient } from "../../services/matrixService";
-import { sendAdminCommand, findAdminRoom } from "../../services/adminCommandService";
+import { sendAdminCommand, findAdminRoom, forcerEntree } from "../../services/adminCommandService";
 import {
   usePendingUsersStore,
   getPublicRoomIds,
@@ -116,7 +116,7 @@ export function PendingUsers() {
         const echecs: string[] = [];
         for (const id of rooms) {
           if (id !== espaceAdmission && !salonCommun(await lireEtat(id, "m.room.join_rules"), espaceAdmission)) continue;
-          try { await sendAdminCommand(`!admin users force-join-room ${userId} ${id}`); }
+          try { await forcerEntree(userId, id); }
           catch { echecs.push(id); }
         }
         marquerAdmis(espaceAdmission, userId);
@@ -172,7 +172,7 @@ export function PendingUsers() {
             ? (await cacheRust.detailsFrais(roomId).catch(() => null))?.regleAcces
             : joinRuleEvent?.getContent?.()?.join_rule;
           if (joinRule !== "public") continue;
-          await sendAdminCommand(`!admin users force-join-room ${userId} ${roomId}`);
+          await forcerEntree(userId, roomId);
         } catch {
           // Ignorer les erreurs individuelles
         }

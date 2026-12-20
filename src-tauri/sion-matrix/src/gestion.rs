@@ -12,7 +12,7 @@ use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::events::presence::PresenceEvent;
 use matrix_sdk::ruma::events::room::join_rules::JoinRule;
-use matrix_sdk::ruma::events::room::member::MembershipState;
+use matrix_sdk::ruma::events::room::member::{MembershipState, RoomMemberEventContent};
 use matrix_sdk::ruma::api::client::state::get_state_event_for_key;
 use matrix_sdk::ruma::events::room::power_levels::{
     RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel,
@@ -221,6 +221,50 @@ async fn niveaux_du_serveur(room: &Room) -> Resultat<RoomPowerLevels> {
         return Ok(RoomPowerLevels::new(contenu.into(), &regles.authorization, createurs));
     }
     Ok(room.power_levels().await.map_err(matrix_sdk::Error::from)?)
+}
+
+/// Adhésion d'un compte lue auprès du serveur (`None` : jamais venu, ou
+/// serveur muet), pas dans le magasin que /sync n'a peut-être pas encore mis
+/// à jour.
+async fn adhesion_serveur(room: &Room, id: &UserId) -> Option<MembershipState> {
+    let requete = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::RoomMember,
+        id.to_string(),
+    );
+    Box::pin(room.client().send(requete).into_future())
+        .await
+        .ok()?
+        .into_content()
+        .deserialize_as_unchecked::<RoomMemberEventContent>()
+        .ok()
+        .map(|contenu| contenu.membership)
+}
+
+/// Première ligne utile d'une réponse du robot, pour dire pourquoi un ajout
+/// a échoué.
+fn refus_robot(reponse: &str) -> String {
+    let ligne = reponse
+        .lines()
+        .map(|l| l.trim().trim_matches('`').trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("ajout refusé par le serveur");
+    ligne.chars().take(240).collect()
+}
+
+/// Adresse de salon qui ne peut pas exister (`#sion-sonde-<aléa>:serveur`).
+fn adresse_sonde(serveur: &str) -> Resultat<String> {
+    let mut alea = [0u8; 12];
+    getrandom::fill(&mut alea).map_err(|e| Erreur::Autre(format!("aléa indisponible : {e}")))?;
+    let suffixe: String = alea.iter().map(|o| format!("{o:02x}")).collect();
+    Ok(format!("#sion-sonde-{suffixe}:{serveur}"))
+}
+
+/// Segment de chemin d'URL : `#`, `:` et le reste encodés.
+fn encoder_segment(segment: &str) -> String {
+    let mut url = matrix_sdk::reqwest::Url::parse("https://sion.invalid/").expect("URL fixe");
+    url.path_segments_mut().expect("URL fixe").push(segment);
+    url.path().trim_start_matches('/').to_owned()
 }
 
 fn utilisateur(id: &str) -> Resultat<OwnedUserId> {
@@ -1219,14 +1263,20 @@ impl CoeurMatrix {
         Box::pin(self.est_suspendu_()).await
     }
 
+    /// Depuis Continuwuity 26.11, un compte suspendu peut changer son nom :
+    /// l'ancienne sonde (réécrire le nom) le disait validé. Rejoindre est
+    /// refusé avant toute autre vérification (`M_USER_SUSPENDED`) : la sonde
+    /// vise une adresse de salon de ce serveur qui n'existe pas, et ne
+    /// change rien quand le compte est validé (`M_NOT_FOUND`).
     async fn est_suspendu_(&self) -> Resultat<bool> {
         let client = self.client_actif().await?;
         let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_owned();
-        let nom = client.account().get_display_name().await.ok().flatten().unwrap_or_else(|| moi.localpart().to_owned());
-        match Box::pin(client.account().set_display_name(Some(&nom))).await {
-            Ok(()) => Ok(false),
-            Err(e) => Ok(e.to_string().contains("M_USER_SUSPENDED")),
-        }
+        let sonde = adresse_sonde(moi.server_name().as_str())?;
+        let chemin = format!("/_matrix/client/v3/join/{}", encoder_segment(&sonde));
+        let base = client.homeserver().to_string();
+        let jeton = client.access_token().ok_or(Erreur::PasDeSession)?;
+        let r = http("POST", &format!("{}{chemin}", base.trim_end_matches('/')), Some(jeton.as_str()), Some(&json!({}))).await?;
+        Ok(r.corps.get("errcode").and_then(Value::as_str) == Some("M_USER_SUSPENDED"))
     }
 
     // ── Inscription (sans session) ───────────────────────────────────────────
@@ -1375,6 +1425,34 @@ impl CoeurMatrix {
         let serveur = client.user_id().ok_or(Erreur::PasDeSession)?.server_name().to_string();
         let liste = candidats(&client).await;
         Ok(administration::salon_admin(&vue(&liste), &serveur).map(str::to_owned))
+    }
+
+    /// Fait entrer un compte de ce serveur dans un salon par le robot
+    /// (`force-join-room`). Depuis Continuwuity 26.11, le robot rejoint selon
+    /// les règles du salon : un salon qui n'est pas public demande d'abord une
+    /// invitation, envoyée ici. La réponse du robot est un texte où un refus
+    /// ressemble à un succès : l'adhésion est relue auprès du serveur.
+    pub async fn forcer_entree(&self, cible: &str, salon: &str) -> Resultat<()> {
+        Box::pin(self.forcer_entree_(cible, salon)).await
+    }
+
+    async fn forcer_entree_(&self, cible: &str, salon: &str) -> Resultat<()> {
+        let id = utilisateur(cible)?;
+        let room = self.salon(salon).await?;
+        let avant = adhesion_serveur(&room, &id).await;
+        if avant == Some(MembershipState::Join) {
+            return Ok(());
+        }
+        if room.join_rule() != Some(JoinRule::Public) && avant != Some(MembershipState::Invite) {
+            if let Err(e) = Box::pin(room.invite_user_by_id(&id)).await {
+                log::warn!("[Sion][admin] invitation de {cible} dans {salon} impossible : {e}");
+            }
+        }
+        let reponse = Box::pin(self.commande_admin(&format!("!admin users force-join-room {cible} {salon}"))).await?;
+        match adhesion_serveur(&room, &id).await {
+            Some(MembershipState::Join) => Ok(()),
+            _ => Err(Erreur::Autre(refus_robot(&reponse))),
+        }
     }
 
     /// Commande au robot d'administration (`sendAdminCommand`) : envoyée
@@ -1854,4 +1932,25 @@ mod tests {
         assert!(matches!(issue_etape(&reponse(401, refus)), Err(Erreur::Autre(t)) if t == "M_FORBIDDEN Invalid registration token"));
         assert!(issue_etape(&reponse(403, json!({ "errcode": "M_FORBIDDEN" }))).is_err());
     }
+    #[test]
+    fn la_sonde_de_suspension_vise_une_adresse_encodee_de_ce_serveur() {
+        let a = adresse_sonde("sionchat.fr").unwrap();
+        let b = adresse_sonde("sionchat.fr").unwrap();
+        assert!(a.starts_with("#sion-sonde-") && a.ends_with(":sionchat.fr"));
+        assert_ne!(a, b, "jamais deux fois la même adresse");
+        let segment = encoder_segment(&a);
+        assert!(segment.starts_with("%23sion-sonde-"), "{segment}");
+        assert!(!segment.contains('#') && !segment.contains('/'));
+    }
+
+    #[test]
+    fn un_refus_du_robot_garde_sa_premiere_ligne_utile() {
+        assert_eq!(
+            refus_robot("\n```\nCommand failed with error:\nYou are not invited\n```"),
+            "Command failed with error:"
+        );
+        assert_eq!(refus_robot("   "), "ajout refusé par le serveur");
+        assert_eq!(refus_robot(&"x".repeat(500)).chars().count(), 240);
+    }
+
 }

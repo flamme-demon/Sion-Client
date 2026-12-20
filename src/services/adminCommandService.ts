@@ -143,3 +143,18 @@ export function compteAnnonceInscrit(texte: string, expediteur: string | undefin
   const m = texte.match(/New user "(@[^"\s]+:[^"\s]+)" registered on this server/);
   return m ? m[1] : null;
 }
+
+/**
+ * Fait entrer un compte de ce serveur dans un salon par le robot. Depuis
+ * Continuwuity 26.11, le robot suit les règles du salon : le moteur Rust
+ * invite d'abord dans un salon qui n'est pas public, puis vérifie l'adhésion
+ * auprès du serveur (un refus du robot n'est plus pris pour un succès).
+ */
+export async function forcerEntree(userId: string, roomId: string): Promise<void> {
+  if (moteurRust()) {
+    const { forcerEntree: forcer } = await import("./matrixCore");
+    await forcer(userId, roomId);
+    return;
+  }
+  await sendAdminCommand(`!admin users force-join-room ${userId} ${roomId}`);
+}

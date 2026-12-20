@@ -755,7 +755,7 @@
     "registrationTokenPlaceholder": "Enter the token provided by the administrator",
     "detectingFlows": "Detecting registration mode...",
     "pendingApprovalTitle": "Registration pending",
-    "pendingApprovalDesc": "Your account has been created. An administrator must approve your access before you can use the application.",
+    "pendingApprovalDesc": "Your account has been created. An administrator must approve your access: the app will open by itself as soon as they do.",
     "checkApproval": "Check my access",
     "encryption": "Encryption (E2EE)",
     "encryptionHint": "Recovery key to decrypt existing messages",

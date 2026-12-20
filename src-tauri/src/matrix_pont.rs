@@ -750,6 +750,13 @@ pub mod commandes {
         coeur()?.est_suspendu().await.map_err(erreur)
     }
 
+    /// Ajout d'un compte dans un salon par le robot, invitation d'abord si le
+    /// salon n'est pas public, adhésion vérifiée (`CoeurMatrix::forcer_entree`).
+    #[tauri::command]
+    pub async fn matrix_forcer_entree(cible: String, salon: String) -> Result<(), String> {
+        coeur()?.forcer_entree(&cible, &salon).await.map_err(erreur)
+    }
+
     // ── Entre membres : frappe, « vu par », signalement, ignorés, bannière ──
 
     #[tauri::command]
@@ -1515,6 +1522,11 @@ pub mod commandes {
 
     #[tauri::command]
     pub async fn matrix_est_suspendu() -> Result<bool, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_forcer_entree(_cible: String, _salon: String) -> Result<(), String> {
         Err(INACTIF.into())
     }
 

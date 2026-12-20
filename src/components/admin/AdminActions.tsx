@@ -6,7 +6,7 @@ import { adminsServeur } from "../../services/matrixCore";
 import { moteurRust } from "../../services/moteur";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { getMatrixClient } from "../../services/matrixService";
-import { sendAdminCommand, findAdminRoom } from "../../services/adminCommandService";
+import { sendAdminCommand, findAdminRoom, forcerEntree } from "../../services/adminCommandService";
 import { GestionSalonsServeur } from "./GestionSalonsServeur";
 import { PlusIcon, ServerIcon, ShieldIcon } from "../icons";
 
@@ -168,7 +168,7 @@ export function AdminActions({ onDialogueChange }: { onDialogueChange?: (ouvert:
         await sendAdminCommand(`!admin users make-user-admin ${userId}`);
         if (adminRoomId) {
           try {
-            await sendAdminCommand(`!admin users force-join-room ${userId} ${adminRoomId}`);
+            await forcerEntree(userId, adminRoomId);
           } catch { /* peut-être déjà dans la room */ }
         }
         // Continuwuity has no `force-promote` bot command, so we set PL via
@@ -179,7 +179,7 @@ export function AdminActions({ onDialogueChange }: { onDialogueChange?: (ouvert:
             const d = await cacheRust.detailsFrais(roomId).catch(() => null);
             if (!d?.membres.some((m) => m.userId === userId)) {
               try {
-                await sendAdminCommand(`!admin users force-join-room ${userId} ${roomId}`);
+                await forcerEntree(userId, roomId);
               } catch { /* ignore — already member or cannot join */ }
             }
             try {
@@ -196,7 +196,7 @@ export function AdminActions({ onDialogueChange }: { onDialogueChange?: (ouvert:
             const isMember = room?.getMember(userId)?.membership === "join";
             if (!isMember) {
               try {
-                await sendAdminCommand(`!admin users force-join-room ${userId} ${roomId}`);
+                await forcerEntree(userId, roomId);
               } catch { /* ignore — already member or cannot join */ }
             }
             try {

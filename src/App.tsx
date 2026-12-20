@@ -118,6 +118,20 @@ export default function App() {
   useEffect(() => {
     if (utilisateurConnecte && !isSuspended && connectionStatus === "connected") void ouvrirEspaceInvitation(utilisateurConnecte);
   }, [utilisateurConnecte, isSuspended, connectionStatus]);
+  // Compte en attente : revérifié seul toutes les 30 s et au retour dans
+  // l'application. La validation ouvre l'application sans geste.
+  useEffect(() => {
+    if (!isSuspended) return;
+    const verifier = () => {
+      if (document.visibilityState === "visible") useAuthStore.getState().checkSuspendedStatus().catch(() => {});
+    };
+    const minuterie = window.setInterval(verifier, 30_000);
+    document.addEventListener("visibilitychange", verifier);
+    return () => {
+      window.clearInterval(minuterie);
+      document.removeEventListener("visibilitychange", verifier);
+    };
+  }, [isSuspended]);
   const fetchAdminData = useAdminStore((s) => s.fetchAdminData);
   const adminInitialized = useAdminStore((s) => s.initialized);
   const isAdmin = useAdminStore((s) => s.isAdmin);
