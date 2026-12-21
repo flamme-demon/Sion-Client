@@ -4,6 +4,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useEntreMembresStore, rafraichirIgnores } from "../../stores/useEntreMembresStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
+import { usePageCompte } from "../../hooks/usePageCompte";
 
 const bouton: React.CSSProperties = {
   width: "100%", padding: "8px 12px", borderRadius: 12,
@@ -170,6 +171,14 @@ export function SuppressionCompte() {
   const [effacer, setEffacer] = useState(false);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState(false);
+  const [pageOuverte, setPageOuverte] = useState(false);
+  const ouvrirPage = usePageCompte();
+
+  const basculer = async () => {
+    setErreur(false);
+    if (!ouvrirPage) { setOuvert(!ouvert); return; }
+    await ouvrirPage("supprimerCompte").then(() => setPageOuverte(true)).catch(() => setErreur(true));
+  };
 
   const supprimer = async () => {
     if (!motDePasse || occupe) return;
@@ -188,9 +197,11 @@ export function SuppressionCompte() {
 
   return (
     <>
-      <button style={{ ...bouton, color: "var(--color-error)" }} onClick={() => { setOuvert(!ouvert); setErreur(false); }}>
+      <button style={{ ...bouton, color: "var(--color-error)" }} onClick={() => void basculer()}>
         {t("account.deleteAccount")}
       </button>
+      {pageOuverte && <div role="status" style={{ fontSize: 11, color: "var(--color-green)" }}>{t("entry.accountPageOpened")}</div>}
+      {ouvrirPage && erreur && <div role="status" style={{ fontSize: 11, color: "var(--color-error)" }}>{t("account.deleteError")}</div>}
       {ouvert && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 10, borderRadius: 12, border: "1px solid var(--color-error)" }}>
           <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-on-surface)" }}>{t("account.deleteWarning")}</div>

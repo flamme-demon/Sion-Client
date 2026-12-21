@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 
 use crate::coeur::CoeurMatrix;
 use crate::differe::{self, Depot, Issue};
-use crate::gestion::{http, ReponseServeur};
+use crate::gestion::{http, http_session, ReponseServeur};
 use crate::horloge::{maintenant_local, Horloge};
 use crate::rtc::{self, Annonce, Appartenance, CleMedia, Distribution, Foyer, GestionCles};
 use crate::synchro::evenements_appel;
@@ -328,7 +328,7 @@ impl Etat {
         );
         match tokio::time::timeout(
             DELAI_REQUETE_DIFFEREE,
-            http(requete.methode, &url, self.client.access_token().as_deref(), requete.corps.as_ref()),
+            http_session(&self.client, requete.methode, &url, requete.corps.as_ref()),
         )
         .await
         {

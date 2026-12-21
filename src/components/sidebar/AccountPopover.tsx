@@ -13,6 +13,10 @@ import { Banniere, Deconnexion, Ignores, SuppressionCompte } from "./SectionsCom
 import { moteurRust } from "../../services/moteur";
 import { SUR_ANDROID } from "../../utils/plateforme";
 import { ConnexionTelephoneModal } from "../qr/ConnexionTelephoneModal";
+import { ReglesMotDePasse } from "../entree/pieces";
+import { usePageCompte } from "../../hooks/usePageCompte";
+import { codeErreur, motDePasseAccepte, phraseErreur, POLITIQUE_SION } from "../../services/entree";
+import { politiqueMotDePasse } from "../../services/matrixCore";
 import "./AccountPopover.css";
 
 function SectionCompte({ title, children }: { title: string; children: ReactNode }) {
@@ -51,6 +55,8 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   const [deletePassword, setDeletePassword] = useState("");
   const [sessionMsg, setSessionMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [connexionTelephone, setConnexionTelephone] = useState(false);
+  const [politique, setPolitique] = useState(POLITIQUE_SION);
+  const ouvrirPage = usePageCompte();
   const needsVerification = useMatrixStore((s) => s.needsVerification);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -170,7 +176,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
   };
 
   const handleChangePassword = async () => {
-    if (!currentPassword || !newPassword || savingPassword) return;
+    if (!currentPassword || !motDePasseAccepte(politique, newPassword) || savingPassword) return;
     setSavingPassword(true);
     setPasswordMsg(null);
     try {
@@ -179,11 +185,37 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       setCurrentPassword("");
       setNewPassword("");
       setShowPasswordForm(false);
-    } catch {
-      setPasswordMsg({ type: "error", text: t("settings.errorPassword") });
+    } catch (e) {
+      // Règle du serveur en clair ; sinon, c'est le mot de passe actuel.
+      const regle = /^M_(PASSWORD_|WEAK_PASSWORD)/.test(codeErreur(e) ?? "") ? phraseErreur(e, "", false) : null;
+      setPasswordMsg({ type: "error", text: regle ?? t("settings.errorPassword") });
     } finally {
       setSavingPassword(false);
     }
+  };
+
+  const basculerMotDePasse = async () => {
+    setPasswordMsg(null);
+    if (ouvrirPage) {
+      await ouvrirPage("profil")
+        .then(() => setPasswordMsg({ type: "success", text: t("entry.accountPageOpened") }))
+        .catch(() => setPasswordMsg({ type: "error", text: t("settings.errorPassword") }));
+      return;
+    }
+    setShowPasswordForm(!showPasswordForm);
+    if (!showPasswordForm && moteurRust()) await politiqueMotDePasse().then(setPolitique).catch(() => {});
+  };
+
+  const demanderSuppression = async (deviceId: string) => {
+    setSessionMsg(null);
+    if (!ouvrirPage) {
+      setDeletePasswordFor(deviceId);
+      setDeletePassword("");
+      return;
+    }
+    await ouvrirPage("supprimerAppareil", deviceId)
+      .then(() => setSessionMsg({ type: "success", text: t("entry.accountPageOpened") }))
+      .catch(() => setSessionMsg({ type: "error", text: t("settings.errorDeleteSession") }));
   };
 
   const inputStyle: React.CSSProperties = {
@@ -394,7 +426,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
       <SectionCompte title={t("account.securitySection")}>
       {/* Change Password */}
       <button
-        onClick={() => { setShowPasswordForm(!showPasswordForm); setPasswordMsg(null); }}
+        onClick={() => void basculerMotDePasse()}
         style={{
           width: '100%',
           padding: '8px 12px',
@@ -427,9 +459,10 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
             onChange={(e) => setNewPassword(e.target.value)}
             style={inputStyle}
           />
+          <ReglesMotDePasse politique={politique} motDePasse={newPassword} />
           <button
             onClick={handleChangePassword}
-            disabled={savingPassword || !currentPassword || !newPassword}
+            disabled={savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)}
             style={{
               padding: '8px 16px',
               borderRadius: 20,
@@ -439,20 +472,18 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
               fontSize: 13,
               fontFamily: 'inherit',
               fontWeight: 600,
-              cursor: (savingPassword || !currentPassword || !newPassword) ? 'default' : 'pointer',
-              opacity: (savingPassword || !currentPassword || !newPassword) ? 0.5 : 1,
+              cursor: (savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)) ? 'default' : 'pointer',
+              opacity: (savingPassword || !currentPassword || !motDePasseAccepte(politique, newPassword)) ? 0.5 : 1,
             }}
           >
             {savingPassword ? t("settings.saving") : t("settings.changePassword")}
           </button>
-          {passwordMsg && (
-            <div style={{
-              fontSize: 11,
-              color: passwordMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)',
-            }}>
-              {passwordMsg.text}
-            </div>
-          )}
+        </div>
+      )}
+      {/* Hors du formulaire, que la réussite referme. */}
+      {passwordMsg && (
+        <div role="status" style={{ fontSize: 11, color: passwordMsg.type === "success" ? 'var(--color-green)' : 'var(--color-error)' }}>
+          {passwordMsg.text}
         </div>
       )}
 
@@ -625,7 +656,7 @@ export function AccountPopover({ compact = false }: { compact?: boolean }) {
                     </div>
                     {!isCurrent && !showPasswordInput && (
                       <button
-                        onClick={() => { setDeletePasswordFor(device.device_id); setDeletePassword(""); setSessionMsg(null); }}
+                        onClick={() => void demanderSuppression(device.device_id)}
                         title={t("settings.deleteSession")}
                         style={{
                           background: 'none',

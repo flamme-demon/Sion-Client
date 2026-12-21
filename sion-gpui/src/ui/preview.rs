@@ -479,7 +479,7 @@ impl SionApp {
         if scenario == "login" || scenario == "login-en" {
             if scenario == "login-en" {
                 self.preferences.language = "en".into();
-                crate::i18n::apply("en");
+                self.refresh_language(window, cx);
             }
             self.restoring = false;
             return;
@@ -493,6 +493,7 @@ impl SionApp {
         self.connection = EtatConnexion::Connecte {
             utilisateur: "@apercu:sion.test".into(),
             appareil: "APERCU".into(),
+            navigateur: scenario == "account-browser",
         };
         self.restoring = false;
         self.profile_name = Some("Aperçu".into());
@@ -2180,7 +2181,7 @@ impl SionApp {
                 self.profile_avatar = None;
                 self.preferences.knocked.clear();
                 self.open_onboarding(
-                    super::onboarding::HeldPassword::new("apercu-mot-de-passe".into()),
+                    Some(super::onboarding::HeldPassword::new("apercu-mot-de-passe".into())),
                     window,
                     cx,
                 );

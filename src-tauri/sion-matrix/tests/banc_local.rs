@@ -89,7 +89,7 @@ async fn banc_local_t4_t5() {
 
     // ── Inscription (T4) : compte neuf par jeton, connecté comme appareil 1.
     let a1 = appareil("Sion — Alice 1");
-    a1.coeur.inscrire(&serveur, &alice, &mdp, Some(&jeton), None).await.expect("inscription par jeton");
+    a1.coeur.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&alice, &mdp, &jeton)).await.expect("inscription par jeton");
     let id_alice = a1.coeur.client().await.unwrap().user_id().unwrap().to_string();
     println!("1. {id_alice} inscrite et connectée");
 

@@ -90,6 +90,8 @@ pub(super) enum IconName {
     UserPlus,
     Terminal,
     Hourglass,
+    Mail,
+    WifiOff,
 }
 
 impl IconName {
@@ -207,6 +209,8 @@ impl From<IconName> for Icon {
             IconName::UserPlus => "sion/user-plus.svg",
             IconName::Terminal => "sion/terminal.svg",
             IconName::Hourglass => "sion/hourglass.svg",
+            IconName::Mail => "sion/mail.svg",
+            IconName::WifiOff => "sion/wifi-off.svg",
         };
         Icon::empty().path(path)
     }

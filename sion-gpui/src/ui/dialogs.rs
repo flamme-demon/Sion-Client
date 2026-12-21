@@ -1121,6 +1121,13 @@ impl SionApp {
             overlay.error = Some(t("gpui.ui.the_new_passwords_do_not_match").into());
             return;
         }
+        if matches!(kind, FormKind::Password) {
+            let missing = login::password_rules(&self.password_policy, fields["new"].as_str());
+            if !missing.is_empty() {
+                overlay.error = Some(t_args("entry.passwordMissing", &[("rules", missing)]));
+                return;
+            }
+        }
         if matches!(kind, FormKind::Conservation) {
             let policy = if fields["unlimited"].as_bool() == Some(true) {
                 json!({ "mode": "unlimited" })
@@ -1603,6 +1610,8 @@ impl SionApp {
             );
         }
         if let OverlayKind::Form(kind) = &overlay.kind {
+            let rules = login::password_rules(&self.password_policy, None);
+            let password_rules = t_args("entry.passwordNeeds", &[("rules", rules)]);
             let description = match kind {
                 FormKind::DeleteAccount => Some(t("account.deleteWarning")),
                 FormKind::AdminAccount(action) => Some(match *action {
@@ -1629,6 +1638,7 @@ impl SionApp {
                 FormKind::RemoveDevice => Some(t(
                     "gpui.ui.future_connections_from_this_device_will_require_a_new_sign_in",
                 )),
+                FormKind::Password => Some(password_rules.as_str()),
                 FormKind::LogoutConfirm => Some(t("auth.logoutConfirmMessage")),
                 FormKind::RecoveryKey => Some(t(
                     "gpui.ui.the_current_key_will_be_replaced_save_the_new_key_after_creating_it",
@@ -1644,7 +1654,7 @@ impl SionApp {
                         .text_size(px(13.))
                         .line_height(relative(1.5))
                         .text_color(self.palette.muted)
-                        .child(description),
+                        .child(description.to_owned()),
                 );
             }
         }

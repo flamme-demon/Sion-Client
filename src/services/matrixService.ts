@@ -272,11 +272,8 @@ export async function checkSuspended(): Promise<boolean> {
   }
 }
 
-/** Detect registration flows supported by the homeserver */
+/** Detect registration flows supported by the homeserver (JS engine only) */
 export async function getRegistrationFlows(homeserver: string): Promise<RegistrationFlowInfo> {
-  if (moteurRust()) {
-    return core.etapesInscription(homeserver);
-  }
   try {
     const resp = await fetch(`${homeserver}/_matrix/client/v3/register`, {
       method: "POST",

@@ -521,10 +521,11 @@ async fn publier(client: &Client, fantomes: &HashSet<OwnedRoomId>, activites: &A
     });
 }
 
-fn connecte(client: &Client) -> EtatConnexion {
+pub(crate) fn connecte(client: &Client) -> EtatConnexion {
     EtatConnexion::Connecte {
         utilisateur: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
         appareil: client.device_id().map(|d| d.to_string()).unwrap_or_default(),
+        navigateur: client.oauth().client_id().is_some(),
     }
 }
 

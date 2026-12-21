@@ -64,6 +64,14 @@
                 <data android:scheme="sion" android:sspPrefix="inscription" />
                 <data android:scheme="sion" android:sspPrefix="//inscription" />
             </intent-filter>
+            <!-- Retour du navigateur après une connexion ou un compte créé
+                 sur la page du serveur (sion-matrix/src/entree.rs). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fr.sionchat.join.sion" android:sspPrefix="/retour" />
+            </intent-filter>
         </activity>
 
         <service

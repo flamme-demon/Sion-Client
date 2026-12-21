@@ -286,6 +286,11 @@ pub enum Action {
     Restore,
     /// Sonde un serveur pour l'écran de connexion (sans compte).
     ProbeServer(String),
+    /// Cet identifiant est-il libre ? (pendant la saisie, sans compte)
+    CheckUsername {
+        server: String,
+        name: String,
+    },
     /// Validité d'un token d'inscription, avant de créer le compte.
     CheckRegistrationToken {
         server: String,
@@ -297,8 +302,25 @@ pub enum Action {
         server: String,
         username: String,
         password: String,
-        token: Option<String>,
-        register: bool,
+    },
+    /// Crée un compte avec ce que la personne a rempli dans Sion.
+    Register {
+        server: String,
+        request: sion_matrix::DemandeInscription,
+    },
+    /// Connexion ou inscription sur la page du serveur, ou d'un fournisseur.
+    EnterByBrowser {
+        server: String,
+        entry: sion_matrix::EntreeNavigateur,
+    },
+    /// Compte créé dans le navigateur : a-t-il déjà sa clé de récupération ?
+    CheckNewAccount,
+    /// Règles de mot de passe du serveur de la session.
+    PasswordPolicy,
+    /// Ouvre la page du serveur où gérer ce compte.
+    AccountPage {
+        id: u64,
+        action: sion_matrix::ActionCompte,
     },
     Logout,
     Select(String),
@@ -453,11 +475,22 @@ pub enum Action {
 }
 
 pub enum Event {
-    /// `None` : la sonde n'a pas abouti à temps.
+    /// Comment on entre sur ce serveur ; injoignable si la sonde n'a pas
+    /// abouti à temps.
     ServerProbe {
         server: String,
-        probe: Option<sion_matrix::SondeServeur>,
+        entries: Box<sion_matrix::Entrees>,
     },
+    UsernameChecked {
+        server: String,
+        name: String,
+        result: sion_matrix::Disponibilite,
+    },
+    /// Page à ouvrir ou e-mail à confirmer pendant une entrée.
+    EntryProgress(sion_matrix::SuiviEntree),
+    /// Le compte créé dans le navigateur attend sa clé de récupération.
+    NewAccount(bool),
+    PasswordPolicy(sion_matrix::PolitiqueMotDePasse),
     RegistrationToken {
         server: String,
         token: String,
@@ -1014,6 +1047,16 @@ impl Backend {
     }
 
     fn watch(self: &Arc<Self>) {
+        let mut entry = self.core.suivi_entree();
+        let tx = self.events.clone();
+        self.runtime.spawn(async move {
+            while entry.changed().await.is_ok() {
+                let progress = entry.borrow_and_update().clone();
+                if tx.send(Event::EntryProgress(progress)).await.is_err() {
+                    break;
+                }
+            }
+        });
         let mut connection = self.core.etat();
         let tx = self.events.clone();
         let core = self.core.clone();
@@ -1027,6 +1070,7 @@ impl Backend {
                     EtatConnexion::Connecte {
                         utilisateur,
                         appareil,
+                        ..
                     } => Some((utilisateur.clone(), appareil.clone())),
                     EtatConnexion::Deconnecte => None,
                     _ => session.clone(),
@@ -1245,19 +1289,70 @@ impl Backend {
         });
     }
 
+    /// Abandonne l'entrée en attente ; son action rend « M_SION_ANNULEE ».
+    /// Hors de la file d'actions, qu'elle occupe.
+    pub fn cancel_entry(&self) {
+        self.core.annuler_entree();
+    }
+
+    pub fn resend_mail(&self) {
+        self.core.renvoyer_courriel();
+    }
+
+    /// Aperçu : événement fabriqué, livré comme ceux du moteur.
+    #[cfg(debug_assertions)]
+    pub fn inject(&self, event: Event) {
+        let _ = self.events.try_send(event);
+    }
+
     pub fn dispatch(self: &Arc<Self>, action: Action) {
         // Écran de connexion : sondes indépendantes de la file d'actions,
         // une sonde lente ne retient pas la connexion.
         if let Action::ProbeServer(server) = action {
             let events = self.events.clone();
             self.runtime.spawn(async move {
-                let probe = tokio::time::timeout(
+                let entries = tokio::time::timeout(
                     std::time::Duration::from_secs(12),
-                    sion_matrix::CoeurMatrix::sonder_serveur(&server),
+                    sion_matrix::CoeurMatrix::sonder_entrees(&server),
                 )
                 .await
-                .ok();
-                let _ = events.send(Event::ServerProbe { server, probe }).await;
+                .unwrap_or_default();
+                let entries = Box::new(entries);
+                let _ = events.send(Event::ServerProbe { server, entries }).await;
+            });
+            return;
+        }
+        if let Action::CheckUsername { server, name } = action {
+            let events = self.events.clone();
+            self.runtime.spawn(async move {
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(12),
+                    sion_matrix::CoeurMatrix::verifier_nom(&server, &name),
+                )
+                .await
+                .unwrap_or(sion_matrix::Disponibilite::Inconnue);
+                let _ = events.send(Event::UsernameChecked { server, name, result }).await;
+            });
+            return;
+        }
+        if let Action::PasswordPolicy = action {
+            let events = self.events.clone();
+            let core = self.core.clone();
+            self.runtime.spawn(async move {
+                let policy = core.politique_mot_de_passe().await;
+                let _ = events.send(Event::PasswordPolicy(policy)).await;
+            });
+            return;
+        }
+        if let Action::CheckNewAccount = action {
+            let events = self.events.clone();
+            let core = self.core.clone();
+            self.runtime.spawn(async move {
+                let needed = core.a_besoin_amorcage().await.unwrap_or_else(|error| {
+                    log::warn!("[Sion][inscription] état du chiffrement illisible : {error}");
+                    false
+                });
+                let _ = events.send(Event::NewAccount(needed)).await;
             });
             return;
         }
@@ -1530,6 +1625,7 @@ impl Backend {
                 | Action::Query { id, .. }
                 | Action::LoginQr { id, .. }
                 | Action::VerificationQr { id, .. }
+                | Action::AccountPage { id, .. }
                 | Action::MediaImport { id, .. }
                 | Action::Mutate { id, .. }
                 | Action::Native { id, .. } => Some(*id),
@@ -1630,9 +1726,12 @@ impl Backend {
             Action::BoardUrl { .. } => unreachable!(),
             Action::UpdateCheck { .. } | Action::UpdateInstall(_) => unreachable!(),
             // Traitées à part par `dispatch`, hors de la file d'actions.
-            Action::ProbeServer(_) | Action::CheckRegistrationToken { .. } | Action::CheckSuspended => {
-                unreachable!()
-            }
+            Action::ProbeServer(_)
+            | Action::CheckUsername { .. }
+            | Action::CheckRegistrationToken { .. }
+            | Action::CheckNewAccount
+            | Action::PasswordPolicy
+            | Action::CheckSuspended => unreachable!(),
             Action::SendDraft(batch) => {
                 let result = self.send_draft(&batch).await.map_err(|e| e.to_string());
                 self.events
@@ -1934,18 +2033,30 @@ impl Backend {
                 server,
                 username,
                 password,
-                token,
-                register,
             } => {
                 let _guard = self.authentication.lock().await;
-                if register {
-                    self.core
-                        .inscrire(&server, &username, &password, token.as_deref(), None)
-                        .await?;
-                } else {
-                    self.core.connecter(&server, &username, &password).await?;
-                }
+                self.core.connecter(&server, &username, &password).await?;
                 self.server_previews.reset();
+            }
+            Action::Register { server, request } => {
+                let _guard = self.authentication.lock().await;
+                self.core.inscrire(&server, request).await?;
+                self.server_previews.reset();
+            }
+            Action::EnterByBrowser { server, entry } => {
+                let _guard = self.authentication.lock().await;
+                let back = sion_matrix::Retour::Local {
+                    titre: t("entry.returnTitle").to_owned(),
+                    texte: t("entry.returnText").to_owned(),
+                };
+                self.core.entrer_par_navigateur(&server, entry, back).await?;
+                self.server_previews.reset();
+            }
+            Action::AccountPage { action, .. } => {
+                let page = self.core.page_compte(action).await?;
+                let page = page.ok_or_else(|| anyhow::anyhow!(t("auth.errorForbidden")))?;
+                open::that_detached(page)?;
+                self.events.send(Event::Notice(t("entry.accountPageOpened").to_owned())).await?;
             }
             Action::Logout => {
                 let _guard = self.authentication.lock().await;
@@ -3246,7 +3357,9 @@ impl Backend {
                 result = json!({ "restored": self.core.restaurer_par_cle(text("key")).await? });
             }
             Mutation::InitializeEncryption => {
-                result = json!({ "key": self.core.amorcer(Some(text("password"))).await? });
+                // Un compte créé dans le navigateur n'a pas de mot de passe ici.
+                let password = fields.get("password").and_then(Value::as_str);
+                result = json!({ "key": self.core.amorcer(password).await? });
             }
             Mutation::RecoveryKey => {
                 result = json!({ "key": self.core.nouvelle_cle_recuperation().await? });

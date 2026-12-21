@@ -145,7 +145,8 @@ mod tests {
             bandeau_connexion(
                 &EtatConnexion::Connecte {
                     utilisateur: "@a:b".into(),
-                    appareil: "X".into()
+                    appareil: "X".into(),
+                    navigateur: false
                 },
                 false,
                 true,
@@ -170,7 +171,8 @@ mod tests {
         assert!(affiche_espace(
             &EtatConnexion::Connecte {
                 utilisateur: "@a:b".into(),
-                appareil: "X".into()
+                appareil: "X".into(),
+                navigateur: false
             },
             false,
             false

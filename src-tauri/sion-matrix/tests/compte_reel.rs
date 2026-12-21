@@ -32,7 +32,7 @@ async fn connexion_reprise_deconnexion() {
     // 1. Connexion d'un nouvel appareil.
     let premier = CoeurMatrix::nouveau(dossier.path().to_path_buf(), "Sion — test T0", coffre.clone());
     premier.connecter(&serveur, &identifiant, &mot_de_passe).await.expect("connexion");
-    let EtatConnexion::Connecte { utilisateur, appareil } = premier.etat_actuel() else {
+    let EtatConnexion::Connecte { utilisateur, appareil, .. } = premier.etat_actuel() else {
         panic!("état après connexion : {:?}", premier.etat_actuel());
     };
     println!("1. connecté : {utilisateur}, appareil {appareil}");

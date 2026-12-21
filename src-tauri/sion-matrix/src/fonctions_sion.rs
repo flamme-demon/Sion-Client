@@ -19,7 +19,7 @@ use tokio::sync::broadcast;
 
 use crate::coeur::CoeurMatrix;
 use crate::fil::brut;
-use crate::gestion::http;
+use crate::gestion::http_session;
 use crate::messages::{EvenementBrut, SourceMedia};
 use crate::sion::{self, ChampVoix, Meme, MemeTeleverse, Son, VersionMembre, Voix};
 use crate::{Erreur, Resultat};
@@ -767,7 +767,7 @@ impl CoeurMatrix {
     async fn requete_client(&self, methode: &str, chemin: &str, corps: Option<Value>) -> Resultat<()> {
         let client = self.client().await.ok_or(Erreur::PasDeSession)?;
         let base = client.homeserver().to_string();
-        let r = http(methode, &format!("{}{chemin}", base.trim_end_matches('/')), client.access_token().as_deref(), corps.as_ref()).await?;
+        let r = http_session(&client, methode, &format!("{}{chemin}", base.trim_end_matches('/')), corps.as_ref()).await?;
         if (200..300).contains(&r.status) {
             Ok(())
         } else {

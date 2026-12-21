@@ -34,6 +34,8 @@ struct Fichier {
     utilisateur: String,
     appareil: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_oauth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     secrets: Option<Secrets>,
 }
 
@@ -43,6 +45,9 @@ pub(crate) struct Session {
     pub serveur: String,
     pub utilisateur: String,
     pub appareil: String,
+    /// Identifiant de Sion auprès du serveur OAuth, si la session a été
+    /// ouverte dans le navigateur ; `None` pour un mot de passe.
+    pub client_oauth: Option<String>,
     pub secrets: Secrets,
 }
 
@@ -56,6 +61,7 @@ impl Session {
             serveur: self.serveur.clone(),
             utilisateur: self.utilisateur.clone(),
             appareil: self.appareil.clone(),
+            client_oauth: self.client_oauth.clone(),
             secrets: (!au_coffre).then(|| self.secrets.clone()),
         };
         ecrire_prive(&dossier.join(FICHIER_SESSION), &serde_json::to_vec_pretty(&fichier)?)?;
@@ -99,9 +105,15 @@ impl Session {
             serveur: fichier.serveur,
             utilisateur: fichier.utilisateur,
             appareil: fichier.appareil,
+            client_oauth: fichier.client_oauth,
             secrets,
         }))
     }
+}
+
+/// Une session est-elle enregistrée ? Sans la lire.
+pub(crate) fn presente(dossier: &Path) -> bool {
+    dossier.join(FICHIER_SESSION).is_file()
 }
 
 pub(crate) fn magasin_present(dossier: &Path) -> bool {
@@ -162,6 +174,7 @@ mod tests {
             serveur: "https://sionchat.fr/".into(),
             utilisateur: "@test:sionchat.fr".into(),
             appareil: "APPAREIL".into(),
+            client_oauth: None,
             secrets: Secrets {
                 jeton_acces: "jeton".into(),
                 jeton_rafraichissement: None,
@@ -192,6 +205,21 @@ mod tests {
         let coffre = CoffreMemoire::refusant();
         avec_magasin(d.path());
         session().enregistrer(d.path(), &coffre).unwrap();
+        assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(session()));
+    }
+
+    #[test]
+    fn une_session_du_navigateur_garde_son_client_et_les_anciennes_se_relisent() {
+        let d = tempfile::tempdir().unwrap();
+        let coffre = CoffreMemoire::default();
+        avec_magasin(d.path());
+        let navigateur = Session { client_oauth: Some("01CLIENT".into()), ..session() };
+        navigateur.enregistrer(d.path(), &coffre).unwrap();
+        assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(navigateur));
+        // Fichier d'une version précédente : pas de champ, session par mot de passe.
+        session().enregistrer(d.path(), &coffre).unwrap();
+        let texte = std::fs::read_to_string(d.path().join(FICHIER_SESSION)).unwrap();
+        assert!(!texte.contains("client_oauth"), "{texte}");
         assert_eq!(Session::charger(d.path(), &coffre).unwrap(), Some(session()));
     }
 

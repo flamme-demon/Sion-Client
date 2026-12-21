@@ -1,7 +1,9 @@
 /**
- * Invitations à créer un compte reçues par Android : lien de la page Sion
- * ouvert par App Links (`https://join.sionchat.fr/inscription#…`), lien
- * `sion:inscription?…`, ou QR code scanné sur l'écran d'inscription.
+ * Liens reçus par Android. Invitations à créer un compte : lien de la page
+ * Sion ouvert par App Links (`https://join.sionchat.fr/inscription#…`), lien
+ * `sion:inscription?…`, ou QR code scanné sur l'écran d'inscription. Retour du
+ * navigateur après une connexion ou un compte créé sur la page du serveur
+ * (`fr.sionchat.join.sion:/retour?…`).
  *
  * MainActivity rejoue le lien par `window.__SION_LIEN__` une fois la page
  * prête. Le lien est lu par le cœur Rust (`lire_invitation`, même règle que
@@ -9,7 +11,7 @@
  * token qu'il porte crée un compte.
  */
 import { create } from "zustand";
-import { lireInvitation, type Invitation } from "./matrixCore";
+import { lireInvitation, retourNavigateur, type Invitation } from "./matrixCore";
 import { moteurRust } from "./moteur";
 import { lienEspace, rejoindreEspace } from "./espacesService";
 import { useEspacesStore } from "../stores/useEspacesStore";
@@ -42,10 +44,21 @@ export async function lireTexteInvitation(texte: string): Promise<Invitation | n
   }
 }
 
+/** Schéma rendu par le navigateur (`sion-matrix/src/entree.rs`,
+ *  `AndroidManifest.xml`). */
+const SCHEMA_RETOUR = "fr.sionchat.join.sion:";
+
 /** Point d'entrée de MainActivity. `connecte` : une session est ouverte. */
 export function installerLiensEntrants(connecte: () => boolean): () => void {
   const fenetre = window as unknown as Record<string, unknown>;
   fenetre.__SION_LIEN__ = (texte: string) => {
+    if (texte.startsWith(SCHEMA_RETOUR)) {
+      // Le code qu'il porte ouvre une session : jamais journalisé.
+      void retourNavigateur(texte)
+        .then((attendu) => console.info(`[Sion][lien] retour du navigateur${attendu ? "" : " que rien n'attendait"}`))
+        .catch((e) => console.warn("[Sion][lien] retour du navigateur refusé :", e));
+      return;
+    }
     void lireTexteInvitation(texte).then((invitation) => {
       if (!invitation) {
         console.warn("[Sion][lien] lien ignoré : ce n'est pas une invitation à créer un compte");

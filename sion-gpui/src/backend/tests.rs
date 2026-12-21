@@ -355,8 +355,12 @@ fn encrypted_roundtrip_through_the_gpui_backend() {
     .unwrap();
     backend.runtime.block_on(async {
         let account = format!("gpui-{}", uuid::Uuid::new_v4().simple());
-        backend.execute(Action::Login { server: server.clone(), username: account, password: uuid::Uuid::new_v4().to_string(), token: Some(token.clone()), register: true }).await.expect("inscription et connexion");
-        peer.execute(Action::Login { server: server.clone(), username: format!("gpui-peer-{}", uuid::Uuid::new_v4().simple()), password: uuid::Uuid::new_v4().to_string(), token: Some(token), register: true }).await.expect("inscription du deuxième appareil");
+        let sign_up = |name: &str| Action::Register {
+            server: server.clone(),
+            request: sion_matrix::DemandeInscription::par_jeton(name, &uuid::Uuid::new_v4().to_string(), &token),
+        };
+        backend.execute(sign_up(&account)).await.expect("inscription et connexion");
+        peer.execute(sign_up(&format!("gpui-peer-{}", uuid::Uuid::new_v4().simple()))).await.expect("inscription du deuxième appareil");
         let drain = tokio::spawn(async move { while peer_events.recv().await.is_ok() {} });
         assert!(matches!(backend.core.etat_actuel(), EtatConnexion::Connecte { .. }));
         backend.execute(Action::Mutate { id: 42, kind: Mutation::CreateRoom, room: String::new(), target: String::new(), fields: json!({ "name": "Sion GPUI — test chiffré", "encrypted": true, "public": false, "voice": false }) }).await.unwrap();

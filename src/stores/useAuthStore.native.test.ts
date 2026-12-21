@@ -39,7 +39,7 @@ beforeEach(() => {
   mocks.connecter.mockReset().mockResolvedValue(undefined);
   mocks.reprendre.mockReset().mockResolvedValue(true);
   mocks.etatConnexion.mockReset().mockResolvedValue({
-    etat: "connecte", utilisateur: session.userId, appareil: session.deviceId,
+    etat: "connecte", utilisateur: session.userId, appareil: session.deviceId, navigateur: false,
   });
   useAuthStore.setState({ credentials: null, error: null, isLoading: false, keyringUnavailable: false });
 });

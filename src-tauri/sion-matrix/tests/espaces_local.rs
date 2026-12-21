@@ -23,8 +23,8 @@ async fn espaces_isoles_et_invitation_explicite() {
     let bob = CoeurMatrix::nouveau(b.path().into(), "Test espaces Bob", Arc::new(CoffreMemoire::default()));
     let nonce = format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
     let mdp = format!("mdp-banc-{nonce}");
-    alice.inscrire(&serveur, &format!("espacesalice{nonce}"), &mdp, Some(&jeton), None).await.unwrap();
-    bob.inscrire(&serveur, &format!("espacesbob{nonce}"), &mdp, Some(&jeton), None).await.unwrap();
+    alice.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&format!("espacesalice{nonce}"), &mdp, &jeton)).await.unwrap();
+    bob.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&format!("espacesbob{nonce}"), &mdp, &jeton)).await.unwrap();
     let id_bob = bob.client().await.unwrap().user_id().unwrap().to_string();
     let ea = alice.creer_espace("Equipe A", "", false).await.unwrap();
     let eb = alice.creer_espace("Equipe B", "", false).await.unwrap();

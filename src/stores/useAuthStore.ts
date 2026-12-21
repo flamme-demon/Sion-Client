@@ -2,29 +2,11 @@ import { create } from "zustand";
 import i18n from "../i18n";
 import type { AuthCredentials } from "../types/auth";
 import * as matrixService from "../services/matrixService";
-import type { RegistrationFlowInfo } from "../services/matrixService";
 import { useAdminStore } from "./useAdminStore";
 import { mirrorSessionToAppData } from "../services/sessionPersist";
 import { moteurRust } from "../services/moteur";
 import { viderCachesRendusMessages } from "../utils/cacheRendusMessages";
-import { sonderInscription, type SondeInscription } from "../services/matrixCore";
-
-/** Moteur JS : même règle que `mode_inscription` (sion-matrix) — la première
- *  suite que Sion sait mener, une suite sans token avant une suite à token. */
-function modeDepuisFlows(info: RegistrationFlowInfo): SondeInscription {
-  const connues = ["m.login.dummy", "m.login.recaptcha"];
-  const base = { joignable: true, logiciel: null, params: info.params ?? {} };
-  if (info.disabled || !info.flows?.length) return { ...base, regime: "fermee", etapes: [] };
-  let avecToken: string[] | null = null;
-  for (const suite of info.flows) {
-    const etapes = suite.stages ?? [];
-    if (!etapes.every((e) => e === "m.login.registration_token" || connues.includes(e))) continue;
-    if (!etapes.includes("m.login.registration_token")) return { ...base, regime: "libre", etapes };
-    avecToken ??= etapes;
-  }
-  return avecToken ? { ...base, regime: "jeton", etapes: avecToken } : { ...base, regime: "nonPrise", etapes: [] };
-}
-let sondeCourante = 0;
+import { codeErreur, nomServeur, phraseErreur, type DemandeCompte } from "../services/entree";
 
 const STORAGE_KEY = "sion_auth_credentials";
 /** Moteur Rust : clé distincte, sans jeton (il reste dans le cœur), jamais
@@ -56,13 +38,11 @@ interface AuthState {
   credentials: AuthCredentials | null;
   isLoading: boolean;
   error: string | null;
-  isRegistering: boolean;
   recoveryKey: string | null; // Temporary, NOT persisted
-  registrationFlows: RegistrationFlowInfo | null;
-  /** Mode d'inscription du serveur saisi (logique commune avec l'ordinateur). */
-  inscription: SondeInscription | null;
-  isLoadingFlows: boolean;
+  /** Compte en attente de la validation d'un admin. */
   isSuspended: boolean;
+  /** Ce compte vient d'être créé ici : l'écran d'attente le dit. */
+  compteCree: boolean;
   /** Moteur Rust : le trousseau du système n'a pas rendu la session (verrouillé,
    *  pas encore prêt). Elle est intacte : on propose de réessayer plutôt que
    *  de se reconnecter, ce qui créerait un nouvel appareil. */
@@ -72,9 +52,10 @@ interface AuthState {
   /** Moteur Rust : connexion par le jeton lu dans le QR code d'un autre
    *  appareil du compte (connexionQr.ts). */
   loginJeton: (homeserver: string, jeton: string) => Promise<void>;
-  register: (homeserver: string, username: string, password: string, displayName?: string, token?: string, captchaResponse?: string) => Promise<void>;
+  register: (homeserver: string, demande: DemandeCompte) => Promise<void>;
+  /** Moteur Rust : entre par la page du serveur, ou d'un fournisseur. */
+  entrerParNavigateur: (homeserver: string, fournisseur: { id?: string } | null, creer: boolean) => Promise<void>;
   checkSuspendedStatus: () => Promise<void>;
-  fetchRegistrationFlows: (homeserver: string) => Promise<void>;
   restoreSession: () => Promise<void>;
   logout: () => void;
   setLiveKitConfig: (url: string, apiKey: string, apiSecret: string) => void;
@@ -137,37 +118,44 @@ async function identifiantsRust(homeserver: string | undefined, precedents: Part
   };
 }
 
-export const useAuthStore = create<AuthState>((set, get) => ({
+export const useAuthStore = create<AuthState>((set, get) => {
+  /** Moteur Rust : entre par `travail`, puis ouvre la session. L'attente
+   *  d'une validation est lue avant d'afficher l'application. */
+  const entrerRust = async (homeserver: string, motDePasse: string | null, creer: boolean, travail: () => Promise<void>) => {
+    set({ isLoading: true, error: null });
+    await deconnexionEnCours;
+    try {
+      cachedLoginPassword = motDePasse;
+      const precedents = creer ? null : getLiveKitFromExisting(get().credentials);
+      await travail();
+      const credentials = await identifiantsRust(homeserver, precedents);
+      if (!credentials) throw new Error("connexion sans utilisateur");
+      const isSuspended = await matrixService.checkSuspended().catch(() => false);
+      saveCredentials(credentials);
+      set({ credentials, isLoading: false, isSuspended, compteCree: creer });
+    } catch (err) {
+      // Abandonnée par la personne : rien à lui apprendre.
+      const annulee = codeErreur(err) === "M_SION_ANNULEE";
+      set({ error: annulee ? null : mapMatrixError(err, homeserver, creer), isLoading: false });
+      throw err;
+    }
+  };
+  return {
   credentials: null,
   isLoading: false,
   error: null,
-  isRegistering: false,
   recoveryKey: null,
-  registrationFlows: null,
-  inscription: null,
-  isLoadingFlows: false,
   isSuspended: false,
+  compteCree: false,
   keyringUnavailable: false,
 
   login: async (homeserver, username, password) => {
+    if (moteurRust()) {
+      const core = await import("../services/matrixCore");
+      return entrerRust(homeserver, password, false, () => core.connecter(homeserver, username, password));
+    }
     set({ isLoading: true, error: null });
     await deconnexionEnCours;
-    if (moteurRust()) {
-      try {
-        cachedLoginPassword = password;
-        const core = await import("../services/matrixCore");
-        const precedents = getLiveKitFromExisting(get().credentials);
-        await core.connecter(homeserver, username, password);
-        const credentials = await identifiantsRust(homeserver, precedents);
-        if (!credentials) throw new Error("connexion sans utilisateur");
-        saveCredentials(credentials);
-        set({ credentials, isLoading: false });
-      } catch (err) {
-        set({ error: mapMatrixError(err), isLoading: false });
-        throw err;
-      }
-      return;
-    }
     try {
       // Cache password for UIA callback during cross-signing bootstrap
       cachedLoginPassword = password;
@@ -225,70 +213,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  register: async (homeserver, username, password, displayName, token, captchaResponse) => {
-    set({ isLoading: true, error: null, isRegistering: true });
-    await deconnexionEnCours;
+  register: async (homeserver, demande) => {
     if (moteurRust()) {
       // Le cœur s'inscrit puis se connecte comme nouvel appareil.
-      try {
-        cachedLoginPassword = password;
-        const { inscrire } = await import("../services/matrixCore");
-        await inscrire(homeserver, username, password, token, captchaResponse);
-        const credentials = await identifiantsRust(homeserver, displayName ? { displayName } : null);
-        if (!credentials) throw new Error("inscription sans utilisateur");
-        saveCredentials(credentials);
-        set({ credentials, isLoading: false, isRegistering: false });
-        if (await matrixService.checkSuspended()) set({ isSuspended: true });
-      } catch (err) {
-        set({ error: mapMatrixError(err), isLoading: false, isRegistering: false });
-        throw err;
-      }
-      return;
+      const core = await import("../services/matrixCore");
+      return entrerRust(homeserver, demande.motDePasse, true, () => core.inscrire(homeserver, demande));
     }
+    set({ isLoading: true, error: null });
+    await deconnexionEnCours;
     try {
-      await matrixService.registerUser(homeserver, username, password, displayName, token, captchaResponse);
-      set({ isRegistering: false });
+      await matrixService.registerUser(homeserver, demande.identifiant, demande.motDePasse, undefined, demande.jeton);
       // Auto-login after registration
-      await get().login(homeserver, username, password);
-      // Check if account was suspended on register
-      const suspended = await matrixService.checkSuspended();
-      if (suspended) {
-        set({ isSuspended: true });
-      }
+      await get().login(homeserver, demande.identifiant, demande.motDePasse);
+      set({ isSuspended: await matrixService.checkSuspended(), compteCree: true });
     } catch (err) {
-      set({ error: mapMatrixError(err), isLoading: false, isRegistering: false });
+      set({ error: mapMatrixError(err, homeserver, true), isLoading: false });
       throw err;
     }
+  },
+
+  entrerParNavigateur: async (homeserver, fournisseur, creer) => {
+    const core = await import("../services/matrixCore");
+    return entrerRust(homeserver, null, creer, () => core.entrerParNavigateur(homeserver, fournisseur, creer));
   },
 
   checkSuspendedStatus: async () => {
     const suspended = await matrixService.checkSuspended();
     set({ isSuspended: suspended });
-  },
-
-  fetchRegistrationFlows: async (homeserver) => {
-    // Une sonde plus ancienne que la saisie ne s'affiche plus.
-    const ticket = ++sondeCourante;
-    set({ isLoadingFlows: true, registrationFlows: null, inscription: null });
-    try {
-      const inscription = moteurRust()
-        ? await sonderInscription(homeserver)
-        : modeDepuisFlows(await matrixService.getRegistrationFlows(homeserver));
-      if (ticket !== sondeCourante) return;
-      set({
-        inscription,
-        registrationFlows: { flows: [{ stages: inscription.etapes }], params: inscription.params, session: "", disabled: inscription.regime === "fermee" },
-        isLoadingFlows: false,
-      });
-    } catch {
-      if (ticket !== sondeCourante) return;
-      // Pas de réponse : le serveur est injoignable, pas « fermé ».
-      set({
-        registrationFlows: null,
-        inscription: { joignable: false, logiciel: null, regime: "fermee", etapes: [], params: {} },
-        isLoadingFlows: false,
-      });
-    }
   },
 
   restoreSession: async () => {
@@ -394,7 +345,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       .catch(() => {});
     clearCredentials();
     useAdminStore.getState().reset();
-    set({ credentials: null, error: null, recoveryKey: null });
+    set({ credentials: null, error: null, recoveryKey: null, isSuspended: false, compteCree: false });
   },
 
   setLiveKitConfig: (url, apiKey, apiSecret) => {
@@ -416,54 +367,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   setRecoveryKey: (key) => set({ recoveryKey: key }),
 
   clearError: () => set({ error: null }),
-}));
+  };
+});
 
 /** Erreur `CoffreIndisponible` du cœur (voir `sion-matrix/src/lib.rs`). */
 function estTrousseauIndisponible(err: unknown): boolean {
   return /trousseau du système indisponible/.test(String(err));
 }
 
-/** Map Matrix error codes to i18n keys */
-function mapMatrixError(err: unknown): string {
-  const e = err as { errcode?: string; data?: { errcode?: string }; message?: string };
-  // Moteur Rust : l'erreur arrive en texte (« …[403 / M_FORBIDDEN] … »).
-  const texte = typeof err === "string" ? err : undefined;
-  const code = e.errcode || e.data?.errcode || texte?.match(/\bM_[A-Z_]+\b/)?.[0];
+/** Refus en une phrase ; à défaut, le message reçu. */
+function mapMatrixError(err: unknown, homeserver = "", creer = false): string {
   const t = i18n.t.bind(i18n);
-
   if (estTrousseauIndisponible(err)) return t("auth.errorKeyringUnavailable");
-
-  switch (code) {
-    case "M_USER_IN_USE":
-      return t("auth.errorUsernameExists");
-    case "M_INVALID_USERNAME":
-      return t("auth.errorInvalidUsername");
-    case "M_WEAK_PASSWORD":
-      return t("auth.errorWeakPassword");
-    case "M_EXCLUSIVE":
-      return t("auth.errorExclusive");
-    case "M_FORBIDDEN":
-      return t("auth.errorForbidden");
-    case "M_INVALID_TOKEN":
-    case "M_UNAUTHORIZED":
-      return t("auth.errorInvalidToken");
-    case "M_LIMIT_EXCEEDED":
-      return t("auth.errorRateLimited");
-    case "M_UNKNOWN":
-      // Check if it's a connection error
-      if (e.message && /fetch|network|ECONNREFUSED/i.test(e.message)) {
-        return t("auth.errorServerUnreachable");
-      }
-      return t("auth.errorGeneric");
-    default:
-      if (err instanceof Error && /fetch|network|ECONNREFUSED/i.test(err.message)) {
-        return t("auth.errorServerUnreachable");
-      }
-      if (texte && /error sending request|connection refused|dns error|timed out/i.test(texte)) {
-        return t("auth.errorServerUnreachable");
-      }
-      return err instanceof Error ? err.message : (texte ?? t("auth.errorGeneric"));
+  const phrase = phraseErreur(err, nomServeur(homeserver), creer);
+  if (phrase) return phrase;
+  // Moteur Rust : l'erreur arrive en texte (« …[403 / M_FORBIDDEN] … »).
+  const texte = err instanceof Error ? err.message : typeof err === "string" ? err : undefined;
+  if (texte && /fetch|network|ECONNREFUSED|error sending request|connection refused|dns error|timed out/i.test(texte)) {
+    return t("auth.errorServerUnreachable");
   }
+  return texte ?? t("auth.errorGeneric");
 }
 
 function getLiveKitFromExisting(credentials: AuthCredentials | null) {

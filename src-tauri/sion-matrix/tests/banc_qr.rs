@@ -58,7 +58,7 @@ async fn connexion_et_verification_par_qr() {
 
     // Le PC : compte neuf, amorcé (identité de signature croisée).
     let pc = appareil("Sion — PC de Bob");
-    pc.coeur.inscrire(&serveur, &bob, &mdp, Some(&jeton_inscription), None).await.expect("inscription");
+    pc.coeur.inscrire(&serveur, sion_matrix::DemandeInscription::par_jeton(&bob, &mdp, &jeton_inscription)).await.expect("inscription");
     pc.coeur.amorcer(Some(&mdp)).await.expect("amorçage");
     assert!(pc.coeur.appareil_verifie().await.unwrap());
 

@@ -4,11 +4,9 @@ impl SionApp {
     pub(super) fn refresh_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::i18n::apply(&self.preferences.language);
         for (input, key) in [
-            (&self.username, "auth.username"),
-            (&self.password, "auth.password"),
-            (&self.registration_token, "gpui.login.tokenPlaceholder"),
-            (&self.login.display_name, "gpui.login.displayNamePlaceholder"),
-            (&self.login.confirm, "gpui.login.confirmPlaceholder"),
+            (&self.username, "entry.usernamePlaceholder"),
+            (&self.registration_token, "entry.tokenPlaceholder"),
+            (&self.login.email, "entry.emailPlaceholder"),
             (&self.search, "spaces.searchRooms"),
             (&self.space_search, "spaces.searchRoomsPlaceholder"),
             (&self.member_search, "members.search"),

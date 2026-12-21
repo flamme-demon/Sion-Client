@@ -32,7 +32,7 @@ async fn inscrire(serveur: &str, jeton: &str, nom: &str) -> Compte {
     let dossier = tempfile::tempdir().unwrap();
     let coeur = Arc::new(CoeurMatrix::nouveau(PathBuf::from(dossier.path()), nom, Arc::new(CoffreMemoire::default())));
     let mdp = format!("mdp-de-test-{nom}");
-    coeur.inscrire(serveur, nom, &mdp, Some(jeton), None).await.expect("inscription par jeton");
+    coeur.inscrire(serveur, sion_matrix::DemandeInscription::par_jeton(nom, &mdp, jeton)).await.expect("inscription par jeton");
     let client = coeur.client().await.unwrap();
     let id = client.user_id().unwrap().to_string();
     let identite = format!("{id}:{}", client.device_id().unwrap());

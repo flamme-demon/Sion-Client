@@ -173,26 +173,6 @@ pub struct ReponseServeur {
     pub corps: Value,
 }
 
-/// Étapes d'inscription annoncées par le serveur (`getRegistrationFlows`).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct EtapesInscription {
-    pub flows: Value,
-    pub params: Value,
-    pub session: String,
-    pub disabled: bool,
-}
-
-/// Ce que l'écran de connexion montre d'un serveur avant tout compte :
-/// joignable ou non, son logiciel s'il le publie, et ses étapes
-/// d'inscription.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct SondeServeur {
-    pub joignable: bool,
-    /// « Continuwuity 0.5.0 », lu sur la version de fédération.
-    pub logiciel: Option<String>,
-    pub etapes: EtapesInscription,
-}
-
 /// Niveau d'un utilisateur ; l'infini (créateur, salon v12) devient
 /// `i64::MAX`, que la façade rend en `Infinity` comme le JS.
 fn en_nombre(niveau: UserPowerLevel) -> i64 {
@@ -320,6 +300,19 @@ pub(crate) async fn http(methode: &str, url: &str, jeton: Option<&str>, corps: O
     Ok(ReponseServeur { status, corps: serde_json::from_slice(&octets).unwrap_or(Value::Null) })
 }
 
+/// Requête HTTP brute avec le jeton de la session. Un jeton OAuth ne vaut que
+/// quelques minutes : expiré, il est renouvelé et la requête repart une fois,
+/// comme le SDK le fait pour les siennes.
+pub(crate) async fn http_session(client: &Client, methode: &str, url: &str, corps: Option<&Value>) -> Resultat<ReponseServeur> {
+    let reponse = http(methode, url, client.access_token().as_deref(), corps).await?;
+    let expire = reponse.status == 401 && reponse.corps["errcode"] == "M_UNKNOWN_TOKEN";
+    if !expire || client.oauth().client_id().is_none() {
+        return Ok(reponse);
+    }
+    client.refresh_access_token().await.map_err(|e| Erreur::Autre(e.to_string()))?;
+    http(methode, url, client.access_token().as_deref(), corps).await
+}
+
 /// Une erreur et ses causes : « error sending request » seul ne dit pas si
 /// c'est le DNS, la connexion ou le TLS.
 fn avec_causes(e: &dyn std::error::Error) -> String {
@@ -334,7 +327,7 @@ fn avec_causes(e: &dyn std::error::Error) -> String {
 }
 
 /// URL du serveur, découverte comme à la connexion (`.well-known`).
-async fn adresse_serveur(serveur: &str) -> Resultat<String> {
+pub(crate) async fn adresse_serveur(serveur: &str) -> Resultat<String> {
     let client = Client::builder().server_name_or_homeserver_url(serveur).build().await?;
     Ok(client.homeserver().to_string().trim_end_matches('/').to_owned())
 }
@@ -1224,6 +1217,9 @@ impl CoeurMatrix {
     }
 
     async fn changer_mot_de_passe_(&self, ancien: &str, nouveau: &str) -> Resultat<()> {
+        if nouveau.chars().count() < crate::entree::LONGUEUR_MOT_DE_PASSE {
+            return Err(Erreur::Autre("M_PASSWORD_TOO_SHORT mot de passe trop court".into()));
+        }
         let client = self.client_actif().await?;
         let moi = client.user_id().ok_or(Erreur::PasDeSession)?.to_string();
         let premier = Box::pin(client.account().change_password(nouveau, Some(auth_mot_de_passe(&moi, ancien, None)?))).await;
@@ -1274,127 +1270,8 @@ impl CoeurMatrix {
         let sonde = adresse_sonde(moi.server_name().as_str())?;
         let chemin = format!("/_matrix/client/v3/join/{}", encoder_segment(&sonde));
         let base = client.homeserver().to_string();
-        let jeton = client.access_token().ok_or(Erreur::PasDeSession)?;
-        let r = http("POST", &format!("{}{chemin}", base.trim_end_matches('/')), Some(jeton.as_str()), Some(&json!({}))).await?;
+        let r = http_session(&client, "POST", &format!("{}{chemin}", base.trim_end_matches('/')), Some(&json!({}))).await?;
         Ok(r.corps.get("errcode").and_then(Value::as_str) == Some("M_USER_SUSPENDED"))
-    }
-
-    // ── Inscription (sans session) ───────────────────────────────────────────
-
-    /// Étapes d'inscription du serveur (`getRegistrationFlows`).
-    pub async fn etapes_inscription(serveur: &str) -> EtapesInscription {
-        let ferme = EtapesInscription { flows: json!([]), params: json!({}), session: String::new(), disabled: true };
-        let Ok(base) = adresse_serveur(serveur).await else { return ferme };
-        let Ok(r) = http("POST", &format!("{base}/_matrix/client/v3/register"), None, Some(&json!({ "kind": "user" }))).await else {
-            return ferme;
-        };
-        administration_etapes(r)
-    }
-
-    /// Sonde un serveur pour l'écran de connexion : `/versions` dit s'il
-    /// répond, la version de fédération nomme son logiciel, et les étapes
-    /// d'inscription disent s'il accepte de nouveaux comptes.
-    pub async fn sonder_serveur(serveur: &str) -> SondeServeur {
-        let ferme = || EtapesInscription { flows: json!([]), params: json!({}), session: String::new(), disabled: true };
-        let injoignable = SondeServeur { joignable: false, logiciel: None, etapes: ferme() };
-        let Ok(base) = adresse_serveur(serveur).await else { return injoignable };
-        match http("GET", &format!("{base}/_matrix/client/versions"), None, None).await {
-            Ok(r) if r.status == 200 => {}
-            _ => return injoignable,
-        }
-        let logiciel = match http("GET", &format!("{base}/_matrix/federation/v1/version"), None, None).await {
-            Ok(r) if r.status == 200 => logiciel_serveur(&r.corps),
-            _ => None,
-        };
-        let etapes = match http("POST", &format!("{base}/_matrix/client/v3/register"), None, Some(&json!({ "kind": "user" }))).await {
-            Ok(r) => administration_etapes(r),
-            Err(_) => ferme(),
-        };
-        SondeServeur { joignable: true, logiciel, etapes }
-    }
-
-    /// Validité d'un token d'inscription avant de créer le compte
-    /// (`m.login.registration_token/validity`). Une erreur veut dire « pas
-    /// vérifiable ici » : l'inscription tranchera.
-    pub async fn jeton_inscription_valide(serveur: &str, jeton: &str) -> Resultat<bool> {
-        let base = adresse_serveur(serveur).await?;
-        let url = matrix_sdk::reqwest::Url::parse_with_params(
-            &format!("{base}/_matrix/client/v1/register/m.login.registration_token/validity"),
-            &[("token", jeton)],
-        )
-        .map_err(|e| Erreur::Autre(e.to_string()))?;
-        let r = http("GET", url.as_str(), None, None).await?;
-        match (r.status, r.corps.get("valid").and_then(Value::as_bool)) {
-            (200, Some(valide)) => Ok(valide),
-            _ => Err(Erreur::Autre(format!(
-                "{} {}",
-                r.corps.get("errcode").and_then(Value::as_str).unwrap_or("M_UNKNOWN"),
-                r.corps.get("error").and_then(Value::as_str).unwrap_or("vérification indisponible")
-            ))),
-        }
-    }
-
-    /// Inscription (`registerUser`) puis connexion comme nouvel appareil. Le
-    /// JS se connectait une seconde fois après avoir créé une session à
-    /// l'inscription, laissant un appareil orphelin : ici l'inscription ne
-    /// crée pas de session (`inhibit_login`).
-    pub async fn inscrire(
-        &self,
-        serveur: &str,
-        identifiant: &str,
-        mot_de_passe: &str,
-        jeton: Option<&str>,
-        captcha: Option<&str>,
-    ) -> Resultat<()> {
-        let base = adresse_serveur(serveur).await?;
-        let identifiant = nom_inscription(identifiant);
-        // Continuwuity consomme le token avant de vérifier le nom : un nom pris
-        // ou mal formé brûlerait l'invitation sans créer de compte. Le nom est
-        // donc vérifié d'abord, sans token (`/register/available`).
-        let disponible = matrix_sdk::reqwest::Url::parse_with_params(
-            &format!("{base}/_matrix/client/v3/register/available"),
-            &[("username", identifiant.as_str())],
-        )
-        .map_err(|e| Erreur::Autre(e.to_string()))?;
-        if let Ok(r) = http("GET", disponible.as_str(), None, None).await {
-            nom_disponible(&r)?;
-        }
-        let url = format!("{base}/_matrix/client/v3/register");
-        let corps = |auth: Option<Value>| {
-            let mut c = json!({ "username": identifiant, "password": mot_de_passe, "inhibit_login": true });
-            if let Some(a) = auth {
-                c["auth"] = a;
-            }
-            c
-        };
-        let etape = |auth: Option<Value>| {
-            let url = url.clone();
-            let c = corps(auth);
-            async move { issue_etape(&http("POST", &url, None, Some(&c)).await?) }
-        };
-        let mut session = etape(None).await?;
-        if let (Some(s), Some(j)) = (session.clone(), jeton) {
-            // Refusé, le token ne passe pas à l'étape suivante : l'étape
-            // « dummy » masquerait la cause (« No flows include the supplied
-            // stage »).
-            session = etape(Some(json!({ "type": "m.login.registration_token", "token": j.trim(), "session": s })))
-                .await
-                .map_err(|e| match e {
-                    Erreur::Autre(texte) if texte.starts_with("M_FORBIDDEN") => {
-                        Erreur::Autre(format!("M_INVALID_TOKEN {}", texte.trim_start_matches("M_FORBIDDEN").trim()))
-                    }
-                    autre => autre,
-                })?;
-        }
-        if let (Some(s), Some(c)) = (session.clone(), captcha) {
-            session = etape(Some(json!({ "type": "m.login.recaptcha", "response": c, "session": s }))).await?;
-        }
-        if let Some(s) = session {
-            if etape(Some(json!({ "type": "m.login.dummy", "session": s }))).await?.is_some() {
-                return Err(Erreur::Autre("inscription incomplète : étapes inattendues".into()));
-            }
-        }
-        self.connecter(serveur, &identifiant, mot_de_passe).await
     }
 
     // ── Administration du serveur ────────────────────────────────────────────
@@ -1411,8 +1288,12 @@ impl CoeurMatrix {
         }
         let client = self.client_actif().await?;
         let base = client.homeserver().to_string();
-        let jeton = if authentifiee { client.access_token() } else { None };
-        http(methode, &format!("{}{chemin}", base.trim_end_matches('/')), jeton.as_deref(), corps.as_ref()).await
+        let url = format!("{}{chemin}", base.trim_end_matches('/'));
+        if authentifiee {
+            http_session(&client, methode, &url, corps.as_ref()).await
+        } else {
+            http(methode, &url, None, corps.as_ref()).await
+        }
     }
 
     /// Salon d'administration (`findAdminRoom`).
@@ -1568,73 +1449,6 @@ impl CoeurMatrix {
     }
 }
 
-/// Réponse de `POST /register` sans authentification → étapes
-/// (`getRegistrationFlows`) : 403 = inscription fermée, 401 = étapes,
-/// 200 = serveur ouvert (une étape factice).
-/// « Continuwuity 0.5.0 » depuis `{"server": {"name", "version"}}`.
-fn logiciel_serveur(corps: &Value) -> Option<String> {
-    let nom = corps["server"]["name"].as_str().map(str::trim).filter(|n| !n.is_empty())?;
-    Some(match corps["server"]["version"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
-        Some(version) => format!("{nom} {version}"),
-        None => nom.to_owned(),
-    })
-}
-
-/// Partie locale demandée à l'inscription : « @Léa:serveur » → « léa »,
-/// « Narkow » → « narkow ». Les claviers de téléphone mettent une majuscule
-/// au début, que le serveur refuse (M_INVALID_USERNAME).
-fn nom_inscription(identifiant: &str) -> String {
-    identifiant.trim().trim_start_matches('@').split(':').next().unwrap_or_default().to_lowercase()
-}
-
-/// Réponse de `/register/available` : un refus explicite (nom pris, mal formé,
-/// réservé) arrête l'inscription avant le token ; un serveur qui ne connaît
-/// pas la route laisse l'inscription trancher.
-fn nom_disponible(r: &ReponseServeur) -> Resultat<()> {
-    match r.corps.get("errcode").and_then(Value::as_str) {
-        Some(code @ ("M_USER_IN_USE" | "M_INVALID_USERNAME" | "M_EXCLUSIVE" | "M_FORBIDDEN")) => Err(Erreur::Autre(format!(
-            "{code} {}",
-            r.corps.get("error").and_then(Value::as_str).unwrap_or("nom refusé")
-        ))),
-        _ => Ok(()),
-    }
-}
-
-/// Une étape d'inscription : 200 = compte créé, 401 + session sans erreur =
-/// étape suivante. Un 401 qui porte `errcode` est une étape refusée (spec,
-/// User-Interactive Authentication) ; le reste est une erreur.
-fn issue_etape(r: &ReponseServeur) -> Resultat<Option<String>> {
-    let errcode = r.corps.get("errcode").and_then(Value::as_str);
-    match (r.status, r.corps.get("session").and_then(Value::as_str), errcode) {
-        (200, _, _) => Ok(None),
-        (401, Some(session), None) => Ok(Some(session.to_owned())),
-        _ => Err(Erreur::Autre(format!(
-            "{} {}",
-            errcode.unwrap_or("M_UNKNOWN"),
-            r.corps.get("error").and_then(Value::as_str).unwrap_or("inscription refusée")
-        ))),
-    }
-}
-
-fn administration_etapes(r: ReponseServeur) -> EtapesInscription {
-    let ferme = EtapesInscription { flows: json!([]), params: json!({}), session: String::new(), disabled: true };
-    if r.status == 403 {
-        return ferme;
-    }
-    if r.status == 401 || r.corps.get("flows").is_some() {
-        return EtapesInscription {
-            flows: r.corps.get("flows").cloned().unwrap_or(json!([])),
-            params: r.corps.get("params").cloned().unwrap_or(json!({})),
-            session: r.corps.get("session").and_then(Value::as_str).unwrap_or("").to_owned(),
-            disabled: false,
-        };
-    }
-    if (200..300).contains(&r.status) {
-        return EtapesInscription { flows: json!([{ "stages": ["m.login.dummy"] }]), params: json!({}), session: String::new(), disabled: false };
-    }
-    ferme
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1644,17 +1458,6 @@ mod tests {
             "type": "m.room.message", "event_id": id, "sender": expeditrice,
             "origin_server_ts": ts, "content": { "msgtype": "m.text", "body": texte }
         })
-    }
-
-    #[test]
-    fn logiciel_du_serveur_depuis_la_version_de_federation() {
-        assert_eq!(
-            logiciel_serveur(&json!({ "server": { "name": "Continuwuity", "version": "0.5.0" } })).as_deref(),
-            Some("Continuwuity 0.5.0")
-        );
-        assert_eq!(logiciel_serveur(&json!({ "server": { "name": "Synapse" } })).as_deref(), Some("Synapse"));
-        assert_eq!(logiciel_serveur(&json!({ "server": {} })), None);
-        assert_eq!(logiciel_serveur(&Value::Null), None);
     }
 
     /// Le robot répond en HTML : `formatted_body` fait foi, sinon `body`.
@@ -1767,16 +1570,6 @@ mod tests {
         assert!(!carte.contains_key("@d:hs"));
         assert!(!carte.contains_key("@absent:hs"));
         assert!(presences_connues(Vec::new()).is_empty());
-    }
-
-    #[test]
-    fn etapes_d_inscription_comme_le_js() {
-        let r = |status, corps| administration_etapes(ReponseServeur { status, corps });
-        assert!(r(403, json!({ "errcode": "M_FORBIDDEN" })).disabled);
-        let e = r(401, json!({ "flows": [{ "stages": ["m.login.registration_token"] }], "session": "s1", "params": {} }));
-        assert_eq!((e.disabled, e.session.as_str(), e.flows[0]["stages"][0].as_str()), (false, "s1", Some("m.login.registration_token")));
-        assert_eq!(r(200, json!({})).flows, json!([{ "stages": ["m.login.dummy"] }]));
-        assert!(r(500, Value::Null).disabled);
     }
 
     #[test]
@@ -1900,38 +1693,6 @@ mod tests {
         assert_eq!(v["session"], "s1");
     }
 
-    fn reponse(status: u16, corps: Value) -> ReponseServeur {
-        ReponseServeur { status, corps }
-    }
-
-    #[test]
-    fn le_nom_d_inscription_est_en_minuscules_sans_serveur() {
-        assert_eq!(nom_inscription(" Narkowmob "), "narkowmob");
-        assert_eq!(nom_inscription("@Lea:sionchat.fr"), "lea");
-    }
-
-    #[test]
-    fn un_nom_refuse_arrete_l_inscription_avant_le_token() {
-        assert!(nom_disponible(&reponse(200, json!({ "available": true }))).is_ok());
-        for code in ["M_USER_IN_USE", "M_INVALID_USERNAME", "M_EXCLUSIVE"] {
-            let refus = nom_disponible(&reponse(400, json!({ "errcode": code, "error": "non" })));
-            assert!(matches!(refus, Err(Erreur::Autre(ref t)) if t.starts_with(code)), "{code}");
-        }
-        // Route inconnue ou limite de débit : l'inscription tranchera.
-        assert!(nom_disponible(&reponse(404, json!({ "errcode": "M_UNRECOGNIZED" }))).is_ok());
-        assert!(nom_disponible(&reponse(429, json!({ "errcode": "M_LIMIT_EXCEEDED" }))).is_ok());
-    }
-
-    #[test]
-    fn une_etape_refusee_n_ouvre_pas_l_etape_suivante() {
-        assert_eq!(issue_etape(&reponse(200, json!({}))).ok(), Some(None));
-        let suite = json!({ "flows": [{ "stages": ["m.login.registration_token"] }], "session": "s" });
-        assert_eq!(issue_etape(&reponse(401, suite)).ok(), Some(Some("s".to_owned())));
-        // Token déjà servi : 401 avec session ET errcode.
-        let refus = json!({ "errcode": "M_FORBIDDEN", "error": "Invalid registration token", "session": "s", "flows": [] });
-        assert!(matches!(issue_etape(&reponse(401, refus)), Err(Erreur::Autre(t)) if t == "M_FORBIDDEN Invalid registration token"));
-        assert!(issue_etape(&reponse(403, json!({ "errcode": "M_FORBIDDEN" }))).is_err());
-    }
     #[test]
     fn la_sonde_de_suspension_vise_une_adresse_encodee_de_ce_serveur() {
         let a = adresse_sonde("sionchat.fr").unwrap();

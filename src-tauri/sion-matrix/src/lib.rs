@@ -19,6 +19,7 @@ mod demandes;
 mod confiance;
 mod differe;
 mod emission;
+mod entree;
 mod envoi;
 mod epingles;
 mod espaces;
@@ -42,11 +43,13 @@ mod voix;
 
 pub use acces::{nom_demande, regle_accepte_demande, ApercuAcces, DemandeAcces};
 pub use appels::{AppareilVocal, DeclarationAppel, UtilisateurVocal, TYPE_TEMOIN_APPEL};
-pub use gestion::{NavigationAdministration, SondeServeur};
-pub use inscription::{
-    est_invitation, jeton_valide, lire_invitation, mode_inscription, Invitation, ModeInscription, RegimeInscription, ETAPE_CAPTCHA,
-    ETAPE_FACTICE, ETAPE_TOKEN, PAGE_INVITATION,
+pub use entree::{
+    caracteres_refuses, courriel_complet, nom_inscription, ActionCompte, DemandeInscription, Disponibilite, Document, EntreeConnexion,
+    EntreeNavigateur, Entrees, Exigences, Fournisseur, GenrePorte, MotifPage, PolitiqueMotDePasse, Porte, Refus, RegleMotDePasse, Retour,
+    SuiviEntree, TexteDocument, LONGUEUR_MOT_DE_PASSE, RETOUR_APPLICATION,
 };
+pub use gestion::NavigationAdministration;
+pub use inscription::{est_invitation, jeton_valide, lire_invitation, Invitation, PAGE_INVITATION};
 pub use coeur::{CoeurMatrix, EtatConnexion};
 pub use coffre::{Coffre, CoffreMemoire};
 pub use demandes::{DemandeInvitation, ReponseDemande, TYPE_SALON_DEMANDES};
@@ -56,7 +59,7 @@ pub use envoi::{InfosMedia, MiniatureMedia};
 pub use epingles::ResumeEpingle;
 pub use fil::{FilSalon, Frappe, LecturesSalon, Personne};
 pub use fonctions_sion::{EtatSalon, EvenementSion, ResultatSoundboard, SonAjoute};
-pub use gestion::{Appareil, DetailsSalon, EtapesInscription, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
+pub use gestion::{Appareil, DetailsSalon, MembreSalon, ReponseServeur, ResultatAnnuaire, UtilisateurAnnuaire};
 pub use medias::{plage_http, type_mime, FormatMedia, PREFIXE_PAR_DEFAUT};
 pub use messages::{DansFil, Message, PieceJointe, Reaction, Reponse, ReponseSondage, ResumeFil, Sondage};
 /// Erreur brute du SDK, pour classer un refus d'endpoint côté interface.
@@ -79,6 +82,9 @@ pub enum Erreur {
     /// démarré) : la session est intacte, il faut réessayer — pas l'effacer.
     #[error("trousseau du système indisponible : {0}")]
     CoffreIndisponible(String),
+    /// Abandonnée par la personne : rien à afficher.
+    #[error("M_SION_ANNULEE connexion annulée")]
+    Annulee,
     #[error("serveur Matrix : {0}")]
     Matrix(#[from] matrix_sdk::Error),
     #[error("construction du client : {0}")]

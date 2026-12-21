@@ -386,8 +386,8 @@ enum UiAction {
     Login,
     /// Onglet Connexion (`false`) ou Inscription (`true`).
     LoginTab(bool),
-    /// Ouvre ou referme le champ du serveur dans le volet de connexion.
-    LoginServerEdit,
+    /// Gestes propres aux écrans d'entrée.
+    Entry(login::EntryAction),
     RegisterNext,
     RegisterBack,
     /// Écran d'attente : revérifier la validation du compte.
@@ -1185,6 +1185,11 @@ pub struct SionApp {
     /// Identité (utilisateur, appareil) retenue quand `Connecte` n'est plus
     /// vrai : l'espace de travail reste affiché pendant une coupure réseau.
     compte: Option<(String, String)>,
+    /// Compte géré sur la page de son serveur (OAuth) : Sion n'a pas de mot
+    /// de passe à changer ni à redemander.
+    browser_account: bool,
+    /// Règles de mot de passe du serveur de la session.
+    password_policy: sion_matrix::PolitiqueMotDePasse,
     login_busy: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -1400,18 +1405,14 @@ impl SionApp {
         crate::i18n::apply(&preferences.language);
         let server = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("https://sionchat.fr")
-                .default_value(preferences.server.clone())
+                .placeholder("sionchat.fr")
+                .default_value(login::server_field_text(&preferences.server))
         });
         let username = cx
-            .new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.username_or_you_server")));
-        let password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("account.deletePassword"))
-                .masked(true)
-        });
+            .new(|cx| InputState::new(window, cx).placeholder(t("entry.usernamePlaceholder")));
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let registration_token =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.login.tokenPlaceholder")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("entry.tokenPlaceholder")));
         let login = login::LoginState::new(window, cx);
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("gpui.ui.search_channels")));
@@ -1648,12 +1649,14 @@ impl SionApp {
                 if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                     this.act(UiAction::Login, window, cx);
                 }
-                // Inscription : l'indice de confirmation suit la frappe.
+                // Inscription : les règles se cochent au fil de la frappe.
                 cx.notify();
             }),
-            cx.subscribe_in(&login.confirm, window, |this, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
-                    this.act(UiAction::RegisterNext, window, cx);
+            cx.subscribe_in(&login.email, window, |this, _, event, window, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary: false, .. } => this.act(UiAction::RegisterNext, window, cx),
+                    InputEvent::Blur => this.login_email_left(),
+                    _ => {}
                 }
                 cx.notify();
             }),
@@ -1661,11 +1664,18 @@ impl SionApp {
                 if matches!(event, InputEvent::PressEnter { secondary: false, .. }) {
                     this.act(UiAction::RegisterNext, window, cx);
                 } else if matches!(event, InputEvent::Change) {
-                    this.login.token_check = login::TokenCheck::Idle;
+                    this.login_token_changed(window, cx);
                 }
                 cx.notify();
             }),
-            cx.subscribe(&username, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe_in(&username, window, |this, _, event, window, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary: false, .. } => this.act(UiAction::Login, window, cx),
+                    InputEvent::Blur => this.login_username_left(window, cx),
+                    _ => {}
+                }
+                cx.notify();
+            }),
             cx.subscribe(&server, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe_window_visibility(window, |this, _, window, _| {
                 this.sync_background_playback(window);
@@ -1927,6 +1937,8 @@ impl SionApp {
             ),
             session_ouverte: false,
             compte: None,
+            browser_account: false,
+            password_policy: Default::default(),
             login_busy: false,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -2327,7 +2339,9 @@ impl SionApp {
                 .is_some_and(|p| p.id == *id),
             _ => false,
         };
+        let login_refusal = self.login.entering() && matches!(event, Event::Failed { id: None, .. });
         if self.preview_mode
+            && !login_refusal
             && !self.admin_fixture_navigation()
             && !admin_form_response
             && !local_player_response
@@ -2390,7 +2404,13 @@ impl SionApp {
             | Event::UpdateInstalled(_)
             | Event::Activate { .. } => {}
             // Routés par `login_event` en tête de `receive`.
-            Event::ServerProbe { .. } | Event::RegistrationToken { .. } | Event::Suspended(_) => {}
+            Event::ServerProbe { .. }
+            | Event::UsernameChecked { .. }
+            | Event::RegistrationToken { .. }
+            | Event::EntryProgress(_)
+            | Event::NewAccount(_)
+            | Event::Suspended(_) => {}
+            Event::PasswordPolicy(policy) => self.password_policy = policy,
             Event::ChatVideoProgress { id, phase, percent } => self.chat_video_progress(id, phase, percent),
             Event::BoardUrl { id, result } => self.board_url_result(id, result, window, cx),
             Event::BoardUrlProgress { id, phase, percent } => self.board_url_progress(id, phase, percent),
@@ -2759,8 +2779,9 @@ impl SionApp {
                     self.incoming_links.awaiting = None;
                     self.invite_pulse_primed = false;
                 }
-                if let EtatConnexion::Connecte { utilisateur, appareil } = &state {
+                if let EtatConnexion::Connecte { utilisateur, appareil, navigateur } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
+                    self.browser_account = *navigateur;
                     // Un compte peut attendre la validation d'un admin : la
                     // connexion lit son état avant d'ouvrir l'assistant.
                     let onboarding = self.pending_onboarding.take();
@@ -2881,7 +2902,8 @@ impl SionApp {
                         login_avant,
                         restauration,
                         self.session_ouverte,
-                    ) {
+                    ) && !self.login.entering()
+                    {
                         self.set_error(message.clone());
                     }
                 }
@@ -3627,13 +3649,13 @@ impl SionApp {
                 if id == Some(0) {
                     self.board_scope = None;
                 }
-                // Inscription refusée : pas d'assistant, mot de passe oublié.
-                let message = if self.login_busy && !self.session_ouverte {
-                    self.pending_onboarding = None;
-                    login::auth_error_text(message)
-                } else {
-                    message
-                };
+                if id.is_none() && self.login.entering() {
+                    self.login_failed(message, window, cx);
+                    cx.notify();
+                    return;
+                }
+                // Nouveau mot de passe refusé : la règle en cause, en clair.
+                let message = login::password_error(message);
                 self.restoring = false;
                 self.login_busy = false;
                 let failed_remove_device = self.overlay.as_ref().is_some_and(|overlay| {
@@ -4008,6 +4030,7 @@ impl SionApp {
             EtatConnexion::Connecte {
                 utilisateur,
                 appareil,
+                ..
             } => Some((utilisateur, appareil)),
             _ => self
                 .compte
@@ -5737,7 +5760,12 @@ impl SionApp {
                 self.default_channel_open = false;
                 self.open_page(page, window, cx)
             }
-            UiAction::Form(kind, target) => self.open_form(kind, target, window, cx),
+            UiAction::Form(kind, target) => {
+                if !self.browser_account_form(&kind, &target) {
+                    self.open_form(kind, target, window, cx);
+                }
+                cx.notify();
+            }
             UiAction::ShareOptions(editing) => {
                 self.open_share_options(editing);
                 // Le popover du menu ⋯ garde le focus après son choix : la
@@ -5977,45 +6005,11 @@ impl SionApp {
                 self.submit_form(window, cx);
             }
             UiAction::Login => {
-                if self.login_busy {
-                    return;
-                }
                 // Inscription : le bouton principal mène l'étape en cours.
                 if self.register {
                     self.act(UiAction::RegisterNext, window, cx);
-                    return;
-                }
-                #[cfg(debug_assertions)]
-                if self.preview_mode {
-                    // Aperçu : pas de serveur, la connexion est refusée.
-                    self.set_error("M_FORBIDDEN Invalid username or password".into());
-                    cx.notify();
-                    return;
-                }
-                let server = self.server.read(cx).value().trim().to_owned();
-                let username = self.username.read(cx).value().trim().to_owned();
-                let password = self.password.read(cx).value().to_string();
-                if server.is_empty() || username.is_empty() || password.is_empty() {
-                    self.set_error(t("gpui.ui.enter_your_server_username_and_password").into());
                 } else {
-                    self.preferences.server = server.clone();
-                    self.persist();
-                    self.login_busy = true;
-                    self.error = None;
-                    let token = self.registration_token.read(cx).value().to_string();
-                    // Inscription : l'assistant d'accueil s'ouvrira avec ce mot
-                    // de passe (clé de récupération, téléphone) sans le
-                    // redemander.
-                    self.pending_onboarding = self
-                        .register
-                        .then(|| onboarding::HeldPassword::new(password.clone()));
-                    self.backend.dispatch(Action::Login {
-                        server,
-                        username,
-                        password,
-                        token: (!token.is_empty()).then_some(token),
-                        register: self.register,
-                    });
+                    self.sign_in(cx);
                 }
             }
             UiAction::Send => {
@@ -9421,6 +9415,7 @@ mod restore_finished_tests {
         app.connexion(EtatConnexion::Connecte {
             utilisateur: "@picsou:sion.test".into(),
             appareil: "GPUI".into(),
+            navigateur: false,
         });
         assert!(!app.restoring);
         assert!(app.session_ouverte);

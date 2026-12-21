@@ -77,7 +77,7 @@ import { preloadHeavyScreens } from "./services/lazyScreens";
 import { useSettingsStore } from "./stores/useSettingsStore";
 import { useLayoutStore } from "./stores/useLayoutStore";
 import { useIsMobile } from "./hooks/useIsMobile";
-import { MatrixRain, MATRIX_GREEN } from "./components/sidebar/MatrixRain";
+import { AttenteValidation } from "./components/entree/AttenteValidation";
 import { updateVoiceService } from "./services/androidVoiceService";
 import { useTranslation } from "react-i18next";
 import * as matrixService from "./services/matrixService";
@@ -373,71 +373,8 @@ export default function App() {
     );
   }
 
-  // Account suspended — show pending approval screen with Matrix rain
-  if (isSuspended) {
-    return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        minHeight: '100dvh', width: '100%', background: 'var(--color-surface)',
-        fontFamily: 'inherit', padding: 16,
-        position: 'relative', overflow: 'hidden',
-      }}>
-        <InterfacePrete />
-        <div style={{ position: 'absolute', inset: 0 }}>
-          <MatrixRain width={window.innerWidth} height={window.innerHeight} />
-        </div>
-        <div style={{
-          position: 'relative', zIndex: 1,
-          width: '100%', maxWidth: 420,
-          borderRadius: 28, padding: '48px 24px 32px',
-          textAlign: 'center',
-          background: 'rgba(17, 19, 24, 0.85)',
-          backdropFilter: 'blur(8px)',
-          boxShadow: '0 4px 32px rgba(0,0,0,0.4)',
-        }}>
-          <div style={{
-            fontSize: 28, fontWeight: 700, marginBottom: 8,
-            color: MATRIX_GREEN,
-            textShadow: '0 0 12px rgba(0,255,70,0.5)',
-          }}>
-            {t("auth.pendingApprovalTitle")}
-          </div>
-          <div style={{
-            fontSize: 14, color: 'rgba(0, 255, 70, 0.7)', lineHeight: 1.6, marginBottom: 24,
-          }}>
-            {t("auth.pendingApprovalDesc")}
-          </div>
-          <button
-            onClick={async () => {
-              const suspended = await matrixService.checkSuspended();
-              if (!suspended) {
-                useAuthStore.getState().checkSuspendedStatus();
-              }
-            }}
-            style={{
-              width: '100%', padding: '14px 0', border: '1px solid rgba(0,255,70,0.3)',
-              cursor: 'pointer', borderRadius: 28, fontSize: 15, fontWeight: 600,
-              fontFamily: 'inherit', background: 'rgba(0,255,70,0.1)',
-              color: MATRIX_GREEN, marginBottom: 12, transition: 'all 200ms',
-            }}
-          >
-            {t("auth.checkApproval")}
-          </button>
-          <button
-            onClick={() => useAuthStore.getState().logout()}
-            style={{
-              width: '100%', padding: '12px 0', border: 'none', cursor: 'pointer',
-              borderRadius: 28, fontSize: 14, fontWeight: 500, fontFamily: 'inherit',
-              background: 'rgba(255,255,255,0.05)', color: 'var(--color-on-surface-variant)',
-              transition: 'opacity 200ms',
-            }}
-          >
-            {t("auth.logout")}
-          </button>
-        </div>
-      </div>
-    );
-  }
+  // Compte créé, en attente de la validation d'un admin.
+  if (isSuspended) return <><InterfacePrete /><AttenteValidation /></>;
 
   // Authenticated — show main app
   return (

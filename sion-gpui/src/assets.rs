@@ -7,6 +7,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let original: Option<&'static [u8]> = match path {
             "sion/logo-texte.webp" => Some(include_bytes!("../../public/branding/logo-texte.webp")),
+            "sion/demarrage-mobile.webp" => {
+                Some(include_bytes!("../../public/branding/demarrage-mobile.webp"))
+            }
             "sion-real/Keyboard.svg" => Some(include_bytes!("../assets/icons/Keyboard.svg")),
             "sion-real/Wrench.svg" => Some(include_bytes!("../assets/icons/Wrench.svg")),
             "sion-real/CameraOn.svg" => Some(include_bytes!("../assets/icons/CameraOn.svg")),
@@ -99,6 +102,10 @@ impl AssetSource for Assets {
             "sion/pause-circle.svg" => "<circle cx='12' cy='12' r='9'/><path d='M10 15V9M14 15V9'/>",
             "sion/user-plus.svg" => "<circle cx='9' cy='7' r='4'/><path d='M2 21v-2a7 7 0 0 1 14 0v2M19 8v6M16 11h6'/>",
             "sion/terminal.svg" => "<path d='m4 17 6-5-6-5M12 19h8'/>",
+            "sion/mail.svg" => "<rect x='2' y='5' width='20' height='14' rx='2'/><path d='m2.5 7.5 9.5 6 9.5-6'/>",
+            "sion/wifi-off.svg" => {
+                "<path d='m2 2 20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8a15 15 0 0 0-11.3-3.8M12 20h.01'/>"
+            }
             "sion/hourglass.svg" => "<path d='M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4'/>",
             "sion/gif.svg" => "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M10 10H8v4h2v-1.5M13 10v4M16.5 14v-4H18M16.5 12h1.2'/>",
             "sion/house.svg" => "<path d='m3 10 9-7 9 7v11h-6v-7H9v7H3z'/>",

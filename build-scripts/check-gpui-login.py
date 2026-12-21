@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Check the split sign-in screen and the three-step sign-up (mockup B).
+"""Check the entry screens: the server first, then only what it asks for.
 
-Run with run-gpui-headless.py. Servers, tokens and the pending account are
-preview fixtures (sion.test, ouvert.test, ferme.test): no network, no real
-account, no server mutation.
+Run with run-gpui-headless.py, optionally naming scenarios (signin, doors,
+account, waiting, english): each owns its window and profile, so they can run
+side by side. Servers and accounts are preview fixtures (`preview_entries` in
+login.rs): no network, no real account.
 """
 import importlib.util
-import json
 import os
 from pathlib import Path
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,186 +57,275 @@ def helpers(f, window):
     return status, state, fields, layout, type_into, press, inside
 
 
+def choose_server(f, state, layout, type_into, server, probe):
+    type_into("login-server", server)
+    f.wait(lambda: state()["probe_target"] == server and state()["probe"] == probe, f"{server} was not probed as {probe}")
+
+
+def open_sign_up(status, press):
+    press("registration", lambda: status()["register"], "Sign-up did not open")
+
+
 def sign_up_to_step_two(f, state, layout, type_into, press):
-    f.wait(lambda: state()["probe"] == "token" and "register-token" in layout(), "Token field missing for sion.test")
+    f.wait(lambda: state()["probe"] == ["invitation"] and "register-token" in layout(), "Token field missing for sion.test")
     type_into("register-token", "r10tL4u3PLUsmZQd")
     f.wait(lambda: state()["token_check"] == "idle", "Token check not reset by typing")
-    press("register-next", lambda: state()["step"] == "account", "A valid token did not open step 2")
+    press("register-next", lambda: state()["step"] == "account", "A valid token did not open the account step")
     f.wait(lambda: all(key in layout() for key in (
-        "register-display-name", "register-username", "register-password", "register-confirm",
-        "register-back", "register-address", "register-aside-step-2",
-    )), "Step 2 fields missing")
+        "register-username", "login-password", "register-password-rules", "register-create", "register-back",
+    )), "Account fields missing")
 
 
-def exercise(window, process, log, destination):
+def signin(window, process, log, destination):
     f = feedback.Fixture(window, process, log, destination)
     status, state, fields, layout, type_into, press, inside = helpers(f, window)
-
-    # 1. Écran partagé : volet de 400 px à gauche, formulaire à droite.
-    keys = ("login-aside", "login-form", "login-server-card", "login-server-change", "login-username",
-            "login-password", "login", "registration", "login-tab-signin", "login-tab-register")
-    f.wait(lambda: all(key in layout() for key in keys), "Split sign-in screen missing")
+    f.wait(lambda: "login-aside" in layout() and "login-form" in layout(), "Sign-in screen missing")
     aside, form = f.bounds("login-aside"), f.bounds("login-form")
-    assert abs(aside[2] - 400.) <= 1 and aside[0] <= 1, aside
-    assert form[0] >= aside[0] + aside[2], (form, aside)
-    card = f.bounds("login-server-card")
-    assert inside(card, aside) and card[1] > aside[1] + aside[3] / 2, ("Server card not at the bottom of the aside", card, aside)
-    assert not status()["register"] and state()["step"] == "invitation", state()
+    assert abs(aside[2] - 420.) <= 1 and aside[0] <= 1, aside
+    assert form[0] >= aside[0] + aside[2] and form[2] <= 417., (form, aside)
 
-    # 2. « Changer » ouvre le champ du serveur ; la sonde suit la frappe.
-    press("login-server-change", lambda: state()["server_edit"], "Server field did not open")
-    type_into("login-server-input", "sion.test")
-    f.wait(lambda: state()["probe_target"] == "sion.test" and state()["probe"] == "token", "sion.test was not probed")
-    assert state()["software"] == "Continuwuity 0.5.0", state()
-    press("login-server-ok", lambda: not state()["server_edit"], "Server field did not close")
-    f.wait(lambda: "login-server-state" in layout(), "Server state missing from the card")
-    time.sleep(.5)
-    f.capture("signin")
+    # Mot de passe : le bouton attend l'identifiant et le mot de passe.
+    choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
+    assert state()["software"] == "Continuwuity 26.9.0", state()
+    f.wait(lambda: "login-username" in layout() and "login-password" in layout(), "Password fields missing")
+    type_into("login-username", "hugo")
+    type_into("login-password", "motdepasse-1")
+    press("login-show-password", lambda: state()["show_password"], "The password cannot be shown")
+    f.capture("password")
+    press("login", lambda: state()["error"], "A refused sign-in says nothing")
+    f.wait(lambda: "login-error" in layout(), "The refusal is not next to the button")
+    assert "M_FORBIDDEN" not in state()["error"], state()["error"]
+    assert not status()["error"], "The refusal is also shown as a global error"
+    time.sleep(.3)
+    f.capture("refused")
 
-    # 3. Fenêtre étroite : plus de volet, le serveur se change dans le
-    # formulaire, et rien ne déborde.
+    # Fournisseurs à côté du mot de passe, puis page du serveur seule.
+    choose_server(f, state, layout, type_into, "ecole.test", ["fournisseur"])
+    f.wait(lambda: all(k in layout() for k in ("login-password", "login-provider-0", "login-provider-1")), "Providers missing")
+    first, second = f.bounds("login-provider-0"), f.bounds("login-provider-1")
+    assert abs(first[1] - second[1]) <= 1, ("Providers are not side by side", first, second)
+    f.capture("providers")
+    choose_server(f, state, layout, type_into, "page.test", ["navigateur"])
+    f.wait(lambda: "login-password" not in layout() and "login-username" not in layout(), "A browser-only server still asks for a password")
+    f.capture("browser-only")
+    press("login", lambda: state()["step"] == "browser", "The browser sign-in did not start")
+    assert (f.profile / "preview-login-page.txt").read_text().startswith("https://page.test/"), "The page was not opened"
+    f.capture("browser-waiting")
+    press("login-cancel", lambda: state()["step"] == "server", "Cancel did not bring the form back")
+    assert state()["error"] is None, state()
+
+    # Injoignable : pas de champ inutile, « Réessayer ».
+    choose_server(f, state, layout, type_into, "inconnu.test", "unreachable")
+    f.wait(lambda: "login-unreachable" in layout() and "login-username" not in layout(), "Unreachable server not explained")
+    f.capture("unreachable")
+    # Serveur local : l'adresse demandée garde son http://.
+    choose_server(f, state, layout, type_into, "http://inconnu.test:8448", "unreachable")
+
+    # Fenêtre étroite : la mascotte s'efface, rien ne déborde.
+    choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
     f.xdo("windowsize", "--sync", window, 720, 760)
-    f.wait(lambda: "login-aside" not in layout() and "login-server-input" in layout(), "Narrow sign-in keeps the aside")
-    workspace = [0, 0, 720, 760]
-    for key in ("login-form", "login-username", "login-password", "login", "login-server-input"):
-        f.wait(lambda key=key: inside(f.bounds(key), workspace), f"{key} overflows the narrow window")
+    f.wait(lambda: "login-aside" not in layout(), "Narrow sign-in keeps the mascot")
+    for key in ("login-form", "login-server", "login-username", "login-password", "login", "login-language"):
+        f.wait(lambda key=key: inside(f.bounds(key), [0, 0, 720, 760]), f"{key} overflows the narrow window")
     time.sleep(.4)
-    f.capture("signin-narrow")
-    f.xdo("windowsize", "--sync", window, 1440, 900)
-    f.wait(lambda: "login-aside" in layout(), "Aside did not come back")
+    f.capture("narrow")
+    print("OK sign-in: password, refusal, providers, browser, unreachable, narrow window", flush=True)
 
-    # 4. Inscription, étape 1 : volet de 340 px avec les trois étapes.
-    press("registration", lambda: status()["register"], "Sign-up did not open")
-    f.wait(lambda: all(key in layout() for key in (
-        "register-aside-step-1", "register-aside-step-2", "register-aside-step-3",
-        "register-server", "register-server-state", "register-next", "register-signin", "register-step",
-    )), "Sign-up step 1 missing")
-    aside = f.bounds("login-aside")
-    assert abs(aside[2] - 340.) <= 1, aside
-    for index in (1, 2, 3):
-        assert inside(f.bounds(f"register-aside-step-{index}"), aside), f"Step {index} overflows the aside"
-    # Sans token, « Continuer » ne fait rien.
-    f.click("register-next")
-    time.sleep(.5)
-    assert state()["step"] == "invitation" and state()["token_check"] == "idle", state()
-    time.sleep(.3)
-    f.capture("signup-invitation")
 
-    # Régimes : fermé (bandeau), injoignable, ouvert (pas de token).
-    type_into("register-server", "ferme.test")
-    f.wait(lambda: state()["probe"] == "closed" and "register-closed" in layout(), "Closed server banner missing")
-    assert "register-token" not in layout()
-    time.sleep(.3)
-    f.capture("signup-closed")
+def doors(window, process, log, destination):
+    f = feedback.Fixture(window, process, log, destination)
+    status, state, fields, layout, type_into, press, inside = helpers(f, window)
+    f.wait(lambda: "login-form" in layout(), "Sign-in screen missing")
+    open_sign_up(status, press)
+
+    choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
+    f.wait(lambda: "register-door" in layout() and "register-token" in layout(), "Invitation not announced")
     f.click("register-next")
     time.sleep(.4)
-    assert state()["step"] == "invitation", "Closed server let the sign-up continue"
-    type_into("register-server", "inconnu.test")
-    f.wait(lambda: state()["probe"] == "unreachable" and "register-regime" in layout(), "Unreachable hint missing")
-    type_into("register-server", "ouvert.test")
-    f.wait(lambda: state()["probe"] == "open" and "register-token" not in layout(), "Open server still asks for a token")
-    type_into("register-server", "sion.test")
-
-    # Token refusé, puis accepté.
-    f.wait(lambda: state()["probe"] == "token" and "register-token" in layout(), "Token field missing for sion.test")
+    assert state()["step"] == "server" and state()["token_check"] == "idle", "Continue works without a token"
+    f.capture("invitation")
     type_into("register-token", "invalide")
     press("register-next", lambda: state()["token_check"] == "invalid", "An invalid token was accepted")
-    assert state()["step"] == "invitation"
-    time.sleep(.3)
-    f.capture("signup-token-invalid")
+    f.wait(lambda: "register-token-hint" in layout(), "The refused token is not explained")
+    f.capture("token-refused")
+
+    choose_server(f, state, layout, type_into, "ferme.test", "closed")
+    f.wait(lambda: "register-closed" in layout() and "register-token" in layout() and "register-door" not in layout(), "Closed server not explained")
+    f.capture("closed")
+    type_into("register-token", "autretoken")
+    press("register-next", lambda: state()["token_check"] == "invalid", "A token on a closed server is not checked")
+    assert state()["step"] == "server"
+    choose_server(f, state, layout, type_into, "sms.test", "unknown")
+    f.wait(lambda: "register-unknown" in layout(), "Unknown step not explained")
+    f.capture("unknown-step")
+    choose_server(f, state, layout, type_into, "inconnu.test", "unreachable")
+    f.wait(lambda: "login-unreachable" in layout() and "register-token" not in layout(), "Unreachable server not explained")
+
+    choose_server(f, state, layout, type_into, "choix.test", ["invitation", "courriel"])
+    f.wait(lambda: "register-door-0" in layout() and "register-door-1" in layout(), "Choice missing")
+    f.capture("choice")
+    press("register-door-1", lambda: state()["door"] == "courriel", "The second door cannot be chosen")
+    f.wait(lambda: "register-token" not in layout(), "The mail door still asks for a token")
+    f.capture("choice-mail")
+
+    choose_server(f, state, layout, type_into, "ecole.test", ["fournisseur"])
+    f.wait(lambda: "login-provider-1" in layout() and "register-next" not in layout(), "Providers missing from sign-up")
+    f.capture("provider")
+    choose_server(f, state, layout, type_into, "page.test", ["navigateur"])
+    f.capture("browser")
+    press("register-next", lambda: state()["step"] == "browser", "Browser sign-up did not start")
+    f.capture("browser-waiting")
+    press("login-cancel", lambda: state()["step"] == "server", "Cancel did not bring the server step back")
+
+    # Un lien collé remplit le serveur et ouvre le compte ; périmé, il le dit.
+    choose_server(f, state, layout, type_into, "ferme.test", "closed")
+    type_into("register-token", "sion:inscription?serveur=sion.test&jeton=previewInvite44")
+    f.wait(lambda: fields()["server"] == "sion.test" and state()["step"] == "account", "A pasted link did not open the account step")
+    press("register-back", lambda: state()["step"] == "server", "Change did not return to the server")
+    type_into("register-token", "sion:inscription?serveur=sion.test&jeton=previewOld&expire=1000")
+    f.wait(lambda: state()["spent"] and "register-spent" in layout(), "An expired invitation is not explained")
+    assert not (log.read_text().count("previewInvite44") or log.read_text().count("previewOld")), "The token reached the log"
+    f.capture("spent")
+    print("OK doors: invitation, closed, unknown step, unreachable, choice, provider, browser, pasted link", flush=True)
+
+
+def account(window, process, log, destination):
+    f = feedback.Fixture(window, process, log, destination)
+    status, state, fields, layout, type_into, press, inside = helpers(f, window)
+    f.wait(lambda: "login-form" in layout(), "Sign-in screen missing")
+    open_sign_up(status, press)
+    choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
     sign_up_to_step_two(f, state, layout, type_into, press)
+    f.capture("empty")
 
-    # 5. Étape 2 : adresse en direct, identifiant invalide, mots de passe.
-    type_into("register-display-name", "Hugo Bernard")
-    type_into("register-username", "@Hugo:sion.test")
-    f.wait(lambda: fields()["localpart"] == "hugo" and fields()["valid"], "Username not reduced to its local part")
+    # Identifiant : caractères refusés, pris, puis libre.
     type_into("register-username", "hugo bernard")
-    f.wait(lambda: not fields()["valid"], "Invalid username accepted")
-    type_into("register-password", "motdepasse-1")
-    type_into("register-confirm", "motdepasse-2")
-    f.wait(lambda: not fields()["passwords_match"] and "register-password-hint" in layout(), "Password mismatch not shown")
-    time.sleep(.3)
-    f.capture("signup-account-errors")
-    press("register-next", lambda: state()["tried"], "Create did not validate the form")
-    time.sleep(.3)
-    assert state()["step"] == "account" and not state()["pending"], "An invalid form created the account"
-    type_into("register-username", "Hugo")
-    type_into("register-confirm", "motdepasse-1")
-    f.wait(lambda: fields()["passwords_match"] and fields()["valid"] and "register-password-hint" not in layout(), "Fixed form still shows errors")
-    form = f.bounds("register-form")
-    for key in ("register-password", "register-confirm"):
-        assert inside(f.bounds(key), form), (key, f.bounds(key), form)
-    assert abs(f.bounds("register-password")[2] - f.bounds("register-confirm")[2]) <= 1, "Password fields differ in width"
-    time.sleep(.3)
-    f.capture("signup-account")
-    # « Retour » garde les champs.
-    press("register-back", lambda: state()["step"] == "invitation", "Back did not return to step 1")
-    press("register-next", lambda: state()["step"] == "account", "Continue did not return to step 2")
-    assert fields()["localpart"] == "hugo" and fields()["display_name"] == "Hugo Bernard", fields()
-
-    # 6. Création : le compte attend la validation (étape 3).
-    press("register-next", lambda: state()["pending"], "The new account did not reach approval")
-    f.wait(lambda: all(key in layout() for key in ("pending-card", "pending-check", "pending-logout", "pending-status", "pending-body")), "Approval screen missing")
-    assert fields()["user"] == "@hugo:sion.test", fields()
-    assert state()["held_name"] == "Hugo Bernard", state()
-    assert state()["pending_fresh"], "A new account shows the returning-account title"
-    assert "register-signin" not in layout() and "login-tab-register" not in layout(), "Approval screen still offers to switch tabs"
+    f.wait(lambda: not fields()["ready"], "A space was accepted")
+    f.capture("name-forbidden")
+    type_into("register-username", "trinity")
+    f.wait(lambda: state()["name"] == "taken", "A taken name is not reported")
+    f.capture("name-taken")
+    type_into("register-username", "@Hugo:sion.test")
+    f.wait(lambda: fields()["localpart"] == "hugo" and state()["name"] == "free", "Name not reduced to its local part")
+    type_into("login-password", "court")
+    f.click("register-create")
     time.sleep(.4)
-    f.capture("pending")
-    press("pending-check", lambda: state()["pending_checked"], "Manual check did not complete")
-    assert state()["pending"], "Check let a pending account in"
-    time.sleep(.3)
-    f.capture("pending-checked")
+    assert not state()["pending"] and not fields()["ready"], "A short password created the account"
+    f.capture("password-short")
+    type_into("login-password", "motdepasse-1")
+    f.wait(lambda: fields()["ready"], "A valid form stays blocked")
+    form = f.bounds("login-form")
+    for key in ("register-username", "login-password", "register-create", "register-recap"):
+        assert inside(f.bounds(key), form), (key, f.bounds(key), form)
+    f.capture("ready")
 
-    # Se déconnecter : retour à la connexion, l'inscription repart de zéro.
+    # Retour au serveur : rien n'est perdu.
+    press("register-back", lambda: state()["step"] == "server", "Change did not return to the server")
+    press("register-next", lambda: state()["step"] == "account", "Continue did not return to the account")
+    assert fields()["localpart"] == "hugo" and fields()["ready"], fields()
+
+    # Création : le compte attend la validation.
+    press("register-create", lambda: state()["pending"], "The new account did not reach approval")
+    f.wait(lambda: all(k in layout() for k in ("login-waiting", "pending-check", "pending-logout")), "Approval screen missing")
+    assert fields()["user"] == "@hugo:sion.test" and state()["pending_fresh"], (fields(), state())
+    assert "register-signin" not in layout(), "Approval screen still offers to switch"
+    f.capture("approval")
+    press("pending-check", lambda: state()["pending_checked"], "Manual check did not complete")
+    f.capture("approval-checked")
     press("pending-logout", lambda: not state()["pending"] and not status()["register"], "Sign-out did not leave the approval screen")
-    f.wait(lambda: "login-form" in layout(), "Sign-in screen did not come back")
     assert fields()["user"] is None, fields()
 
-    # 7. Seconde inscription, puis validation par un admin : l'espace s'ouvre.
-    press("login-tab-register", lambda: status()["register"], "Sign-up tab did not open")
-    f.wait(lambda: state()["step"] == "invitation", "Sign-up did not restart at step 1")
+    # Seconde inscription, validée : l'espace s'ouvre.
+    open_sign_up(status, press)
     sign_up_to_step_two(f, state, layout, type_into, press)
-    press("register-next", lambda: state()["pending"], "Second sign-up did not reach approval")
+    press("register-create", lambda: state()["pending"], "Second sign-up did not reach approval")
     (f.profile / "preview-login-approved").write_text("1")
     press("pending-check", lambda: not state()["pending"], "Approval was not detected")
-    f.wait(lambda: "workspace" in layout() and "register-form" not in layout(), "Workspace did not open after approval")
-    time.sleep(.4)
+    f.wait(lambda: "workspace" in layout() and "login-form" not in layout(), "Workspace did not open after approval")
     f.capture("approved")
-    (destination / "report.json").write_text(json.dumps({
-        "split_sign_in": True, "narrow": True, "regimes": ["token", "closed", "unreachable", "open"],
-        "token_check": True, "validation": True, "approval": True, "sign_out": True,
-    }, indent=2) + "\n")
-    print("OK login: split sign-in, server change, narrow window, sign-up regimes, token check, account validation, approval, sign-out", flush=True)
+    print("OK account: name check, password rules, back, approval, sign-out, workspace", flush=True)
+
+
+def waiting(window, process, log, destination):
+    f = feedback.Fixture(window, process, log, destination)
+    status, state, fields, layout, type_into, press, inside = helpers(f, window)
+    f.wait(lambda: "login-form" in layout(), "Sign-in screen missing")
+    open_sign_up(status, press)
+
+    # E-mail, conditions et règles du serveur (12 caractères, un chiffre).
+    choose_server(f, state, layout, type_into, "courriel.test", ["courriel"])
+    f.capture("mail-door")
+    press("register-next", lambda: state()["step"] == "account", "The mail door did not open the account step")
+    type_into("register-username", "hugo")
+    type_into("register-email", "hugo@exemple")
+    f.click("login-password")
+    f.wait(lambda: "register-email-hint" in layout(), "Email hint missing")
+    time.sleep(.3)
+    f.capture("mail-incomplete")
+    type_into("register-email", "hugo+sion@exemple.org")
+    type_into("login-password", "matrice-verte")
+    f.wait(lambda: state()["name"] == "free" and not fields()["ready"], "A password without digit was accepted")
+    type_into("login-password", "matrice-verte-42")
+    time.sleep(.3)
+    assert not fields()["ready"], "The terms were not required"
+    bounds = f.bounds("register-terms")
+    f.point(bounds[0] + 10, bounds[1] + bounds[3] / 2)
+    f.xdo("click", 1)
+    f.wait(lambda: state()["terms"] and fields()["ready"], "The terms cannot be accepted")
+    f.capture("mail-ready")
+    press("register-create", lambda: state()["step"] == "mail", "The mail screen did not open")
+    f.capture("mail-waiting")
+    press("login-resend", lambda: state()["mails"] >= 2, "The mail cannot be sent again")
+    f.wait(lambda: "login-waiting-note" in layout(), "The second mail is not confirmed")
+    f.capture("mail-resent")
+    press("login-cancel", lambda: state()["step"] == "account", "Change address did not return to the form")
+    assert fields()["email"] == "hugo+sion@exemple.org" and state()["error"] is None, (fields(), state())
+
+    # Captcha : rempli dans Sion, passé dans le navigateur.
+    press("register-back", lambda: state()["step"] == "server", "Change did not return to the server")
+    choose_server(f, state, layout, type_into, "captcha.test", ["captcha"])
+    press("register-next", lambda: state()["step"] == "account", "The captcha door did not open the account step")
+    f.wait(lambda: fields()["ready"], "The form kept for the new server is not ready")
+    press("register-create", lambda: state()["step"] == "captcha", "The captcha screen did not open")
+    assert (f.profile / "preview-login-page.txt").read_text() == "https://captcha.test/captcha"
+    f.capture("captcha-waiting")
+    (f.profile / "preview-login-page.txt").unlink()
+    press("login-reopen", lambda: (f.profile / "preview-login-page.txt").exists(), "The page cannot be opened again")
+    press("login-cancel", lambda: state()["step"] == "account", "Cancel did not return to the form")
+    print("OK waiting: mail, resend, terms, server password rules, captcha", flush=True)
 
 
 def english(window, process, log, destination):
     f = feedback.Fixture(window, process, log, destination)
     status, state, fields, layout, type_into, press, inside = helpers(f, window)
-    f.wait(lambda: "login-aside" in layout() and "login-form" in layout(), "Split sign-in missing (EN)")
-    press("login-server-change", lambda: state()["server_edit"], "Server field did not open (EN)")
-    type_into("login-server-input", "sion.test")
-    press("login-server-ok", lambda: not state()["server_edit"], "Server field did not close (EN)")
-    f.wait(lambda: state()["probe"] == "token", "sion.test was not probed (EN)")
-    time.sleep(.5)
-    f.capture("en-signin")
-    press("registration", lambda: status()["register"], "Sign-up did not open (EN)")
-    aside = f.bounds("login-aside")
-    f.wait(lambda: all(inside(f.bounds(f"register-aside-step-{i}"), aside) for i in (1, 2, 3)), "Steps overflow the aside (EN)")
-    time.sleep(.3)
-    f.capture("en-signup-invitation")
+    f.wait(lambda: "login-form" in layout(), "Sign-in screen missing (EN)")
+    open_sign_up(status, press)
+    choose_server(f, state, layout, type_into, "choix.test", ["invitation", "courriel"])
+    f.wait(lambda: "register-door-1" in layout(), "Choice missing (EN)")
+    f.capture("en-choice")
+    choose_server(f, state, layout, type_into, "sion.test", ["invitation"])
     sign_up_to_step_two(f, state, layout, type_into, press)
-    time.sleep(.3)
-    f.capture("en-signup-account")
-    print("OK login EN: split sign-in and sign-up steps", flush=True)
+    type_into("register-username", "hugo")
+    type_into("login-password", "motdepasse-1")
+    f.wait(lambda: fields()["ready"], "A valid form stays blocked (EN)")
+    f.capture("en-account")
+    # La langue change sans rien effacer.
+    f.click("login-language")
+    time.sleep(.4)
+    f.capture("en-language-menu")
+    f.key("Down")
+    f.key("Return")
+    time.sleep(.5)
+    f.capture("en-language-changed")
+    assert fields()["localpart"] == "hugo" and fields()["ready"] and state()["step"] == "account", "Changing the language lost the form"
+    print("OK English: choice, account, language menu", flush=True)
 
 
 if __name__ == "__main__":
     assert os.environ.get("SION_GPUI_HEADLESS") == "1", "Use run-gpui-headless.py"
     binary = ROOT / "src-tauri/target/debug/sion-gpui"
-    destination = ROOT / "sion-gpui/artifacts/login-b"
-    destination.mkdir(parents=True, exist_ok=True)
-    feedback.ui.run_scenario(binary, destination, "login", exercise=exercise)
-    english_destination = destination / "en"
-    english_destination.mkdir(parents=True, exist_ok=True)
-    feedback.ui.run_scenario(binary, english_destination, "login-en", exercise=english)
+    scenarios = {"signin": signin, "doors": doors, "account": account, "waiting": waiting, "english": english}
+    for name in sys.argv[1:] or scenarios:
+        destination = ROOT / "sion-gpui/artifacts/entry" / name
+        destination.mkdir(parents=True, exist_ok=True)
+        feedback.ui.run_scenario(binary, destination, "login-en" if name == "english" else "login", exercise=scenarios[name])

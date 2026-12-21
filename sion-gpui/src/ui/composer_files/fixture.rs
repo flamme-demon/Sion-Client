@@ -280,6 +280,7 @@ impl SionApp {
                 self.connection = EtatConnexion::Connecte {
                     utilisateur: value["user"].as_str().unwrap().into(),
                     appareil: "fixture".into(),
+                    navigateur: false,
                 };
                 self.reset_composer_files(window);
                 self.restore_composer_files();

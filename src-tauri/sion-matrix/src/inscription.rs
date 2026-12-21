@@ -1,9 +1,6 @@
-//! Inscription sur invitation, commune à l'ordinateur et à Android.
+//! Lien d'invitation à créer un compte, commun à l'ordinateur et à Android.
+//! Ce que le serveur propose pour entrer est dans `entree.rs`.
 //!
-//! - **Mode d'inscription** : ce que les étapes annoncées par le serveur
-//!   permettent à Sion. Le serveur peut proposer plusieurs suites d'étapes ;
-//!   la première que Sion sait mener l'emporte, une suite sans token avant une
-//!   suite à token.
 //! - **Lien d'invitation** : page Sion (ou schéma `sion:`) qui porte le
 //!   serveur, un token d'inscription et, au besoin, l'Espace à rejoindre une
 //!   fois le compte validé. Tout passe après le `#` : le navigateur ne
@@ -16,78 +13,13 @@
 //! un serveur « fermé » alors qu'on tient une invitation veut dire que cette
 //! invitation a déjà servi, a expiré ou a été révoquée.
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Page d'invitation de Sion (`web/join`).
 pub const PAGE_INVITATION: &str = "https://join.sionchat.fr/";
 /// Chemin de la page d'inscription, et de l'URI `sion:inscription?…`.
 const CHEMIN: &str = "inscription";
-/// Étape du token d'inscription (spec Matrix 1.2).
-pub const ETAPE_TOKEN: &str = "m.login.registration_token";
-/// Étape vide qui clôt une suite.
-pub const ETAPE_FACTICE: &str = "m.login.dummy";
-/// Étape du captcha de Google, que seule l'app Android sait afficher.
-pub const ETAPE_CAPTCHA: &str = "m.login.recaptcha";
 /// Un lien réel tient en quelques centaines d'octets.
 const MAX_LIEN_OCTETS: usize = 2048;
-
-/// Ce que Sion peut faire sur un serveur pour créer un compte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RegimeInscription {
-    /// Une suite d'étapes sans token suffit.
-    Libre,
-    /// Toutes les suites que Sion sait mener demandent un token.
-    Jeton,
-    /// Le serveur refuse les nouveaux comptes.
-    Fermee,
-    /// Les suites demandent une étape que Sion ne mène pas (e-mail,
-    /// conditions d'utilisation, captcha sur ordinateur).
-    NonPrise,
-}
-
-/// Mode retenu et étapes de la suite choisie, dans l'ordre du serveur.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModeInscription {
-    pub regime: RegimeInscription,
-    pub etapes: Vec<String>,
-}
-
-/// Mode d'inscription d'après les suites annoncées (`flows`) et le refus du
-/// serveur (`disabled`). `connues` liste les étapes que l'appelant sait
-/// franchir : l'ordinateur ne sait pas afficher de captcha, Android si.
-pub fn mode_inscription(flows: &Value, disabled: bool, connues: &[&str]) -> ModeInscription {
-    let fermee = ModeInscription { regime: RegimeInscription::Fermee, etapes: Vec::new() };
-    if disabled {
-        return fermee;
-    }
-    let suites = flows.as_array().map(Vec::as_slice).unwrap_or_default();
-    if suites.is_empty() {
-        return fermee;
-    }
-    let mut avec_token: Option<Vec<String>> = None;
-    for suite in suites {
-        let etapes: Vec<String> = suite["stages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        if !etapes.iter().all(|etape| etape == ETAPE_TOKEN || connues.contains(&etape.as_str())) {
-            continue;
-        }
-        if !etapes.iter().any(|etape| etape == ETAPE_TOKEN) {
-            return ModeInscription { regime: RegimeInscription::Libre, etapes };
-        }
-        avec_token.get_or_insert(etapes);
-    }
-    match avec_token {
-        Some(etapes) => ModeInscription { regime: RegimeInscription::Jeton, etapes },
-        None => ModeInscription { regime: RegimeInscription::NonPrise, etapes: Vec::new() },
-    }
-}
 
 /// Invitation à créer un compte.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,40 +178,6 @@ fn decoder(texte: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    const ORDINATEUR: [&str; 1] = [ETAPE_FACTICE];
-    const ANDROID: [&str; 2] = [ETAPE_FACTICE, ETAPE_CAPTCHA];
-
-    #[test]
-    fn le_mode_suit_les_suites_que_sion_sait_mener() {
-        let token = json!([{ "stages": [ETAPE_TOKEN] }]);
-        assert_eq!(mode_inscription(&token, false, &ORDINATEUR).regime, RegimeInscription::Jeton);
-        let libre = json!([{ "stages": [ETAPE_FACTICE] }, { "stages": [ETAPE_TOKEN] }]);
-        assert_eq!(mode_inscription(&libre, false, &ORDINATEUR), ModeInscription { regime: RegimeInscription::Libre, etapes: vec![ETAPE_FACTICE.into()] });
-        let courriel = json!([{ "stages": ["m.login.email.identity"] }]);
-        assert_eq!(mode_inscription(&courriel, false, &ANDROID).regime, RegimeInscription::NonPrise);
-        assert_eq!(mode_inscription(&token, true, &ORDINATEUR).regime, RegimeInscription::Fermee);
-        assert_eq!(mode_inscription(&json!([]), false, &ORDINATEUR).regime, RegimeInscription::Fermee);
-        assert_eq!(mode_inscription(&Value::Null, false, &ORDINATEUR).regime, RegimeInscription::Fermee);
-    }
-
-    #[test]
-    fn le_captcha_ne_compte_que_pour_qui_sait_l_afficher() {
-        let mixte = json!([{ "stages": [ETAPE_CAPTCHA] }, { "stages": [ETAPE_TOKEN, ETAPE_FACTICE] }]);
-        assert_eq!(
-            mode_inscription(&mixte, false, &ORDINATEUR),
-            ModeInscription { regime: RegimeInscription::Jeton, etapes: vec![ETAPE_TOKEN.into(), ETAPE_FACTICE.into()] }
-        );
-        assert_eq!(
-            mode_inscription(&mixte, false, &ANDROID),
-            ModeInscription { regime: RegimeInscription::Libre, etapes: vec![ETAPE_CAPTCHA.into()] }
-        );
-        // Android ne regardait que la première suite : un serveur qui propose
-        // l'e-mail d'abord et le token ensuite reste ouvert au token.
-        let courriel_puis_token = json!([{ "stages": ["m.login.email.identity"] }, { "stages": [ETAPE_TOKEN] }]);
-        assert_eq!(mode_inscription(&courriel_puis_token, false, &ANDROID).regime, RegimeInscription::Jeton);
-    }
 
     fn invitation() -> Invitation {
         Invitation { serveur: "sionchat.fr".into(), jeton: "k7Qx9_a-b.c~d".into(), espace: Some("!abc:sionchat.fr".into()), expire: Some(1_798_000_000) }

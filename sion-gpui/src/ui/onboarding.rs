@@ -81,6 +81,9 @@ impl Drop for HeldPassword {
 pub(super) struct Onboarding {
     pub step: OnboardingStep,
     password: Option<HeldPassword>,
+    /// Compte créé dans le navigateur : aucun mot de passe dans Sion, le
+    /// téléphone se connecte aussi par le navigateur.
+    by_browser: bool,
     pub key: Option<String>,
     pub key_request: Option<u64>,
     pub key_error: Option<String>,
@@ -150,7 +153,7 @@ impl SionApp {
     /// Ouvre l'assistant juste après une inscription réussie.
     pub(super) fn open_onboarding(
         &mut self,
-        password: HeldPassword,
+        password: Option<HeldPassword>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -173,7 +176,8 @@ impl SionApp {
             ];
         self.onboarding = Some(Onboarding {
             step: OnboardingStep::Security,
-            password: Some(password),
+            by_browser: password.is_none(),
+            password,
             key: None,
             key_request: None,
             key_error: None,
@@ -201,9 +205,7 @@ impl SionApp {
         let Some(onboarding) = &mut self.onboarding else {
             return;
         };
-        let Some(password) = onboarding.password.as_ref().map(HeldPassword::get) else {
-            return;
-        };
+        let password = onboarding.password.as_ref().map(HeldPassword::get);
         onboarding.key_error = None;
         #[cfg(debug_assertions)]
         if self.preview_mode {
@@ -762,6 +764,7 @@ impl SionApp {
         let copied = onboarding.key_copied;
         let saved = onboarding.key_saved.clone();
         let phone = onboarding.phone.clone();
+        let by_browser = onboarding.by_browser;
         let mut body = div().flex().flex_col().gap(px(16.)).child(
             div()
                 .flex()
@@ -959,7 +962,12 @@ impl SionApp {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(t("gpui.onboarding.phoneHelp")),
+                    .child(if by_browser {
+                        let server = admin_menu::own_server(self.user_id()).unwrap_or_default();
+                        t_args("entry.phoneByBrowser", &[("server", server)])
+                    } else {
+                        t("gpui.onboarding.phoneHelp").to_owned()
+                    }),
             ),
         };
         let mut phone_row = div()
@@ -985,7 +993,7 @@ impl SionApp {
                     .child(Icon::new(IconName::Smartphone).size(px(18.))),
             )
             .child(phone_text);
-        if phone.is_none() {
+        if phone.is_none() && !by_browser {
             phone_row = phone_row.child(
                 self.bare_control("onboarding-phone", UiAction::Noop, cx)
                     .relative()

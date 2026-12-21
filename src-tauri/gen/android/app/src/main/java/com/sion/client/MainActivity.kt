@@ -197,15 +197,17 @@ class MainActivity : TauriActivity() {
    * Invitation à créer un compte : `https://join.sionchat.fr/inscription#…`
    * (App Links, `web/join/.well-known/assetlinks.json`) ou
    * `sion:inscription?…`. La page la lit par le cœur Rust, qui refuse tout
-   * autre lien. Jamais journalisée : son token crée un compte.
+   * autre lien. Ou retour du navigateur après une connexion sur la page du
+   * serveur : `fr.sionchat.join.sion:/retour?…`. Jamais journalisés : le token
+   * crée un compte, le code de retour ouvre une session.
    */
   private fun transmettreLien(intent: Intent?) {
     if (intent == null || depuisRecentes(intent) || intent.action != Intent.ACTION_VIEW) return
     val lien = intent.dataString ?: return
     val donnees = intent.data ?: return
     val pageSion = donnees.scheme == "https" && donnees.host == "join.sionchat.fr" && donnees.path == "/inscription"
-    if (!pageSion && donnees.scheme != "sion") return
-    android.util.Log.i("SionLien", "invitation reçue (${donnees.scheme})")
+    if (!pageSion && donnees.scheme !in setOf("sion", "fr.sionchat.join.sion")) return
+    android.util.Log.i("SionLien", "lien reçu (${donnees.scheme})")
     liensEnAttente.add(lien)
     rejouerLiens()
   }

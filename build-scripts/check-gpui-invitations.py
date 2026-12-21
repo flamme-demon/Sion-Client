@@ -58,40 +58,38 @@ def login(window, process, log, destination):
     fields = lambda: f.status()["login_fields"]
     f.wait(lambda: "login-form" in layout(), "écran de connexion absent")
 
+    status, _, _, _, type_into, press, _ = login_checks.helpers(f, window)
     week = int(time.time()) + 7 * 24 * 3600
     links.launch(f.profile, f"https://join.sionchat.fr/inscription#serveur=sion.test&jeton=previewInvite42&expire={week}")
     f.wait(lambda: f.status()["register"] and state()["invitation"] is not None, "l'invitation n'ouvre pas l'inscription")
-    current = state()
-    assert current["invitation"]["server"] == "sion.test", current
-    assert current["step"] == "invitation", current
+    assert state()["invitation"]["server"] == "sion.test", state()
     f.wait(lambda: fields()["server"] == "sion.test", "le serveur n'est pas rempli")
-    f.wait(lambda: state()["probe"] == "token" and "register-invitation" in layout(), "bandeau d'invitation absent")
+    f.wait(lambda: state()["step"] == "account" and "register-recap" in layout(), "l'invitation ne mène pas droit au compte")
     assert "previewInvite42" not in (destination / "login.log").read_text(), "le token apparaît dans le journal"
     assert not (f.profile / "pending-link.json").exists(), "une invitation a été gardée sur disque"
     f.capture("invitation")
 
     # Lien `sion:` déjà échu : même serveur, mais l'invitation ne vaut plus.
     links.launch(f.profile, "sion:inscription?serveur=sion.test&jeton=previewOld&expire=1000")
-    f.wait(lambda: state()["invitation"]["expire"] == 1000 and "register-invitation" not in layout(), "invitation échue encore présentée comme valable")
+    f.wait(lambda: state()["spent"] and "register-spent" in layout(), "invitation échue encore présentée comme valable")
+    assert state()["step"] == "server" and state()["invitation"] is None, state()
     f.capture("invitation-expired")
 
-    # Serveur fermé : le message de l'invitation remplace « inscriptions fermées ».
+    # Serveur fermé : le message de l'invitation remplace « aucune inscription ».
     links.launch(f.profile, "sion:inscription?serveur=ferme.test&jeton=previewClosed")
     f.wait(lambda: fields()["server"] == "ferme.test" and state()["probe"] == "closed", "serveur fermé non sondé")
+    f.wait(lambda: "register-spent" in layout() and "register-closed" not in layout(), "l'invitation usée n'est pas expliquée")
     f.capture("invitation-closed")
-    print("OK invitation : inscription préremplie, bandeau, lien échu et serveur fermé", flush=True)
+    print("OK invitation : droit au compte, lien échu et serveur fermé", flush=True)
 
     # Invitation qui mène à un espace : inscription, validation, puis l'espace.
     links.launch(f.profile, f"https://join.sionchat.fr/inscription#serveur=sion.test&jeton=previewInvite43&espace=%21jeux%3Asion.test&expire={week}")
     f.wait(lambda: fields()["server"] == "sion.test" and state()["invitation"]["space"] == "!jeux:sion.test", "l'invitation à un espace ne s'ouvre pas")
-    f.wait(lambda: state()["probe"] == "token" and "register-invitation" in layout(), "bandeau d'invitation absent")
-    status, _, _, _, type_into, press, _ = login_checks.helpers(f, window)
-    press("register-next", lambda: state()["step"] == "account", "le token de l'invitation n'ouvre pas l'étape 2")
-    type_into("register-display-name", "Léa")
+    f.wait(lambda: state()["step"] == "account", "l'invitation à un espace ne mène pas au compte")
     type_into("register-username", "lea")
-    type_into("register-password", "motdepasse-1")
-    type_into("register-confirm", "motdepasse-1")
-    press("register-next", lambda: state()["pending"], "le compte invité n'attend pas la validation")
+    type_into("login-password", "motdepasse-1")
+    f.wait(lambda: fields()["ready"], "le compte invité ne peut pas être créé")
+    press("register-create", lambda: state()["pending"], "le compte invité n'attend pas la validation")
     assert (f.profile / "pending-link.json").exists(), "l'espace de l'invitation n'est pas gardé"
     assert "previewInvite43" not in (f.profile / "pending-link.json").read_text(), "le token est gardé avec l'espace"
     (f.profile / "preview-login-approved").write_text("1")

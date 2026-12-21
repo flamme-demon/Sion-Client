@@ -5,7 +5,7 @@ use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedServerName, serde::Raw};
 use serde_json::json;
 
 use crate::coeur::CoeurMatrix;
-use crate::gestion::http;
+use crate::gestion::http_session;
 use crate::fonctions_sion::segment_encode;
 use crate::{Erreur, Resultat};
 
@@ -47,7 +47,7 @@ impl CoeurMatrix {
         let base = client.homeserver().to_string();
         let mut chemin = format!("{}/_matrix/client/v1/rooms/{}/hierarchy?max_depth=1&limit=100", base.trim_end_matches('/'), segment_encode(espace));
         if let Some(s) = suivant { chemin.push_str(&format!("&from={}", segment_encode(s))); }
-        let reponse = http("GET", &chemin, client.access_token().as_deref(), None).await?;
+        let reponse = http_session(&client, "GET", &chemin, None).await?;
         if !(200..300).contains(&reponse.status) { return Err(Erreur::Autre(format!("Impossible de lire les salons de l'Espace (HTTP {})", reponse.status))); }
         Ok(reponse.corps)
     }
@@ -78,7 +78,7 @@ impl CoeurMatrix {
         let id = salon.room_id().to_string();
         let base = client.homeserver().to_string();
         let chemin = format!("{}/_matrix/client/v3/rooms/{}/state/m.room.create", base.trim_end_matches('/'), segment_encode(&id));
-        let reponse = http("GET", &chemin, client.access_token().as_deref(), None).await?;
+        let reponse = http_session(&client, "GET", &chemin, None).await?;
         if !(200..300).contains(&reponse.status) { return Err(Erreur::Autre(format!("Impossible de vérifier l'Espace (HTTP {})", reponse.status))); }
         if reponse.corps.get("type").and_then(|v| v.as_str()) != Some("m.space") {
             if !rejoints.contains(&id) { let _ = Box::pin(salon.leave()).await; }

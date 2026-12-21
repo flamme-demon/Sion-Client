@@ -59,7 +59,7 @@ fn textes(coeur: &CoeurMatrix, salon: &str) -> Vec<String> {
 
 async fn inscrire(serveur: &str, jeton: &str, nom: &str, mdp: &str) -> (Appareil, String) {
     let a = appareil(&format!("Sion — {nom}"));
-    a.coeur.inscrire(serveur, nom, mdp, Some(jeton), None).await.unwrap_or_else(|e| panic!("inscription de {nom} : {e}"));
+    a.coeur.inscrire(serveur, sion_matrix::DemandeInscription::par_jeton(nom, mdp, jeton)).await.unwrap_or_else(|e| panic!("inscription de {nom} : {e}"));
     let id = a.coeur.client().await.unwrap().user_id().unwrap().to_string();
     (a, id)
 }

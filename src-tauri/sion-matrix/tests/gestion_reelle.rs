@@ -183,6 +183,6 @@ async fn deroule(coeur: &CoeurMatrix, serveur: &str, identifiant: &str, mot_de_p
     }
 
     // 8. Inscription : étapes seulement.
-    let etapes = CoeurMatrix::etapes_inscription(serveur).await;
-    println!("8. inscription : fermée={} étapes={}", etapes.disabled, etapes.flows);
+    let entrees = CoeurMatrix::sonder_entrees(serveur).await;
+    println!("8. inscription : portes={:?} refus={:?}", entrees.portes, entrees.refus);
 }

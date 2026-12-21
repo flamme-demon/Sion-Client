@@ -5,17 +5,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::{OwnedDeviceId, RoomId, UserId};
-use matrix_sdk::{Client, SessionMeta, SessionTokens, SqliteStoreConfig};
+use matrix_sdk::{AuthSession, Client, SessionChange, SessionMeta, SessionTokens, SqliteStoreConfig};
 use serde::Serialize;
-use tokio::sync::{watch, Mutex, RwLock};
+use tokio::sync::{watch, Mutex, MutexGuard, RwLock};
 use matrix_sdk::media::MediaRetentionPolicy;
 
 use crate::fil::{self, FilSalon, Fils};
 use crate::confiance::Confiance;
+use crate::entree::Passage;
 use crate::fonctions_sion::Sion;
 use crate::epingles::ResumeEpingle;
 use crate::horloge::Horloge;
@@ -31,7 +33,14 @@ use crate::{Coffre, Erreur, Resultat};
 pub enum EtatConnexion {
     Deconnecte,
     Connexion,
-    Connecte { utilisateur: String, appareil: String },
+    Connecte {
+        utilisateur: String,
+        appareil: String,
+        /// Session ouverte sur la page du serveur : mot de passe et appareils
+        /// se gèrent là-bas, pas dans Sion.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        navigateur: bool,
+    },
     /// Session conservée mais serveur injoignable, ou connexion refusée.
     Erreur { message: String },
 }
@@ -51,6 +60,8 @@ pub struct CoeurMatrix {
     pub(crate) confiance: Arc<Confiance>,
     pub(crate) voix: Arc<Voix>,
     pub(crate) sion: Arc<Sion>,
+    /// Entrée en attente d'une personne (navigateur, e-mail) : `entree.rs`.
+    pub(crate) passage: Passage,
     /// Boucle de synchro : elle tient les magasins SQLite ouverts, elle doit
     /// donc s'arrêter AVANT tout effacement ou nouvelle connexion.
     synchro: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -124,6 +135,7 @@ impl CoeurMatrix {
             fils: Fils::nouveau(Arc::new(Medias::nouveau(PREFIXE_PAR_DEFAUT))),
             confiance: Confiance::nouvelle(),
             sion: Sion::nouveau(),
+            passage: Passage::default(),
             voix: Voix::nouvelle(),
             synchro: std::sync::Mutex::new(None),
             observateurs: std::sync::Mutex::new(None),
@@ -276,6 +288,8 @@ impl CoeurMatrix {
 
     /// Fermeture de l'appli : la session est gardée pour la reprise suivante.
     pub async fn fermer(&self) {
+        self.passage.annuler();
+        let _magasins = self.passage.magasins.lock().await;
         self.quitter_voix().await;
         self.arreter_synchro().await;
         *self.client.lock().await = None;
@@ -293,8 +307,11 @@ impl CoeurMatrix {
         self.client.lock().await.clone()
     }
 
-    async fn construire(&self, serveur: &str, phrase: &str, url_connue: bool) -> Resultat<Client> {
+    async fn construire(&self, serveur: &str, phrase: &str, url_connue: bool, oauth: bool) -> Resultat<Client> {
         let constructeur = Client::builder();
+        // Les jetons OAuth ne durent que quelques minutes : le SDK les
+        // renouvelle seul. Une session par mot de passe n'en a pas l'usage.
+        let constructeur = if oauth { constructeur.handle_refresh_tokens() } else { constructeur };
         let constructeur = if url_connue {
             constructeur.homeserver_url(serveur)
         } else {
@@ -311,6 +328,9 @@ impl CoeurMatrix {
             .with_enable_share_history_on_invite(true)
             .build()
             .await?;
+        if oauth {
+            self.suivre_les_jetons(&client, phrase)?;
+        }
         client.media().set_media_retention_policy(politique_medias()).await?;
         client.media().clean().await?;
         self.confiance.brancher(&client);
@@ -318,12 +338,31 @@ impl CoeurMatrix {
         Ok(client)
     }
 
+    pub(crate) async fn construire_oauth(&self, serveur: &str, phrase: &str) -> Resultat<Client> {
+        self.construire(serveur, phrase, false, true).await
+    }
+
+    /// Le serveur OAuth remplace le jeton de rafraîchissement à chaque usage :
+    /// le nouveau est enregistré aussitôt, sans quoi la reprise suivante
+    /// présenterait un jeton déjà consommé et perdrait la session.
+    fn suivre_les_jetons(&self, client: &Client, phrase: &str) -> Resultat<()> {
+        let (dossier, coffre, phrase) = (self.dossier.clone(), self.coffre.clone(), phrase.to_owned());
+        let enregistrer = move |client: Client| {
+            // Avant la fin de la connexion, ou après une déconnexion, il n'y a
+            // rien à mettre à jour : la session ne doit pas renaître.
+            if session::presente(&dossier) {
+                session_du_client(&client, phrase.clone())?.enregistrer(&dossier, &*coffre)?;
+            }
+            Ok(())
+        };
+        // Relecture : seulement si plusieurs programmes partageaient la session.
+        let relire = |_: Client| Err("session réservée à un seul programme".into());
+        Ok(client.set_session_callbacks(Box::new(relire), Box::new(enregistrer))?)
+    }
+
     fn publier_connecte(&self, client: &Client) {
         self.observateurs.lock().unwrap().get_or_insert_with(Vec::new);
-        self.etat.send_replace(EtatConnexion::Connecte {
-            utilisateur: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
-            appareil: client.device_id().map(|d| d.to_string()).unwrap_or_default(),
-        });
+        self.etat.send_replace(synchro::connecte(client));
     }
 
     /// Sign in as a new device with fresh stores, clearing previous local session state.
@@ -373,6 +412,32 @@ impl CoeurMatrix {
         serveur: &str,
         identification: Identification<'_>,
     ) -> Resultat<()> {
+        self.passage.annuler();
+        let _magasins = self.passage.magasins.lock().await;
+        let mut garde = self.repartir_a_neuf().await?;
+        self.etat.send_replace(EtatConnexion::Connexion);
+
+        let phrase = session::phrase_aleatoire()?;
+        let mut client_connecte: Option<Client> = None;
+        let resultat = async {
+            let client = self.construire(serveur, &phrase, false, false).await?;
+            let connexion = match identification {
+                Identification::MotDePasse { identifiant, mot_de_passe } => {
+                    client.matrix_auth().login_username(identifiant, mot_de_passe)
+                }
+                Identification::Jeton(jeton) => client.matrix_auth().login_token(jeton),
+            };
+            connexion.initial_device_display_name(&self.nom_appareil).await?;
+            client_connecte = Some(client.clone());
+            self.ouvrir_session(&client, phrase).await?;
+            Ok::<_, Erreur>(client)
+        }
+        .await;
+        self.conclure(&mut garde, client_connecte, resultat).await
+    }
+
+    /// Oublie la session précédente et ses magasins ; rend le verrou du client.
+    pub(crate) async fn repartir_a_neuf(&self) -> Resultat<MutexGuard<'_, Option<Client>>> {
         self.quitter_voix().await;
         self.arreter_synchro().await;
         // Nouvelle session : la détection MSC4140 est à refaire (autre serveur).
@@ -384,38 +449,47 @@ impl CoeurMatrix {
         self.fils.vider();
         self.confiance.oublier();
         self.sion.oublier();
-        self.etat.send_replace(EtatConnexion::Connexion);
+        Ok(garde)
+    }
 
-        let phrase = session::phrase_aleatoire()?;
+    async fn ouvrir_session(&self, client: &Client, phrase: String) -> Resultat<()> {
+        session_du_client(client, phrase)?.enregistrer(&self.dossier, &*self.coffre)?;
+        // Initial sync publishes the new device's keys.
+        client.sync_once(synchro_immediate()).await?;
+        Ok(())
+    }
+
+    /// Fin d'une connexion par le navigateur, le code d'autorisation reçu.
+    pub(crate) async fn ouvrir_session_oauth(&self, client: Client, retour: matrix_sdk::reqwest::Url, phrase: String) -> Resultat<()> {
+        let mut garde = self.client.lock().await;
+        self.etat.send_replace(EtatConnexion::Connexion);
         let mut client_connecte: Option<Client> = None;
         let resultat = async {
-            let client = self.construire(serveur, &phrase, false).await?;
-            let connexion = match identification {
-                Identification::MotDePasse { identifiant, mot_de_passe } => {
-                    client.matrix_auth().login_username(identifiant, mot_de_passe)
-                }
-                Identification::Jeton(jeton) => client.matrix_auth().login_token(jeton),
-            };
-            connexion.initial_device_display_name(&self.nom_appareil).await?;
+            client.oauth().finish_login(retour.into()).await?;
             client_connecte = Some(client.clone());
-            let s = client.matrix_auth().session().ok_or(Erreur::PasDeSession)?;
-            Session {
-                serveur: client.homeserver().to_string(),
-                utilisateur: s.meta.user_id.to_string(),
-                appareil: s.meta.device_id.to_string(),
-                secrets: Secrets {
-                    jeton_acces: s.tokens.access_token,
-                    jeton_rafraichissement: s.tokens.refresh_token,
-                    phrase_magasin: phrase.clone(),
-                },
+            // Le serveur nomme l'appareil d'après l'application ; ce nom-ci dit
+            // laquelle. Certains serveurs le refusent, sans conséquence.
+            if let Some(appareil) = client.device_id() {
+                let _ = tokio::time::timeout(Duration::from_secs(10), client.rename_device(appareil, &self.nom_appareil)).await;
             }
-            .enregistrer(&self.dossier, &*self.coffre)?;
-            // Initial sync publishes the new device's keys.
-            client.sync_once(synchro_immediate()).await?;
+            self.ouvrir_session(&client, phrase).await?;
             Ok::<_, Erreur>(client)
         }
         .await;
+        self.conclure(&mut garde, client_connecte, resultat).await
+    }
 
+    /// Connexion abandonnée ou refusée : rien n'en reste sur le disque.
+    pub(crate) fn abandonner_connexion(&self, e: &Erreur) -> Resultat<()> {
+        session::effacer(&self.dossier, &*self.coffre)?;
+        self.etat.send_replace(match e {
+            Erreur::Annulee => EtatConnexion::Deconnecte,
+            e => EtatConnexion::Erreur { message: e.to_string() },
+        });
+        Ok(())
+    }
+
+    async fn conclure(&self, garde: &mut Option<Client>, client_connecte: Option<Client>, resultat: Resultat<Client>) -> Resultat<()> {
         match resultat {
             Ok(client) => {
                 log::info!(
@@ -431,10 +505,9 @@ impl CoeurMatrix {
             Err(e) => {
                 // If setup fails after sign-in, remove the orphaned server-side device.
                 if let Some(client) = client_connecte {
-                    let _ = client.matrix_auth().logout().await;
+                    let _ = client.logout().await;
                 }
-                let _ = session::effacer(&self.dossier, &*self.coffre);
-                self.etat.send_replace(EtatConnexion::Erreur { message: e.to_string() });
+                let _ = self.abandonner_connexion(&e);
                 Err(e)
             }
         }
@@ -473,17 +546,19 @@ impl CoeurMatrix {
         };
         self.etat.send_replace(EtatConnexion::Connexion);
 
-        let client = self.construire(&s.serveur, &s.secrets.phrase_magasin, true).await?;
+        let client = self.construire(&s.serveur, &s.secrets.phrase_magasin, true, s.client_oauth.is_some()).await?;
         let utilisateur = UserId::parse(&s.utilisateur).map_err(|e| Erreur::Autre(e.to_string()))?;
-        client
-            .restore_session(MatrixSession {
-                meta: SessionMeta { user_id: utilisateur, device_id: OwnedDeviceId::from(s.appareil.as_str()) },
-                tokens: SessionTokens {
-                    access_token: s.secrets.jeton_acces.clone(),
-                    refresh_token: s.secrets.jeton_rafraichissement.clone(),
-                },
-            })
-            .await?;
+        let meta = SessionMeta { user_id: utilisateur, device_id: OwnedDeviceId::from(s.appareil.as_str()) };
+        let tokens = SessionTokens {
+            access_token: s.secrets.jeton_acces.clone(),
+            refresh_token: s.secrets.jeton_rafraichissement.clone(),
+        };
+        let session: AuthSession = match s.client_oauth {
+            Some(id) => OAuthSession { client_id: ClientId::new(id), user: UserSession { meta, tokens } }.into(),
+            None => MatrixSession { meta, tokens }.into(),
+        };
+        let mut jetons = client.subscribe_to_session_changes();
+        client.restore_session(session).await?;
 
         match client.sync_once(synchro_immediate()).await {
             Ok(_) => {
@@ -492,7 +567,11 @@ impl CoeurMatrix {
                 *garde = Some(client);
                 Ok(true)
             }
-            Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_))) => {
+            // OAuth : c'est le renouvellement du jeton qui est refusé, le SDK le
+            // signale à part.
+            Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_)))
+                || matches!(jetons.try_recv(), Ok(SessionChange::UnknownToken(_))) =>
+            {
                 log::warn!("[Sion][matrix] jeton révoqué : session abandonnée");
                 drop(client);
                 session::effacer(&self.dossier, &*self.coffre)?;
@@ -513,11 +592,13 @@ impl CoeurMatrix {
     /// Déconnexion : l'appareil est supprimé côté serveur, puis la session et
     /// les magasins locaux sont effacés.
     pub async fn deconnecter(&self) -> Resultat<()> {
+        self.passage.annuler();
+        let _magasins = self.passage.magasins.lock().await;
         self.quitter_voix().await;
         self.arreter_synchro().await;
         let mut garde = self.client.lock().await;
         if let Some(client) = garde.take() {
-            if let Err(e) = client.matrix_auth().logout().await {
+            if let Err(e) = client.logout().await {
                 log::warn!("[Sion][matrix] déconnexion côté serveur impossible : {e}");
             }
         }
@@ -577,6 +658,23 @@ impl CoeurMatrix {
         *self.client.lock().await = None;
         self.oublier_session_locale()
     }
+}
+
+/// Ce qu'il faut garder de la session ouverte pour la reprendre.
+fn session_du_client(client: &Client, phrase: String) -> Resultat<Session> {
+    let meta = client.session_meta().ok_or(Erreur::PasDeSession)?;
+    let jetons = client.session_tokens().ok_or(Erreur::PasDeSession)?;
+    Ok(Session {
+        serveur: client.homeserver().to_string(),
+        utilisateur: meta.user_id.to_string(),
+        appareil: meta.device_id.to_string(),
+        client_oauth: client.oauth().client_id().map(|id| id.to_string()),
+        secrets: Secrets {
+            jeton_acces: jetons.access_token,
+            jeton_rafraichissement: jetons.refresh_token,
+            phrase_magasin: phrase,
+        },
+    })
 }
 
 impl Drop for CoeurMatrix {
@@ -724,7 +822,7 @@ mod tests {
         use matrix_sdk::ruma::{OwnedMxcUri, events::room::MediaSource};
         let d = tempfile::tempdir().unwrap();
         let c = coeur(d.path());
-        let client = c.construire("https://example.test", "phrase de test", true).await.unwrap();
+        let client = c.construire("https://example.test", "phrase de test", true, false).await.unwrap();
         let request = MediaRequestParameters {
             source: MediaSource::Plain(OwnedMxcUri::from("mxc://example.test/video")),
             format: MediaFormat::File,
@@ -750,7 +848,7 @@ mod tests {
     async fn la_politique_est_installee_des_la_creation_du_client() {
         let d = tempfile::tempdir().unwrap();
         let c = coeur(d.path());
-        let client = c.construire("https://example.test", "phrase de test", true).await.unwrap();
+        let client = c.construire("https://example.test", "phrase de test", true, false).await.unwrap();
         let policy = client.media().media_retention_policy().await.unwrap();
         assert_eq!(policy.max_cache_size, Some(250 * 1024 * 1024));
         assert_eq!(policy.max_file_size, Some(32 * 1024 * 1024));
@@ -795,7 +893,7 @@ mod tests {
 
     #[test]
     fn l_etat_se_serialise_pour_l_interface() {
-        let etat = EtatConnexion::Connecte { utilisateur: "@a:b".into(), appareil: "X".into() };
+        let etat = EtatConnexion::Connecte { utilisateur: "@a:b".into(), appareil: "X".into(), navigateur: false };
         assert_eq!(
             serde_json::to_string(&etat).unwrap(),
             r#"{"etat":"connecte","utilisateur":"@a:b","appareil":"X"}"#

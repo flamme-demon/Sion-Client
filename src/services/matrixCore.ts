@@ -19,7 +19,8 @@
  */
 
 import type { Channel, ChatMessage, MatrixPresence } from "../types/matrix";
-import type { PinnedSummary, RegistrationFlowInfo, SionMemberVersion, SoundboardCreationResult } from "./matrixService";
+import type { DemandeCompte, Disponibilite, Entrees, PolitiqueMotDePasse, SuiviEntree } from "./entree";
+import type { PinnedSummary, SionMemberVersion, SoundboardCreationResult } from "./matrixService";
 import type { SoundEntry } from "./soundboardService";
 import type { MemeEntry } from "./memeboardService";
 import { heureMessage } from "../utils/heure";
@@ -27,7 +28,9 @@ import { heureMessage } from "../utils/heure";
 export type EtatConnexion =
   | { etat: "deconnecte" }
   | { etat: "connexion" }
-  | { etat: "connecte"; utilisateur: string; appareil: string }
+  /** `navigateur` : compte géré sur la page de son serveur, sans mot de
+   *  passe dans Sion. */
+  | { etat: "connecte"; utilisateur: string; appareil: string; navigateur: boolean }
   | { etat: "erreur"; message: string };
 
 async function invoquer<T>(commande: string, args?: Record<string, unknown>): Promise<T> {
@@ -391,19 +394,28 @@ export const changerBanniere = async (fichier: File | null) =>
     fichier ? { chemin: await deposer(fichier), mime: fichier.type || "image/png" } : { chemin: null, mime: null },
   );
 
-/** Étapes d'inscription (`getRegistrationFlows`), sans session. */
-export const etapesInscription = (serveur: string) => invoquer<RegistrationFlowInfo>("matrix_etapes_inscription", { serveur });
-/** Sonde d'inscription : serveur joignable et mode retenu d'après toutes ses
- *  suites d'étapes (logique commune avec l'ordinateur,
- *  sion-matrix/src/inscription.rs). */
-export interface SondeInscription {
-  joignable: boolean;
-  logiciel: string | null;
-  regime: "libre" | "jeton" | "fermee" | "nonPrise";
-  etapes: string[];
-  params: Record<string, unknown>;
+/** Tout ce que le serveur propose pour se connecter et créer un compte
+ *  (même lecture que l'ordinateur, sion-matrix/src/entree.rs). */
+export const sonderEntrees = (serveur: string) => invoquer<Entrees>("matrix_sonder_entrees", { serveur });
+/** Identifiant encore libre sur ce serveur ? */
+export const verifierNom = (serveur: string, nom: string) => invoquer<Disponibilite>("matrix_verifier_nom", { serveur, nom });
+/** Règles de mot de passe du serveur de la session. */
+export const politiqueMotDePasse = () => invoquer<PolitiqueMotDePasse>("matrix_politique_mot_de_passe");
+/** Suit une entrée qui attend la personne : page à ouvrir, e-mail à confirmer. */
+export async function surEntree(rappel: (suivi: SuiviEntree) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<SuiviEntree>("matrix-entree", (evenement) => rappel(evenement.payload));
 }
-export const sonderInscription = (serveur: string) => invoquer<SondeInscription>("matrix_sonder_inscription", { serveur });
+/** Entre par la page du serveur, ou d'un fournisseur s'il est donné. */
+export const entrerParNavigateur = (serveur: string, fournisseur: { id?: string } | null, creer: boolean) =>
+  invoquer<void>("matrix_entrer_par_navigateur", { serveur, oauth: !fournisseur, fournisseur: fournisseur?.id ?? null, creer });
+/** Lien rendu par le navigateur ; `false` si aucune entrée ne l'attend. */
+export const retourNavigateur = (lien: string) => invoquer<boolean>("matrix_retour_navigateur", { lien });
+export const annulerEntree = () => invoquer<void>("matrix_annuler_entree");
+export const renvoyerCourriel = () => invoquer<void>("matrix_renvoyer_courriel");
+/** Page du serveur où gérer ce compte ; `null` s'il a un mot de passe dans Sion. */
+export const pageCompte = (action: "profil" | "supprimerAppareil" | "supprimerCompte", appareil?: string) =>
+  invoquer<string | null>("matrix_page_compte", { action, appareil: appareil ?? null });
 /** Le token vaut-il encore ? `null` : pas vérifiable, l'inscription tranchera. */
 export const jetonInscriptionValide = (serveur: string, jeton: string) =>
   invoquer<boolean | null>("matrix_jeton_inscription_valide", { serveur, jeton });
@@ -451,8 +463,8 @@ export const repondreDemande = (salon: string, demande: string, corps: string, l
     salon, demande, corps, lien: lien ?? null, expire: expire ?? null, note: note ?? null,
   });
 /** Inscription puis connexion comme nouvel appareil (`registerUser` + `login`). */
-export const inscrire = (serveur: string, identifiant: string, motDePasse: string, jeton?: string, captcha?: string) =>
-  invoquer<void>("matrix_inscrire", { serveur, identifiant, motDePasse, jeton: jeton ?? null, captcha: captcha ?? null });
+export const inscrire = (serveur: string, demande: DemandeCompte) =>
+  invoquer<void>("matrix_inscrire", { serveur, ...demande, jeton: demande.jeton ?? null, courriel: demande.courriel ?? null });
 
 /** Même erreur que `adminService.ts`, pour que les écrans d'administration
  *  n'aient rien à changer. */

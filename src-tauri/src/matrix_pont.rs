@@ -82,6 +82,7 @@ mod actif {
         // Le téléphone a une caméra : il sait scanner le QR de vérification.
         coeur.definir_camera(cfg!(target_os = "android"));
         let mut etat = coeur.etat();
+        let mut entree = coeur.suivi_entree();
         let mut salons = coeur.salons();
         let mut messages = coeur.messages();
         let mut verification = coeur.verification();
@@ -102,6 +103,14 @@ mod actif {
                 if etat.changed().await.is_err() {
                     break;
                 }
+            }
+        });
+        // Page à ouvrir ou e-mail à confirmer pendant une entrée.
+        let app_entree = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while entree.changed().await.is_ok() {
+                let suivi = entree.borrow_and_update().clone();
+                let _ = app_entree.emit("matrix-entree", &suivi);
             }
         });
         let app_salons = app.clone();
@@ -824,29 +833,65 @@ pub mod commandes {
         coeur()?.supprimer_compte(&mot_de_passe, effacer).await.map_err(erreur)
     }
 
+    /// Écran d'entrée : ce que le serveur propose pour se connecter et pour
+    /// créer un compte (même lecture que l'ordinateur, `entree.rs`).
     #[tauri::command]
-    pub async fn matrix_etapes_inscription(serveur: String) -> Result<serde_json::Value, String> {
-        serde_json::to_value(sion_matrix::CoeurMatrix::etapes_inscription(&serveur).await).map_err(|e| e.to_string())
+    pub async fn matrix_sonder_entrees(serveur: String) -> Result<serde_json::Value, String> {
+        serde_json::to_value(sion_matrix::CoeurMatrix::sonder_entrees(&serveur).await).map_err(|e| e.to_string())
     }
 
-    /// Écran d'inscription : serveur joignable, et mode d'inscription d'après
-    /// toutes ses suites d'étapes (logique commune avec l'ordinateur, qui ne
-    /// sait pas afficher le captcha).
+    /// Identifiant encore libre ? Demandé pendant la saisie.
     #[tauri::command]
-    pub async fn matrix_sonder_inscription(serveur: String) -> Result<serde_json::Value, String> {
-        let sonde = sion_matrix::CoeurMatrix::sonder_serveur(&serveur).await;
-        let mode = sion_matrix::mode_inscription(
-            &sonde.etapes.flows,
-            sonde.etapes.disabled,
-            &[sion_matrix::ETAPE_FACTICE, sion_matrix::ETAPE_CAPTCHA],
-        );
-        Ok(serde_json::json!({
-            "joignable": sonde.joignable,
-            "logiciel": sonde.logiciel,
-            "regime": mode.regime,
-            "etapes": mode.etapes,
-            "params": sonde.etapes.params,
-        }))
+    pub async fn matrix_verifier_nom(serveur: String, nom: String) -> Result<serde_json::Value, String> {
+        serde_json::to_value(sion_matrix::CoeurMatrix::verifier_nom(&serveur, &nom).await).map_err(|e| e.to_string())
+    }
+
+    /// Règles de mot de passe du serveur de la session.
+    #[tauri::command]
+    pub async fn matrix_politique_mot_de_passe() -> Result<serde_json::Value, String> {
+        serde_json::to_value(coeur()?.politique_mot_de_passe().await).map_err(|e| e.to_string())
+    }
+
+    /// Entre par la page du serveur (`fournisseur` absent et `oauth`) ou d'un
+    /// fournisseur. L'adresse à ouvrir arrive par `matrix-entree`.
+    #[tauri::command]
+    pub async fn matrix_entrer_par_navigateur(serveur: String, oauth: bool, fournisseur: Option<String>, creer: bool) -> Result<(), String> {
+        let entree = if oauth {
+            sion_matrix::EntreeNavigateur::Serveur { creer }
+        } else {
+            sion_matrix::EntreeNavigateur::Fournisseur { id: fournisseur, creer }
+        };
+        coeur()?.entrer_par_navigateur(&serveur, entree, sion_matrix::Retour::Application).await.map_err(erreur)
+    }
+
+    /// Lien `fr.sionchat.join.sion:/retour?…` rendu par le navigateur.
+    #[tauri::command]
+    pub fn matrix_retour_navigateur(lien: String) -> Result<bool, String> {
+        Ok(coeur()?.recevoir_retour(&lien))
+    }
+
+    #[tauri::command]
+    pub fn matrix_annuler_entree() -> Result<(), String> {
+        coeur()?.annuler_entree();
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn matrix_renvoyer_courriel() -> Result<(), String> {
+        coeur()?.renvoyer_courriel();
+        Ok(())
+    }
+
+    /// Page du serveur où gérer ce compte ; `None` s'il a un mot de passe
+    /// dans Sion.
+    #[tauri::command]
+    pub async fn matrix_page_compte(action: String, appareil: Option<String>) -> Result<Option<String>, String> {
+        let action = match (action.as_str(), appareil) {
+            ("supprimerAppareil", Some(id)) => sion_matrix::ActionCompte::SupprimerAppareil(id),
+            ("supprimerCompte", _) => sion_matrix::ActionCompte::SupprimerCompte,
+            _ => sion_matrix::ActionCompte::Profil,
+        };
+        coeur()?.page_compte(action).await.map_err(erreur)
     }
 
     /// Le token vaut-il encore ? `None` : pas vérifiable ici, l'inscription
@@ -921,8 +966,16 @@ pub mod commandes {
     }
 
     #[tauri::command]
-    pub async fn matrix_inscrire(serveur: String, identifiant: String, mot_de_passe: String, jeton: Option<String>, captcha: Option<String>) -> Result<(), String> {
-        coeur()?.inscrire(&serveur, &identifiant, &mot_de_passe, jeton.as_deref(), captcha.as_deref()).await.map_err(erreur)
+    pub async fn matrix_inscrire(
+        serveur: String,
+        identifiant: String,
+        mot_de_passe: String,
+        jeton: Option<String>,
+        courriel: Option<String>,
+        conditions: bool,
+    ) -> Result<(), String> {
+        let demande = sion_matrix::DemandeInscription { identifiant, mot_de_passe, jeton, courriel, conditions_acceptees: conditions };
+        coeur()?.inscrire(&serveur, demande).await.map_err(erreur)
     }
 
     #[tauri::command]
@@ -1531,12 +1584,42 @@ pub mod commandes {
     }
 
     #[tauri::command]
-    pub async fn matrix_etapes_inscription(_serveur: String) -> Result<serde_json::Value, String> {
+    pub async fn matrix_sonder_entrees(_serveur: String) -> Result<serde_json::Value, String> {
         Err(INACTIF.into())
     }
 
     #[tauri::command]
-    pub async fn matrix_sonder_inscription(_serveur: String) -> Result<serde_json::Value, String> {
+    pub async fn matrix_verifier_nom(_serveur: String, _nom: String) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_politique_mot_de_passe() -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_entrer_par_navigateur(_serveur: String, _oauth: bool, _fournisseur: Option<String>, _creer: bool) -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub fn matrix_retour_navigateur(_lien: String) -> Result<bool, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub fn matrix_annuler_entree() -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub fn matrix_renvoyer_courriel() -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_page_compte(_action: String, _appareil: Option<String>) -> Result<Option<String>, String> {
         Err(INACTIF.into())
     }
 
@@ -1584,7 +1667,14 @@ pub mod commandes {
     }
 
     #[tauri::command]
-    pub async fn matrix_inscrire(_serveur: String, _identifiant: String, _mot_de_passe: String, _jeton: Option<String>, _captcha: Option<String>) -> Result<(), String> {
+    pub async fn matrix_inscrire(
+        _serveur: String,
+        _identifiant: String,
+        _mot_de_passe: String,
+        _jeton: Option<String>,
+        _courriel: Option<String>,
+        _conditions: bool,
+    ) -> Result<(), String> {
         Err(INACTIF.into())
     }
 
