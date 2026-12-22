@@ -127,6 +127,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
 
   const isMobile = useIsMobile();
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
+  const ouvrirProfil = (u: { id: string; name: string; avatarUrl?: string | null }) =>
+    openUserContextMenu({ userId: u.id, userName: u.name, avatarUrl: u.avatarUrl ?? undefined, salon: channel.id });
   const [hoveredUserId, setHoveredUserId] = useState<string | null>(null);
   // Le salon rejoint affiche toujours ses participants ; un clic sur toute
   // la ligne permet aussi d'explorer les occupants des autres salons.
@@ -580,7 +582,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
           {voiceUsers.map((u) => (
             <div
               key={u.id}
-              {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: u.id, userName: u.name, x, y }))}
+              {...gestesMenuContextuel(() => ouvrirProfil(u))}
+              onClick={() => ouvrirProfil(u)}
               style={{ ...STYLE_SANS_SELECTION, display: 'flex', alignItems: 'center', gap: 10, padding: '5px 6px', borderRadius: 10, cursor: 'default' }}
             >
               <UserAvatar
@@ -645,7 +648,8 @@ export function ChannelItem({ channel, compact = false }: { channel: Channel; co
             return (
               <div
                 key={u.id}
-                {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: u.id, userName: u.name, x, y }))}
+                {...gestesMenuContextuel(() => ouvrirProfil(u))}
+                onClick={() => ouvrirProfil(u)}
                 onMouseEnter={() => setHoveredUserId(u.id)}
                 onMouseLeave={() => setHoveredUserId(null)}
                 style={{

@@ -1,7 +1,7 @@
 import { OngletsPanneaux } from "./OngletsPanneaux";
 import { useRef, useState, useEffect, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { ScreenIcon, PencilIcon, HashIcon, ArrowLeftIcon, UserAddIcon, UsersIcon, PinIcon, MicIcon, SoundboardIcon, MemeboardIcon } from "../icons";
+import { ScreenIcon, PencilIcon, FileIcon, HashIcon, ArrowLeftIcon, UserAddIcon, UsersIcon, PinIcon, MicIcon, SoundboardIcon, MemeboardIcon } from "../icons";
 import { CameraButton } from "./CameraControls";
 import { ChannelIcon } from "../sidebar/ChannelIcon";
 import { useAppStore } from "../../stores/useAppStore";
@@ -295,69 +295,6 @@ export function ChatHeader() {
               <UserAddIcon />
             </button>
           )}
-          {!isMobile && !channel?.isDM && (
-            <button
-              onClick={() => basculerPanneau("members")}
-              style={{
-                padding: 6,
-                borderRadius: 8,
-                border: 'none',
-                cursor: 'pointer',
-                background: 'transparent',
-                color: panelOpen("members") ? 'var(--color-primary)' : 'var(--color-on-surface-variant)',
-                display: 'flex',
-                alignItems: 'center',
-                transition: 'background 200ms',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-high)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-              title={t("members.title")}
-            >
-              <UsersIcon />
-            </button>
-          )}
-          {connectedVoice && (
-            <button
-              onClick={() => basculerPanneau("soundboard")}
-              style={{
-                padding: 6,
-                borderRadius: 8,
-                border: 'none',
-                cursor: 'pointer',
-                background: 'transparent',
-                color: panelOpen("soundboard") ? 'var(--color-primary)' : 'var(--color-on-surface-variant)',
-                display: 'flex',
-                alignItems: 'center',
-                transition: 'background 200ms',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-high)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-              title={t("soundboard.title")}
-            >
-              <SoundboardIcon />
-            </button>
-          )}
-          {connectedVoice && (
-            <button
-              onClick={() => basculerPanneau("memeboard")}
-              style={{
-                padding: 6,
-                borderRadius: 8,
-                border: 'none',
-                cursor: 'pointer',
-                background: 'transparent',
-                color: panelOpen("memeboard") ? 'var(--color-primary)' : 'var(--color-on-surface-variant)',
-                display: 'flex',
-                alignItems: 'center',
-                transition: 'background 200ms',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--color-surface-container-high)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-              title={t("memeboard.title")}
-            >
-              <MemeboardIcon />
-            </button>
-          )}
           {!isMobile && (
             channel?.hasVoice ? (
               <span style={{
@@ -373,6 +310,16 @@ export function ChatHeader() {
               <span style={{ color: 'var(--color-outline)', fontSize: 12, marginLeft: 4 }}>{channel.topic}</span>
             ) : null)
           )}
+        </div>
+        <div className="sion-chat-mobile-panneaux">
+          {([
+            ["transcript", "transcript.title", <FileIcon key="t" />, !channel?.isDM && !!channel?.hasVoice],
+            ["members", "members.title", <UsersIcon key="m" />, !!channel && !channel.isDM],
+            ["soundboard", "soundboard.title", <SoundboardIcon key="s" />, !!connectedVoice],
+            ["memeboard", "memeboard.title", <MemeboardIcon key="b" />, !!connectedVoice],
+          ] as const).map(([id, titre, icone, visible]) => visible && (
+            <button type="button" key={id} aria-label={t(titre)} title={t(titre)} aria-pressed={panelOpen(id)} onClick={() => basculerPanneau(id)}>{icone}</button>
+          ))}
         </div>
         {connectedVoice && !isMobile && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

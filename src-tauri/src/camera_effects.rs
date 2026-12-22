@@ -1,7 +1,7 @@
 use crate::TauriRuntime;
 use std::sync::{Arc, OnceLock};
 use tauri::{
-    ipc::{InvokeBody, Request},
+    ipc::Request,
     Manager,
 };
 pub fn control() -> Arc<sion_camera_effects::Control> {
@@ -32,15 +32,14 @@ pub async fn voice_native_camera_effects_set(
         .map_err(|e| e.to_string())?
 }
 
-/// Le fichier choisi traverse l'IPC une fois, en binaire, jamais en base64.
+/// Le fichier choisi traverse l'IPC une fois, en binaire (en base64 sous
+/// Android, voir `corps_binaire`).
 #[tauri::command]
 pub async fn voice_native_camera_background_import(
     app: tauri::AppHandle<TauriRuntime>,
     request: Request<'_>,
 ) -> Result<String, String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Fichier de fond attendu.".into());
-    };
+    let bytes = crate::corps_binaire(request.body())?;
     if bytes.len() > 40 * 1024 * 1024 {
         return Err("Le fond doit peser moins de 40 Mo.".into());
     }
@@ -53,7 +52,7 @@ pub async fn voice_native_camera_background_import(
     if !["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].contains(&extension.as_str()) {
         return Err("Choisis une image, un GIF ou une vidéo MP4/WebM.".into());
     }
-    let bytes = bytes.clone();
+    let bytes = bytes.into_owned();
     tauri::async_runtime::spawn_blocking(move || {
         use sha2::{Digest, Sha256};
         let folder = app

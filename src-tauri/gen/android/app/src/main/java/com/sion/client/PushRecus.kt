@@ -26,6 +26,7 @@ object PushRecus {
     private const val PREFS = "sion_push"
     private const val DERNIER = "last_push_id"
     private const val COMPTE = "sion_compte"
+    private const val ATTENTE = "attente_validation"
     private const val PREMIER_ID = 3000
 
     /** Au-delà, un avis rattrapé après une longue coupure n'a plus rien
@@ -55,7 +56,20 @@ object PushRecus {
     /** Déconnexion : plus de sujet, plus de repère. */
     fun oublier(context: Context) {
         synchronized(this) { vus.clear() }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DERNIER).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(DERNIER).remove(ATTENTE).apply()
+    }
+
+    /** Un compte en attente n'est dans aucun salon : son premier avis vient de
+     *  l'admin qui l'a validé. L'avis ne porte pas de texte, ce repère si. */
+    fun attendreValidation(context: Context, attente: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(ATTENTE, attente).apply()
+    }
+
+    private fun finAttente(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(ATTENTE, false)) return false
+        prefs.edit().putBoolean(ATTENTE, false).apply()
+        return true
     }
 
     @Synchronized
@@ -148,10 +162,15 @@ object PushRecus {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val valide = finAttente(context)
         val nom = context.getSharedPreferences("sion_rooms", Context.MODE_PRIVATE).getString(salon, null)
         val notification = NotificationCompat.Builder(context, CANAL)
-            .setContentTitle(nom ?: "Sion")
-            .setContentText(if (compte > 1) "$compte nouveaux messages" else "Nouveau message")
+            .setContentTitle(if (valide) context.getString(R.string.compte_valide_titre) else nom ?: "Sion")
+            .setContentText(when {
+                valide -> context.getString(R.string.compte_valide_texte)
+                compte > 1 -> "$compte nouveaux messages"
+                else -> "Nouveau message"
+            })
             .setSmallIcon(R.drawable.ic_voice_notification)
             .setContentIntent(ouvrir)
             .setAutoCancel(true)

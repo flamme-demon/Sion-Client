@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { SUR_ANDROID } from "../../utils/plateforme";
 
-/** Côté du rendu final, en pixels. 256 suffit pour un médaillon et reste léger. */
-const OUT = 256;
-/** Côté de la zone de recadrage affichée. */
-const VIEW = 260;
+/** Zone affichée et rendu final, en pixels. 256 suffit pour un médaillon et
+ *  reste léger ; la bannière sort en 3:1, comme sur l'ordinateur. */
+const FORMATS = {
+  portrait: { vue: [260, 260], sortie: [256, 256], nom: "portrait.jpg" },
+  banniere: { vue: [282, 94], sortie: [1500, 500], nom: "banniere.jpg" },
+} as const;
 const MAX_ZOOM = 5;
 
 interface Props {
   file: File;
   /** Recadrage circulaire (avatars) plutôt que carré. */
   round?: boolean;
+  format?: keyof typeof FORMATS;
   onCancel: () => void;
   onCropped: (file: File) => void;
 }
@@ -23,14 +27,18 @@ interface Props {
  * illisible. On produit toujours un carré de taille fixe, ce qui évite d'envoyer
  * une image de plusieurs Mo pour un affichage de 44 px.
  */
-export function ImageCropper({ file, round = true, onCancel, onCropped }: Props) {
+export function ImageCropper({ file, round = true, format = "portrait", onCancel, onCropped }: Props) {
+  const { vue: [VUE_L, VUE_H], sortie: [SORTIE_L, SORTIE_H], nom } = FORMATS[format];
   const { t } = useTranslation();
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  /** Doigts posés, et le cadrage au moment où leur nombre a changé. */
+  const doigts = useRef(new Map<number, { x: number; y: number }>());
+  const depart = useRef({ zoom: 1, offset: { x: 0, y: 0 }, x: 0, y: 0, ecart: 0 });
+  const cadrage = useRef({ zoom: 1, offset: { x: 0, y: 0 } });
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
@@ -53,20 +61,20 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
 
   /** Échelle minimale pour que l'image couvre toute la zone : en-dessous, on
    *  laisserait des bords vides dans le médaillon. */
-  const baseScale = img ? Math.max(VIEW / img.width, VIEW / img.height) : 1;
+  const baseScale = img ? Math.max(VUE_L / img.width, VUE_H / img.height) : 1;
 
   /** Borne le déplacement pour que l'image couvre toujours la zone. */
   const clampOffset = useCallback(
     (o: { x: number; y: number }, s: number) => {
       if (!img) return o;
-      const maxX = Math.max(0, (img.width * s - VIEW) / 2);
-      const maxY = Math.max(0, (img.height * s - VIEW) / 2);
+      const maxX = Math.max(0, (img.width * s - VUE_L) / 2);
+      const maxY = Math.max(0, (img.height * s - VUE_H) / 2);
       return {
         x: Math.max(-maxX, Math.min(maxX, o.x)),
         y: Math.max(-maxY, Math.min(maxY, o.y)),
       };
     },
-    [img],
+    [img, VUE_L, VUE_H],
   );
 
   useEffect(() => {
@@ -77,25 +85,57 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
     const s = baseScale * zoom;
     const w = img.width * s;
     const h = img.height * s;
-    c.clearRect(0, 0, VIEW, VIEW);
-    c.drawImage(img, (VIEW - w) / 2 + offset.x, (VIEW - h) / 2 + offset.y, w, h);
-  }, [img, zoom, offset, baseScale]);
+    c.clearRect(0, 0, VUE_L, VUE_H);
+    c.drawImage(img, (VUE_L - w) / 2 + offset.x, (VUE_H - h) / 2 + offset.y, w, h);
+  }, [img, zoom, offset, baseScale, VUE_L, VUE_H]);
+
+  /** Pose un zoom et un déplacement bornés. La référence suit tout de suite :
+   *  plusieurs gestes peuvent arriver entre deux rendus. */
+  const cadrer = (z: number, o: { x: number; y: number }) => {
+    const nouveau = Math.max(1, Math.min(MAX_ZOOM, z));
+    const place = clampOffset(o, baseScale * nouveau);
+    cadrage.current = { zoom: nouveau, offset: place };
+    setZoom(nouveau);
+    setOffset(place);
+  };
+
+  /** Milieu des doigts, depuis le centre de la zone, et leur écart. */
+  const mesurer = (zone: Element) => {
+    const [a, b = a] = [...doigts.current.values()];
+    const r = zone.getBoundingClientRect();
+    return {
+      x: (a.x + b.x) / 2 - (r.left + r.width / 2),
+      y: (a.y + b.y) / 2 - (r.top + r.height / 2),
+      ecart: Math.hypot(a.x - b.x, a.y - b.y),
+    };
+  };
+  const repartir = (zone: Element) => {
+    if (doigts.current.size) depart.current = { ...cadrage.current, ...mesurer(zone) };
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    dragRef.current = { x: e.clientX - offset.x, y: e.clientY - offset.y };
+    if (doigts.current.size >= 2) return;
+    doigts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
+    repartir(e.currentTarget);
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    const d = dragRef.current;
-    if (!d) return;
-    setOffset(clampOffset({ x: e.clientX - d.x, y: e.clientY - d.y }, baseScale * zoom));
+    if (!doigts.current.has(e.pointerId)) return;
+    doigts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const d = depart.current;
+    const m = mesurer(e.currentTarget);
+    const voulu = d.ecart > 0 ? d.zoom * (m.ecart / d.ecart) : d.zoom;
+    const z = Math.max(1, Math.min(MAX_ZOOM, voulu));
+    // Le point de l'image pris entre les doigts reste sous eux.
+    const k = z / d.zoom;
+    cadrer(z, { x: m.x - (d.x - d.offset.x) * k, y: m.y - (d.y - d.offset.y) * k });
   };
-  const onPointerUp = () => { dragRef.current = null; };
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (doigts.current.delete(e.pointerId)) repartir(e.currentTarget);
+  };
 
   const onWheel = (e: React.WheelEvent) => {
-    const next = Math.max(1, Math.min(MAX_ZOOM, zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
-    setZoom(next);
-    setOffset((o) => clampOffset(o, baseScale * next));
+    cadrer(cadrage.current.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), cadrage.current.offset);
   };
 
   const confirm = () => {
@@ -103,19 +143,19 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
     setBusy(true);
     // Rendu final : même cadrage, mais à la résolution de sortie.
     const out = document.createElement("canvas");
-    out.width = OUT;
-    out.height = OUT;
+    out.width = SORTIE_L;
+    out.height = SORTIE_H;
     const c = out.getContext("2d");
     if (!c) { setBusy(false); return; }
-    const k = OUT / VIEW;
+    const k = SORTIE_L / VUE_L;
     const s = baseScale * zoom * k;
     const w = img.width * s;
     const h = img.height * s;
-    c.drawImage(img, (OUT - w) / 2 + offset.x * k, (OUT - h) / 2 + offset.y * k, w, h);
+    c.drawImage(img, (SORTIE_L - w) / 2 + offset.x * k, (SORTIE_H - h) / 2 + offset.y * k, w, h);
     out.toBlob(
       (blob) => {
         setBusy(false);
-        if (blob) onCropped(new File([blob], "portrait.jpg", { type: "image/jpeg" }));
+        if (blob) onCropped(new File([blob], nom, { type: "image/jpeg" }));
       },
       "image/jpeg",
       0.9,
@@ -158,13 +198,13 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
           onPointerCancel={onPointerUp}
           onWheel={onWheel}
           style={{
-            position: "relative", width: VIEW, height: VIEW, overflow: "hidden",
-            borderRadius: round ? "50%" : 12, cursor: "grab", touchAction: "none",
+            position: "relative", width: VUE_L, height: VUE_H, overflow: "hidden",
+            borderRadius: round && format === "portrait" ? "50%" : 12, cursor: "grab", touchAction: "none",
             background: "var(--color-surface-container-high)",
             border: "2px solid var(--color-primary)",
           }}
         >
-          <canvas ref={canvasRef} width={VIEW} height={VIEW} style={{ display: "block", pointerEvents: "none" }} />
+          <canvas ref={canvasRef} width={VUE_L} height={VUE_H} style={{ display: "block", pointerEvents: "none" }} />
         </div>
 
         <input
@@ -173,14 +213,10 @@ export function ImageCropper({ file, round = true, onCancel, onCropped }: Props)
           max={MAX_ZOOM}
           step={0.01}
           value={zoom}
-          onChange={(e) => {
-            const z = Number(e.target.value);
-            setZoom(z);
-            setOffset((o) => clampOffset(o, baseScale * z));
-          }}
-          style={{ width: VIEW }}
+          onChange={(e) => cadrer(Number(e.target.value), cadrage.current.offset)}
+          style={{ width: VUE_L }}
         />
-        <div style={{ fontSize: 11, color: "var(--color-on-surface-variant)" }}>{t("cropper.hint")}</div>
+        <div style={{ fontSize: 11, color: "var(--color-on-surface-variant)" }}>{t(SUR_ANDROID ? "cropper.hintTouch" : "cropper.hint")}</div>
 
         <div style={{ display: "flex", gap: 8, alignSelf: "flex-end" }}>
           <button

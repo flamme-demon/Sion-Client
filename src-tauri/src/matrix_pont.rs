@@ -83,6 +83,7 @@ mod actif {
         coeur.definir_camera(cfg!(target_os = "android"));
         let mut etat = coeur.etat();
         let mut entree = coeur.suivi_entree();
+        let mut autorisation = coeur.suivi_autorisation();
         let mut salons = coeur.salons();
         let mut messages = coeur.messages();
         let mut verification = coeur.verification();
@@ -111,6 +112,14 @@ mod actif {
             while entree.changed().await.is_ok() {
                 let suivi = entree.borrow_and_update().clone();
                 let _ = app_entree.emit("matrix-entree", &suivi);
+            }
+        });
+        // Ordinateur qu'on connecte en scannant son QR code.
+        let app_autorisation = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while autorisation.changed().await.is_ok() {
+                let suivi = autorisation.borrow_and_update().clone();
+                let _ = app_autorisation.emit("matrix-autorisation", &suivi);
             }
         });
         let app_salons = app.clone();
@@ -766,6 +775,31 @@ pub mod commandes {
         coeur()?.forcer_entree(&cible, &salon).await.map_err(erreur)
     }
 
+    /// Prévient un compte validé dans sa conversation privée.
+    #[tauri::command]
+    pub async fn matrix_annoncer_validation(cible: String, texte: String) -> Result<(), String> {
+        coeur()?.annoncer_validation(&cible, &texte).await.map_err(erreur)
+    }
+
+    /// Annuaire public d'un serveur (le sien sans `serveur`).
+    #[tauri::command]
+    pub async fn matrix_annuaire_public(serveur: Option<String>, terme: Option<String>) -> Result<serde_json::Value, String> {
+        coeur()?.annuaire_public(serveur.as_deref(), terme.as_deref()).await.map_err(erreur)
+    }
+
+    /// Règle d'accès d'un salon ou d'un Espace, sans le rejoindre.
+    #[tauri::command]
+    pub async fn matrix_apercu_acces(adresse: String, via: Vec<String>) -> Result<serde_json::Value, String> {
+        let apercu = coeur()?.apercu_acces(&adresse, via).await.map_err(erreur)?;
+        serde_json::to_value(apercu).map_err(|e| e.to_string())
+    }
+
+    /// Demande à entrer (`knock`).
+    #[tauri::command]
+    pub async fn matrix_demander_acces(adresse: String, via: Vec<String>) -> Result<String, String> {
+        coeur()?.demander_acces(&adresse, via, None).await.map_err(erreur)
+    }
+
     // ── Entre membres : frappe, « vu par », signalement, ignorés, bannière ──
 
     #[tauri::command]
@@ -873,6 +907,19 @@ pub mod commandes {
     #[tauri::command]
     pub fn matrix_annuler_entree() -> Result<(), String> {
         coeur()?.annuler_entree();
+        Ok(())
+    }
+
+    /// Connecte l'ordinateur dont le QR code vient d'être scanné. Les étapes
+    /// (code à recopier, page à accepter) arrivent par `matrix-autorisation`.
+    #[tauri::command]
+    pub async fn matrix_autoriser_par_qr(octets: Vec<u8>) -> Result<(), String> {
+        coeur()?.autoriser_par_qr(&octets).await.map_err(erreur)
+    }
+
+    #[tauri::command]
+    pub fn matrix_annuler_autorisation() -> Result<(), String> {
+        coeur()?.annuler_autorisation();
         Ok(())
     }
 
@@ -1584,6 +1631,26 @@ pub mod commandes {
     }
 
     #[tauri::command]
+    pub async fn matrix_annoncer_validation(_cible: String, _texte: String) -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_annuaire_public(_serveur: Option<String>, _terme: Option<String>) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_apercu_acces(_adresse: String, _via: Vec<String>) -> Result<serde_json::Value, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_demander_acces(_adresse: String, _via: Vec<String>) -> Result<String, String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
     pub async fn matrix_sonder_entrees(_serveur: String) -> Result<serde_json::Value, String> {
         Err(INACTIF.into())
     }
@@ -1610,6 +1677,16 @@ pub mod commandes {
 
     #[tauri::command]
     pub fn matrix_annuler_entree() -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub async fn matrix_autoriser_par_qr(_octets: Vec<u8>) -> Result<(), String> {
+        Err(INACTIF.into())
+    }
+
+    #[tauri::command]
+    pub fn matrix_annuler_autorisation() -> Result<(), String> {
         Err(INACTIF.into())
     }
 

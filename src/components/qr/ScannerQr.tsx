@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import jsQR from "jsqr";
@@ -25,7 +25,7 @@ const DELAI_IMAGE_MS = 4000;
  */
 export function ScannerQr({ titre, aide, onLu, onFermer }: {
   titre: string;
-  aide?: string;
+  aide?: ReactNode;
   onLu: (lu: QrLu) => string | null | Promise<string | null>;
   onFermer: () => void;
 }) {
@@ -128,7 +128,10 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
         toile.height = h;
         contexte.drawImage(video, 0, 0, l, h);
         const code = jsQR(contexte.getImageData(0, 0, l, h).data, l, h, { inversionAttempts: "dontInvert" });
-        if (code && code.data !== dernierRefus) {
+        // Comparé par ses octets : un QR binaire (vérification, connexion d'un
+        // ordinateur) peut n'avoir aucun texte lisible.
+        const empreinte = code?.binaryData.join() ?? "";
+        if (code && empreinte && empreinte !== dernierRefus) {
           setOccupe(true);
           const refus = await Promise.resolve(onLuRef.current({ texte: code.data, octets: code.binaryData }))
             .catch((e: unknown) => String(e));
@@ -139,7 +142,7 @@ export function ScannerQr({ titre, aide, onLu, onFermer }: {
             onFermerRef.current();
             return;
           }
-          dernierRefus = code.data;
+          dernierRefus = empreinte;
           setMessage(refus);
         }
       }

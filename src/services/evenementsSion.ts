@@ -11,6 +11,7 @@
  * reçoit du cœur ; tous deux passent ici.
  */
 import { useAppStore } from "../stores/useAppStore";
+import type { TranscriptEntry } from "../stores/useTranscriptStore";
 import { playKickCue, playMemberKickedCue, noteKicked } from "./voiceChannelSounds";
 
 export interface EvenementSionRecu {
@@ -50,6 +51,8 @@ export async function traiterEvenementSion(ev: EvenementSionRecu, ctx: ContexteS
       return traiterSessionTranscription(ev);
     case "com.sion.transcript":
       return traiterSegmentTranscription(ev, ctx);
+    case "com.sion.transcript.summary":
+      return traiterResume(ev);
   }
 }
 
@@ -114,24 +117,40 @@ async function traiterSessionTranscription(ev: EvenementSionRecu): Promise<void>
   handleSessionEvent(ev.salon, c.action, c.id, typeof c.ts === "number" ? c.ts : ev.ts, ev.sender);
 }
 
-async function traiterSegmentTranscription(ev: EvenementSionRecu, ctx: ContexteSion): Promise<void> {
+/** Une phrase transcrite, ou `null` (contenu vide : événement supprimé). */
+export function segmentTranscrit(ev: EvenementSionRecu, nom?: string): TranscriptEntry | null {
   const c = ev.content;
   const text = c?.text;
-  if (typeof text !== "string" || !text) return;
-  const senderName = ctx.nom(ev.salon, ev.sender) || ev.sender.replace(/^@/, "").split(":")[0];
-  const { useTranscriptStore } = await import("../stores/useTranscriptStore");
-  // Le magasin dédoublonne par contenu : un segment reçu deux fois (écho
-  // local puis serveur, ou déchiffrement rejoué) ne s'affiche qu'une fois.
-  useTranscriptStore.getState().addEntry({
+  if (typeof text !== "string" || !text) return null;
+  return {
     id: ev.id || `${ev.salon}:${ev.ts}`,
     roomId: ev.salon,
     senderId: ev.sender,
-    senderName,
+    senderName: nom || ev.sender.replace(/^@/, "").split(":")[0],
     text,
     t0: typeof c?.t0 === "number" ? c.t0 : ev.ts,
     t1: typeof c?.t1 === "number" ? c.t1 : 0,
     ...(typeof c?.session === "string" ? { sessionId: c.session } : {}),
-  });
+  };
+}
+
+async function traiterSegmentTranscription(ev: EvenementSionRecu, ctx: ContexteSion): Promise<void> {
+  const segment = segmentTranscrit(ev, ctx.nom(ev.salon, ev.sender));
+  if (!segment) return;
+  const { useTranscriptStore } = await import("../stores/useTranscriptStore");
+  // Le magasin dédoublonne par contenu : un segment reçu deux fois (écho
+  // local puis serveur, ou déchiffrement rejoué) ne s'affiche qu'une fois.
+  useTranscriptStore.getState().addEntry(segment);
+}
+
+/** Résumé d'une réunion, écrit par Sion sur ordinateur dans son salon privé. */
+async function traiterResume(ev: EvenementSionRecu): Promise<void> {
+  const c = ev.content;
+  const text = typeof c?.text === "string" ? c.text.trim() : "";
+  if (!text || typeof c?.session !== "string" || !c.session) return;
+  const { useTranscriptStore } = await import("../stores/useTranscriptStore");
+  const ecritLe = typeof c.generated_at === "number" ? c.generated_at : ev.ts;
+  useTranscriptStore.getState().setSummary(ev.salon, c.session, text, ecritLe, c.complete !== true);
 }
 
 /** Pour les tests : oublie les éjections déjà traitées. */

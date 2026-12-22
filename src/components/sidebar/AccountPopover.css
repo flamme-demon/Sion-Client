@@ -1,28 +1,44 @@
-.sion-account-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
+/* Mon compte : une carte de profil, puis une liste, comme sur l'ordinateur
+   (sion-gpui/src/ui/account.rs). */
+.sion-compte-carte { flex: none; border-radius: 16px; background: var(--color-surface-container-high); overflow: hidden; color: var(--color-on-surface); }
+.sion-compte-carte button { font-family: inherit; cursor: pointer; }
+.sion-compte-banniere { position: relative; aspect-ratio: 3 / 1; }
+.sion-compte-banniere[data-occupe], .sion-compte-photo[data-occupe] { opacity: .5; }
+.sion-compte-banniere > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Sans survol au doigt, les deux actions restent visibles sur l'image. */
+.sion-compte-banniere > div { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+.sion-compte-banniere > div > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: color-mix(in srgb, var(--color-surface) 78%, transparent); color: var(--color-on-surface); font-size: 12px; font-weight: 600; }
+.sion-compte-banniere-vide { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-bottom: 1px dashed var(--color-outline-variant); background: var(--color-surface-container-highest); color: var(--color-on-surface-variant); font-size: 13px; }
+.sion-compte-identite { position: relative; padding: 44px 14px 12px; }
+.sion-compte-photo { position: absolute; left: 12px; top: -36px; width: 72px; height: 72px; padding: 0; box-sizing: border-box; border: 4px solid var(--color-surface-container-high); border-radius: 50%; background: var(--color-primary-container); color: var(--color-on-primary-container); font-size: 26px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.sion-compte-photo > img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.sion-compte-photo > span { position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--color-surface-container-high); background: var(--color-primary); color: var(--color-on-primary); display: flex; align-items: center; justify-content: center; }
+.sion-compte-nom { display: flex; align-items: center; gap: 8px; }
+.sion-compte-nom > input { flex: 1 1 0; min-width: 0; min-height: 44px; margin-left: -8px; padding: 0 8px; box-sizing: border-box; border: 0; outline: 0; border-radius: 10px; background: transparent; color: inherit; font-family: var(--font-family-heading); font-size: 19px; font-weight: 600; }
+.sion-compte-nom > input:focus { background: var(--color-surface-container-highest); box-shadow: inset 0 0 0 2px var(--color-primary); }
+.sion-compte-nom > svg { flex: none; color: var(--color-on-surface-variant); }
+.sion-compte-enregistrer { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: var(--color-primary); color: var(--color-on-primary); font-size: 13px; font-weight: 600; }
+.sion-compte-id { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--color-on-surface-variant); font-size: 13px; text-align: left; }
+.sion-compte-id > span { min-width: 0; overflow-wrap: anywhere; }
+.sion-compte-id > svg { flex: none; }
+.sion-compte-id[data-copie] > svg { color: var(--color-green); }
+.sion-compte-erreur { margin: 6px 0 0; font-size: 12px; color: var(--color-error); }
 
-.sion-account-section + .sion-account-section {
-  border-top: 1px solid var(--color-outline-variant);
-  padding-top: 14px;
-}
-
-.sion-account-section > h2 {
-  margin: 0 0 2px;
-  color: var(--color-on-surface);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.sion-account-hint {
-  margin: 0;
-  color: var(--color-on-surface-variant);
-  font-size: 11px;
-  line-height: 1.5;
-}
+.sion-compte-groupe { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sion-compte-groupe > h2 { margin: 4px 0 0 4px; font-size: 12px; font-weight: 600; color: var(--color-on-surface-variant); }
+.sion-compte-liste { flex: none; border-radius: 16px; background: var(--color-surface-container-high); overflow: hidden; display: flex; flex-direction: column; }
+.sion-compte-ligne { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px 14px; border: 0; background: transparent; color: var(--color-on-surface); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.sion-compte-ligne:not(:first-child) { border-top: 1px solid var(--color-outline-variant); }
+.sion-compte-ligne:hover { background: var(--color-surface-container-highest); }
+.sion-compte-ligne > svg { flex: none; color: var(--color-on-surface-variant); }
+.sion-compte-ligne > span:first-of-type { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sion-compte-ligne small, .sion-compte-valeur { font-size: 12px; color: var(--color-on-surface-variant); }
+.sion-compte-ligne > svg:last-child { transition: transform 120ms ease; }
+.sion-compte-ligne[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.sion-compte-contenu { display: flex; flex-direction: column; gap: 8px; padding: 4px 14px 14px; }
+.sion-compte-note { padding: 0 14px 12px; font-size: 12px; }
+.sion-compte-supprimer { align-self: flex-start; min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: var(--color-error); font: inherit; font-size: 13px; cursor: pointer; }
+.sion-compte-ligne:focus-visible, .sion-compte-carte button:focus-visible, .sion-compte-supprimer:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 
 .sion-account-phone {
   display: grid;
@@ -97,7 +113,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sion-account-phone {
+  .sion-account-phone, .sion-compte-ligne > svg:last-child {
     transition: none;
   }
 }

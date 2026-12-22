@@ -1,3 +1,5 @@
+import { SUR_ANDROID } from "../utils/plateforme";
+import { enBase64 } from "./depot";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore } from "../stores/useSettingsStore";
 import { DEFAULT_CAMERA_EFFECTS, type CameraEffects, type CameraEffectsStatus } from "../types/cameraEffects";
@@ -25,5 +27,5 @@ export async function importCameraBackground(file: File): Promise<string> {
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   if (!["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov"].includes(extension)) throw new Error("Choisis une image, un GIF ou une vidéo MP4/WebM.");
   const headers: Record<string, string> = { "x-sion-camera-extension": extension };
-  return invoke("voice_native_camera_background_import", await file.arrayBuffer(), { headers });
+  return invoke("voice_native_camera_background_import", SUR_ANDROID ? { base64: await enBase64(file) } : await file.arrayBuffer(), { headers });
 }

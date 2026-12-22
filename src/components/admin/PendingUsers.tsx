@@ -15,6 +15,7 @@ import {
 } from "../../stores/usePendingUsersStore";
 import * as cacheRust from "../../services/cacheRust";
 import { moteurRust } from "../../services/moteur";
+import { annoncerValidation } from "../../services/matrixCore";
 
 interface UserEntry {
   userId: string;
@@ -84,12 +85,15 @@ function usePendingUsers() {
     queueMicrotask(() => { void checkAll(); });
   }, [checkAll]);
 
-  return { pendingUsers, activeUsers, loading, refresh };
+  /** Validé : il quitte la liste sans attendre la relecture des comptes. */
+  const retirer = useCallback((userId: string) => setPendingUsers((liste) => liste.filter((u) => u.userId !== userId)), []);
+
+  return { pendingUsers, activeUsers, loading, refresh, retirer };
 }
 
 export function PendingUsers() {
   const { t } = useTranslation();
-  const { pendingUsers, activeUsers: _activeUsers, loading, refresh } = usePendingUsers();
+  const { pendingUsers, activeUsers: _activeUsers, loading, refresh, retirer } = usePendingUsers();
   const espaceActif = useEspacesStore((s) => s.espaceActif);
   const channels = useMatrixStore((s) => s.channels);
   const espacesRejoints = useMemo(() => channels.filter((c) => c.isSpace && c.membership !== "invite"), [channels]);
@@ -100,6 +104,15 @@ export function PendingUsers() {
   const [approvalError, setApprovalError] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const refreshPendingCount = usePendingUsersStore((s) => s.refresh);
+
+  /** Comme un poke : son téléphone est prévenu, même Sion fermé. Un échec
+   *  n'annule pas la validation. */
+  const prevenir = async (userId: string) => {
+    retirer(userId);
+    if (!moteurRust()) return;
+    await annoncerValidation(userId, t("admin.pending.approvedMessage"))
+      .catch((e) => console.warn("[Sion][admin] compte validé, pas prévenu :", e));
+  };
 
   const handleApprove = async (userId: string) => {
     setActionLoading(userId); setApprovalError("");
@@ -119,6 +132,7 @@ export function PendingUsers() {
           try { await forcerEntree(userId, id); }
           catch { echecs.push(id); }
         }
+        await prevenir(userId);
         marquerAdmis(espaceAdmission, userId);
         setEspaceChoisi(null);
         await refresh(); refreshPendingCount();
@@ -178,6 +192,7 @@ export function PendingUsers() {
         }
       }
 
+      await prevenir(userId);
       await refresh();
       refreshPendingCount();
     } catch (err) {

@@ -369,14 +369,82 @@ async fn purger_caches_medias() -> Result<usize, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Octets d'une requête. Sous Android, Tauri ne transmet pas de corps
+/// binaire : ils arrivent en base64 dans `base64`.
+pub(crate) fn corps_binaire(corps: &tauri::ipc::InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use base64::Engine as _;
+    match corps {
+        tauri::ipc::InvokeBody::Raw(octets) => Ok(octets.into()),
+        tauri::ipc::InvokeBody::Json(valeur) => {
+            let texte = valeur.get("base64").and_then(|v| v.as_str()).ok_or("corps binaire attendu")?;
+            base64::engine::general_purpose::STANDARD
+                .decode(texte)
+                .map(Into::into)
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Dépôt que ce morceau continue, s'il n'est pas le premier.
+fn suite_de_depot(corps: &tauri::ipc::InvokeBody) -> Option<&str> {
+    match corps {
+        tauri::ipc::InvokeBody::Json(valeur) => valeur.get("suite").and_then(|v| v.as_str()),
+        tauri::ipc::InvokeBody::Raw(_) => None,
+    }
+}
+
+/// N'accepte que le chemin d'un dépôt fait par `stage_media`.
+fn depot_en_cours(chemin: &str) -> Result<std::path::PathBuf, String> {
+    let nom = std::path::Path::new(chemin).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let attendu = sion_media_dir().join(nom);
+    if nom.starts_with("sion_in_") && attendu.as_path() == std::path::Path::new(chemin) {
+        Ok(attendu)
+    } else {
+        Err("dépôt inconnu".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod depot_tests {
+    use super::{corps_binaire, depot_en_cours, sion_media_dir, suite_de_depot};
+    use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn lit_les_octets_bruts_ou_en_base64() {
+        assert_eq!(corps_binaire(&InvokeBody::Raw(vec![1, 2])).unwrap().as_ref(), [1, 2]);
+        let corps = InvokeBody::Json(serde_json::json!({ "base64": "AQI=", "suite": "/x" }));
+        assert_eq!(corps_binaire(&corps).unwrap().as_ref(), [1, 2]);
+        assert_eq!(suite_de_depot(&corps), Some("/x"));
+        assert_eq!(suite_de_depot(&InvokeBody::Json(serde_json::json!({ "base64": "", "suite": null }))), None);
+        assert!(corps_binaire(&InvokeBody::Json(serde_json::json!([1, 2]))).is_err());
+    }
+
+    #[test]
+    fn ne_continue_qu_un_depot_de_sion() {
+        let dossier = sion_media_dir();
+        assert!(depot_en_cours(&dossier.join("sion_in_a.png").to_string_lossy()).is_ok());
+        for refuse in [dossier.join("sion_mx_a"), dossier.join("../sion_in_a"), "/etc/sion_in_a".into(), "".into()] {
+            assert!(depot_en_cours(&refuse.to_string_lossy()).is_err(), "{refuse:?}");
+        }
+    }
+}
+
 /// Stage raw binary request bytes in a temporary file and return its path.
 /// Avoid the legacy base64 round trip and its large intermediate webview strings.
 #[tauri::command]
 fn stage_media(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
-        _ => return Err("corps binaire attendu".to_string()),
-    };
+    let bytes = corps_binaire(request.body())?;
+    if let Some(suite) = suite_de_depot(request.body()) {
+        let path = depot_en_cours(suite)?;
+        let _reader = media_cache::retain_path(&path);
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|e| e.to_string())?;
+        return Ok(suite.to_owned());
+    }
     let ext = request
         .headers()
         .get("x-sion-ext")
@@ -399,7 +467,7 @@ fn stage_media(request: tauri::ipc::Request<'_>) -> Result<String, String> {
         .hash(&mut hasher);
     let path = sion_media_dir().join(format!("sion_in_{:x}.{}", hasher.finish(), ext));
     let _reader = media_cache::retain_path(&path);
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -484,6 +552,10 @@ pub fn run() {
         matrix_pont::commandes::matrix_supprimer_appareil,
         matrix_pont::commandes::matrix_est_suspendu,
         matrix_pont::commandes::matrix_forcer_entree,
+        matrix_pont::commandes::matrix_annoncer_validation,
+        matrix_pont::commandes::matrix_annuaire_public,
+        matrix_pont::commandes::matrix_apercu_acces,
+        matrix_pont::commandes::matrix_demander_acces,
         matrix_pont::commandes::matrix_ecrire,
         matrix_pont::commandes::matrix_connecter_jeton,
         matrix_pont::commandes::matrix_jeton_connexion,
@@ -512,6 +584,8 @@ pub fn run() {
         matrix_pont::commandes::matrix_entrer_par_navigateur,
         matrix_pont::commandes::matrix_retour_navigateur,
         matrix_pont::commandes::matrix_annuler_entree,
+        matrix_pont::commandes::matrix_autoriser_par_qr,
+        matrix_pont::commandes::matrix_annuler_autorisation,
         matrix_pont::commandes::matrix_renvoyer_courriel,
         matrix_pont::commandes::matrix_page_compte,
         matrix_pont::commandes::matrix_jeton_inscription_valide,

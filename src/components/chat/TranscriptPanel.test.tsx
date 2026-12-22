@@ -2,82 +2,97 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { montage } from "../../test/interface";
 import { useAppStore } from "../../stores/useAppStore";
-import { useTranscriptStore, type TranscriptEntry } from "../../stores/useTranscriptStore";
+import { useMatrixStore } from "../../stores/useMatrixStore";
+import { useTranscriptStore } from "../../stores/useTranscriptStore";
+import type { Channel } from "../../types/matrix";
 import { TranscriptPanel } from "./TranscriptPanel";
 
-const services = vi.hoisted(() => ({
-  backfill: vi.fn().mockResolvedValue(undefined),
-}));
+const core = vi.hoisted(() => ({ historiqueFiltre: vi.fn() }));
 vi.mock("../../i18n", () => ({ default: { t: (key: string) => key } }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }));
-vi.mock("../../services/matrixService", () => ({ backfillTranscript: services.backfill }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "fr" } }) }));
+vi.mock("../../services/matrixCore", () => core);
+vi.mock("../../services/voiceChannelSounds", () => ({}));
+vi.mock("../../services/matrixService", () => ({ getRoomMembers: () => [{ userId: "@emma:hs", displayName: "Emma" }] }));
+vi.mock("./MarkdownRenderer", () => ({ MarkdownRenderer: ({ content }: { content: string }) => <article>{content}</article> }));
 
 const vue = montage();
-let redimensionner: () => void;
-const segment = (id: string, sessionId = "direct"): TranscriptEntry => ({
-  id, roomId: "!vocal", sessionId, senderId: "@emma:hs", senderName: "Emma",
-  text: `Texte intégral de ${id}\nDeuxième ligne de la transcription.`, t0: 100, t1: 200,
-});
+const HIER = Date.now() - 24 * 3600 * 1000;
+const ev = (salon: string, type: string, content: object, n: number, sender = "@emma:hs") =>
+  ({ salon, type: `com.sion.transcript${type}`, sender, ts: HIER + n, eventId: `${salon}-${type}-${n}`, content });
+const phrase = (salon: string, text: string, n: number) => ev(salon, "", { text, t0: HIER + n, t1: HIER + n, session: "s" }, n);
+const resume = (salon: string, text: string, complete: boolean, n: number) => ev(salon, ".summary", { session: "s", text, complete, generated_at: HIER + n }, n);
+const cycle = (salon: string, action: string, ts: number) => ev(salon, ".session", { action, id: "s", ts }, 0);
+let serveur: Record<string, ReturnType<typeof ev>[]>;
+
+const salon = (id: string, hasVoice: boolean) => ({ id, name: id, hasVoice, voiceUsers: [], createdAt: 0, lastActivity: 0 }) as Channel;
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal("__TAURI_INTERNALS__", {});
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { redimensionner = callback; }
-    observe() {}
-    disconnect() {}
-  });
-  useAppStore.setState({ connectedVoiceChannel: "!vocal" });
-  useTranscriptStore.setState({
-    state: "on", error: null, downloadPct: null, armedPeers: [], summaryState: "idle",
-    sessions: { "!vocal": { id: "direct", ts: 100, startedBy: "@emma:hs" } },
-    history: { "!vocal": [{ id: "ancien", ts: 10, endedAt: 90, startedBy: "@emma:hs" }] },
-    entries: { "!vocal": [segment("ancien-texte", "ancien"), segment("direct-texte")] },
-    summaries: {},
-  });
+  serveur = {
+    "!r1": [cycle("!r1", "start", HIER), phrase("!r1", "Bonjour à tous", 1), phrase("!r1", "On commence", 2), phrase("!r1", "On commence", 2),
+      ev("!r1", "", {}, 3), resume("!r1", "Compte rendu complet", true, 4), resume("!r1", "Compte rendu partiel", false, 5), cycle("!r1", "end", HIER + 60_000)],
+    "!r2": [cycle("!r2", "start", Date.now() - 60_000), phrase("!r2", "En direct", 1)],
+  };
+  core.historiqueFiltre.mockImplementation(async (id: string) => serveur[id] ?? []);
+  useAppStore.setState({ activeChannel: "!vocal", connectedVoiceChannel: null });
+  useMatrixStore.setState({ channels: [salon("!vocal", true), salon("!texte", false)] });
+  useTranscriptStore.getState().vider();
+  useTranscriptStore.getState().definirReunions([
+    { salon: "!r2", parent: "!vocal", creeLe: Date.now() }, { salon: "!r1", parent: "!vocal", creeLe: HIER }, { salon: "!autre", parent: "!autre-vocal", creeLe: 1 },
+  ]);
 });
-const defiler = async (liste: HTMLDivElement, haut: number) => {
-  await act(async () => { liste.scrollTop = haut; liste.dispatchEvent(new Event("scroll", { bubbles: true })); });
-};
+const lignes = () => [...vue.container.querySelectorAll<HTMLElement>(".sion-transcript-session")];
 
-it("suit le direct pendant un redimensionnement et respecte la relecture d'un ancien passage", async () => {
+it("liste hors appel les réunions du salon affiché et montre celles qui ont un résumé", async () => {
   await vue.render(<TranscriptPanel />);
+  expect(lignes()).toHaveLength(2);
+  await act(() => vi.waitFor(() => expect(lignes()[1].textContent).toContain("transcript.summaryAvailable")));
+  expect(lignes()[0].textContent).toContain("transcript.sessionOngoing");
+  expect(lignes()[0].textContent).not.toContain("transcript.summaryAvailable");
+  expect(core.historiqueFiltre).not.toHaveBeenCalledWith("!autre", expect.anything());
+});
+
+it("ouvre une réunion sur son résumé complet, puis montre la transcription sans doublon ni phrase supprimée", async () => {
+  await vue.render(<TranscriptPanel />);
+  await vue.click(".sion-transcript-session:last-child");
+  expect(vue.container.querySelector("article")!.textContent).toBe("Compte rendu complet");
+  await vue.click(".sion-transcript-onglets button:last-child");
+  expect([...vue.container.querySelectorAll(".sion-transcript-texte")].map((e) => e.textContent)).toEqual(["Bonjour à tous", "On commence"]);
+  expect(vue.container.querySelector(".sion-transcript-segment")!.textContent).toContain("Emma");
+  await vue.click(".sion-transcript-entete button");
+  expect(lignes()).toHaveLength(2);
+});
+
+it("suit une réunion en cours, sauf pendant la relecture d'un ancien passage", async () => {
+  await vue.render(<TranscriptPanel />);
+  await vue.click(".sion-transcript-session");
+  expect(vue.container.textContent).toContain("transcript.summaryLater");
   const liste = vue.container.querySelector<HTMLDivElement>(".sion-transcript-liste")!;
-  Object.defineProperties(liste, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { value: 100 } });
-  await act(async () => redimensionner());
+  Object.defineProperties(liste, { scrollHeight: { value: 1000 }, clientHeight: { value: 100 } });
+  const arrive = (n: number) => act(async () => useTranscriptStore.getState().addEntry({
+    id: `$${n}`, roomId: "!r2", senderId: "@emma:hs", senderName: "emma", text: `phrase ${n}`, t0: Date.now() + n, t1: 0, sessionId: "s" }));
+  const defiler = (haut: number) => act(async () => { liste.scrollTop = haut; liste.dispatchEvent(new Event("scroll", { bubbles: true })); });
+  await defiler(900);
+  await arrive(1);
   expect(liste.scrollTop).toBe(1000);
-  await defiler(liste, 200);
-  Object.defineProperty(liste, "scrollHeight", { configurable: true, value: 1400 });
-  await act(async () => { redimensionner(); useTranscriptStore.getState().addEntry(segment("nouveau")); });
+  await defiler(200);
+  await arrive(2);
   expect(liste.scrollTop).toBe(200);
-  expect(liste.textContent).toContain("Texte intégral de nouveau\nDeuxième ligne");
-  await defiler(liste, 1300);
-  await act(async () => redimensionner());
-  expect(liste.scrollTop).toBe(1400);
+  expect(liste.textContent).toContain("phrase 2");
 });
 
-it("ouvre une ancienne session depuis le début puis reprend le suivi quand on revient au direct", async () => {
+it("dit quand une réunion ne se charge pas et permet de réessayer", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  core.historiqueFiltre.mockRejectedValue(new Error("hors ligne"));
   await vue.render(<TranscriptPanel />);
-  await vue.click('.sion-transcript-entete button:nth-child(2)');
-  await vue.click('.sion-transcript-session');
-  const liste = vue.container.querySelector<HTMLDivElement>(".sion-transcript-liste")!;
-  expect(liste.scrollTop).toBe(0);
-  expect(liste.textContent).toContain("ancien-texte");
-  expect(liste.textContent).not.toContain("direct-texte");
-  Object.defineProperty(liste, "scrollHeight", { value: 900 });
-  await vue.click('.sion-transcript-entete button:first-child');
-  expect(liste.textContent).toContain("direct-texte");
-  expect(liste.textContent).not.toContain("ancien-texte");
-  expect(liste.scrollTop).toBe(900);
+  await vue.click(".sion-transcript-session:last-child");
+  expect(vue.container.textContent).toContain("transcript.loadFailed");
+  core.historiqueFiltre.mockImplementation(async (id: string) => serveur[id]);
+  await vue.click(".sion-transcript-note button");
+  expect(vue.container.querySelector("article")).not.toBeNull();
 });
 
-it("reste en lecture seule dans l'application Android, même avec Tauri présent", async () => {
+it("explique d'où viennent les réunions quand il n'y en a pas", async () => {
+  useAppStore.setState({ activeChannel: "!texte" });
   await vue.render(<TranscriptPanel />);
-  // La transcription et le résumé tournent dans le client bureau : ni menu
-  // d'actions, ni bouton pour démarrer, résumer ou participer.
-  expect(vue.container.querySelector('[aria-haspopup="menu"]')).toBeNull();
-  expect(vue.container.textContent).not.toContain("Résumer");
-  expect(vue.container.textContent).toContain("votre micro n'est pas transcrit");
-  await act(async () => useTranscriptStore.setState({ sessions: {}, armedPeers: [{ identity: "@emma:hs", name: "Emma" }] }));
-  expect(vue.container.textContent).toContain("souhaite lancer la transcription.");
-  expect(vue.container.textContent).not.toContain("Rejoindre la transcription");
+  expect(vue.container.textContent).toBe("transcript.noMeetings");
 });

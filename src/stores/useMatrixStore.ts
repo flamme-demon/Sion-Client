@@ -55,6 +55,9 @@ export interface MatrixState {
   // E2EE bootstrap
   bootstrapStep: "idle" | "bootstrapping" | "showRecoveryKey" | "done";
   generatedRecoveryKey: string | null;
+  /** L'état du chiffrement de cette session est connu (clé créée, appareil
+   *  vérifié ou non) : avant, rien ne dit s'il manque une clé. */
+  chiffrementLu: boolean;
 
   // Cross-device verification
   verificationStep: VerificationStep;
@@ -794,6 +797,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
   pinnedVersion: 0,
   bootstrapStep: "idle",
   generatedRecoveryKey: null,
+  chiffrementLu: false,
   verificationStep: "idle",
   verificationEmojis: [],
   verificationError: null,
@@ -2443,7 +2447,7 @@ export const useMatrixStore = create<MatrixState>((set, get) => ({
     channels: [], messages: {}, roomHasMore: {}, roomLoadingHistory: {},
     connectionStatus: "disconnected", currentUserId: null,
     needsVerification: false, isRestoringKeys: false, hasUndecryptableMessages: false, pinnedVersion: 0,
-    bootstrapStep: "idle", generatedRecoveryKey: null,
+    bootstrapStep: "idle", generatedRecoveryKey: null, chiffrementLu: false,
     verificationStep: "idle", verificationEmojis: [], verificationError: null, verificationQr: null, verificationScanner: false,
   }); },
 }));

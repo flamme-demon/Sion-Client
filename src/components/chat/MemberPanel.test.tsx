@@ -109,7 +109,7 @@ it("actualise les présences du cœur avec les détails du salon et conserve le 
   expect(badge()?.getAttribute("data-presence")).toBe("offline");
   const nom = Array.from(vue.container.querySelectorAll("span")).find((e) => e.textContent === "Alice")!;
   await act(async () => { nom.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })); });
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:hs", userName: "Alice", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:hs", userName: "Alice" });
   await vue.render(<></>);
   await act(async () => { vi.advanceTimersByTime(15_000); });
   expect(serveur.relire).toHaveBeenCalledTimes(2);
@@ -212,7 +212,7 @@ it("retrouve un membre hors de la fenêtre visible par son pseudo ou son identif
   expect(membresVisibles()).toEqual(["Zoé Narkow"]);
   await act(async () => vue.container.querySelector(".sion-membre")!.dispatchEvent(
     new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })));
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@narkow:manjaro.org", userName: "Zoé Narkow", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@narkow:manjaro.org", userName: "Zoé Narkow" });
 });
 
 it("annonce une recherche vide et permet de retrouver la liste par le bouton ou Échap", async () => {

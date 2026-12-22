@@ -1,16 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useEntreMembresStore, rafraichirIgnores } from "../../stores/useEntreMembresStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
 import { usePageCompte } from "../../hooks/usePageCompte";
+import { LigneCompte } from "./LigneCompte";
 
-const bouton: React.CSSProperties = {
-  width: "100%", padding: "8px 12px", borderRadius: 12,
-  border: "1px solid var(--color-outline-variant)", background: "var(--color-surface-container-high)",
-  color: "var(--color-on-surface)", fontSize: 13, fontFamily: "inherit", cursor: "pointer", textAlign: "left",
-};
 const petitBouton: React.CSSProperties = {
   padding: "5px 12px", borderRadius: 16, border: "1px solid var(--color-outline-variant)",
   background: "transparent", color: "var(--color-on-surface)", fontSize: 11, fontFamily: "inherit", cursor: "pointer",
@@ -20,68 +16,6 @@ const champ: React.CSSProperties = {
   background: "var(--color-surface-container)", color: "var(--color-on-surface)", fontSize: 12,
   fontFamily: "inherit", outline: "none", boxSizing: "border-box",
 };
-
-/** Bannière de profil (MSC4427) : image large, en tête de la fiche d'un membre. */
-export function Banniere() {
-  const { t } = useTranslation();
-  const moi = useAuthStore((s) => s.credentials?.userId);
-  const [url, setUrl] = useState<string | null>(null);
-  const [occupe, setOccupe] = useState(false);
-  const [erreur, setErreur] = useState(false);
-  const fichierRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!moi) return;
-    let actif = true;
-    void import("../../services/matrixCore").then((core) => core.banniere(moi)).then((u) => { if (actif) setUrl(u); }).catch(() => {});
-    return () => { actif = false; };
-  }, [moi]);
-
-  const changer = async (fichier: File | null) => {
-    setOccupe(true);
-    setErreur(false);
-    try {
-      const core = await import("../../services/matrixCore");
-      setUrl(await core.changerBanniere(fichier));
-    } catch (e) {
-      console.warn("[Sion] bannière non changée :", e);
-      setErreur(true);
-    } finally {
-      setOccupe(false);
-    }
-  };
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ fontSize: 11, color: "var(--color-on-surface-variant)" }}>{t("account.banner")}</div>
-      <div
-        onClick={() => !occupe && fichierRef.current?.click()}
-        title={t("account.bannerChange")}
-        style={{
-          width: "100%", aspectRatio: "3 / 1", borderRadius: 10, overflow: "hidden", cursor: "pointer",
-          background: "var(--color-surface-container-high)", border: "1px dashed var(--color-outline-variant)",
-          display: "flex", alignItems: "center", justifyContent: "center", opacity: occupe ? 0.5 : 1,
-          color: "var(--color-outline)", fontSize: 12,
-        }}
-      >
-        {url ? <img src={url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} /> : t("account.bannerChange")}
-      </div>
-      <input
-        ref={fichierRef}
-        type="file"
-        accept="image/*"
-        style={{ display: "none" }}
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void changer(f); }}
-      />
-      {url && (
-        <button style={{ ...petitBouton, alignSelf: "flex-start" }} disabled={occupe} onClick={() => void changer(null)}>
-          {t("account.bannerRemove")}
-        </button>
-      )}
-      {erreur && <div style={{ fontSize: 11, color: "var(--color-error)" }}>{t("account.bannerError")}</div>}
-    </div>
-  );
-}
 
 /** Utilisateurs ignorés, pour revenir sur sa décision. */
 export function Ignores() {
@@ -106,11 +40,9 @@ export function Ignores() {
 
   return (
     <>
-      <button style={bouton} onClick={() => setOuvert(!ouvert)}>
-        {t("account.ignoredUsers", { count: ignores.length })}
-      </button>
+      <LigneCompte icone="interdit" titre={t("account.ignoredRow")} valeur={ignores.length} ouvert={ouvert} onClick={() => setOuvert(!ouvert)} />
       {ouvert && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className="sion-compte-contenu">
           {ignores.length === 0 && (
             <div style={{ fontSize: 12, color: "var(--color-on-surface-variant)", textAlign: "center", padding: 8 }}>{t("account.noIgnored")}</div>
           )}
@@ -141,11 +73,9 @@ export function Deconnexion() {
 
   return (
     <>
-      <button style={{ ...bouton, color: "var(--color-error)" }} onClick={() => setOuvert(!ouvert)}>
-        {t("auth.logout")}
-      </button>
+      <LigneCompte icone="sortie" titre={t("auth.logout")} ouvert={ouvert} onClick={() => setOuvert(!ouvert)} />
       {ouvert && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: 10, borderRadius: 12, border: "1px solid var(--color-outline-variant)" }}>
+        <div className="sion-compte-contenu">
           <div style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-on-surface)" }}>{t("auth.logoutConfirmMessage")}</div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button style={petitBouton} onClick={() => setOuvert(false)}>{t("auth.cancel")}</button>
@@ -197,8 +127,8 @@ export function SuppressionCompte() {
 
   return (
     <>
-      <button style={{ ...bouton, color: "var(--color-error)" }} onClick={() => void basculer()}>
-        {t("account.deleteAccount")}
+      <button type="button" className="sion-compte-supprimer" aria-expanded={ouvrirPage ? undefined : ouvert} onClick={() => void basculer()}>
+        {t("account.deleteAccount")}…
       </button>
       {pageOuverte && <div role="status" style={{ fontSize: 11, color: "var(--color-green)" }}>{t("entry.accountPageOpened")}</div>}
       {ouvrirPage && erreur && <div role="status" style={{ fontSize: 11, color: "var(--color-error)" }}>{t("account.deleteError")}</div>}

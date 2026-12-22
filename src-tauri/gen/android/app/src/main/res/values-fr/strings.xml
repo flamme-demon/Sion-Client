@@ -1,3 +1,5 @@
 <resources>
     <string name="media_landscape">Paysage</string>
+    <string name="compte_valide_titre">Ton compte est validé</string>
+    <string name="compte_valide_texte">Bienvenue sur Sion ! Touche pour commencer.</string>
 </resources>

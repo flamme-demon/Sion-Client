@@ -386,3 +386,18 @@ it("le menu de l'image propose la sélection individuelle et celle du groupe, en
   await choisir("chat.selectMessage"); expect(basculer).toHaveBeenCalledExactlyOnceWith("$image1");
   await ouvrir(); await choisir("chat.selectImageGroup"); expect(ajouter).toHaveBeenCalledExactlyOnceWith(["$image1", "$image2"]);
 });
+
+it("l'avatar et le nom ouvrent la carte de profil, au toucher comme au clic droit, sans le menu du message", async () => {
+  await vue.render(<Message message={message} showHeader isFirst />);
+  const profil = { userId: "@alice:sion.test", userName: "Alice", avatarUrl: undefined, salon: "!salon" };
+  const avatar = vue.container.querySelector<HTMLButtonElement>(".sion-message-auteur")!;
+  const nom = Array.from(vue.container.querySelectorAll("span")).find((span) => span.textContent === "Alice")!;
+  for (const element of [avatar, nom]) {
+    for (const type of ["click", "contextmenu"]) {
+      useAppStore.setState({ userContextMenu: null });
+      await act(async () => { element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })); });
+      expect(useAppStore.getState().userContextMenu).toEqual(profil);
+      expect(menu()).toBeNull();
+    }
+  }
+});

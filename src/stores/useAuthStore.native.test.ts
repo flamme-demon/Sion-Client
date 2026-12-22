@@ -28,6 +28,8 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const { useAuthStore } = await import("./useAuthStore");
+const { useSettingsStore } = await import("./useSettingsStore");
+const { useRecentEmojisStore } = await import("./useRecentEmojisStore");
 const session: AuthCredentials = {
   homeserverUrl: "https://sionchat.fr", userId: "@alice:sionchat.fr",
   accessToken: "", deviceId: "CURRENT", displayName: "Alice 🌸",
@@ -106,5 +108,24 @@ describe("native authentication after retiring 1.x migration", () => {
     await useAuthStore.getState().restoreSession();
     expect(useAuthStore.getState().credentials).toBeNull();
     expect(mocks.connecter).not.toHaveBeenCalled();
+  });
+});
+
+describe("déconnexion", () => {
+  it("n'emporte ni le vocal automatique ni les réglages de l'ancien compte, et garde ceux du téléphone", () => {
+    useSettingsStore.setState({
+      defaultChannel: "!vocal:sionchat.fr", autoJoinVoice: true, joinMuted: true, language: "fr",
+      volumesParticipants: { "@bob:sionchat.fr": { volume: 0.4, coupe: false } },
+      soundboardPlayCounts: { $son: 3 },
+    });
+    useRecentEmojisStore.getState().add("🐣");
+    useAuthStore.setState({ credentials: session });
+    useAuthStore.getState().logout();
+    expect(useSettingsStore.getState()).toMatchObject({
+      defaultChannel: "", autoJoinVoice: false, volumesParticipants: {}, soundboardPlayCounts: {},
+      joinMuted: true, language: "fr",
+    });
+    expect(useRecentEmojisStore.getState().recent).toEqual([]);
+    expect(useAuthStore.getState().credentials).toBeNull();
   });
 });

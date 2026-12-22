@@ -12,6 +12,7 @@ import type { Channel } from "../types/matrix";
 import type { EtatConnexion, EtatVerification, FilSalon } from "../services/matrixCore";
 import { fusionnerEchos } from "./echosMessages";
 import { filtrerSuppressions, reinitialiserSuppressions } from "./suppressionsMessages";
+import { useTranscriptStore } from "./useTranscriptStore";
 
 type Set = (partiel: Partial<MatrixState> | ((s: MatrixState) => Partial<MatrixState>)) => void;
 type Get = () => MatrixState;
@@ -65,12 +66,20 @@ export async function demarrerMoteurRust(set: Set, get: Get): Promise<void> {
       sessionPreparee = null;
       cache.vider();
       entreMembres.vider();
+      useTranscriptStore.getState().vider();
       set({ channels: [], messages: {}, roomHasMore: {}, roomLoadingHistory: {} });
     }
   };
 
-  const appliquerSalons = (liste: Channel[], premier: boolean) => {
+  const appliquerSalons = (tous: Channel[], premier: boolean) => {
     const t0 = performance.now();
+    // Le salon privé d'une réunion transcrite se lit dans « Transcription »,
+    // jamais parmi les salons.
+    const liste = tous.filter((c) => !c.isTranscript);
+    useTranscriptStore.getState().definirReunions(tous
+      .flatMap((c) => c.isTranscript && c.transcriptParent && c.membership !== "invite"
+        ? [{ salon: c.id, parent: c.transcriptParent, creeLe: c.createdAt }] : [])
+      .sort((a, b) => b.creeLe - a.creeLe));
     cache.definirSalons(liste);
     set({ channels: liste });
     if (premier || liste.length > 0) selectionnerSalonParDefaut(liste);
@@ -321,13 +330,15 @@ async function preparerSession(set: Set, get: Get): Promise<void> {
     const motDePasse = getCachedLoginPassword() || undefined;
     clearCachedLoginPassword();
     await get().bootstrapE2EE(motDePasse);
+    set({ chiffrementLu: true });
     return;
   }
   clearCachedLoginPassword();
   if (!(await service.checkDeviceVerified())) {
-    set({ needsVerification: true });
+    set({ needsVerification: true, chiffrementLu: true });
     if (consommerVerificationApresConnexion()) void get().startCrossDeviceVerification();
   } else {
+    set({ chiffrementLu: true });
     await service.tryAutoRestoreKeyBackup().catch(() => 0);
   }
 }

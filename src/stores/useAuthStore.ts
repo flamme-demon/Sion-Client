@@ -3,6 +3,9 @@ import i18n from "../i18n";
 import type { AuthCredentials } from "../types/auth";
 import * as matrixService from "../services/matrixService";
 import { useAdminStore } from "./useAdminStore";
+import { useBienvenueStore } from "./useBienvenueStore";
+import { useRecentEmojisStore } from "./useRecentEmojisStore";
+import { oublierReglagesDuCompte } from "./useSettingsStore";
 import { mirrorSessionToAppData } from "../services/sessionPersist";
 import { moteurRust } from "../services/moteur";
 import { viderCachesRendusMessages } from "../utils/cacheRendusMessages";
@@ -132,6 +135,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (!credentials) throw new Error("connexion sans utilisateur");
       const isSuspended = await matrixService.checkSuspended().catch(() => false);
       saveCredentials(credentials);
+      if (creer) useBienvenueStore.getState().commencer(credentials.userId);
       set({ credentials, isLoading: false, isSuspended, compteCree: creer });
     } catch (err) {
       // Abandonnée par la personne : rien à lui apprendre.
@@ -336,6 +340,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
       if (useAppStore.getState().connectedVoiceChannel) await voix.cleanupVoiceOnKick().catch(() => {});
       android.stopVoiceService();
       await push.unregisterPusher().catch(() => {});
+      useAppStore.setState({ lastReadMessageId: {} });
+      localStorage.removeItem("sion-last-read");
     })()
       .catch(() => {})
       .then(() => matrixService.logout());
@@ -344,6 +350,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
       .then(({ invoke }) => invoke("vider_medias_temporaires"))
       .catch(() => {});
     clearCredentials();
+    oublierReglagesDuCompte();
+    useRecentEmojisStore.getState().clear();
+    useBienvenueStore.getState().finir();
     useAdminStore.getState().reset();
     set({ credentials: null, error: null, recoveryKey: null, isSuspended: false, compteCree: false });
   },

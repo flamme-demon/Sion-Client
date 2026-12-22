@@ -1,0 +1,63 @@
+/* Carte de profil d'un membre : la même que sur l'ordinateur
+   (sion-gpui/src/ui/member_menu.rs), en feuille qui monte du bas. */
+.sion-membre-voile { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; background: rgba(0, 0, 0, .5); } /* theme-exempt — voile */
+.sion-membre-feuille { width: 100%; max-width: 480px; max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px)); box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); border-radius: 20px 20px 0 0; background: var(--color-surface-container-high); color: var(--color-on-surface); font-size: 15px; line-height: 1.4; animation: sion-membre-monte 180ms ease-out; }
+@keyframes sion-membre-monte { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sion-membre-feuille { animation: none; } }
+.sion-membre-feuille button { font-family: inherit; cursor: pointer; }
+.sion-membre-feuille button:disabled { opacity: .5; cursor: default; }
+.sion-membre-feuille button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+.sion-membre-bandeau { height: 56px; background: var(--color-surface-container-highest); }
+.sion-membre-bandeau[data-image] { height: auto; aspect-ratio: 3 / 1; }
+.sion-membre-bandeau > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.sion-membre-entete { display: flex; align-items: flex-end; justify-content: space-between; padding: 0 16px; margin-top: -40px; }
+.sion-membre-photo { display: flex; padding: 4px; border-radius: 50%; background: var(--color-surface-container-high); --sion-avatar-taille: 72px; --sion-avatar-police: 26px; --sion-avatar-presence: 14px; }
+.sion-membre-role { margin-bottom: 4px; padding: 4px 10px; border-radius: 8px; background: var(--color-surface-container-highest); color: var(--color-on-surface-variant); font-size: 12px; font-weight: 600; }
+.sion-membre-role[data-role="moderator"] { background: var(--color-primary-container); color: var(--color-on-primary-container); }
+.sion-membre-role[data-role="admin"] { background: var(--color-primary); color: var(--color-on-primary); }
+
+.sion-membre-noms { padding: 8px 16px 0; }
+.sion-membre-noms > h2 { margin: 0; font-family: var(--font-family-heading); font-size: 20px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.sion-membre-puces { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.sion-membre-puces > span { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; background: var(--color-surface-container-highest); color: var(--color-on-surface-variant); font-size: 13px; }
+
+.sion-membre-rapides { display: flex; gap: 8px; padding: 14px 16px 4px; }
+.sion-membre-rapides > button { flex: 1 1 0; min-width: 0; min-height: 64px; padding: 8px 2px; border: 0; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: var(--color-surface-container-highest); color: var(--color-on-surface); font-size: 12px; font-weight: 500; }
+.sion-membre-rapides > button[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); }
+.sion-membre-rapides > button[data-sortie] { color: var(--color-orange); }
+
+.sion-membre-volume { display: flex; align-items: center; gap: 12px; margin: 8px 16px 0; padding: 0 14px; min-height: 52px; border-radius: 14px; background: var(--color-surface-container); color: var(--color-on-surface-variant); font-size: 13px; }
+.sion-membre-volume > svg { flex: none; }
+.sion-membre-volume > input { flex: 1 1 0; min-width: 0; height: 44px; accent-color: var(--color-primary); }
+.sion-membre-volume > span { flex: none; min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.sion-membre-lignes { display: flex; flex-direction: column; padding: 8px 8px 0; }
+.sion-membre-ligne { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px; border: 0; border-radius: 12px; background: transparent; color: inherit; font-size: 15px; text-align: left; }
+.sion-membre-ligne > svg { flex: none; color: var(--color-on-surface-variant); }
+.sion-membre-ligne > span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.sion-membre-ligne small { font-size: 12px; color: var(--color-on-surface-variant); }
+.sion-membre-ligne > svg:last-child:not(:first-child) { transition: transform 120ms ease; }
+.sion-membre-ligne[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.sion-membre-ligne[data-danger], .sion-membre-ligne[data-danger] > svg { color: var(--color-error); }
+.sion-membre-salons { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px 12px 44px; }
+.sion-membre-salons > button { min-height: 36px; max-width: 100%; padding: 6px 12px; border: 0; border-radius: 10px; background: var(--color-surface-container-highest); color: inherit; font-size: 13px; overflow-wrap: anywhere; }
+.sion-membre-moderation { margin: 0 8px 4px; padding: 4px; border-radius: 14px; background: var(--color-surface-container); }
+.sion-membre-role-choix { margin: 0; padding: 4px 8px 12px; border: 0; }
+.sion-membre-role-choix > legend { padding: 8px 0 6px; font-size: 13px; color: var(--color-on-surface-variant); }
+.sion-membre-role-choix > div { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--color-surface-container-highest); }
+.sion-membre-role-choix button { flex: 1 1 0; min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--color-on-surface-variant); font-size: 14px; font-weight: 600; }
+.sion-membre-role-choix button[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); opacity: 1; }
+
+.sion-membre-confirmation { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 4px; }
+.sion-membre-confirmation > h2 { margin: 0; font-family: var(--font-family-heading); font-size: 20px; font-weight: 600; }
+.sion-membre-confirmation > p { margin: 0; color: var(--color-on-surface-variant); overflow-wrap: anywhere; }
+.sion-membre-confirmation > input { min-height: 48px; box-sizing: border-box; padding: 0 14px; border: 0; outline: 0; border-radius: 12px; background: var(--color-surface-container-highest); color: inherit; font: inherit; font-size: 16px; }
+.sion-membre-confirmation > input:focus { box-shadow: inset 0 0 0 2px var(--color-primary); }
+.sion-membre-confirmation > div { display: flex; gap: 10px; }
+.sion-membre-confirmation > div > button { flex: 1 1 0; min-height: 48px; border: 0; border-radius: 24px; background: var(--color-secondary-container); color: var(--color-on-secondary-container); font-size: 15px; font-weight: 600; }
+.sion-membre-confirmation > div > button[data-danger] { background: var(--color-error); color: var(--color-on-error); }
+.sion-membre-erreur { margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px; background: var(--color-error-container); color: var(--color-on-error-container); font-size: 13px; }
+/* La pastille suit le bord du cercle, plus grand ici que dans les listes. */
+.sion-membre-photo [data-presence] { right: 4px !important; bottom: 4px !important; border-color: var(--color-surface-container-high) !important; }

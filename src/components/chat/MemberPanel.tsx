@@ -51,6 +51,8 @@ export function MemberPanel() {
   const enteteRecherche = useContext(RechercheEntetePanneau);
   const activeChannel = useAppStore((s) => s.activeChannel);
   const openUserContextMenu = useAppStore((s) => s.openUserContextMenu);
+  const ouvrirProfil = (e: { userId: string; displayName: string; avatarUrl: string | null }) =>
+    openUserContextMenu({ userId: e.userId, userName: e.displayName, avatarUrl: e.avatarUrl ?? undefined });
   const channels = useMatrixStore((s) => s.channels);
   const channel = channels.find((c) => c.id === activeChannel);
   const espaceActif = useEspacesStore((s) => s.espaceActif);
@@ -191,7 +193,8 @@ export function MemberPanel() {
                 key={e.userId}
                 className="sion-membre"
                 title={[e.displayName, salons, groupLabel(sec.group)].filter(Boolean).join(" — ")}
-                {...gestesMenuContextuel((x, y) => openUserContextMenu({ userId: e.userId, userName: e.displayName, x, y }))}
+                {...gestesMenuContextuel(() => ouvrirProfil(e))}
+                onClick={() => ouvrirProfil(e)}
                 style={STYLE_SANS_SELECTION}
               >
                 <UserAvatar className="sion-membre-avatar" name={e.displayName} size="md" speaking={false} avatarUrl={e.avatarUrl || undefined}

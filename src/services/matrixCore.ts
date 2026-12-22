@@ -24,6 +24,7 @@ import type { PinnedSummary, SionMemberVersion, SoundboardCreationResult } from 
 import type { SoundEntry } from "./soundboardService";
 import type { MemeEntry } from "./memeboardService";
 import { heureMessage } from "../utils/heure";
+import { deposer } from "./depot";
 
 export type EtatConnexion =
   | { etat: "deconnecte" }
@@ -208,7 +209,7 @@ export const cloreSondage = (salon: string, sondage: string) => invoquer<string>
 /** Épingle, ou désépingle s'il l'était. */
 export const epingler = (salon: string, cible: string) => invoquer<void>("matrix_epingler", { salon, cible });
 
-/** Fichier : déposé par `stage_media` (octets bruts, sans base64), puis
+/** Fichier : déposé par `stage_media` (`depot.ts`), puis
  *  envoyé — chiffré si le salon l'est. Dimensions, durée et miniature sont
  *  facultatives : l'APK envoie ses vidéos telles quelles. */
 export async function envoyerFichier(
@@ -216,10 +217,7 @@ export async function envoyerFichier(
   fichier: File,
   infos: { largeur?: number; hauteur?: number; dureeMs?: number; legende?: string; miniature?: File } = {},
 ): Promise<string> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  const octets = new Uint8Array(await fichier.arrayBuffer());
-  const ext = (fichier.name.split(".").pop() || "bin").toLowerCase();
-  const chemin = await invoke<string>("stage_media", octets, { headers: { "x-sion-ext": ext } });
+  const chemin = await deposer(fichier);
   const miniatureChemin = infos.miniature ? await deposer(infos.miniature).catch(() => null) : null;
   return invoquer<string>("matrix_envoyer_fichier", {
     salon,
@@ -304,14 +302,6 @@ export const hierarchieEspace = (espace: string, suivant?: string) => invoquer<{
 /** MP avec un utilisateur, réutilisé s'il existe (`createOrGetDMRoom`). */
 export const mpAvec = (utilisateur: string) => invoquer<string>("matrix_mp_avec", { utilisateur });
 
-/** Dépose un fichier (octets bruts) pour une commande qui le lit en Rust. */
-async function deposer(fichier: File): Promise<string> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  const octets = new Uint8Array(await fichier.arrayBuffer());
-  const ext = (fichier.name.split(".").pop() || "bin").toLowerCase();
-  return invoke<string>("stage_media", octets, { headers: { "x-sion-ext": ext } });
-}
-
 export const changerAvatarSalon = async (salon: string, fichier: File) =>
   invoquer<void>("matrix_changer_avatar_salon", { salon, chemin: await deposer(fichier), mime: fichier.type || "application/octet-stream" });
 export const changerNom = (nom: string) => invoquer<void>("matrix_changer_nom", { nom });
@@ -335,6 +325,25 @@ export const supprimerAppareil = (appareil: string, motDePasse: string) =>
 export const estSuspendu = () => invoquer<boolean>("matrix_est_suspendu");
 /** Ajout par le robot, invitation d'abord hors salon public, adhésion vérifiée. */
 export const forcerEntree = (cible: string, salon: string) => invoquer<void>("matrix_forcer_entree", { cible, salon });
+/** Prévient un compte validé dans sa conversation privée, comme un poke. */
+export const annoncerValidation = (cible: string, texte: string) => invoquer<void>("matrix_annoncer_validation", { cible, texte });
+export interface EntreeAnnuaire {
+  room_id: string;
+  name?: string;
+  topic?: string;
+  num_joined_members?: number;
+  room_type?: string;
+  join_rule?: string;
+  /** Adhésion locale : `join`, `invite`, `knock`… */
+  membership?: string;
+}
+/** Annuaire public d'un serveur ; le mien sans `serveur`. */
+export const annuairePublic = (serveur?: string, terme?: string) =>
+  invoquer<EntreeAnnuaire[]>("matrix_annuaire_public", { serveur: serveur ?? null, terme: terme ?? null });
+export const apercuAcces = (adresse: string, via: string[]) =>
+  invoquer<{ id: string; nom: string | null; espace: boolean; regle: string; adhesion: string | null }>("matrix_apercu_acces", { adresse, via });
+/** Demande à entrer ; un modérateur accepte ou refuse. */
+export const demanderAcces = (adresse: string, via: string[]) => invoquer<string>("matrix_demander_acces", { adresse, via });
 /** Suppression DÉFINITIVE du compte ; `effacer` retire aussi ses messages.
  *  La session locale est oubliée ensuite, comme à la déconnexion. */
 export const supprimerCompte = (motDePasse: string, effacer: boolean) =>
@@ -412,6 +421,24 @@ export const entrerParNavigateur = (serveur: string, fournisseur: { id?: string 
 /** Lien rendu par le navigateur ; `false` si aucune entrée ne l'attend. */
 export const retourNavigateur = (lien: string) => invoquer<boolean>("matrix_retour_navigateur", { lien });
 export const annulerEntree = () => invoquer<void>("matrix_annuler_entree");
+
+/** Où en est l'ordinateur qu'on connecte en scannant son QR code
+ *  (sion-matrix/src/connexion_qr.rs). */
+export type SuiviAutorisation =
+  | { type: "repos" }
+  | { type: "rencontre" }
+  /** Deux chiffres à écrire sur l'ordinateur. */
+  | { type: "code"; code: string }
+  /** Page du serveur où accepter l'ordinateur. */
+  | { type: "page"; url: string }
+  | { type: "finalisation" };
+export async function surAutorisation(rappel: (suivi: SuiviAutorisation) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<SuiviAutorisation>("matrix-autorisation", (evenement) => rappel(evenement.payload));
+}
+/** Rend la main quand l'ordinateur a reçu sa session et les clés du compte. */
+export const autoriserParQr = (octets: number[]) => invoquer<void>("matrix_autoriser_par_qr", { octets });
+export const annulerAutorisation = () => invoquer<void>("matrix_annuler_autorisation");
 export const renvoyerCourriel = () => invoquer<void>("matrix_renvoyer_courriel");
 /** Page du serveur où gérer ce compte ; `null` s'il a un mot de passe dans Sion. */
 export const pageCompte = (action: "profil" | "supprimerAppareil" | "supprimerCompte", appareil?: string) =>
@@ -587,10 +614,7 @@ export async function ajouterSon(
   duree?: number | null,
   salon?: string,
 ): Promise<{ eventId: string; mxcUrl: string; duration: number | null }> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  const octets = new Uint8Array(await fichier.arrayBuffer());
-  const ext = (fichier.name.split(".").pop() || "bin").toLowerCase();
-  const chemin = await invoke<string>("stage_media", octets, { headers: { "x-sion-ext": ext } });
+  const chemin = await deposer(fichier);
   return invoquer("matrix_ajouter_son", {
     ...(salon ? { salon } : {}), chemin, nomFichier: fichier.name, mime: fichier.type, duree: duree ?? null, label, categorie,
     emoji, gain, voix: voix ? { refText: voix.refText ?? null, avatar: voix.avatar ?? null } : null, modele: modele ?? null,
@@ -638,7 +662,7 @@ export const envoyerEtat = (salon: string, typeEvenement: string, cle: string, c
   invoquer<void>("matrix_envoyer_etat", { salon, typeEvenement, cle, contenu });
 export const etats = (salon: string, typeEvenement: string) =>
   invoquer<{ stateKey: string; content: Record<string, unknown>; sender?: string }[]>("matrix_etats", { salon, typeEvenement });
-/** Historique filtré par types, du plus ancien au plus récent (`backfillTranscript`). */
+/** Historique filtré par types, du plus ancien au plus récent (réunions transcrites). */
 export const historiqueFiltre = (salon: string, types: string[]) => invoquer<EvenementSion[]>("matrix_historique_filtre", { salon, types });
 
 /** `getRoomClientVersions`. */

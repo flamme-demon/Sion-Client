@@ -217,6 +217,25 @@ interface SettingsState {
   setLanguage: (v: string) => void;
 }
 
+/** Réglages qui nomment un salon, une personne ou un message du compte. */
+const REGLAGES_DU_COMPTE = {
+  volumesParticipants: {},
+  defaultChannel: "",
+  autoJoinVoice: false,
+  memeboardPlayCounts: {},
+  memeboardView: "all",
+  memeboardCategory: null,
+  hiddenCategories: [],
+  soundboardPlayCounts: {},
+  soundboardView: { mode: "all", category: null },
+} satisfies Partial<SettingsState>;
+
+/** Compte quitté : ses réglages ne passent pas au suivant, ceux du téléphone
+ *  restent. */
+export function oublierReglagesDuCompte() {
+  useSettingsStore.setState(REGLAGES_DU_COMPTE);
+}
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({

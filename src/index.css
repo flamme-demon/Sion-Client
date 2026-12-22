@@ -565,6 +565,9 @@ select option {
 .sion-onglets-panneaux button, .sion-chat-actions button { display: flex; align-items: center; justify-content: center; gap: 6px; border: none; border-radius: 10px; padding: 7px 10px; background: transparent; color: var(--color-on-surface-variant); cursor: pointer; font-family: inherit; font-size: 11px; white-space: nowrap; }
 .sion-onglets-panneaux button[aria-pressed="true"] { background: var(--color-surface-container-high); color: var(--color-primary); }
 .sion-chat-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.sion-chat-mobile-panneaux { display: flex; flex-shrink: 0; margin-left: 4px; }
+.sion-chat-mobile-panneaux > button { display: flex; align-items: center; justify-content: center; width: 40px; height: 44px; border: none; border-radius: 12px; background: transparent; color: var(--color-on-surface-variant); cursor: pointer; }
+.sion-chat-mobile-panneaux > button[aria-pressed="true"] { color: var(--color-primary); }
 .sion-chat-actions > button { padding: 8px; }
 .sion-chat-actions button[aria-pressed="true"] { color: var(--color-primary); background: var(--color-primary-container); }
 .sion-chat-actions button:hover, .sion-onglets-panneaux button:hover { background: var(--color-surface-container-high); }
@@ -592,6 +595,8 @@ select option {
 .sion-panneau-entete { display: flex; align-items: center; gap: 6px; padding: 10px 12px 8px; flex-shrink: 0; }
 .sion-contexte-board { display: block; min-width: 0; flex-shrink: 0; padding: 0 12px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--color-on-surface-variant); }
 .sion-mobile-panel-sheet > .sion-contexte-board { padding-inline: 16px; }
+/* Avatar d'un message : un bouton, sans l'habillage d'un bouton. */
+.sion-message-auteur { flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; line-height: 0; cursor: pointer; }
 .sion-panneau-titre { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 700; cursor: grab; }
 .sion-panneau-titre:active { cursor: grabbing; }
 .sion-panneau-titre { touch-action: none; user-select: none; -webkit-user-select: none; }

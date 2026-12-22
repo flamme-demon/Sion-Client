@@ -84,3 +84,32 @@
 .sion-entree-attente { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
 .sion-entree-attente > span { width: 64px; height: 64px; border-radius: 50%; background: var(--color-primary-container); color: var(--color-on-primary-container); display: flex; align-items: center; justify-content: center; }
 .sion-entree-attente p { font-size: 16px; overflow-wrap: anywhere; }
+
+/* Accueil d'un compte neuf (Bienvenue.tsx). */
+.sion-bienvenue-cle { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px 10px; padding: 16px; border-radius: 16px; background: var(--color-surface-container-high); font-family: "JetBrains Mono", monospace; font-size: 16px; user-select: text; -webkit-user-select: text; }
+.sion-bienvenue-apercu { display: flex; gap: 12px; padding: 14px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--color-outline-variant); }
+.sion-bienvenue-apercu > div:last-child { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.sion-bienvenue-apercu > div:last-child span { color: var(--color-on-surface-variant); }
+.sion-bienvenue-choix { display: flex; align-items: center; gap: 14px; padding: 16px; border: 0; border-radius: 16px; background: var(--color-surface-container-high); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sion-bienvenue-choix > svg { flex: none; color: var(--color-primary); }
+.sion-bienvenue-choix > span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sion-bienvenue-choix strong { font-weight: 500; font-size: 16px; }
+.sion-bienvenue-choix span span { font-size: 13px; color: var(--color-on-surface-variant); }
+.sion-bienvenue-choix:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.sion-bienvenue-vue { display: flex; flex-direction: column; gap: 18px; }
+.sion-bienvenue-pied { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sion-bienvenue-annuaire { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.sion-bienvenue-annuaire li { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.sion-bienvenue-espace { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.sion-bienvenue-annuaire strong { font-weight: 500; }
+.sion-bienvenue-espace span { font-size: 13px; color: var(--color-on-surface-variant); }
+.sion-bienvenue-sujet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sion-entree-lien:disabled { color: var(--color-on-surface-variant); cursor: default; }
+
+/* « Connecter un ordinateur » : plein écran, au-dessus de « Mon compte ». */
+.sion-ordi { position: fixed; inset: 0; z-index: 10000; }
+.sion-ordi .sion-entree-principal { justify-content: center; padding-top: calc(24px + env(safe-area-inset-top, 0px)); }
+.sion-ordi .sion-entree-lien { align-self: center; }
+.sion-ordi-tete { display: flex; flex-direction: column; gap: 14px; }
+.sion-ordi-pastille { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: var(--color-primary-container); color: var(--color-on-primary-container); }
+.sion-ordi-code { align-self: stretch; padding: 20px 0; border-radius: 20px; background: var(--color-surface-container-high); font-size: 72px; font-weight: 600; line-height: 1.1; letter-spacing: .12em; text-indent: .12em; text-align: center; font-variant-numeric: tabular-nums; }

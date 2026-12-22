@@ -169,6 +169,12 @@ class VoiceServiceBridge(private val context: Context) {
             .apply()
     }
 
+    /** Compte en attente de validation : le prochain avis l'annoncera. */
+    @JavascriptInterface
+    fun setAttenteValidation(attente: Boolean) {
+        PushRecus.attendreValidation(context, attente)
+    }
+
     @JavascriptInterface
     fun setNotificationMode(mode: String) {
         context.getSharedPreferences("sion_push", Context.MODE_PRIVATE)

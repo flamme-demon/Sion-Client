@@ -61,7 +61,8 @@ export function MobilePanelSheet() {
           </button>
         </div>
         {(courant === "soundboard" || courant === "memeboard") && <ContexteBoard />}
-        <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+        {/* En colonne : un module qui défile lui-même prend toute la hauteur. */}
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
           <Suspense fallback={null}>
             <Corps />
           </Suspense>

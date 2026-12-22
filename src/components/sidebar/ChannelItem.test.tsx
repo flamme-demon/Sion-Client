@@ -67,7 +67,7 @@ it("le clic droit d'un occupant ouvre toujours son menu depuis la carte", async 
   // Dépasser la garde de 800 ms contre le clic synthétique d'un appui long.
   await attendre(1000);
   await act(async () => { nom.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 180, clientY: 120 })); });
-  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:sion.test", userName: "Alice", x: 180, y: 120 });
+  expect(useAppStore.getState().userContextMenu).toEqual({ userId: "@alice:sion.test", userName: "Alice", salon: salon.id });
 });
 
 it("déplie automatiquement les participants quand on rejoint le vocal sur ordinateur, y compris après l'ouverture du salon", async () => {

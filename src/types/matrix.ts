@@ -57,6 +57,10 @@ export interface Channel {
   /** Sound/meme library designated by the space. */
   boardRoomId?: string;
   membership?: "join" | "invite";
+  /** Salon privé d'une réunion transcrite : jamais listé avec les autres. */
+  isTranscript?: boolean;
+  /** Salon vocal de cette réunion. */
+  transcriptParent?: string;
 }
 
 export interface FileAttachment {

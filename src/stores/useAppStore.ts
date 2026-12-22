@@ -35,8 +35,10 @@ export type MobileView = "sidebar" | "channels" | "chat";
 export interface UserContextMenuState {
   userId: string;
   userName: string;
-  x: number;
-  y: number;
+  /** Photo connue de l'appelant, si le salon ne la donne pas. */
+  avatarUrl?: string;
+  /** Salon où s'appliquent les droits ; à défaut, le salon affiché. */
+  salon?: string;
 }
 
 interface AppState {
@@ -73,7 +75,7 @@ interface AppState {
    *  Au-delà de la tolérance, l'utilisateur disparaît des salons vocaux des
    *  autres et n'y voit plus personne — sans le moindre indice. */
   clockSkewMin: number;
-  /** Globally-positioned user context menu, opened from sidebar voice list, mention pills, etc. */
+  /** Carte de profil d'un membre, ouverte du fil, des membres, d'une mention ou du vocal. */
   userContextMenu: UserContextMenuState | null;
   /** Download completion toast */
   downloadNotification: { filename: string; path: string } | null;

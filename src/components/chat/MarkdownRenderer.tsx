@@ -212,8 +212,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, format
         className="matrix-html"
         dangerouslySetInnerHTML={html}
         onClick={(e) => {
-          // Intercept matrix.to mention links — open the user context menu
-          // (mute/poke/etc.) instead of letting the browser open Element.
+          // Intercept matrix.to mention links — open the profile card instead of letting the browser open Element.
           const target = (e.target as HTMLElement).closest("a") as HTMLAnchorElement | null;
           if (!target) return;
           const href = target.getAttribute("href") || "";
@@ -229,7 +228,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content, format
           const userId = decodeURIComponent(fragment.split("?")[0]);
           if (!userId.startsWith("@")) return;
           const userName = target.textContent || userId;
-          openUserContextMenu({ userId, userName, x: e.clientX, y: e.clientY });
+          openUserContextMenu({ userId, userName: userName.replace(/^@(?=.)/, "") });
         }}
       />
     );

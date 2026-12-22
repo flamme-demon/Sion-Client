@@ -2,4 +2,6 @@
     <string name="app_name">Sion Client</string>
     <string name="main_activity_title">Sion Client</string>
     <string name="media_landscape">Landscape</string>
+    <string name="compte_valide_titre">Your account is approved</string>
+    <string name="compte_valide_texte">Welcome to Sion! Tap to get started.</string>
 </resources>

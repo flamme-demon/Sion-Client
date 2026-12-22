@@ -78,6 +78,9 @@ import { useSettingsStore } from "./stores/useSettingsStore";
 import { useLayoutStore } from "./stores/useLayoutStore";
 import { useIsMobile } from "./hooks/useIsMobile";
 import { AttenteValidation } from "./components/entree/AttenteValidation";
+import { Bienvenue } from "./components/entree/Bienvenue";
+import { useBienvenueStore } from "./stores/useBienvenueStore";
+import { useAvisValidation } from "./hooks/useAvisValidation";
 import { updateVoiceService } from "./services/androidVoiceService";
 import { useTranslation } from "react-i18next";
 import * as matrixService from "./services/matrixService";
@@ -132,6 +135,14 @@ export default function App() {
       document.removeEventListener("visibilitychange", verifier);
     };
   }, [isSuspended]);
+  // Un compte en attente n'est dans aucun salon : le premier qui arrive suit
+  // la validation. Relu à ce moment, l'écran s'ouvre sans attendre 30 s.
+  const nombreSalons = useMatrixStore((s) => s.channels.length);
+  useEffect(() => {
+    if (isSuspended && nombreSalons > 0) useAuthStore.getState().checkSuspendedStatus().catch(() => {});
+  }, [isSuspended, nombreSalons]);
+  useAvisValidation(!!credentials, isSuspended);
+  const bienvenue = useBienvenueStore((s) => s.utilisateur);
   const fetchAdminData = useAdminStore((s) => s.fetchAdminData);
   const adminInitialized = useAdminStore((s) => s.initialized);
   const isAdmin = useAdminStore((s) => s.isAdmin);
@@ -376,6 +387,9 @@ export default function App() {
   // Compte créé, en attente de la validation d'un admin.
   if (isSuspended) return <><InterfacePrete /><AttenteValidation /></>;
 
+  // Compte neuf : clé, profil, premier espace, avant l'application.
+  if (bienvenue === credentials.userId && moteurRust()) return <><InterfacePrete /><Bienvenue /></>;
+
   // Authenticated — show main app
   return (
     <Suspense fallback={
@@ -422,10 +436,8 @@ export default function App() {
         {userContextMenu && (
           <Suspense fallback={null}>
             <UserContextMenu
-              userId={userContextMenu.userId}
-              userName={userContextMenu.userName}
-              x={userContextMenu.x}
-              y={userContextMenu.y}
+              key={userContextMenu.userId}
+              {...userContextMenu}
               onClose={closeUserContextMenu}
             />
           </Suspense>

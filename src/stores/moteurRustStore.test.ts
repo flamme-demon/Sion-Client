@@ -1,5 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { conserverInchanges, contexteSionRust, selectionnerSalonParDefaut } from "./moteurRustStore";
+import { conserverInchanges, contexteSionRust, demarrerMoteurRust, selectionnerSalonParDefaut } from "./moteurRustStore";
+import { useTranscriptStore } from "./useTranscriptStore";
+import type { MatrixState } from "./useMatrixStore";
 import { useAppStore } from "./useAppStore";
 import { useSettingsStore } from "./useSettingsStore";
 import { useEspacesStore } from "./useEspacesStore";
@@ -101,5 +103,35 @@ describe("événements propres à Sion, côté moteur Rust", () => {
     expect(await ctx.niveau("!s:hs", "@inconnu:hs")).toBe(0);
     enCache.details = details;
     expect(ctx.nom("!s:hs", "@modo:hs")).toBe("Modo");
+  });
+});
+
+const abonnements = vi.hoisted(() => ({} as Record<string, (valeur: unknown) => void>));
+vi.mock("../services/matrixCore", async (importer) => {
+  const abonner = (nom: string) => vi.fn(async (rappel: (valeur: unknown) => void) => { abonnements[nom] = rappel; return () => {}; });
+  return {
+    ...(await importer<object>()),
+    surEtat: abonner("etat"), surSalons: abonner("salons"), surMessages: abonner("messages"), surVerification: abonner("verification"),
+    surEvenementsSion: abonner("sion"), surFrappes: abonner("frappes"), surLectures: abonner("lectures"),
+    etatConnexion: async () => ({ etat: "connexion" }), salons: async () => [], fils: async () => [], lectures: async () => [],
+    verification: async () => ({ etape: "idle", emojis: [] }),
+  };
+});
+
+describe("salons privés des réunions transcrites", () => {
+  it("restent hors de la liste des salons, alimentent « Transcription » et partent à la déconnexion", async () => {
+    let etat = { channels: [], messages: {}, pinnedVersion: 0 } as unknown as MatrixState;
+    await demarrerMoteurRust((partiel) => { etat = { ...etat, ...(typeof partiel === "function" ? partiel(etat) : partiel) }; }, () => etat);
+    const salon = (id: string, plus: Partial<Channel> = {}): Channel => ({ id, name: id, hasVoice: false, voiceUsers: [], createdAt: 1, lastActivity: 0, membership: "join", ...plus });
+    const reunion = (id: string, createdAt: number, plus: Partial<Channel> = {}) => salon(id, { isTranscript: true, transcriptParent: "!vocal", createdAt, ...plus });
+    const liste = () => [salon("!vocal", { hasVoice: true }), reunion("!r1", 1), reunion("!r2", 2), reunion("!invite", 3, { membership: "invite" }), reunion("!sans-lien", 4, { transcriptParent: undefined })];
+    abonnements.salons(liste());
+    expect(etat.channels.map((c) => c.id)).toEqual(["!vocal"]);
+    const reunions = useTranscriptStore.getState().reunions;
+    expect(reunions.map((r) => r.salon)).toEqual(["!r2", "!r1"]);
+    abonnements.salons(liste());
+    expect(useTranscriptStore.getState().reunions).toBe(reunions);
+    abonnements.etat({ etat: "deconnecte" });
+    expect(useTranscriptStore.getState().reunions).toEqual([]);
   });
 });

@@ -2,343 +2,167 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useMatrixStore } from "../../stores/useMatrixStore";
-import { useTranscriptStore } from "../../stores/useTranscriptStore";
-import { backfillTranscript } from "../../services/matrixService";
-import { scopeTranscriptEntries } from "../../utils/transcriptScope";
+import { useTranscriptStore, type Reunion } from "../../stores/useTranscriptStore";
+import { getRoomMembers } from "../../services/matrixService";
+import { chargerReunion } from "../../services/reunions";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import "./TextPanel.css";
 
-/** Stable per-identity hue (same trick as the cursor overlay) so each
- *  speaker keeps a recognizable color in the transcript. */
-function colorForIdentity(identity: string): string {
+/** Réunions relues d'avance à l'ouverture de la liste, pour montrer lesquelles
+ *  ont un résumé ; les autres se lisent en les ouvrant. */
+const RELUES_D_AVANCE = 5;
+/** Au-delà, une réunion sans fin connue est une application quittée d'un coup. */
+const DUREE_MAX_MS = 12 * 3600 * 1000;
+
+/** Couleur stable par personne, pour la reconnaître d'une phrase à l'autre. */
+function couleur(identite: string): string {
   let h = 0;
-  for (let i = 0; i < identity.length; i++) h = ((h << 5) - h + identity.charCodeAt(i)) | 0;
+  for (let i = 0; i < identite.length; i++) h = ((h << 5) - h + identite.charCodeAt(i)) | 0;
   return `hsl(${Math.abs(h) % 360}, 65%, 60%)`;
 }
 
-function fmtTime(epochMs: number): string {
-  const d = new Date(epochMs);
+function heure(ts: number): string {
+  const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/* Stable fallbacks: `?? []` in a zustand selector would build a fresh value
- * on every store update and re-render the panel for unrelated rooms. */
-const NO_ENTRIES: never[] = [];
-const NO_SESSIONS: never[] = [];
-const NO_SUMMARIES: Record<string, { text: string; ts: number }> = {};
+const AUCUNE: never[] = [];
 
-/** Meeting transcript — right side panel (MemberPanel-style column). The
- *  transcription and summary engines run in the desktop client (GPUI):
- *  this app shows everyone's transcript, which arrives over Matrix, and
- *  exports it. The "Historique" tab lists past sessions (durable Matrix
- *  events, visible to every room member). */
-export function TranscriptPanel() {
+function useReunion({ salon, creeLe }: Reunion) {
+  const phrases = useTranscriptStore((s) => s.entries[salon]) ?? AUCUNE;
+  const session = useTranscriptStore((s) => s.history[salon]?.[0]);
+  const resume = useTranscriptStore((s) => session && s.summaries[salon]?.[session.id]);
+  const debut = session?.ts ?? creeLe;
+  const enCours = !!session && session.endedAt == null && Date.now() - debut < DUREE_MAX_MS;
+  return { phrases, resume, debut, fin: session?.endedAt, enCours };
+}
+
+function DateReunion({ debut, fin }: { debut: number; fin?: number }) {
+  const { i18n } = useTranslation();
+  return <>{new Date(debut).toLocaleDateString(i18n.language, { weekday: "short", day: "numeric", month: "short" })} · {heure(debut)}{fin != null && `–${heure(fin)}`}</>;
+}
+
+function Ligne({ reunion, ouvrir }: { reunion: Reunion; ouvrir: () => void }) {
   const { t } = useTranslation();
-  // Le panneau latéral porte le titre et la fermeture.
-  const connectedVoice = useAppStore((s) => s.connectedVoiceChannel);
-  const armedPeers = useTranscriptStore((s) => s.armedPeers);
-  const allEntries = useTranscriptStore((s) => (connectedVoice ? s.entries[connectedVoice] : undefined) ?? NO_ENTRIES);
-  const session = useTranscriptStore((s) => (connectedVoice ? s.sessions[connectedVoice] : undefined)) || null;
-  const history = useTranscriptStore((s) => (connectedVoice ? s.history[connectedVoice] : undefined) ?? NO_SESSIONS);
-  const summaries = useTranscriptStore((s) => (connectedVoice ? s.summaries[connectedVoice] : undefined) ?? NO_SUMMARIES);
+  const { phrases, resume, debut, fin, enCours } = useReunion(reunion);
+  return (
+    <button type="button" className="sion-transcript-session" onClick={ouvrir}>
+      <span>
+        <strong><DateReunion debut={debut} fin={fin} /></strong>
+        {phrases.length > 0 && <small>{t("transcript.segmentCount", { count: phrases.length })}</small>}
+      </span>
+      {enCours && <em className="sion-transcript-pastille" data-en-cours>{t("transcript.sessionOngoing")}</em>}
+      {resume && <em className="sion-transcript-pastille">{t("transcript.summaryAvailable")}</em>}
+    </button>
+  );
+}
 
-  const [tab, setTab] = useState<"live" | "history">("live");
-  const [viewedId, setViewedId] = useState<string | null>(null);
-  const [histLoading, setHistLoading] = useState(false);
-  const [showSummary, setShowSummary] = useState(false);
-  const [exported, setExported] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
-  const pinnedToBottom = useRef(true);
+function Lecture({ reunion, retour }: { reunion: Reunion; retour: () => void }) {
+  const { t } = useTranslation();
+  const { phrases, resume, debut, fin, enCours } = useReunion(reunion);
+  const [etat, setEtat] = useState<"charge" | "pret" | "erreur">("charge");
+  const [essai, setEssai] = useState(0);
+  const [choix, setChoix] = useState<"resume" | "texte" | null>(null);
+  const [copie, setCopie] = useState(false);
+  const liste = useRef<HTMLDivElement>(null);
+  const suivre = useRef(false);
+  const versionCache = useMatrixStore((s) => s.pinnedVersion);
+  const noms = useMemo(() => {
+    void versionCache;
+    return new Map(getRoomMembers(reunion.parent).map((m) => [m.userId, m.displayName]));
+  }, [reunion.parent, versionCache]);
+  const vue = resume ? choix ?? "resume" : "texte";
 
-  const viewedSession = viewedId ? history.find((h) => h.id === viewedId) || null : null;
-  // One pass over the entries instead of one filter per listed session.
-  const segmentCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const e of allEntries) {
-      if (e.sessionId) counts.set(e.sessionId, (counts.get(e.sessionId) || 0) + 1);
-    }
-    return counts;
-  }, [allEntries]);
-  // The summary linked to the session being looked at (past or live).
-  const scopedSession = viewedSession ?? session;
-  const linkedSummary = scopedSession ? summaries[scopedSession.id] : undefined;
-  const entries = scopeTranscriptEntries(allEntries, viewedSession, session);
-
-  // Auto-scroll on new entries unless the user scrolled up to read back.
   useEffect(() => {
-    const el = listRef.current;
-    if (el && pinnedToBottom.current && tab === "live") el.scrollTop = el.scrollHeight;
-  }, [entries.length, tab]);
-
-  // Suivre le direct quand la hauteur du module change, sans rendu React
-  // à chaque pixel et sans déplacer quelqu'un qui relit un ancien passage.
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || tab !== "live" || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (pinnedToBottom.current) el.scrollTop = el.scrollHeight;
+    let actif = true;
+    setEtat("charge");
+    chargerReunion(reunion.salon).then(() => { if (actif) setEtat("pret"); }, (err) => {
+      console.warn("[Sion][transcribe] réunion illisible :", err);
+      if (actif) setEtat("erreur");
     });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [tab, connectedVoice]);
+    return () => { actif = false; };
+  }, [reunion.salon, essai]);
 
-  // Reload the transcript from the room history: a page reload wipes the
-  // in-memory store and a late joiner has nothing — but every segment and
-  // session event is durable in the Matrix timeline. Idempotent (store
-  // dedups), bounded to the last 12 h.
+  // Réunion en cours : suivre les nouvelles phrases, sauf pendant une relecture.
   useEffect(() => {
-    if (!connectedVoice) return;
-    backfillTranscript(connectedVoice, Date.now() - 12 * 3600 * 1000).catch((err) => {
-      console.warn("[Sion][transcribe] backfill failed:", err);
-    });
-  }, [connectedVoice]);
+    if (enCours && suivre.current && liste.current) liste.current.scrollTop = liste.current.scrollHeight;
+  }, [phrases.length, enCours]);
 
-  // Back to the live tab when switching voice channel.
-  useEffect(() => {
-    setTab("live");
-    setViewedId(null);
-  }, [connectedVoice]);
-
-  // A past session reads top-down; don't auto-stick to the bottom.
-  useEffect(() => {
-    setShowSummary(false);
-    if (viewedId && listRef.current) {
-      pinnedToBottom.current = false;
-      listRef.current.scrollTop = 0;
-    }
-  }, [viewedId]);
-
-  if (!connectedVoice) return null;
-
-  const sessionActive = !!session && !session.endedAt;
-  const micCount = armedPeers.length;
-
-  const openHistoryTab = () => {
-    setTab("history");
-    setViewedId(null);
-    setHistLoading(true);
-    // Deep backfill: sessions live in the durable timeline, go look for
-    // them (bounded: 30 days / 40 pages).
-    backfillTranscript(connectedVoice, Date.now() - 30 * 24 * 3600 * 1000, 40)
-      .catch((err) => console.warn("[Sion][transcribe] history backfill failed:", err))
-      .finally(() => setHistLoading(false));
-  };
-
-  const handleExport = async () => {
-    if (!entries.length) return;
-    const channelName = useMatrixStore.getState().channels.find((c) => c.id === connectedVoice)?.name || "reunion";
-    const refDate = viewedSession ? new Date(viewedSession.ts) : new Date();
-    const lines = entries.map((e) => `- **${e.senderName}** (${fmtTime(e.t0)}) : ${e.text}`);
-    const md = `# ${t("transcript.exportTitle", { defaultValue: "Transcription" })} — ${channelName} — ${refDate.toLocaleDateString()}\n\n${lines.join("\n")}\n`;
-    const file = new File([md], `transcript-${channelName}-${refDate.toISOString().slice(0, 10)}.md`, { type: "text/markdown" });
-    try {
-      await useMatrixStore.getState().sendFile(connectedVoice, file);
-      setExported(true);
-      setTimeout(() => setExported(false), 2000);
-    } catch (err) {
-      console.error("[Sion][transcribe] export failed:", err);
-    }
-  };
-
-  const smallBtn = (label: string, onClick: () => void, opts?: { disabled?: boolean; title?: string; grow?: boolean }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={opts?.disabled}
-      title={opts?.title}
-      style={{
-        flex: opts?.grow ? 1 : undefined,
-        width: opts?.grow ? undefined : '100%',
-        padding: '7px 10px', borderRadius: 8, border: 'none',
-        fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-        cursor: opts?.disabled ? 'default' : 'pointer',
-        opacity: opts?.disabled ? 0.55 : 1,
-        background: 'var(--color-surface-container-highest)',
-        color: 'var(--color-on-surface)',
-        transition: 'background 150ms',
-      }}
-    >{label}</button>
-  );
-
-  /** Summary / export actions — surfaced once there is something to act on. */
-  const artifactsFooter = (
-    <div className="sion-transcript-artefacts">
-      {!viewedSession && session?.endedAt != null && (
-        <div style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>
-          ✓ {t("transcript.sessionEnded", { time: fmtTime(session.endedAt), defaultValue: "Session terminée à {{time}}" })}
-        </div>
-      )}
-      {linkedSummary && smallBtn(
-        showSummary
-          ? t("transcript.hideSummary", { defaultValue: "Masquer le résumé" })
-          : t("transcript.viewSummary", { defaultValue: "Voir le résumé" }),
-        () => setShowSummary((v) => !v),
-      )}
-      <div style={{ display: 'flex', gap: 6 }}>
-        {smallBtn(
-          exported ? "✓" : t("transcript.export", { defaultValue: "Exporter .md" }),
-          handleExport,
-          { grow: true, disabled: !entries.length, title: t("transcript.exportHint", { defaultValue: "Envoie le transcript en .md dans le chat" }) },
-        )}
-      </div>
-    </div>
-  );
-
-  const transcriptList = (
-    <div
-      ref={listRef}
-      className="sion-transcript-liste"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-    >
-      {showSummary && linkedSummary && (
-        <div className="sion-transcript-resume">
-          {linkedSummary.text}
-        </div>
-      )}
-      {entries.length === 0 ? (
-        <div style={{ paddingTop: 8, fontSize: 12, color: 'var(--color-on-surface-variant)', lineHeight: 1.5 }}>
-          {viewedSession
-            ? t("transcript.sessionNoSegments", { defaultValue: "Aucun segment retrouvé pour cette session." })
-            : t("transcript.empty", { defaultValue: "Aucun segment pour l'instant." })}
-        </div>
-      ) : (
-        entries.map((e) => (
-          <div key={e.id} className="sion-transcript-segment">
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ color: colorForIdentity(e.senderId), fontWeight: 600, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.senderName}</span>
-              <span style={{ color: 'var(--color-outline)', fontSize: 10, flexShrink: 0 }}>{fmtTime(e.t0)}</span>
-            </div>
-            <div className="sion-transcript-texte">{e.text}</div>
-          </div>
-        ))
-      )}
-    </div>
-  );
+  const copier = () => navigator.clipboard.writeText(resume!.text).then(() => {
+    setCopie(true);
+    setTimeout(() => setCopie(false), 1500);
+  }).catch(() => {});
 
   return (
     <div className="sion-transcript">
-      <div className="sion-transcript-outils">
-      {/* Header */}
       <div className="sion-transcript-entete">
-        {/* Tabs */}
-        <div className="sion-transcript-onglets">
-          <button type="button" aria-pressed={tab === "live"} onClick={() => { pinnedToBottom.current = true; setTab("live"); setViewedId(null); }}>
-            {t("transcript.tabLive", { defaultValue: "Direct" })}
-          </button>
-          <button type="button" aria-pressed={tab === "history"} onClick={openHistoryTab}>
-            {t("transcript.tabHistory", { defaultValue: "Historique" })}
-          </button>
-        </div>
+        <button type="button" className="sion-transcript-bouton" onClick={retour}>← {t("transcript.backToSessions")}</button>
+        <span className="sion-transcript-date"><DateReunion debut={debut} fin={fin} /></span>
       </div>
-
-      {tab === "live" ? (
-          /* State zone: the live session, or who wants to start one. */
-          <div className="sion-transcript-etat">
-            {sessionActive ? (
-              <div className="sion-transcript-session-active" style={{ display: 'flex', alignItems: 'center', gap: 8, position: 'relative' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--color-error)', flexShrink: 0 }} />
-                <span style={{ fontSize: 12, color: 'var(--color-on-surface)', flex: 1, minWidth: 0 }}>
-                  {t("transcript.sessionSince", { time: fmtTime(session!.ts), defaultValue: "Session depuis {{time}}" })}
-                  <span style={{ display: 'block', fontSize: 10, color: 'var(--color-on-surface-variant)' }}>
-                    {t("transcript.micCount", { count: micCount, defaultValue: "{{count}} micros actifs" })}
-                    {` · ${t("transcript.notTranscribing", { defaultValue: "votre micro n'est pas transcrit" })}`}
-                  </span>
-                </span>
-              </div>
-            ) : (
-              <>
-                {armedPeers.length > 0 && (
-                  <div style={{
-                    fontSize: 12, lineHeight: 1.45, padding: '8px 10px', borderRadius: 8,
-                    background: 'var(--color-secondary-container)', color: 'var(--color-on-secondary-container)',
-                  }}>
-                    {t("transcript.invitation", {
-                      name: armedPeers.map((p) => p.name).join(", "),
-                      defaultValue: "{{name}} souhaite lancer la transcription.",
-                    })}
-                  </div>
-                )}
-              </>
-            )}
+      {resume && <div className="sion-transcript-onglets">
+        <button type="button" aria-pressed={vue === "resume"} onClick={() => setChoix("resume")}>{t("transcript.summaryTab")}</button>
+        <button type="button" aria-pressed={vue === "texte"} onClick={() => setChoix("texte")}>{t("transcript.title")}</button>
+      </div>}
+      {!resume && etat === "pret" && <p className="sion-transcript-note">
+        {enCours ? t("transcript.summaryLater") : t("transcript.noSummary")}
+      </p>}
+      <div key={vue} ref={liste} className="sion-transcript-liste" onScroll={(e) => {
+        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+        suivre.current = scrollHeight - scrollTop - clientHeight < 24;
+      }}>
+        {vue === "resume" && resume ? <>
+          {resume.partiel && <p className="sion-transcript-note">{t("transcript.summaryPartialHint")}</p>}
+          <MarkdownRenderer content={resume.text} />
+          <button type="button" className="sion-transcript-bouton" onClick={() => void copier()}>
+            {copie ? t("transcript.summaryCopied") : t("transcript.copySummary")}
+          </button>
+        </> : phrases.length > 0 ? phrases.map((p) => (
+          <div key={p.id} className="sion-transcript-segment">
+            <span style={{ color: couleur(p.senderId) }}>{noms.get(p.senderId) || p.senderName}</span>
+            <time>{heure(p.t0)}</time>
+            <div className="sion-transcript-texte">{p.text}</div>
           </div>
-
-      ) : viewedSession ? (
-          /* One past session */
-          <div className="sion-transcript-etat">
-            {smallBtn(`← ${t("transcript.backToSessions", { defaultValue: "Toutes les sessions" })}`, () => setViewedId(null))}
-            <div style={{ fontSize: 11, color: 'var(--color-on-surface-variant)' }}>
-              {new Date(viewedSession.ts).toLocaleDateString()} · {fmtTime(viewedSession.ts)}
-              {viewedSession.endedAt != null ? `–${fmtTime(viewedSession.endedAt)}` : ""}
-            </div>
-          </div>
-      ) : null}
-      {/* Les artefacts restent en pied dans une colonne et rejoignent les
-          commandes quand le module occupe une bande horizontale. */}
-      {(viewedSession || (tab === "live" && entries.length > 0 && !sessionActive)) && artifactsFooter}
+        )) : <p className="sion-transcript-note" role="status">
+          {etat === "charge" ? t("transcript.meetingLoading") : etat === "erreur" ? t("transcript.loadFailed") : t("transcript.sessionNoSegments")}
+          {etat === "erreur" && <button type="button" className="sion-transcript-bouton" onClick={() => setEssai((n) => n + 1)}>{t("transcript.retry")}</button>}
+        </p>}
       </div>
+    </div>
+  );
+}
 
-      {tab === "live" || viewedSession ? transcriptList : (
-        /* Session list */
-        <div className="sion-transcript-historique" onWheel={(e) => {
-          if (getComputedStyle(e.currentTarget).overflowY === "hidden") e.currentTarget.scrollLeft += e.deltaY;
-        }}>
-          {histLoading && (
-            <div style={{ padding: '6px 0', fontSize: 12, color: 'var(--color-on-surface-variant)' }}>
-              {t("transcript.historyLoading", { defaultValue: "Recherche des sessions…" })}
-            </div>
-          )}
-          {!histLoading && history.length === 0 ? (
-            <div style={{ paddingTop: 8, fontSize: 12, color: 'var(--color-on-surface-variant)', lineHeight: 1.5 }}>
-              {t("transcript.historyEmpty", { defaultValue: "Aucune session de transcription trouvée dans les 30 derniers jours." })}
-            </div>
-          ) : (
-            history.map((h) => {
-              const count = segmentCounts.get(h.id) || 0;
-              const ongoing = h.endedAt == null && session?.id === h.id && sessionActive;
-              return (
-                <button
-                  key={h.id}
-                  type="button"
-                  onClick={() => setViewedId(h.id)}
-                  className="sion-transcript-session"
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>
-                      {new Date(h.ts).toLocaleDateString()} · {fmtTime(h.ts)}
-                      {h.endedAt != null
-                        ? `–${fmtTime(h.endedAt)}`
-                        : ongoing
-                          ? ` · ${t("transcript.sessionOngoing", { defaultValue: "en cours" })}`
-                          : ""}
-                    </div>
-                    <div style={{ fontSize: 10, color: 'var(--color-on-surface-variant)', marginTop: 2 }}>
-                      {t("transcript.segmentCount", { count, defaultValue: "{{count}} segments" })}
-                      {h.startedBy ? ` · ${h.startedBy.replace(/^@/, "").split(":")[0]}` : ""}
-                    </div>
-                  </div>
-                  {summaries[h.id] && (
-                    <span style={{
-                      fontSize: 9,
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                      background: 'var(--color-tertiary-container)',
-                      color: 'var(--color-on-tertiary-container)',
-                      borderRadius: 6,
-                      padding: '1px 6px',
-                      flexShrink: 0,
-                    }}>
-                      {t("transcript.summaryAvailable", { defaultValue: "résumé" })}
-                    </span>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
+/** Réunions transcrites du salon vocal affiché (à défaut, de l'appel en
+ *  cours), avec leur résumé. Tout s'écrit depuis Sion sur ordinateur. */
+export function TranscriptPanel() {
+  const { t } = useTranslation();
+  const affiche = useAppStore((s) => s.activeChannel);
+  const appel = useAppStore((s) => s.connectedVoiceChannel);
+  const vocal = useMatrixStore((s) => (s.channels.some((c) => c.id === affiche && c.hasVoice) ? affiche : appel));
+  const toutes = useTranscriptStore((s) => s.reunions);
+  const reunions = useMemo(() => toutes.filter((r) => r.parent === vocal), [toutes, vocal]);
+  const [ouverte, setOuverte] = useState<string | null>(null);
+
+  // L'une après l'autre : chacune est relue et déchiffrée sur le téléphone.
+  const recentes = reunions.slice(0, RELUES_D_AVANCE).map((r) => r.salon).join(" ");
+  useEffect(() => {
+    let actif = true;
+    void (async () => {
+      for (const salon of recentes.split(" ").filter(Boolean)) {
+        if (!actif) return;
+        await chargerReunion(salon).catch((err) => console.warn("[Sion][transcribe] réunion illisible :", err));
+      }
+    })();
+    return () => { actif = false; };
+  }, [recentes]);
+
+  const reunion = reunions.find((r) => r.salon === ouverte);
+  if (reunion) return <Lecture key={reunion.salon} reunion={reunion} retour={() => setOuverte(null)} />;
+  return (
+    <div className="sion-transcript">
+      <div className="sion-transcript-historique">
+        {reunions.length === 0 && <p className="sion-transcript-note">{t("transcript.noMeetings")}</p>}
+        {reunions.map((r) => <Ligne key={r.salon} reunion={r} ouvrir={() => setOuverte(r.salon)} />)}
+      </div>
     </div>
   );
 }
