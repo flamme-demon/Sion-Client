@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::api::client::room::create_room::v3::{Request as CreerSalon, RoomPreset};
+use matrix_sdk::ruma::api::client::membership::{get_member_events, invite_user};
 use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::api::client::uiaa::AuthData;
 use matrix_sdk::ruma::events::presence::PresenceEvent;
@@ -201,6 +202,44 @@ async fn niveaux_du_serveur(room: &Room) -> Resultat<RoomPowerLevels> {
         return Ok(RoomPowerLevels::new(contenu.into(), &regles.authorization, createurs));
     }
     Ok(room.power_levels().await.map_err(matrix_sdk::Error::from)?)
+}
+
+/// Le compte est-il invité ou déjà membre, d'après le serveur ? La liste des
+/// présents répond toujours 200 : demander l'état d'un compte jamais venu
+/// rendait un 404, journalisé en ERREUR par le SDK à chaque admission.
+async fn presence_serveur(room: &Room, id: &UserId) -> Option<MembershipState> {
+    let mut requete = get_member_events::v3::Request::new(room.room_id().to_owned());
+    requete.not_membership = Some(MembershipState::Leave);
+    let reponse = Box::pin(room.client().send(requete).into_future()).await.ok()?;
+    reponse.chunk.iter().find_map(|brut| {
+        let evenement = brut.deserialize_as_unchecked::<Value>().ok()?;
+        adhesion_dans(&evenement, id.as_str())
+    })
+}
+
+/// Adhésion portée par un `m.room.member`, s'il concerne ce compte.
+fn adhesion_dans(evenement: &Value, id: &str) -> Option<MembershipState> {
+    (evenement["state_key"] == id)
+        .then(|| evenement["content"]["membership"].as_str().map(MembershipState::from))
+        .flatten()
+}
+
+/// Invite un compte. Le SDK partage d'abord les clés de l'historique ; depuis
+/// un appareil non vérifié ce partage échoue et l'invitation ne partait pas.
+/// Elle part alors sans l'historique.
+async fn inviter_membre(room: &Room, id: &UserId) -> Resultat<()> {
+    let Err(e) = Box::pin(room.invite_user_by_id(id)).await else { return Ok(()) };
+    // Un refus du serveur (droits, déjà membre) reste un refus.
+    if e.as_client_api_error().is_some() {
+        return Err(e.into());
+    }
+    log::warn!("[Sion][matrix] historique non partagé avec {id} ({e}) : invitation simple");
+    let requete = invite_user::v3::Request::new(
+        room.room_id().to_owned(),
+        invite_user::v3::InvitationRecipient::UserId(invite_user::v3::InviteUserId::new(id.to_owned())),
+    );
+    Box::pin(room.client().send(requete).into_future()).await.map_err(matrix_sdk::Error::from)?;
+    Ok(())
 }
 
 /// Adhésion d'un compte lue auprès du serveur (`None` : jamais venu, ou
@@ -787,8 +826,7 @@ impl CoeurMatrix {
     async fn inviter_(&self, salon: &str, id: &str) -> Resultat<()> {
         let id = utilisateur(id)?;
         let salon = self.salon(salon).await?;
-        Box::pin(salon.invite_user_by_id(&id)).await?;
-        Ok(())
+        inviter_membre(&salon, &id).await
     }
 
     pub async fn expulser(&self, salon: &str, id: &str, raison: Option<&str>) -> Resultat<()> {
@@ -1174,7 +1212,7 @@ impl CoeurMatrix {
             .flatten()
             .is_some_and(|m| matches!(m.membership(), MembershipState::Join | MembershipState::Invite));
         if !present {
-            if let Err(e) = Box::pin(salon.invite_user_by_id(cible)).await {
+            if let Err(e) = inviter_membre(salon, cible).await {
                 log::warn!("[Sion][matrix] réinvitation de {cible} impossible : {e}");
             }
         }
@@ -1320,12 +1358,12 @@ impl CoeurMatrix {
     async fn forcer_entree_(&self, cible: &str, salon: &str) -> Resultat<()> {
         let id = utilisateur(cible)?;
         let room = self.salon(salon).await?;
-        let avant = adhesion_serveur(&room, &id).await;
+        let avant = presence_serveur(&room, &id).await;
         if avant == Some(MembershipState::Join) {
             return Ok(());
         }
         if room.join_rule() != Some(JoinRule::Public) && avant != Some(MembershipState::Invite) {
-            if let Err(e) = Box::pin(room.invite_user_by_id(&id)).await {
+            if let Err(e) = inviter_membre(&room, &id).await {
                 log::warn!("[Sion][admin] invitation de {cible} dans {salon} impossible : {e}");
             }
         }
@@ -1334,6 +1372,21 @@ impl CoeurMatrix {
             Some(MembershipState::Join) => Ok(()),
             _ => Err(Erreur::Autre(refus_robot(&reponse))),
         }
+    }
+
+    /// Prévient un compte tout juste validé, comme un poke : un message dans
+    /// sa conversation privée avec l'admin. Il y est ajouté d'office, car le
+    /// serveur ne pousse rien vers le téléphone pour une simple invitation.
+    pub async fn annoncer_validation(&self, cible: &str, texte: &str) -> Resultat<()> {
+        Box::pin(self.annoncer_validation_(cible, texte)).await
+    }
+
+    async fn annoncer_validation_(&self, cible: &str, texte: &str) -> Resultat<()> {
+        let mp = self.mp_avec(cible).await?;
+        self.forcer_entree(cible, &mp).await?;
+        let salon = self.salon(&mp).await?;
+        Box::pin(salon.send_raw("m.room.message", crate::envoi::validation(texte)).into_future()).await?;
+        Ok(())
     }
 
     /// Commande au robot d'administration (`sendAdminCommand`) : envoyée
@@ -1440,7 +1493,7 @@ impl CoeurMatrix {
                 }
             }
             if let Ok(u) = utilisateur(cible) {
-                if let Err(e) = Box::pin(salon.invite_user_by_id(&u)).await {
+                if let Err(e) = inviter_membre(&salon, &u).await {
                     log::warn!("[Sion][matrix] invitation de {cible} impossible : {e}");
                 }
             }
@@ -1452,6 +1505,14 @@ impl CoeurMatrix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adhesion_lue_pour_le_bon_compte_seulement() {
+        let ev = json!({ "state_key": "@lea:hs", "content": { "membership": "invite" } });
+        assert_eq!(adhesion_dans(&ev, "@lea:hs"), Some(MembershipState::Invite));
+        assert_eq!(adhesion_dans(&ev, "@leo:hs"), None);
+        assert_eq!(adhesion_dans(&json!({ "state_key": "@lea:hs", "content": {} }), "@lea:hs"), None);
+    }
 
     fn message(id: &str, expeditrice: &str, ts: i64, texte: &str) -> Value {
         json!({

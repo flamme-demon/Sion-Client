@@ -922,6 +922,12 @@ pub(crate) fn restoring_connexion(
     (restoring, restauration)
 }
 
+/// Une session qui passe à « Connecté » existait-elle déjà ? Oui si Sion la
+/// reprend au lancement ou retrouve le réseau ; non si l'on vient d'entrer.
+pub(crate) fn session_connue(reprise_avant: bool, session_avant: bool) -> bool {
+    reprise_avant || session_avant
+}
+
 /// Fin de `Action::Restore` : sans session reprise (profil vierge) le
 /// formulaire redevient actif. Avec session, `restoring` reste au `watch` :
 /// ses `Connexion`/`Connecte` peuvent arriver avant ou après cet événement.
@@ -1662,6 +1668,7 @@ impl SionApp {
                 // Inscription : les règles se cochent au fil de la frappe.
                 cx.notify();
             }),
+            cx.observe(&login.code, |_, _, cx| cx.notify()),
             cx.subscribe_in(&login.email, window, |this, _, event, window, cx| {
                 match event {
                     InputEvent::PressEnter { secondary: false, .. } => this.act(UiAction::RegisterNext, window, cx),
@@ -2279,11 +2286,16 @@ impl SionApp {
         if admin_form_response && matches!(&event, Event::Completed { .. }) {
             // Compte validé : l'invitation qu'il a utilisée n'est plus
             // proposée (celle de l'espace proposé, s'il a été coché).
-            if let Some(o) = self.overlay.as_ref().filter(|o| {
-                matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve")))
-            }) {
-                let user = o.target.clone();
-                if let Some(space) = self.admission_consumed_invite(&o.room) {
+            if let Some((user, space)) = self
+                .overlay
+                .as_ref()
+                .filter(|o| {
+                    matches!(o.kind, OverlayKind::Form(FormKind::AdminAccount("approve")))
+                })
+                .map(|o| (o.target.clone(), self.admission_consumed_invite(&o.room)))
+            {
+                self.admin_account_admitted(&user);
+                if let Some(space) = space {
                     self.invite_admitted(&space, &user);
                 }
             }
@@ -2755,6 +2767,8 @@ impl SionApp {
                 // `Event::RestoreFinished` qui rend le formulaire.
                 let login_avant = self.login_busy;
                 let deconnecte_avant = matches!(self.connection, EtatConnexion::Deconnecte);
+                let reprise_avant = self.restoring;
+                let session_avant = self.session_ouverte;
                 let (restoring, restauration) = restoring_connexion(
                     self.restoring,
                     login_avant,
@@ -2791,6 +2805,12 @@ impl SionApp {
                 }
                 if let EtatConnexion::Connecte { utilisateur, appareil, navigateur } = &state {
                     self.compte = Some((utilisateur.clone(), appareil.clone()));
+                    self.own_preferences(
+                        utilisateur,
+                        session_connue(reprise_avant, session_avant),
+                        window,
+                        cx,
+                    );
                     self.browser_account = *navigateur;
                     // Un compte peut attendre la validation d'un admin : la
                     // connexion lit son état avant d'ouvrir l'assistant.
@@ -2904,6 +2924,11 @@ impl SionApp {
                     self.image_requests.clear();
                     self.image_budget = Default::default();
                     self.overlay = None;
+                    // Jeton refusé à la reprise : les réglages attendent la
+                    // reconnexion, un autre compte les videra.
+                    if session_avant && !reprise_avant {
+                        self.forget_account_preferences(window, cx);
+                    }
                 }
                 if let EtatConnexion::Erreur { message } = &state {
                     // Une session existe : le bandeau porte l'erreur, pas le
@@ -4245,6 +4270,40 @@ impl SionApp {
     }
     fn persist(&self) {
         self.backend.save_preferences(&self.preferences);
+    }
+
+    /// Une session s'ouvre pour `user` : les réglages d'un autre compte sont
+    /// vidés. Le salon et le vocal « au démarrage » ne valent que pour une
+    /// session reprise (`connue`), pas pour qui vient de se connecter.
+    fn own_preferences(
+        &mut self,
+        user: &str,
+        connue: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preferences.account.as_deref().is_some_and(|account| account != user) {
+            self.forget_account_preferences(window, cx);
+        }
+        if !connue {
+            self.startup_room_applied = true;
+        }
+        if self.preferences.account.is_none() {
+            self.preferences.account = Some(user.to_owned());
+            self.persist();
+        }
+    }
+
+    fn forget_account_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preferences.forget_account();
+        self.thread_panel = Default::default();
+        self.reply = None;
+        self.edit = None;
+        self.composer.update(cx, |input, cx| input.set_value("", window, cx));
+        self.backend
+            .dispatch(Action::Shortcuts(self.preferences.clone()));
+        self.sync_voice_settings();
+        self.persist();
     }
     fn refresh_list(&mut self) {
         self.chat_rows = self.chat_groups(self.active_messages());
@@ -9366,6 +9425,8 @@ mod restore_finished_tests {
         restoring: bool,
         login_busy: bool,
         session_ouverte: bool,
+        /// `session_connue` au dernier changement d'état.
+        connue: bool,
     }
 
     impl Formulaire {
@@ -9377,12 +9438,14 @@ mod restore_finished_tests {
                 restoring: true,
                 login_busy: false,
                 session_ouverte: false,
+                connue: false,
             }
         }
 
         /// Branche `Event::Connection` de `SionApp::receive`.
         fn connexion(&mut self, state: EtatConnexion) {
             let deconnecte_avant = matches!(self.connection, EtatConnexion::Deconnecte);
+            self.connue = super::session_connue(self.restoring, self.session_ouverte);
             let (restoring, _) = restoring_connexion(
                 self.restoring,
                 self.login_busy,
@@ -9393,6 +9456,9 @@ mod restore_finished_tests {
             self.login_busy = matches!(state, EtatConnexion::Connexion);
             if matches!(state, EtatConnexion::Connecte { .. }) {
                 self.session_ouverte = true;
+            }
+            if matches!(state, EtatConnexion::Deconnecte) && !deconnecte_avant {
+                self.session_ouverte = false;
             }
             self.connection = state;
         }
@@ -9438,15 +9504,38 @@ mod restore_finished_tests {
         app.reprise_terminee(true);
         assert!(app.restoring);
         app.connexion(EtatConnexion::Connecte {
-            utilisateur: "@picsou:sion.test".into(),
+            utilisateur: "@alice:sion.test".into(),
             appareil: "GPUI".into(),
             navigateur: false,
         });
         assert!(!app.restoring);
         assert!(app.session_ouverte);
+        assert!(app.connue, "session reprise : le salon du démarrage s'applique");
         assert!(!app.occupe());
         // Arrivée tardive : ne rallume jamais le bouton.
         app.reprise_terminee(true);
         assert!(!app.occupe());
+    }
+
+    #[test]
+    fn une_nouvelle_connexion_ne_rejoint_pas_le_vocal_du_demarrage() {
+        let moi = || EtatConnexion::Connecte {
+            utilisateur: "@alice:sion.test".into(),
+            appareil: "GPUI".into(),
+            navigateur: false,
+        };
+        let mut app = Formulaire::vierge();
+        app.connexion(EtatConnexion::Deconnecte);
+        app.connexion(EtatConnexion::Connexion);
+        app.connexion(moi());
+        // Coupure et retour du réseau : toujours la même session.
+        app.connexion(EtatConnexion::Erreur { message: "réseau".into() });
+        app.connexion(moi());
+        assert!(app.connue);
+        // Déconnexion, puis entrée par QR, page ou mot de passe.
+        app.connexion(EtatConnexion::Deconnecte);
+        app.connexion(EtatConnexion::Connexion);
+        app.connexion(moi());
+        assert!(!app.connue);
     }
 }

@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-CONTINUWUITY = os.environ.get("SION_BANC_CONTINUWUITY", "forgejo.ellis.link/continuwuation/continuwuity:latest")
+CONTINUWUITY = os.environ.get("SION_BANC_CONTINUWUITY", "forgejo.ellis.link/continuwuation/continuwuity:v26.11.1")  # celle de sionchat.fr
 SYNAPSE = os.environ.get("SION_BANC_SYNAPSE", "matrixdotorg/synapse:latest")
 PORTS = {"cw": 6181, "mail": 6182, "captcha": 6183, "outils": 6184, "smtp": 6185}
 
@@ -91,6 +91,9 @@ def naviguer(adresse, saisies):
             continue
         if "Thanks!" in page or "You may now close this window" in page:
             print("captcha passé")
+            return
+        if "return to your device" in page:
+            print("autre appareil accepté")
             return
         formulaire = next((f for f in lecteur.formulaires if set(f["champs"]) & set(saisies)), None) or (lecteur.formulaires or [None])[0]
         if statut >= 400 or not formulaire:

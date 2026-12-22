@@ -71,6 +71,13 @@ def exercise(window, process, log, destination):
     rows = [f"message-formatted-{index}" for index in range(5)]
     geometry = complete(*rows, "chat", "chat-message-list")
 
+    # Le fil s'ouvre en bas : le premier message peut être hors de vue, et sa
+    # pastille n'est lisible à la capture qu'une fois remontée.
+    x, y, width, height = geometry["chat-message-list"]
+    f.point(x + width / 2, y + height / 2)
+    f.xdo("click", "--repeat", 20, "--delay", 20, 4)
+    time.sleep(.6)
+
     # 1. Mention Element : pastille dans la bulle du message 0. La clé porte
     #    l'index du segment (le texte qui précède la mention en occupe un).
     geometry = complete("bubble-formatted-0")

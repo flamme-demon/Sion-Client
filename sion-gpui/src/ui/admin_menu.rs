@@ -1435,6 +1435,14 @@ impl SionApp {
         }
         true
     }
+    /// Compte admis : il quitte « à valider » tout de suite, sans attendre la
+    /// relecture de tous les comptes, qui prend plusieurs secondes.
+    pub(super) fn admin_account_admitted(&mut self, user: &str) {
+        if let Some(account) = self.admin.accounts.iter_mut().find(|a| a["id"] == user) {
+            account["suspended"] = json!(false);
+            account["isolated"] = json!(false);
+        }
+    }
     pub(super) fn admin_refresh(&mut self) {
         for r in [AdminRead::Stats, AdminRead::Accounts, AdminRead::Health] {
             self.admin_read(r);
@@ -2636,8 +2644,26 @@ impl SionApp {
         let admission = approve.then(|| self.admission_submit()).flatten();
         let footer = div()
             .flex()
+            .items_center()
             .justify_end()
             .gap(px(8.))
+            .when(approve && busy, |d| {
+                // Un salon après l'autre : plusieurs secondes pour un espace.
+                d.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(gpui_component::spinner::Spinner::new().color(p.accent))
+                        .child(t("gpui.admission.running"))
+                        .child(self.record_bounds("admin-approve-running")),
+                )
+            })
             .child(
                 self.admin_button(
                     "admin-form-cancel",

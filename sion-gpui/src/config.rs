@@ -281,6 +281,8 @@ pub struct Preferences {
     /// aux salons jamais ouverts : ce qui est arrivé depuis compte comme non lu.
     #[serde(default)]
     pub last_seen_at: i64,
+    /// Compte auquel appartiennent les réglages que vide `forget_account`.
+    pub account: Option<String>,
 }
 
 impl Default for Preferences {
@@ -385,11 +387,44 @@ impl Default for Preferences {
             read_markers: BTreeMap::new(),
             call_witnesses: Vec::new(),
             last_seen_at: 0,
+            account: None,
         }
     }
 }
 
 impl Preferences {
+    /// Compte quitté : rien de ce qui le suit (salon et vocal du démarrage,
+    /// brouillons, repères de lecture, favoris, volumes par personne) ne passe
+    /// au suivant. Les réglages de l'appareil restent.
+    pub fn forget_account(&mut self) {
+        let neuves = Self::default();
+        self.default_channel = neuves.default_channel;
+        self.auto_join_voice = neuves.auto_join_voice;
+        self.active_room = neuves.active_room;
+        self.active_space = neuves.active_space;
+        self.drafts = neuves.drafts;
+        self.draft_files = neuves.draft_files;
+        self.knocked = neuves.knocked;
+        self.announced_invites = neuves.announced_invites;
+        self.participant_volumes = neuves.participant_volumes;
+        self.share_volumes = neuves.share_volumes;
+        self.board_shortcuts = neuves.board_shortcuts;
+        self.board_categories = neuves.board_categories;
+        self.board_top = neuves.board_top;
+        self.sound_favorites = neuves.sound_favorites;
+        self.meme_favorites = neuves.meme_favorites;
+        self.sound_counts = neuves.sound_counts;
+        self.meme_counts = neuves.meme_counts;
+        self.recent_emojis = neuves.recent_emojis;
+        self.emoji_counts = neuves.emoji_counts;
+        self.thread_read_markers = neuves.thread_read_markers;
+        self.thread_follow = neuves.thread_follow;
+        self.read_markers = neuves.read_markers;
+        self.call_witnesses = neuves.call_witnesses;
+        self.last_seen_at = neuves.last_seen_at;
+        self.account = neuves.account;
+    }
+
     pub fn asr_preset(path: &str) -> Option<&'static str> {
         [
             ("whisper-base", "whisper-base"),
@@ -736,6 +771,46 @@ mod tests {
         assert!(!saved.global_shortcuts);
         assert_eq!(saved.mute_shortcut, "f8");
         assert_eq!(saved.deafen_shortcut, "f9");
+    }
+
+    #[test]
+    fn un_compte_quitte_ne_laisse_que_les_reglages_de_l_appareil() {
+        let mut p = Preferences::default();
+        // Réglages de l'appareil : ils restent.
+        p.theme_id = "sion-light".into();
+        p.language = "fr".into();
+        p.input_device = "casque".into();
+        p.join_muted = true;
+        p.mute_shortcut = "f7".into();
+        p.sidebar_width = 300.;
+        let appareil = serde_json::to_value(&p).unwrap();
+        // Tout ce qui nomme un salon, une personne ou un message du compte.
+        p.account = Some("@ancien:sion.test".into());
+        p.default_channel = "!vocal:sion.test".into();
+        p.auto_join_voice = true;
+        p.active_room = Some("!vocal:sion.test".into());
+        p.active_space = Some("!espace:sion.test".into());
+        p.drafts.insert("!vocal:sion.test".into(), "secret".into());
+        p.knocked.push("!porte:sion.test".into());
+        p.announced_invites.push("!espace:sion.test".into());
+        p.participant_volumes
+            .insert("@ami:sion.test".into(), ParticipantVolume::default());
+        p.share_volumes
+            .insert("@ami:sion.test".into(), ParticipantVolume::default());
+        p.board_shortcuts.push(BoardShortcut::default());
+        p.sound_favorites.push("$son".into());
+        p.meme_favorites.push("$meme".into());
+        p.sound_counts.insert("$son".into(), 3);
+        p.meme_counts.insert("$meme".into(), 2);
+        p.board_categories = ["Films".into(), "Chats".into()];
+        p.board_top = [true; 2];
+        p.remember_emoji("🐣");
+        p.read_markers.insert("!vocal:sion.test".into(), 12);
+        p.thread_read_markers.insert("$fil".into(), 12);
+        p.thread_follow.insert("$fil".into(), true);
+        p.last_seen_at = 12;
+        p.forget_account();
+        assert_eq!(serde_json::to_value(&p).unwrap(), appareil);
     }
 
     #[test]

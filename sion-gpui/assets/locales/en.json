@@ -1346,6 +1346,8 @@
       "admitSuggested": "Suggested: an invitation for this space was just used."
     },
     "admission": {
+      "running": "Approving and adding to channels…",
+      "approvedMessage": "Your account is approved, welcome to Sion!",
       "title": "Admit an account",
       "spaces": "Spaces to admit them to",
       "several": "You can pick several",

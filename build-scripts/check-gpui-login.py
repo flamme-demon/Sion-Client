@@ -2,7 +2,7 @@
 """Check the entry screens: the server first, then only what it asks for.
 
 Run with run-gpui-headless.py, optionally naming scenarios (signin, doors,
-account, waiting, english): each owns its window and profile, so they can run
+account, waiting, english, qr): each owns its window and profile, so they can run
 side by side. Servers and accounts are preview fixtures (`preview_entries` in
 login.rs): no network, no real account.
 """
@@ -321,10 +321,69 @@ def english(window, process, log, destination):
     print("OK English: choice, account, language menu", flush=True)
 
 
+def qr(window, process, log, destination):
+    """Ordinateur connecté en scannant son QR code avec un téléphone."""
+    f = feedback.Fixture(window, process, log, destination)
+    status, state, fields, layout, type_into, press, inside = helpers(f, window)
+    choose_server(f, state, layout, type_into, "ecole.test", ["fournisseur"])
+    f.wait(lambda: all(k in layout() for k in ("login-qr", "login-server", "login-password", "login")), "QR button missing")
+    assert f.bounds("login-qr")[1] < f.bounds("login-server")[1] < f.bounds("login")[1], "The QR button must come first"
+    f.capture("qr-sign-in")
+
+    # QR affiché, puis abandon : le formulaire revient tel quel.
+    press("login-qr", lambda: state()["step"] == "qr", "The QR code did not show")
+    f.wait(lambda: "login-qr-image" in layout() and "login-qr-steps" in layout(), "QR code or steps missing")
+    size = f.bounds("login-qr-image")
+    assert abs(size[2] - size[3]) <= 1 and size[2] >= 240, size
+    time.sleep(.3)
+    f.capture("qr-scan")
+    press("login-cancel", lambda: state()["step"] == "server", "Cancel did not bring the form back")
+    assert state()["error"] is None, state()
+    time.sleep(2.6)
+    assert state()["step"] == "server", "A cancelled QR code came back"
+
+    # Code faux : refusé sous le bouton, et on peut recommencer.
+    def scanned():
+        press("login-qr", lambda: state()["step"] in ("qr", "qr-code"), "The QR code did not show again")
+        f.wait(lambda: state()["step"] == "qr-code" and "login-qr-code" in layout(), "The code is not asked")
+
+    scanned()
+    f.key("4")
+    f.key("Return")
+    time.sleep(.3)
+    assert state()["step"] == "qr-code", "One digit was enough"
+    f.key("BackSpace")
+    f.key("0")
+    f.key("0")
+    press("login-qr-send", lambda: state()["error"], "A wrong code says nothing")
+    assert state()["step"] == "server" and "M_SION" not in state()["error"], state()
+    f.wait(lambda: "login-error" in layout() and f.bounds("login-error")[1] < f.bounds("login-server")[1], "The refusal is not under the QR button")
+    time.sleep(.3)
+    f.capture("qr-refused")
+
+    # Bon code, autorisation, clés, arrivée ; l'espace attend un clic.
+    scanned()
+    f.key("4")
+    f.key("7")
+    time.sleep(.3)
+    f.capture("qr-code")
+    f.key("Return")
+    f.wait(lambda: state()["step"] == "qr-allow", "The authorisation is not announced")
+    time.sleep(.3)
+    f.capture("qr-allow")
+    f.wait(lambda: state()["step"] == "qr-keys", "The keys are not announced")
+    f.wait(lambda: state()["step"] == "qr-arrived" and "login-qr-open" in layout(), "The arrival is not announced")
+    time.sleep(.3)
+    f.capture("qr-arrived")
+    press("login-qr-open", lambda: state()["step"] == "server", "Open Sion does nothing")
+    f.wait(lambda: "login-form" not in layout(), "The space did not open")
+    print("OK QR: scan, cancel, wrong code, right code, authorisation, arrival", flush=True)
+
+
 if __name__ == "__main__":
     assert os.environ.get("SION_GPUI_HEADLESS") == "1", "Use run-gpui-headless.py"
     binary = ROOT / "src-tauri/target/debug/sion-gpui"
-    scenarios = {"signin": signin, "doors": doors, "account": account, "waiting": waiting, "english": english}
+    scenarios = {"signin": signin, "doors": doors, "account": account, "waiting": waiting, "english": english, "qr": qr}
     for name in sys.argv[1:] or scenarios:
         destination = ROOT / "sion-gpui/artifacts/entry" / name
         destination.mkdir(parents=True, exist_ok=True)

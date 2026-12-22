@@ -313,6 +313,11 @@ pub enum Action {
         server: String,
         entry: sion_matrix::EntreeNavigateur,
     },
+    /// Connexion autorisée par un téléphone qui scanne notre QR code. Les
+    /// serveurs ne servent que de point de rencontre, essayés dans l'ordre.
+    EnterByQr {
+        servers: Vec<String>,
+    },
     /// Compte créé dans le navigateur : a-t-il déjà sa clé de récupération ?
     CheckNewAccount,
     /// Règles de mot de passe du serveur de la session.
@@ -1295,6 +1300,13 @@ impl Backend {
         self.core.annuler_entree();
     }
 
+    /// Code lu sur le téléphone. Hors de la file d'actions, que la connexion
+    /// occupe ; un code faux la fait échouer.
+    pub fn send_qr_code(&self, code: String) {
+        let core = self.core.clone();
+        self.runtime.spawn(async move { core.envoyer_code_qr(&code).await });
+    }
+
     pub fn resend_mail(&self) {
         self.core.renvoyer_courriel();
     }
@@ -2050,6 +2062,11 @@ impl Backend {
                     texte: t("entry.returnText").to_owned(),
                 };
                 self.core.entrer_par_navigateur(&server, entry, back).await?;
+                self.server_previews.reset();
+            }
+            Action::EnterByQr { servers } => {
+                let _guard = self.authentication.lock().await;
+                self.core.entrer_par_qr(&servers).await?;
                 self.server_previews.reset();
             }
             Action::AccountPage { action, .. } => {

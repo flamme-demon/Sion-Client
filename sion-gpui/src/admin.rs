@@ -649,6 +649,17 @@ impl Backend {
                         failures.push(format!("{room} : {error}"));
                     }
                 }
+                // Comme un poke : le téléphone du nouveau membre est prévenu,
+                // même Sion fermé. Les salons sont déjà là quand il l'ouvre.
+                if action == "approve" {
+                    if let Err(error) = self
+                        .core
+                        .annoncer_validation(user, t("gpui.admission.approvedMessage"))
+                        .await
+                    {
+                        log::warn!("[Sion][admin] {user} pas prévenu de sa validation : {error}");
+                    }
+                }
                 t("gpui.ui.account_updated").to_owned()
             }
             "deactivate" => {

@@ -62,6 +62,7 @@ pub struct CoeurMatrix {
     pub(crate) sion: Arc<Sion>,
     /// Entrée en attente d'une personne (navigateur, e-mail) : `entree.rs`.
     pub(crate) passage: Passage,
+    pub(crate) autorisation: crate::connexion_qr::Autorisation,
     /// Boucle de synchro : elle tient les magasins SQLite ouverts, elle doit
     /// donc s'arrêter AVANT tout effacement ou nouvelle connexion.
     synchro: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -89,6 +90,9 @@ fn reglages_chiffrement() -> EncryptionSettings {
 
 /// Essais de lecture du trousseau à la reprise, deux secondes d'écart.
 const ESSAIS_COFFRE: u32 = 5;
+
+/// Temps laissé aux magasins fermés pour rendre leurs fichiers.
+const ATTENTE_MAGASINS: Duration = Duration::from_secs(5);
 
 fn synchro_immediate() -> SyncSettings {
     synchro::reglages(Duration::ZERO)
@@ -136,6 +140,7 @@ impl CoeurMatrix {
             confiance: Confiance::nouvelle(),
             sion: Sion::nouveau(),
             passage: Passage::default(),
+            autorisation: Default::default(),
             voix: Voix::nouvelle(),
             synchro: std::sync::Mutex::new(None),
             observateurs: std::sync::Mutex::new(None),
@@ -443,13 +448,34 @@ impl CoeurMatrix {
         // Nouvelle session : la détection MSC4140 est à refaire (autre serveur).
         self.voix.oublier_differe().await;
         let mut garde = self.client.lock().await;
-        drop(garde.take()); // Release SQLite handles before deleting the stores.
-        session::effacer(&self.dossier, &*self.coffre)?;
+        let ancien = garde.take();
+        self.effacer_session(ancien).await?;
         self.salons.send_replace(Vec::new());
         self.fils.vider();
         self.confiance.oublier();
         self.sion.oublier();
         Ok(garde)
+    }
+
+    /// Efface la session de cet appareil : secrets, fichier et magasins.
+    ///
+    /// Windows refuse d'effacer un fichier ouvert (Linux l'accepte), et une
+    /// lecture lancée par l'interface peut garder l'ancien client un moment :
+    /// ses magasins sont donc fermés d'autorité. Leurs dernières connexions se
+    /// ferment en arrière-plan, d'où les essais répétés.
+    async fn effacer_session(&self, client: Option<Client>) -> Resultat<()> {
+        if let Some(client) = client {
+            if let Err(e) = Box::pin(client.pause()).await {
+                log::warn!("[Sion][matrix] fermeture des magasins incomplète : {e}");
+            }
+        }
+        let limite = tokio::time::Instant::now() + ATTENTE_MAGASINS;
+        loop {
+            match session::effacer(&self.dossier, &*self.coffre) {
+                Err(_) if tokio::time::Instant::now() < limite => tokio::time::sleep(Duration::from_millis(50)).await,
+                fin => return fin,
+            }
+        }
     }
 
     async fn ouvrir_session(&self, client: &Client, phrase: String) -> Resultat<()> {
@@ -461,11 +487,22 @@ impl CoeurMatrix {
 
     /// Fin d'une connexion par le navigateur, le code d'autorisation reçu.
     pub(crate) async fn ouvrir_session_oauth(&self, client: Client, retour: matrix_sdk::reqwest::Url, phrase: String) -> Resultat<()> {
+        self.finir_session_oauth(client, Some(retour), phrase).await
+    }
+
+    /// Fin d'une connexion autorisée par un autre appareil : les jetons sont là.
+    pub(crate) async fn ouvrir_session_autorisee(&self, client: Client, phrase: String) -> Resultat<()> {
+        self.finir_session_oauth(client, None, phrase).await
+    }
+
+    async fn finir_session_oauth(&self, client: Client, retour: Option<matrix_sdk::reqwest::Url>, phrase: String) -> Resultat<()> {
         let mut garde = self.client.lock().await;
         self.etat.send_replace(EtatConnexion::Connexion);
         let mut client_connecte: Option<Client> = None;
         let resultat = async {
-            client.oauth().finish_login(retour.into()).await?;
+            if let Some(retour) = retour {
+                client.oauth().finish_login(retour.into()).await?;
+            }
             client_connecte = Some(client.clone());
             // Le serveur nomme l'appareil d'après l'application ; ce nom-ci dit
             // laquelle. Certains serveurs le refusent, sans conséquence.
@@ -480,13 +517,15 @@ impl CoeurMatrix {
     }
 
     /// Connexion abandonnée ou refusée : rien n'en reste sur le disque.
-    pub(crate) fn abandonner_connexion(&self, e: &Erreur) -> Resultat<()> {
-        session::effacer(&self.dossier, &*self.coffre)?;
+    /// `client` : celui qui avait été ouvert pour elle.
+    pub(crate) async fn abandonner_connexion(&self, client: Option<Client>, e: &Erreur) {
+        if let Err(e) = self.effacer_session(client).await {
+            log::error!("[Sion][matrix] restes d'une connexion abandonnée non effacés : {e}");
+        }
         self.etat.send_replace(match e {
             Erreur::Annulee => EtatConnexion::Deconnecte,
             e => EtatConnexion::Erreur { message: e.to_string() },
         });
-        Ok(())
     }
 
     async fn conclure(&self, garde: &mut Option<Client>, client_connecte: Option<Client>, resultat: Resultat<Client>) -> Resultat<()> {
@@ -504,10 +543,10 @@ impl CoeurMatrix {
             }
             Err(e) => {
                 // If setup fails after sign-in, remove the orphaned server-side device.
-                if let Some(client) = client_connecte {
+                if let Some(client) = &client_connecte {
                     let _ = client.logout().await;
                 }
-                let _ = self.abandonner_connexion(&e);
+                self.abandonner_connexion(client_connecte, &e).await;
                 Err(e)
             }
         }
@@ -573,8 +612,7 @@ impl CoeurMatrix {
                 || matches!(jetons.try_recv(), Ok(SessionChange::UnknownToken(_))) =>
             {
                 log::warn!("[Sion][matrix] jeton révoqué : session abandonnée");
-                drop(client);
-                session::effacer(&self.dossier, &*self.coffre)?;
+                self.effacer_session(Some(client)).await?;
                 self.etat.send_replace(EtatConnexion::Deconnecte);
                 Ok(false)
             }
@@ -596,24 +634,28 @@ impl CoeurMatrix {
         let _magasins = self.passage.magasins.lock().await;
         self.quitter_voix().await;
         self.arreter_synchro().await;
-        let mut garde = self.client.lock().await;
-        if let Some(client) = garde.take() {
+        let client = self.client.lock().await.take();
+        if let Some(client) = &client {
             if let Err(e) = client.logout().await {
                 log::warn!("[Sion][matrix] déconnexion côté serveur impossible : {e}");
             }
         }
-        drop(garde);
-        self.oublier_session_locale()
+        self.oublier_session_locale(client).await;
+        Ok(())
     }
 
-    fn oublier_session_locale(&self) -> Resultat<()> {
-        session::effacer(&self.dossier, &*self.coffre)?;
+    /// La session est finie côté serveur : l'écran de connexion revient quoi
+    /// qu'il arrive. Un magasin resté sur le disque est illisible (sa phrase de
+    /// passe est effacée d'abord) et la connexion suivante l'effacera.
+    async fn oublier_session_locale(&self, client: Option<Client>) {
+        if let Err(e) = self.effacer_session(client).await {
+            log::error!("[Sion][matrix] magasins de l'ancienne session non effacés : {e}");
+        }
         self.salons.send_replace(Vec::new());
         self.fils.vider();
         self.confiance.oublier();
         self.sion.oublier();
         self.etat.send_replace(EtatConnexion::Deconnecte);
-        Ok(())
     }
 
     /// Suppression DÉFINITIVE du compte (désactivation Matrix), authentifiée
@@ -655,8 +697,9 @@ impl CoeurMatrix {
         log::info!("[Sion][matrix] compte {moi} supprimé (effacement des messages : {effacer})");
         self.quitter_voix().await;
         self.arreter_synchro().await;
-        *self.client.lock().await = None;
-        self.oublier_session_locale()
+        let client = self.client.lock().await.take();
+        self.oublier_session_locale(client).await;
+        Ok(())
     }
 }
 

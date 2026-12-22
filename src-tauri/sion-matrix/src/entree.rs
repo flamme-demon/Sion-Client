@@ -306,7 +306,7 @@ fn demande_un_captcha(suites: &Value) -> bool {
 }
 
 /// Seule une page web s'ouvre depuis une adresse donnée par un serveur.
-fn adresse_web(texte: &str) -> Option<Url> {
+pub(crate) fn adresse_web(texte: &str) -> Option<Url> {
     Url::parse(texte).ok().filter(|url| matches!(url.scheme(), "https" | "http") && url.host_str().is_some())
 }
 
@@ -776,6 +776,15 @@ pub enum SuiviEntree {
     Page { url: String, motif: MotifPage },
     /// Lien envoyé ; `envois` compte l'original et les renvois.
     Courriel { adresse: String, envois: u32 },
+    /// QR code à scanner avec un téléphone déjà connecté (`connexion_qr`).
+    Qr { octets: Vec<u8> },
+    /// Scanné : le code à deux chiffres du téléphone est attendu.
+    QrCode,
+    /// La personne accepte sur la page ouverte par le téléphone, qui peut
+    /// montrer ce `code` : il doit être le même.
+    QrAutorisation { code: String },
+    /// Accepté : session et clés arrivent.
+    QrFinalisation,
 }
 
 struct RetourAttendu {
@@ -794,6 +803,8 @@ pub(crate) struct Passage {
     /// Tenu tant qu'une page OAuth attend : son client a déjà ouvert les
     /// magasins SQLite, qu'une autre connexion devra effacer.
     pub(crate) magasins: Mutex<()>,
+    /// Attend le code lu sur le téléphone (`connexion_qr`).
+    pub(crate) code_qr: std::sync::Mutex<Option<matrix_sdk::authentication::oauth::qrcode::CheckCodeSender>>,
 }
 
 impl Passage {
@@ -803,12 +814,16 @@ impl Passage {
         reception
     }
 
+    pub(crate) fn suivre(&self, etape: SuiviEntree) {
+        self.suivi.send_replace(etape);
+    }
+
     pub(crate) fn annuler(&self) {
         self.annulations.send_modify(|n| *n += 1);
     }
 
     /// Mène `travail`, sauf annulation ou abandon par la personne.
-    async fn annulable<T>(&self, travail: impl Future<Output = Resultat<T>>) -> Resultat<T> {
+    pub(crate) async fn annulable<T>(&self, travail: impl Future<Output = Resultat<T>>) -> Resultat<T> {
         let mut annulations = self.annulations.subscribe();
         // Un renvoi demandé pendant un essai précédent ne vaut plus.
         let _ = futures_util::FutureExt::now_or_never(self.renvois.notified());
@@ -944,11 +959,11 @@ async fn ecouter_retour(chemin: String, page: String, envoi: oneshot::Sender<Str
 
 /// Présentation de Sion à un serveur OAuth. L'adresse locale s'annonce sans
 /// port : le vrai, tiré à chaque fois, est accepté à l'usage (RFC 8252).
-fn presentation_client(retour: Url) -> Resultat<Raw<ClientMetadata>> {
+pub(crate) fn presentation_client(entrees: Vec<OAuthGrantType>) -> Resultat<Raw<ClientMetadata>> {
     let accueil = Url::parse(PAGE_CLIENT).map_err(|e| Erreur::Autre(e.to_string()))?;
     let mut client = ClientMetadata::new(
         ApplicationType::Native,
-        vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![retour] }],
+        entrees,
         Localized::new(accueil, []),
     );
     client.client_name = Some(Localized::new("Sion".to_owned(), []));
@@ -1137,13 +1152,14 @@ impl CoeurMatrix {
         let _magasins = self.passage.magasins.lock().await;
         drop(self.repartir_a_neuf().await?);
         let phrase = session::phrase_aleatoire()?;
+        let mut ouvert: Option<Client> = None;
         let attente = async {
-            let client = self.construire_oauth(serveur, &phrase).await?;
+            let client = ouvert.insert(self.construire_oauth(serveur, &phrase).await?).clone();
             let (adresse, reception, _ecoute) = self.preparer_retour(retour, None).await?;
             let mut annoncee = adresse.clone();
             // Refusé seulement par les adresses sans hôte, qui n'ont pas de port.
             let _ = annoncee.set_port(None);
-            let mut page = client.oauth().login(adresse, None, Some(presentation_client(annoncee)?.into()), None);
+            let mut page = client.oauth().login(adresse, None, Some(presentation_client(vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![annoncee] }])?.into()), None);
             if creer {
                 page = page.prompt(vec![Prompt::Create]);
             }
@@ -1154,7 +1170,7 @@ impl CoeurMatrix {
         match self.passage.annulable(attente).await {
             Ok((client, retour)) => self.ouvrir_session_oauth(client, retour, phrase).await,
             Err(e) => {
-                self.abandonner_connexion(&e)?;
+                self.abandonner_connexion(ouvert, &e).await;
                 Err(e)
             }
         }
@@ -1631,7 +1647,7 @@ mod tests {
 
     #[test]
     fn sion_se_presente_sans_port_et_avec_sa_page() {
-        let v: Value = serde_json::from_str(presentation_client(Url::parse("http://127.0.0.1/").unwrap()).unwrap().json().get()).unwrap();
+        let v: Value = serde_json::from_str(presentation_client(vec![OAuthGrantType::AuthorizationCode { redirect_uris: vec![Url::parse("http://127.0.0.1/").unwrap()] }]).unwrap().json().get()).unwrap();
         assert_eq!(v["redirect_uris"], json!(["http://127.0.0.1/"]));
         assert_eq!(v["client_uri"], PAGE_CLIENT);
         assert_eq!(v["application_type"], "native");

@@ -68,6 +68,9 @@ impl AssetSource for Assets {
             "sion/smartphone.svg" => {
                 "<rect x='6' y='2' width='12' height='20' rx='2'/><path d='M11 18h2'/>"
             }
+            "sion/qr-code.svg" => {
+                "<rect x='3' y='3' width='6' height='6' rx='1'/><rect x='15' y='3' width='6' height='6' rx='1'/><rect x='3' y='15' width='6' height='6' rx='1'/><path d='M13 3v6h-1M3 12h6v1M12 12h3v3M21 12v3h-2M12 18v3h3v-2M18 18h3v3h-2'/>"
+            }
             "sion/image.svg" => {
                 "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8.5' cy='8.5' r='1.5'/><path d='m21 15-5-5L5 21'/>"
             }

@@ -1346,6 +1346,8 @@
       "admitSuggested": "Proposé : une invitation pour cet espace vient de servir."
     },
     "admission": {
+      "running": "Validation et ajout aux salons…",
+      "approvedMessage": "Ton compte est validé, bienvenue sur Sion !",
       "title": "Admettre un compte",
       "spaces": "Espaces où l'admettre",
       "several": "Plusieurs possibles",

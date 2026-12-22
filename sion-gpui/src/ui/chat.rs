@@ -939,11 +939,11 @@ impl SionApp {
     /// messages n'y échappent pas.
     pub(super) fn chat_avatar_slot(
         &mut self,
-        key: &str,
-        url: Option<&str>,
-        name: &str,
+        message: &Message,
         grouped: bool,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        let key = &message.id;
         let mut slot = div().relative().w(px(36.)).flex_shrink_0();
         if self.preview_mode {
             slot = slot.child(self.record_bounds(&format!("slot-avatar-{key}")));
@@ -954,8 +954,17 @@ impl SionApp {
         if self.preview_mode {
             slot = slot.child(self.record_bounds(&format!("avatar-{key}")));
         }
-        slot.child(self.avatar_tile(url, name, 36., true))
-            .into_any_element()
+        let avatar = message.avatar_url.as_deref();
+        slot = slot.child(self.avatar_tile(avatar, &message.user, 36., true));
+        self.opens_profile(
+            format!("avatar-{key}"),
+            slot,
+            &message.sender_id,
+            &message.user,
+            avatar,
+            cx,
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_chat_message(
@@ -1053,7 +1062,16 @@ impl SionApp {
             .flex_col()
             .when(mine, |d| d.items_end())
             .when(!mine, |d| d.items_start())
-            .when(!grouped, |d| d.child(author))
+            .when(!grouped, |d| {
+                d.child(self.opens_profile(
+                    format!("author-{}", message.id),
+                    author,
+                    &message.sender_id,
+                    &message.user,
+                    message.avatar_url.as_deref(),
+                    cx,
+                ))
+            })
             .when(self.preview_mode, |d| {
                 d.relative()
                     .child(self.record_bounds(&format!("message-body-{}", message.id)))
@@ -1639,21 +1657,11 @@ impl SionApp {
                     .min_h_0()
                     .when(mine, |d| d.justify_end())
                     .when(!mine, |d| {
-                        d.child(self.chat_avatar_slot(
-                            &message.id,
-                            message.avatar_url.as_deref(),
-                            &message.user,
-                            grouped,
-                        ))
+                        d.child(self.chat_avatar_slot(&message, grouped, cx))
                     })
                     .child(body)
                     .when(mine, |d| {
-                        d.child(self.chat_avatar_slot(
-                            &message.id,
-                            message.avatar_url.as_deref(),
-                            &message.user,
-                            grouped,
-                        ))
+                        d.child(self.chat_avatar_slot(&message, grouped, cx))
                     }),
             )
             .children(readers);

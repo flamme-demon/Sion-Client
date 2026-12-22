@@ -121,6 +121,50 @@ impl SionApp {
         cx.notify();
     }
 
+    /// Rend un élément du fil (avatar, nom de l'auteur, mention) cliquable :
+    /// un clic, gauche ou droit, ouvre la carte de profil de la personne au
+    /// lieu du menu du message. Sous une fenêtre, l'aperçu d'un message garde
+    /// son propre menu.
+    pub(super) fn opens_profile(
+        &self,
+        id: String,
+        element: Div,
+        user: &str,
+        name: &str,
+        avatar: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (user, name, avatar) = (user.to_owned(), name.to_owned(), avatar.map(str::to_owned));
+        let open = move |this: &mut Self, position, window: &mut Window, cx: &mut Context<Self>| {
+            if user.is_empty() || this.blocking_overlay() {
+                return;
+            }
+            let room = this.preferences.active_room.clone().unwrap_or_default();
+            // La photo à jour du salon, sinon celle du message.
+            let avatar = this
+                .details
+                .get(&room)
+                .and_then(|details| details.membres.iter().find(|m| m.user_id == user))
+                .and_then(|member| member.avatar_url.clone())
+                .or_else(|| avatar.clone());
+            this.open_member_menu(user.clone(), name.clone(), avatar, room, position, window, cx);
+            cx.stop_propagation();
+        };
+        let right = open.clone();
+        element
+            .id(SharedString::from(id))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    right(this, event.position, window, cx)
+                }),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                open(this, event.position(), window, cx)
+            }))
+    }
+
     pub(super) fn apply_member_volumes(&mut self) {
         self.persist();
         #[cfg(feature = "native-voice")]

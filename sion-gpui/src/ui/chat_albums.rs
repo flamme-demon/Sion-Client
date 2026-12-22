@@ -286,7 +286,14 @@ impl SionApp {
                     .relative()
                     .child(self.record_bounds(&format!("author-{}", first.id)));
             }
-            body = body.child(author);
+            body = body.child(self.opens_profile(
+                format!("author-{}", first.id),
+                author,
+                &first.sender_id,
+                &first.user,
+                first.avatar_url.as_deref(),
+                cx,
+            ));
         }
         // Conversation : le nom du fil au-dessus, comme pour une bulle.
         if let Some(thread) = first
@@ -306,21 +313,11 @@ impl SionApp {
             .gap_2()
             .when(mine, |d| d.justify_end())
             .when(!mine, |d| {
-                d.child(self.chat_avatar_slot(
-                    &first.id,
-                    first.avatar_url.as_deref(),
-                    &first.user,
-                    grouped,
-                ))
+                d.child(self.chat_avatar_slot(first, grouped, cx))
             })
             .child(body)
             .when(mine, |d| {
-                d.child(self.chat_avatar_slot(
-                    &first.id,
-                    first.avatar_url.as_deref(),
-                    &first.user,
-                    grouped,
-                ))
+                d.child(self.chat_avatar_slot(first, grouped, cx))
             });
         div()
             .id(SharedString::from(format!("message-{}", first.id)))

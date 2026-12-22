@@ -131,6 +131,8 @@ impl SionApp {
         let wide = f32::from(window.viewport_size().width) >= WIDE;
         let content = if self.login.pending.is_some() {
             self.approval_rows(cx)
+        } else if self.login.qr.is_some() {
+            self.qr_rows(cx)
         } else if self.login.progress != SuiviEntree::Repos {
             self.waiting_rows(cx)
         } else if !self.register {
@@ -255,7 +257,7 @@ impl SionApp {
         div().relative().flex_shrink_0().child(field).child(self.record_bounds("login-language")).into_any_element()
     }
 
-    fn entry_title(&self, title: &str, subtitle: Option<&str>) -> AnyElement {
+    pub(super) fn entry_title(&self, title: &str, subtitle: Option<&str>) -> AnyElement {
         div()
             .flex()
             .flex_col()
@@ -353,7 +355,7 @@ impl SionApp {
 
     /// Bouton principal, en pilule. Inactif, il ne réagit plus et se fond
     /// dans l'écran.
-    fn entry_button(&self, id: &'static str, label: &str, action: UiAction, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn entry_button(&self, id: &'static str, label: &str, action: UiAction, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let base = if enabled {
             self.filled_control(id, action, cx)
@@ -371,7 +373,45 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn entry_link(&self, id: &'static str, label: &str, action: UiAction, cx: &mut Context<Self>) -> AnyElement {
+    /// Second choix de l'écran : même taille, contour seul.
+    fn outlined_button(&self, id: &'static str, label: &str, action: UiAction, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let base = if enabled {
+            self.bare_control(id, action, cx).text_color(p.accent).hover(move |s| s.bg(p.high))
+        } else {
+            div().id(id).flex().items_center().justify_center().text_color(p.muted)
+        };
+        base.relative()
+            .w_full()
+            .h(px(50.))
+            .rounded_full()
+            .border_1()
+            .border_color(if enabled { p.outline } else { p.outline_variant })
+            .text_size(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(label.to_owned())
+            .child(self.record_bounds(id))
+            .into_any_element()
+    }
+
+    /// « ou avec », entre deux traits.
+    fn entry_divider(&self, text: &str) -> AnyElement {
+        let p = self.palette;
+        let line = || div().flex_1().h(px(1.)).bg(p.outline_variant);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .py(px(2.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.muted)
+            .child(line())
+            .child(text.to_owned())
+            .child(line())
+            .into_any_element()
+    }
+
+    pub(super) fn entry_link(&self, id: &'static str, label: &str, action: UiAction, cx: &mut Context<Self>) -> AnyElement {
         self.bare_control(id, action, cx)
             .relative()
             .min_h(px(36.))
@@ -570,8 +610,12 @@ impl SionApp {
         let p = self.palette;
         let mut rows = vec![
             self.entry_title(t("entry.signInTitle"), Some(t("entry.signInSubtitle"))),
-            self.server_field(window, cx),
+            self.qr_button(cx),
         ];
+        // Un refus du QR code se lit sous son bouton, pas sous le formulaire.
+        rows.extend(self.entry_refusal().filter(|_| self.login.qr_refused));
+        rows.push(self.entry_divider(t("entry.qr.or")));
+        rows.push(self.server_field(window, cx));
         rows.extend(self.server_silence());
         let reachable = self.login.entries.as_ref().is_some_and(|entries| entries.joignable);
         let by_page = self.login.entries.as_ref().is_some_and(|entries| entries.connexion.navigateur);
@@ -581,7 +625,7 @@ impl SionApp {
             rows.push(self.entry_field(field, &self.username, window, cx));
             rows.push(self.password_field(None, window, cx));
         }
-        rows.extend(self.entry_refusal());
+        rows.extend(self.entry_refusal().filter(|_| !self.login.qr_refused));
         if self.login.entries.is_some() {
             let working = self.login_working();
             let filled = !self.username.read(cx).value().trim().is_empty() && !self.password.read(cx).value().is_empty();
@@ -593,24 +637,10 @@ impl SionApp {
                 (true, false) => t("entry.signInTitle"),
             };
             let enabled = !working && !self.no_server() && (!reachable || by_page || filled);
-            actions = actions.child(self.entry_button("login", label, UiAction::Login, enabled, cx));
+            actions = actions.child(self.outlined_button("login", label, UiAction::Login, enabled, cx));
         }
         if let Some(providers) = self.provider_buttons(cx).filter(|_| reachable) {
-            let line = || div().flex_1().h(px(1.)).bg(p.outline_variant);
-            actions = actions
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .py(px(6.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.muted)
-                        .child(line())
-                        .child(t("entry.orWith"))
-                        .child(line()),
-                )
-                .child(providers);
+            actions = actions.child(self.entry_divider(t("entry.orWith"))).child(providers);
         }
         if by_page {
             let page = self.entry_page(cx);
@@ -955,32 +985,37 @@ impl SionApp {
             .into_any_element()
     }
 
-    fn waiting_view(&self, waiting: Waiting, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Pastille, titre et texte d'un écran d'attente.
+    pub(super) fn waiting_head(&self, icon: IconName, title: &str, text: &str) -> AnyElement {
         let p = self.palette;
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(16.))
+            .child(
+                div()
+                    .size(px(64.))
+                    .rounded_full()
+                    .bg(p.accent_container)
+                    .text_color(p.on_accent_container)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(px(30.))),
+            )
+            .child(self.entry_title(title, None))
+            .child(div().text_size(px(16.)).text_color(p.muted).child(text.to_owned()))
+            .child(self.record_bounds("login-waiting"))
+            .into_any_element()
+    }
+
+    fn waiting_view(&self, waiting: Waiting, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (main_id, main_label, main_action, enabled) = waiting.main;
         let (other_id, other_label, other_action) = waiting.other;
         vec![
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .size(px(64.))
-                        .rounded_full()
-                        .bg(p.accent_container)
-                        .text_color(p.on_accent_container)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(waiting.icon).size(px(30.))),
-                )
-                .child(self.entry_title(&waiting.title, None))
-                .child(div().text_size(px(16.)).text_color(p.muted).child(waiting.text))
-                .child(self.record_bounds("login-waiting"))
-                .into_any_element(),
+            self.waiting_head(waiting.icon, &waiting.title, &waiting.text),
             div()
                 .flex()
                 .flex_col()

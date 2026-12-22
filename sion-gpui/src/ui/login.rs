@@ -6,11 +6,13 @@
 //! Un compte suspendu à l'inscription (validation par un admin) reste sur un
 //! écran d'attente tant qu'il n'est pas accepté, même après un redémarrage.
 use super::*;
+use gpui_component::input::OtpState;
 use sion_matrix::{
     ActionCompte, DemandeInscription, Disponibilite, EntreeNavigateur, Entrees, GenrePorte, MotifPage, PolitiqueMotDePasse,
     Porte, Refus, RegleMotDePasse, SuiviEntree, caracteres_refuses, courriel_complet, nom_inscription,
 };
 
+mod qr;
 mod view;
 
 /// Étape de l'inscription remplie dans Sion.
@@ -47,6 +49,12 @@ pub(super) enum EntryAction {
     ResendMail,
     /// Abandonne l'attente et revient au formulaire.
     Cancel,
+    /// Affiche un QR code à scanner avec un téléphone déjà connecté.
+    Qr,
+    /// Envoie le code lu sur le téléphone.
+    QrCode,
+    /// Quitte l'écran d'arrivée ; `true` : crée une clé de récupération.
+    QrDone(bool),
 }
 
 /// Compte créé en attente de validation par un admin.
@@ -91,6 +99,12 @@ pub(super) struct LoginState {
     terms: bool,
     /// Entrée demandée au moteur, pas encore aboutie ni refusée.
     entering: bool,
+    /// Connexion par QR code en cours, ou tout juste aboutie.
+    qr: Option<qr::QrEntry>,
+    /// Le dernier refus vient du QR code : il s'affiche sous son bouton.
+    qr_refused: bool,
+    /// Code à deux chiffres lu sur le téléphone.
+    pub code: Entity<OtpState>,
     /// Ce que l'entrée attend de la personne (page, e-mail).
     progress: SuiviEntree,
     error: Option<String>,
@@ -131,6 +145,9 @@ impl LoginState {
             show_password: false,
             terms: false,
             entering: false,
+            qr: None,
+            qr_refused: false,
+            code: cx.new(|cx| OtpState::new(2, window, cx)),
             progress: SuiviEntree::Repos,
             error: None,
             pending: None,
@@ -147,7 +164,7 @@ impl LoginState {
     /// L'écran de connexion reste affiché malgré une session ouverte : compte
     /// en attente, ou verdict de suspension attendu après l'inscription.
     pub(super) fn holds_screen(&self) -> bool {
-        self.pending.is_some() || self.awaiting_check
+        self.pending.is_some() || self.awaiting_check || self.qr.as_ref().is_some_and(qr::QrEntry::arrived)
     }
 
     /// Session fermée : rien de l'attente ne survit.
@@ -158,6 +175,9 @@ impl LoginState {
         self.suspension_checked = false;
         self.held_onboarding = None;
         self.held_setup = false;
+        if self.qr.as_ref().is_some_and(qr::QrEntry::arrived) {
+            self.qr = None;
+        }
     }
 
     /// Une entrée demandée attend sa réponse : un échec est le sien.
@@ -184,10 +204,11 @@ impl LoginState {
         json!({
             "step": match (&self.pending, &self.progress) {
                 (Some(_), _) => "approval",
+                _ if self.qr.is_some() => self.qr.as_ref().map_or("", qr::QrEntry::status),
                 (None, SuiviEntree::Courriel { .. }) => "mail",
                 (None, SuiviEntree::Page { motif: MotifPage::Captcha, .. }) => "captcha",
                 (None, SuiviEntree::Page { .. }) => "browser",
-                (None, SuiviEntree::Repos) => match self.step { Step::Server => "server", Step::Account => "account" },
+                (None, _) => match self.step { Step::Server => "server", Step::Account => "account" },
             },
             "probe_target": self.probe_target,
             "probe": self.entries.as_ref().map(|entries| match (entries.joignable, entries.refus) {
@@ -261,6 +282,12 @@ fn entry_error(message: &str, server: &str, register: bool) -> String {
         Some("M_THREEPID_DENIED") => "entry.error.emailDenied",
         Some("M_SION_ETAPES") => "entry.error.steps",
         Some("M_SION_DELAI") => "entry.error.expired",
+        Some("M_SION_QR_CODE") => "entry.qr.error.code",
+        Some("M_SION_QR_EXPIRE") => "entry.qr.error.expired",
+        Some("M_SION_QR_REFUSE") => "entry.qr.error.refused",
+        Some("M_SION_QR_SERVEUR") => "entry.qr.error.server",
+        Some("M_SION_QR_RENCONTRE") => "entry.qr.error.rendezvous",
+        Some("M_SION_QR_ECHEC") => "entry.qr.error.failed",
         Some("M_SION_NAVIGATEUR") => {
             let detail = message.split_once("M_SION_NAVIGATEUR").map_or("", |(_, rest)| rest.trim());
             return t_args("entry.error.browser", &[("detail", detail.to_owned())]);
@@ -605,6 +632,7 @@ impl SionApp {
                 {
                     self.open_entry_page(url);
                 }
+                self.qr_progress(progress, window, cx);
                 self.login.progress = progress.clone();
             }
             Event::NewAccount(needs_setup) => {
@@ -751,6 +779,7 @@ impl SionApp {
         self.login.entering = false;
         self.login.progress = SuiviEntree::Repos;
         self.login.error = None;
+        self.qr_arrived(window);
         if by_page {
             // La personne est dans son navigateur : Sion repasse devant.
             window.activate_window();
@@ -907,6 +936,7 @@ impl SionApp {
         self.login_busy = false;
         self.restoring = false;
         self.pending_onboarding = None;
+        self.login.qr_refused = self.qr_closed(window);
         let server = self.login_server(cx);
         match error_code(&message) {
             Some("M_SION_ANNULEE") => return,
@@ -927,6 +957,10 @@ impl SionApp {
             _ => {}
         }
         log::warn!("[Sion][connexion] refusée : {}", error_code(&message).unwrap_or("sans code"));
+        if self.login.qr_refused {
+            // Le détail n'aide pas la personne ; il ne contient aucun secret.
+            log::warn!("[Sion][connexion] QR code : {message}");
+        }
         self.login.error = Some(entry_error(&message, &server, self.register));
     }
 
@@ -1020,7 +1054,11 @@ impl SionApp {
                 }
                 self.backend.resend_mail();
             }
+            EntryAction::Qr => self.enter_by_qr(cx),
+            EntryAction::QrCode => self.send_qr_code(window, cx),
+            EntryAction::QrDone(new_key) => self.leave_qr_arrival(new_key, window, cx),
             EntryAction::Cancel => {
+                self.qr_closed(window);
                 let mail = matches!(self.login.progress, SuiviEntree::Courriel { .. });
                 self.login.progress = SuiviEntree::Repos;
                 #[cfg(debug_assertions)]
@@ -1061,6 +1099,7 @@ impl SionApp {
         self.persist();
         self.error = None;
         self.login.error = None;
+        self.login.qr_refused = false;
         server
     }
 

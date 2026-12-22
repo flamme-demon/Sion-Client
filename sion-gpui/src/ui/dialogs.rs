@@ -1886,7 +1886,7 @@ impl SionApp {
                     .flex_col()
                     .gap_3()
                     .child(self.heading(t("gpui.ui.keep_this_key_in_a_safe_place")))
-                    .child(div().font_family("monospace").child(key.to_owned()))
+                    .child(div().font_family("Sion Mono").child(key.to_owned()))
                     .child(self.button(
                         "copy-recovery-key",
                         t("auth.copyKey"),

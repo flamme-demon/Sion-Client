@@ -1134,7 +1134,7 @@ impl SionApp {
                         .rounded(px(8.))
                         .bg(p.card)
                         .text_color(p.text)
-                        .font_family("monospace")
+                        .font_family("Sion Mono")
                         .text_size(px(11.))
                         .child(self.admin.tokens_reply.clone().unwrap_or_default())
                         .child(self.record_bounds("admin-tokens-raw-reply")),
@@ -1519,7 +1519,7 @@ impl SionApp {
                             .gap(px(3.))
                             .child(
                                 div()
-                                    .font_family("monospace")
+                                    .font_family("Sion Mono")
                                     .text_size(px(12.))
                                     .text_ellipsis()
                                     .child(token.token.clone()),

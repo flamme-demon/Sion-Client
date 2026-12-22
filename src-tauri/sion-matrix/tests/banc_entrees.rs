@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use sion_matrix::{
     ActionCompte, CoeurMatrix, CoffreMemoire, DemandeInscription, Disponibilite, EntreeNavigateur, Erreur, EtatConnexion, GenrePorte,
-    MotifPage, Refus, Retour, SuiviEntree,
+    MotifPage, Refus, Retour, SuiviAutorisation, SuiviEntree,
 };
 
 fn variable(nom: &str) -> String {
@@ -219,4 +219,183 @@ async fn synapse_captcha_dans_le_navigateur() {
     assert_eq!(connecte(&neo), ("@neo:captcha.test".into(), false));
     neo.deconnecter().await.unwrap();
     assert_eq!(CoeurMatrix::sonder_entrees("http://127.0.0.1:1").await.refus, None::<Refus>);
+}
+
+async fn suivi_qr<T: Clone + std::fmt::Debug>(mut suivi: tokio::sync::watch::Receiver<T>, quoi: &str, bon: impl FnMut(&T) -> bool) -> T {
+    match tokio::time::timeout(Duration::from_secs(30), suivi.wait_for(bon)).await {
+        Ok(recu) => recu.unwrap().clone(),
+        Err(_) => panic!("{quoi} : jamais arrivé"),
+    }
+}
+
+/// Un ordinateur affiche son QR ; rend ses octets et la connexion en cours.
+async fn ordinateur_affiche(pc: &Arc<CoeurMatrix>, serveur: &str) -> (Vec<u8>, tokio::task::JoinHandle<Result<(), Erreur>>) {
+    // Un premier serveur de rencontre en panne ne doit rien empêcher.
+    let (qui, rencontres) = (pc.clone(), vec!["http://127.0.0.1:1".to_owned(), serveur.to_owned()]);
+    let tache = tokio::spawn(async move { qui.entrer_par_qr(&rencontres).await });
+    let SuiviEntree::Qr { octets } = suivi_qr(pc.suivi_entree(), "QR code", |s| matches!(s, SuiviEntree::Qr { .. })).await else { unreachable!() };
+    (octets, tache)
+}
+
+async fn code_du_telephone(tel: &CoeurMatrix) -> String {
+    let SuiviAutorisation::Code { code } = suivi_qr(tel.suivi_autorisation(), "code", |s| matches!(s, SuiviAutorisation::Code { .. })).await else { unreachable!() };
+    code
+}
+
+fn refuse(resultat: Result<(), Erreur>, code: &str) {
+    let erreur = resultat.expect_err("refus attendu").to_string();
+    assert!(erreur.starts_with(code), "{code} attendu, reçu : {erreur}");
+}
+
+/// Attend que le salon soit connu puis, si demandé, que ce message y soit lu en clair.
+async fn message_lisible(coeur: &CoeurMatrix, salon: &str, texte: Option<&str>) {
+    let limite = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut charge = false;
+    loop {
+        if coeur.salons_actuels().iter().any(|s| s.id == salon) {
+            let Some(texte) = texte else { return };
+            if !charge {
+                charge = coeur.charger_historique(salon).await.is_ok();
+            }
+            if coeur.fils_actuels().iter().flat_map(|f| &f.messages).any(|m| m.text == texte) {
+                return;
+            }
+        }
+        assert!(tokio::time::Instant::now() < limite, "salon ou message chiffré non lu");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Ordinateur connecté en scannant son QR avec un téléphone : vérifié tout de
+/// suite, sans clé de récupération, et sa session tient après un redémarrage.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "serveurs jetables : build-scripts/check-entrees.py"]
+async fn ordinateur_par_qr() {
+    let (serveur, jeton) = (variable("SION_BANC_CW"), variable("SION_BANC_JETON"));
+    let nom = format!("morpheus{}", std::process::id());
+    let (d_tel, d_pc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let coffre = Arc::new(CoffreMemoire::default());
+    let (tel, pc) = (coeur(d_tel.path(), &Arc::new(CoffreMemoire::default())), coeur(d_pc.path(), &coffre));
+    tel.inscrire(&serveur, DemandeInscription::par_jeton(&nom, "matrice-verte", &jeton)).await.expect("inscription");
+
+    // 1. Téléphone sans clés : refusé avec une raison claire, le PC attend toujours.
+    let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
+    refuse(tel.autoriser_par_qr(&qr).await, "M_SION_QR_NON_VERIFIE");
+    refuse(tel.autoriser_par_qr(b"https://exemple.test").await, "M_SION_QR_ILLISIBLE");
+    pc.annuler_entree();
+    assert!(matches!(attente.await.unwrap(), Err(Erreur::Annulee)));
+    tel.amorcer(Some("matrice-verte")).await.expect("clés du compte");
+
+    // Un message chiffré d'AVANT l'arrivée de l'ordinateur.
+    let salon = tel.creer_salon("Zion", false, false, true).await.expect("salon chiffré");
+    message_lisible(&tel, &salon, None).await;
+    tel.envoyer_texte(&salon, "suis le lapin blanc").await.expect("message chiffré");
+    tel.client().await.unwrap().encryption().backups().wait_for_steady_state().await.expect("clés sauvegardées");
+
+    // 2. Mauvais code : le PC arrête tout, rien n'est ouvert.
+    let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
+    let (qui, scan) = (tel.clone(), qr.clone());
+    let accord = tokio::spawn(async move { qui.autoriser_par_qr(&scan).await });
+    let code = code_du_telephone(&tel).await;
+    suivi_qr(pc.suivi_entree(), "saisie du code", |s| *s == SuiviEntree::QrCode).await;
+    assert!(!pc.envoyer_code_qr("1").await, "un seul chiffre : rien n'est envoyé");
+    assert!(pc.envoyer_code_qr(if code == "11" { "22" } else { "11" }).await);
+    refuse(attente.await.unwrap(), "M_SION_QR_CODE");
+    tel.annuler_autorisation();
+    assert!(matches!(accord.await.unwrap(), Err(Erreur::Annulee)));
+    assert_eq!(*tel.suivi_autorisation().borrow(), SuiviAutorisation::Repos);
+    assert!(matches!(pc.etat_actuel(), EtatConnexion::Erreur { .. }), "l'écran de connexion garde la raison");
+
+    // 3. Bon code, accord sur la page du serveur. SION_BANC_ATTENTE : secondes
+    // passées devant le QR (la limite de débit du serveur tombe vers 45 s).
+    let (qr, attente) = ordinateur_affiche(&pc, &serveur).await;
+    tokio::time::sleep(Duration::from_secs(std::env::var("SION_BANC_ATTENTE").map_or(0, |s| s.parse().unwrap()))).await;
+    let qui = tel.clone();
+    let accord = tokio::spawn(async move { qui.autoriser_par_qr(&qr).await });
+    let code = code_du_telephone(&tel).await;
+    suivi_qr(pc.suivi_entree(), "saisie du code", |s| *s == SuiviEntree::QrCode).await;
+    assert!(pc.envoyer_code_qr(&code).await);
+    let SuiviAutorisation::Page { url } = suivi_qr(tel.suivi_autorisation(), "page", |s| matches!(s, SuiviAutorisation::Page { .. })).await else { unreachable!() };
+    let SuiviEntree::QrAutorisation { code } = suivi_qr(pc.suivi_entree(), "attente", |s| matches!(s, SuiviEntree::QrAutorisation { .. })).await else { unreachable!() };
+    println!("  code de l'ordinateur : {} caractères, repris dans l'adresse : {}", code.len(), url.contains(&code));
+    naviguer(&url, &[("identifier", nom.as_str()), ("username", nom.as_str()), ("password", "matrice-verte")]).await;
+    accord.await.unwrap().expect("autorisation donnée par le téléphone");
+    attente.await.unwrap().expect("ordinateur connecté");
+    assert_eq!(connecte(&pc), (format!("@{nom}:cw.test"), true));
+    assert!(pc.appareil_verifie().await.unwrap(), "ordinateur vérifié dès la connexion");
+    assert!(!pc.a_besoin_amorcage().await.unwrap());
+    message_lisible(&pc, &salon, Some("suis le lapin blanc")).await;
+
+    // 4. Jetons renouvelés, puis redémarrage : même session.
+    pc.client().await.unwrap().refresh_access_token().await.expect("renouvellement");
+    pc.fermer().await;
+    drop(pc);
+    let pc = coeur(d_pc.path(), &coffre);
+    assert!(pc.reprendre().await.expect("reprise"));
+    assert!(pc.appareil_verifie().await.unwrap());
+    pc.client().await.unwrap().refresh_access_token().await.expect("renouvellement après reprise");
+    pc.deconnecter().await.unwrap();
+    tel.deconnecter().await.unwrap();
+}
+
+/// Fichiers de ce dossier que le programme tient encore ouverts.
+#[cfg(target_os = "linux")]
+fn encore_ouverts(dossier: &Path) -> Vec<String> {
+    let mut noms: Vec<String> = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .filter(|cible| cible.starts_with(dossier))
+        .map(|cible| cible.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    noms.sort();
+    noms
+}
+
+/// Windows refuse d'effacer un fichier ouvert : une base encore tenue après la
+/// déconnexion y laissait Sion sur l'ancienne session. Une lecture de
+/// l'interface en cours est jouée par un client gardé jusqu'au bout. Linux
+/// efface quand même : on y compte les fichiers restés ouverts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "serveurs jetables : build-scripts/check-entrees.py"]
+async fn deconnexion_libere_les_magasins() {
+    let (serveur, jeton) = (variable("SION_BANC_CW"), variable("SION_BANC_JETON"));
+    let nom = format!("trinity{}", std::process::id());
+    let dossier = tempfile::tempdir().unwrap();
+    let magasin = dossier.path().join("magasin");
+    let coffre = Arc::new(CoffreMemoire::default());
+    let premier = coeur(dossier.path(), &coffre);
+    premier.inscrire(&serveur, DemandeInscription::par_jeton(&nom, "matrice-verte", &jeton)).await.expect("inscription");
+    premier.amorcer(Some("matrice-verte")).await.expect("clés du compte");
+    let salon = premier.creer_salon("Zion", false, false, true).await.expect("salon");
+    message_lisible(&premier, &salon, None).await;
+    premier.envoyer_texte(&salon, "suis le lapin blanc").await.expect("message");
+    premier.fermer().await;
+    drop(premier);
+
+    // Session reprise au lancement, comme dans l'application.
+    let coeur = coeur(dossier.path(), &coffre);
+    assert!(coeur.reprendre().await.expect("reprise"));
+    let _navigation = coeur.observer_administration().await.expect("navigation");
+    message_lisible(&coeur, &salon, Some("suis le lapin blanc")).await;
+    #[cfg(target_os = "linux")]
+    assert!(!encore_ouverts(dossier.path()).is_empty(), "la mesure ne voit pas les bases");
+
+    let garde = coeur.client().await.unwrap();
+    coeur.deconnecter().await.expect("déconnexion");
+    assert_eq!(coeur.etat_actuel(), EtatConnexion::Deconnecte);
+    assert!(!magasin.exists(), "magasins encore sur le disque");
+    #[cfg(target_os = "linux")]
+    {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(encore_ouverts(dossier.path()), Vec::<String>::new(), "bases encore ouvertes");
+    }
+
+    // Reconnexion dans la foulée, sans relancer Sion.
+    coeur.connecter(&serveur, &nom, "mauvais").await.expect_err("mot de passe faux");
+    assert!(matches!(coeur.etat_actuel(), EtatConnexion::Erreur { .. }), "l'écran de connexion garde la raison");
+    coeur.connecter(&serveur, &nom, "matrice-verte").await.expect("reconnexion");
+    drop(garde);
+    assert!(magasin.exists());
+    coeur.deconnecter().await.expect("seconde déconnexion");
+    assert!(!magasin.exists());
 }

@@ -555,12 +555,21 @@ impl SionApp {
                     .text_size(px(13.3))
                     .line_height(px(18.3))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(name);
+                    .child(name.clone());
                 if self.preview_mode {
                     pill = pill.child(self.record_bounds(&format!("mention-{id}-{index}")));
                 }
-                let _ = user;
-                items.push(pill.into_any_element());
+                items.push(
+                    self.opens_profile(
+                        format!("mention-{id}-{index}"),
+                        pill,
+                        &user,
+                        name.trim_start_matches('@'),
+                        None,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
                 index += 1;
                 continue;
             }

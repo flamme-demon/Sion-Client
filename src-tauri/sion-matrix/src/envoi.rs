@@ -177,6 +177,12 @@ pub(crate) fn reaction(cible: &str, cle: &str) -> Value {
     json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": cible, "key": cle } })
 }
 
+/// Annonce de la validation d'un compte : un texte ordinaire (`m.notice` ne
+/// notifie pas), marqué pour que Sion sache ce qu'il dit.
+pub(crate) fn validation(texte: &str) -> Value {
+    json!({ "msgtype": "m.text", "body": texte, "fr.sionchat.validation": true })
+}
+
 /// `sendPoke`.
 pub(crate) fn poke() -> Value {
     json!({ "msgtype": "m.poke", "body": "👉 Poke!" })
