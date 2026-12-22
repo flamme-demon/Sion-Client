@@ -120,11 +120,10 @@ mod linux_impl {
     use std::thread;
     use std::time::Duration;
 
-    /// Binary names used to identify Sion's own audio streams when filtering
-    /// sink-inputs out of the capture. La fenêtre vit désormais dans WebKitGTK
-    /// (WRY) : l'audio de la webview sort sous `WebKitWebProcess`, pas sous
-    /// `sion-client`, et doit lui aussi être exclu de la capture (sons de
-    /// connexion, soundboard, médias joués dans le chat).
+    /// Programmes de Sion dont le son ne doit jamais entrer dans la capture.
+    /// Le processus courant est reconnu à son numéro (`is_sion`) ; ces noms
+    /// couvrent une autre instance de Sion et l'ancien client Tauri, dont le
+    /// son sort sous les processus de WebKitGTK.
     const SION_BINARY_NAMES: &[&str] = &[
         "sion-client",
         "sion-gpui",
@@ -143,6 +142,7 @@ mod linux_impl {
     #[derive(Clone, Debug)]
     struct ParsedSinkInput {
         binary: String,
+        process_id: Option<u32>,
         node_name: String,
         /// PipeWire node `object.id` — unique even when several sink-inputs
         /// share the same `node.name` (Firefox creates one node per tab/
@@ -188,65 +188,81 @@ mod linux_impl {
     static CURRENT_CHILD: std::sync::LazyLock<Mutex<Option<Arc<Mutex<Option<Child>>>>>> =
         std::sync::LazyLock::new(|| Mutex::new(None));
 
-    /// Parse `pactl list sink-inputs` text. We only need two fields per
-    /// input: `application.process.binary` (to identify Sion) and
-    /// `node.name` (the handle pw-link needs). JSON output of pactl exists
-    /// but the format is heavily nested for sink-inputs and the existing
-    /// `extract_json_field` helper isn't recursive — text parsing is just
-    /// as reliable here.
+    /// Vrai pour un flux joué par Sion : les voix reçues y passent, les
+    /// capturer renverrait à chacun son propre écho.
+    ///
+    /// Le nom du programme ne suffit pas : après une mise à jour pendant que
+    /// Sion tourne, Linux le présente comme `sion-gpui (deleted)`.
+    fn is_sion(input: &ParsedSinkInput, own_pid: u32) -> bool {
+        let binary = input
+            .binary
+            .strip_suffix(" (deleted)")
+            .unwrap_or(&input.binary);
+        input.process_id == Some(own_pid) || SION_BINARY_NAMES.contains(&binary)
+    }
+
+    /// `LC_ALL=C` : `pactl` traduit ses en-têtes (« Sink Input # »), que
+    /// `parse_sink_inputs` cherche en anglais.
     fn list_pa_sink_inputs() -> Vec<ParsedSinkInput> {
-        let out = match Command::new("pactl").args(["list", "sink-inputs"]).output() {
-            Ok(o) => o,
-            Err(_) => return Vec::new(),
-        };
-        if !out.status.success() {
-            return Vec::new();
+        match Command::new("pactl")
+            .args(["list", "sink-inputs"])
+            .env("LC_ALL", "C")
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                parse_sink_inputs(&String::from_utf8_lossy(&out.stdout))
+            }
+            _ => Vec::new(),
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut result = Vec::new();
-        let mut binary: Option<String> = None;
-        let mut node_name: Option<String> = None;
-        let mut object_id: Option<u32> = None;
+    }
 
-        let flush = |bin: &mut Option<String>,
-                     node: &mut Option<String>,
-                     oid: &mut Option<u32>,
-                     acc: &mut Vec<ParsedSinkInput>| {
-            // Need all three to identify and link a node. node.name alone
-            // can collide (Firefox has one node per tab); we key the link
-            // and dedup off object.id, which is unique server-side.
-            if let (Some(b), Some(n), Some(id)) = (bin.take(), node.take(), oid.take()) {
-                acc.push(ParsedSinkInput {
-                    binary: b,
-                    node_name: n,
-                    object_id: id,
+    /// Un flux sans programme, sans nom de nœud ou sans `object.id` est écarté :
+    /// on ne peut ni l'identifier ni le relier.
+    fn parse_sink_inputs(text: &str) -> Vec<ParsedSinkInput> {
+        #[derive(Default)]
+        struct Pending {
+            binary: Option<String>,
+            process_id: Option<u32>,
+            node_name: Option<String>,
+            object_id: Option<u32>,
+        }
+
+        fn flush(pending: &mut Pending, result: &mut Vec<ParsedSinkInput>) {
+            let pending = std::mem::take(pending);
+            if let (Some(binary), Some(node_name), Some(object_id)) =
+                (pending.binary, pending.node_name, pending.object_id)
+            {
+                result.push(ParsedSinkInput {
+                    binary,
+                    process_id: pending.process_id,
+                    node_name,
+                    object_id,
                 });
-            } else {
-                bin.take();
-                node.take();
-                oid.take();
-            }
-        };
-
-        for line in text.lines() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("Sink Input #") {
-                flush(&mut binary, &mut node_name, &mut object_id, &mut result);
-            } else if let Some(rest) = trimmed.strip_prefix("application.process.binary = \"") {
-                if let Some(end) = rest.rfind('"') {
-                    binary = Some(rest[..end].to_string());
-                }
-            } else if let Some(rest) = trimmed.strip_prefix("node.name = \"") {
-                if let Some(end) = rest.rfind('"') {
-                    node_name = Some(rest[..end].to_string());
-                }
-            } else if let Some(rest) = trimmed.strip_prefix("object.id = \"") {
-                if let Some(end) = rest.rfind('"') {
-                    object_id = rest[..end].parse::<u32>().ok();
-                }
             }
         }
-        flush(&mut binary, &mut node_name, &mut object_id, &mut result);
+
+        fn value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+            line.strip_prefix(key)?
+                .strip_prefix(" = \"")?
+                .strip_suffix('"')
+        }
+
+        let mut result = Vec::new();
+        let mut pending = Pending::default();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("Sink Input #") {
+                flush(&mut pending, &mut result);
+            } else if let Some(binary) = value(line, "application.process.binary") {
+                pending.binary = Some(binary.to_owned());
+            } else if let Some(id) = value(line, "application.process.id") {
+                pending.process_id = id.parse().ok();
+            } else if let Some(name) = value(line, "node.name") {
+                pending.node_name = Some(name.to_owned());
+            } else if let Some(id) = value(line, "object.id") {
+                pending.object_id = id.parse().ok();
+            }
+        }
+        flush(&mut pending, &mut result);
         result
     }
 
@@ -466,10 +482,11 @@ mod linux_impl {
     /// exclure un autre flux, ni entraîner accidentellement celui de Sion.
     fn refresh_sink_input_links() {
         let inputs = list_pa_sink_inputs();
+        let own_pid = std::process::id();
         let mut already_seen = LINKED_NODES.lock().unwrap();
         let mut wanted_node_ids: HashSet<u32> = HashSet::new();
         for input in &inputs {
-            if SION_BINARY_NAMES.contains(&input.binary.as_str()) {
+            if is_sion(input, own_pid) {
                 continue;
             }
             if !already_seen.contains(&input.object_id) {
@@ -506,6 +523,51 @@ mod linux_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Extrait réel de `pactl list sink-inputs`, Sion remplacé sur le
+        /// disque pendant qu'il tournait.
+        const SINK_INPUTS: &str = r#"Sink Input #37
+	Properties:
+		node.name = "effect_output.virtual-surround-7.1-hesuvi"
+		object.id = "37"
+
+Sink Input #4639
+	Properties:
+		application.name = "WEBRTC VoiceEngine"
+		application.process.id = "10206"
+		application.process.binary = "sion-gpui (deleted)"
+		node.name = "WEBRTC VoiceEngine"
+		object.id = "221"
+
+Sink Input #15415
+	Properties:
+		application.name = "Firefox"
+		application.process.id = "51567"
+		application.process.binary = "firefox"
+		media.name = "Vidéo - YouTube"
+		node.name = "Firefox"
+		object.id = "134"
+"#;
+
+        fn captured(own_pid: u32) -> Vec<String> {
+            parse_sink_inputs(SINK_INPUTS)
+                .into_iter()
+                .filter(|input| !is_sion(input, own_pid))
+                .map(|input| input.node_name)
+                .collect()
+        }
+
+        #[test]
+        fn sion_remplace_sur_le_disque_reste_exclu() {
+            // Par son nom seul (autre instance), puis par son numéro.
+            assert_eq!(captured(1), ["Firefox"]);
+            assert_eq!(captured(10206), ["Firefox"]);
+        }
+
+        #[test]
+        fn processus_courant_exclu_quel_que_soit_son_nom() {
+            assert!(captured(51567).is_empty());
+        }
 
         #[test]
         fn pw_cli_ports_conserve_node_id_unique() {

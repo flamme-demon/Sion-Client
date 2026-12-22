@@ -5049,6 +5049,8 @@ impl VoiceService {
                 let maintenant = Instant::now();
                 if fresh {
                     garde.trame(maintenant);
+                } else if service.controls.lock_or_recover().capture_muted() {
+                    garde.micro_coupe(maintenant);
                 } else if let Some(essai) =
                     garde.reconstruire(maintenant, sion_native_audio::device_interrupted())
                 {
@@ -9860,10 +9862,10 @@ const PAUSES_RECONSTRUCTION_S: [u64; 5] = [10, 30, 60, 120, 300];
 
 /// Garde du micro en plein appel. Le serveur audio peut couper la connexion
 /// du moteur audio (PipeWire saturé chez un membre, 19/12) : plus aucune
-/// trame, ni micro ni son de l'appel, jusqu'à quitter l'appel. La capture
-/// tourne pendant tout l'appel, sourdine comprise (la porte s'applique après
-/// la mesure). Après des trames reçues, un silence de `SILENCE_CAPTURE`
-/// demande une reconstruction, puis d'autres de plus en plus espacées.
+/// trame, ni micro ni son de l'appel, jusqu'à quitter l'appel. Après des trames
+/// reçues, un silence de `SILENCE_CAPTURE` demande une reconstruction, puis
+/// d'autres de plus en plus espacées. Micro coupé, WebRTC ne mesure plus rien :
+/// ce silence-là est normal (`micro_coupe`).
 struct GardeCapture {
     derniere_trame: Instant,
     trames_vues: bool,
@@ -9884,6 +9886,13 @@ impl GardeCapture {
     fn trame(&mut self, maintenant: Instant) {
         self.derniere_trame = maintenant;
         self.trames_vues = true;
+        self.essais = 0;
+        self.prochain_essai = None;
+    }
+
+    /// Le compte du silence repart de zéro quand le micro est rouvert.
+    fn micro_coupe(&mut self, maintenant: Instant) {
+        self.derniere_trame = maintenant;
         self.essais = 0;
         self.prochain_essai = None;
     }
@@ -9915,6 +9924,22 @@ mod garde_capture_tests {
         let debut = Instant::now();
         let mut garde = GardeCapture::new(debut);
         assert_eq!(garde.reconstruire(debut + Duration::from_secs(600), false), None);
+    }
+
+    #[test]
+    fn un_micro_coupe_expres_ne_declenche_rien() {
+        let debut = Instant::now();
+        let mut garde = GardeCapture::new(debut);
+        garde.trame(debut);
+        let reouvert = debut + Duration::from_secs(600);
+        garde.micro_coupe(reouvert);
+        assert_eq!(garde.reconstruire(reouvert, false), None);
+        // Rouvert et toujours sans trame : la panne est réelle.
+        assert_eq!(garde.reconstruire(reouvert + SILENCE_CAPTURE, false), Some(1));
+        // Coupé avant toute trame, un micro absent ne déclenche rien non plus.
+        let mut absent = GardeCapture::new(debut);
+        absent.micro_coupe(debut);
+        assert_eq!(absent.reconstruire(reouvert, false), None);
     }
 
     #[test]
