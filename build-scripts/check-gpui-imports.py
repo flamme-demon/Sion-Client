@@ -145,7 +145,13 @@ def exercise(window, process, log, destination):
                 and c.get("args") and str(c["args"][-1]).endswith(url)]
 
     def trim():
-        return f.status().get("trim") or {}
+        # Même relecture que `fields` : le fichier est réécrit à chaque trame.
+        for _ in range(30):
+            try:
+                return f.status().get("trim") or {}
+            except (FileNotFoundError, json.JSONDecodeError):
+                time.sleep(.03)
+        raise AssertionError("Découpeur illisible")
 
     def drag(record, dx, dy=0, settle=.3):
         """Glisse une poignée (ou le corps) par un vrai geste souris, sur un
@@ -414,15 +420,20 @@ def exercise(window, process, log, destination):
                "Le geste Télécharger n’a pas sondé le lien")
         f.wait(lambda: draft().get("title"), "Titre analysé absent")
 
-    def instagram_qualities(url, parent="board-import-url-dialog"):
+    def instagram_qualities(url, parent="board-import-url-dialog", always=False):
         """Instagram refuse l'accès anonyme : le choix du navigateur s'ouvre,
         puis, l'analyse réussie avec lui, laisse la place aux qualités (même
-        déroulé que l'import vidéo du chat)."""
+        déroulé que l'import vidéo du chat). `always` coche « Toujours
+        utiliser ce profil pour Instagram » avant le clic."""
         enter("board-url-input", "url", url, parent)
         click("board-url-download", parent)
         f.wait(lambda: draft().get("login_required") is True, "Le refus d’Instagram n’ouvre pas le choix du navigateur")
         f.wait(lambda: "board-browser-panel" in layout(), "Choix du navigateur absent")
         assert not any(k.startswith("board-url-quality-") for k in layout()), "Des qualités avant toute analyse"
+        assert draft().get("browser_always") is False, ("« Toujours » coché d’office", draft())
+        if always:
+            click("board-browser-always", parent)
+            f.wait(lambda: draft().get("browser_always") is True, "La case « Toujours » ne se coche pas")
         click("board-browser-firefox", parent)
         f.wait(lambda: draft().get("info") is not None and draft().get("phase") in ("idle", "ready"),
                "L’analyse avec le navigateur n’aboutit pas")
@@ -1062,7 +1073,8 @@ def exercise(window, process, log, destination):
         f.wait(lambda: draft().get("info") is None, "Changer l’URL garde les formats")
         time.sleep(.4)
         assert "board-url-quality-360" not in layout(), "Les formats de l’ancienne URL restent"
-        instagram_qualities(reel)
+        # Firefox a marché pour Instagram : il revient présélectionné.
+        instagram_qualities(reel, always=True)
         click("board-url-quality-360", card)
         f.wait(lambda: draft().get("height") == 360, "Le second choix 360p n’est pas mémorisé")
         click("board-url-download", card)
@@ -1131,6 +1143,27 @@ def exercise(window, process, log, destination):
     f.key("Escape")
     f.wait(lambda: "board-import-dialog" not in layout(),
            "Échap ne ferme pas la carte après le clic direct")
+    if meme:
+        # « Toujours » coché à la seconde analyse Instagram : un nouveau lien
+        # Instagram part d'office avec Firefox, sans sonde anonyme ni choix,
+        # et le clic Télécharger enchaîne avec la même source.
+        open_dialog()
+        card = to_url_card()
+        f.wait(lambda: draft().get("installed") is True, "yt-dlp non détecté pour « Toujours »")
+        second = "https://www.instagram.com/reel/SyntheticReel2/"
+        enter("board-url-input", "url", second, card)
+        click("board-url-download", card)
+        f.wait(lambda: bool(draft().get("source_staged")), "« Toujours » n’enchaîne pas le téléchargement")
+        probes = probe_calls("SyntheticReel2/")
+        assert len(probes) == 1 and "firefox" in probes[0]["args"], ("Une seule sonde, avec Firefox", probes)
+        downloads = download_calls("SyntheticReel2/")
+        assert downloads and all("firefox" in c["args"] for c in downloads), ("Téléchargement sans le profil", downloads)
+        assert "board-browser-panel" not in layout(), "Question reposée malgré « Toujours »"
+        f.wait(lambda: "board-import-dialog" in layout() and "board-import-url-dialog" not in layout(),
+               "« Toujours » ne revient pas à la carte fichier")
+        print(f"OK {scenario}: « Toujours » Instagram, une sonde avec Firefox puis téléchargement", flush=True)
+        f.key("Escape")
+        f.wait(lambda: "board-import-dialog" not in layout(), "Échap ne ferme pas après « Toujours »")
     # Annulation réelle : fermer pendant un téléchargement lent supprime la
     # source temporaire et aucune réponse tardive ne remplit le brouillon.
     open_dialog()

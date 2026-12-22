@@ -285,7 +285,8 @@ impl SionApp {
         // Ordre de Tauri : voix générées, yt-dlp, modèles locaux.
         let mut body = body
             .child(voices)
-            .child(self.render_tool_card("yt-dlp", data, busy, cx));
+            .child(self.render_tool_card("yt-dlp", data, busy, cx))
+            .child(self.render_video_sites_settings(cx));
         if !data["video_module"].is_null() && data["video_module"]["ok"] != true {
             body = body.child(self.render_video_module_card(data));
         }

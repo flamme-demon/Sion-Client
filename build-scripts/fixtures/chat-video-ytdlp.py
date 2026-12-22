@@ -9,9 +9,9 @@ did. The client now downloads each stream separately and joins them itself, so
 the substitute writes the real fixture files on disk (never a merged path) and
 answers both invocations: `video.%(ext)s` and `audio.%(ext)s`.
 
-The same substitute simulates Instagram's anonymous login refusal, a synthetic
-`/reel/denied/` refusal even with browser cookies, and a successful probe when
-`--cookies-from-browser` is present. No real cookie, profile or network access
+The same substitute simulates Instagram's and TikTok's anonymous login
+refusals, X's silent tombstone for a tweet hidden from logged-out visitors, a synthetic `/reel/denied/` refusal even with browser cookies, and a
+successful probe when `--cookies-from-browser` is present. No real cookie, profile or network access
 is involved.
 """
 import json
@@ -68,6 +68,25 @@ if instagram and 'denied' in url:
     # afficher ce stderr ni la valeur sentinelle.
     print(f"ERROR: [Instagram] {shortcode}: This content isn't available to everyone: "
           "It can't be seen by certain audiences. cookie=SION_COOKIE_SECRET_9f3a",
+          file=sys.stderr)
+    sys.exit(1)
+tiktok = (parts.scheme == 'https'
+          and parts.hostname in {'tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'})
+if tiktok and browser is None:
+    # Refus TikTok tel que le formule yt-dlp (`raise_login_required`), avec
+    # l'indice de cookies qu'il ajoute toujours.
+    print(f"ERROR: [TikTok] {segments[-1] if segments else '0'}: This post may not be comfortable "
+          "for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the "
+          "authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
+          "  for how to manually pass cookies", file=sys.stderr)
+    sys.exit(1)
+x_status = (parts.scheme == 'https'
+            and parts.hostname in {'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'}
+            and '/status/' in parts.path)
+if x_status and browser is None:
+    # Pierre tombale muette que X sert aux visiteurs sans compte pour un
+    # tweet sensible ou restreint : yt-dlp ne cite ni connexion ni cookies.
+    print(f"ERROR: [twitter] {segments[-1] if segments else '0'}: No video could be found in this tweet",
           file=sys.stderr)
     sys.exit(1)
 if 'failure' in url:

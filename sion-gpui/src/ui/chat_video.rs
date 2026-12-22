@@ -1,6 +1,8 @@
 use super::*;
+use super::video_sites::{BrowserFlow, BrowserPanel, BrowserPick};
 use crate::{
     chat_video::{FetchedSource, Imported, Info, Step},
+    video_browser::Site,
     ytdlp::{Browser, BrowserAccess},
 };
 
@@ -22,13 +24,52 @@ struct AuthorizedBrowser {
 }
 
 struct BrowserRetry {
+    /// Site du lien refusé : textes du panneau et mémoire du profil.
+    site: Site,
     browser: Option<Browser>,
     error: Option<String>,
     authorized: Option<AuthorizedBrowser>,
     /// Navigateurs présents sur l'appareil, relevés à l'ouverture du panneau.
     browsers: Vec<crate::browser_presence::PresentBrowser>,
-    /// « Avancé » déplié : champ du profil de navigateur.
+    /// « Autre profil » déplié : champ du dossier ou du nom du profil.
     advanced: bool,
+    /// Case « Toujours utiliser ce profil pour ce site ».
+    always: bool,
+    /// Sonde partie d'office avec le profil « Toujours » du site : le panneau
+    /// ne s'affiche qu'en cas d'échec.
+    auto: bool,
+    /// Refus muet de X : tweet réservé aux comptes connectés, ou sans vidéo.
+    hidden: bool,
+}
+
+impl BrowserRetry {
+    fn new(app: &SionApp, site: Site) -> Self {
+        Self {
+            site,
+            browser: app.remembered_browser(site),
+            error: None,
+            authorized: None,
+            browsers: crate::browser_presence::present(),
+            advanced: false,
+            always: app.remembered_always(site),
+            auto: false,
+            hidden: false,
+        }
+    }
+}
+
+/// Instantané du panneau pour le rendu (l'état reste emprunté sinon).
+struct RetryView {
+    site: Site,
+    browser: Option<Browser>,
+    error: Option<String>,
+    /// Source consentie, et si son analyse a abouti.
+    access: Option<(BrowserAccess, bool)>,
+    browsers: Vec<crate::browser_presence::PresentBrowser>,
+    advanced: bool,
+    always: bool,
+    auto: bool,
+    hidden: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -417,7 +458,9 @@ impl SionApp {
             return;
         };
         let raw = video.url.read(cx).value().trim().to_owned();
-        let canonical = crate::video_browser::instagram_video_url(&raw).ok();
+        let canonical = crate::video_browser::site_video_url(&raw)
+            .ok()
+            .map(|(_, url)| url);
         let authorized = video
             .retry
             .as_ref()
@@ -507,6 +550,27 @@ impl SionApp {
             }
             return;
         }
+        // Profil « Toujours » retenu pour ce site : la sonde part d'office
+        // avec lui, sans essai anonyme ni question.
+        if let Some((address, access)) = self.always_access(&url) {
+            let mut retry = BrowserRetry::new(self, access.site());
+            retry.browser = Some(access.browser());
+            retry.always = true;
+            retry.auto = true;
+            retry.authorized = Some(AuthorizedBrowser {
+                url: address.clone(),
+                access: access.clone(),
+                verified: false,
+            });
+            if let Some(video) = &mut self.chat_video {
+                video.retry = Some(retry);
+            }
+            self.start_chat_video(Step::ProbeBrowser {
+                url: address,
+                browser: access,
+            });
+            return;
+        }
         self.start_chat_video(Step::Probe { url });
     }
 
@@ -550,22 +614,97 @@ impl SionApp {
         }
     }
 
-    pub(super) fn select_chat_video_browser(&mut self, browser: Browser) {
+    /// Clic sur un navigateur : relance aussitôt avec lui (profil saisi, seul
+    /// profil ou aucun de lisible), ou affiche la liste de ses profils.
+    pub(super) fn pick_chat_video_browser(&mut self, browser: Browser, cx: &Context<Self>) {
+        let Some(video) = &self.chat_video else {
+            return;
+        };
+        if video.request.is_some() {
+            return;
+        }
+        let Some(site) = video.retry.as_ref().map(|retry| retry.site) else {
+            return;
+        };
+        let typed = video.profile.read(cx).value().to_string();
+        match self.browser_pick(site, browser, &typed) {
+            Ok(BrowserPick::Launch(access)) => self.launch_chat_video_browser(access, cx),
+            Ok(BrowserPick::List) => {
+                if let Some(retry) = self.chat_video.as_mut().and_then(|video| video.retry.as_mut()) {
+                    retry.browser = Some(browser);
+                    retry.error = None;
+                }
+            }
+            Err(key) => {
+                if let Some(retry) = self.chat_video.as_mut().and_then(|video| video.retry.as_mut()) {
+                    retry.browser = Some(browser);
+                }
+                self.set_retry_error(t(key));
+            }
+        }
+    }
+
+    /// Clic sur un profil de la liste.
+    pub(super) fn pick_chat_video_profile(
+        &mut self,
+        browser: Browser,
+        dir: &std::path::Path,
+        cx: &Context<Self>,
+    ) {
+        let Some(video) = &self.chat_video else {
+            return;
+        };
+        if video.request.is_some() {
+            return;
+        }
+        let Some(site) = video.retry.as_ref().map(|retry| retry.site) else {
+            return;
+        };
+        match self.browser_profile_access(site, browser, dir) {
+            Some(access) => self.launch_chat_video_browser(access, cx),
+            None => self.set_retry_error(t("gpui.videoSites.profileGone")),
+        }
+    }
+
+    pub(super) fn toggle_chat_video_always(&mut self) {
+        let Some(video) = &mut self.chat_video else {
+            return;
+        };
+        let verified = match &mut video.retry {
+            Some(retry) => {
+                retry.always = !retry.always;
+                retry
+                    .authorized
+                    .as_ref()
+                    .filter(|authorized| authorized.verified)
+                    .map(|authorized| (authorized.access.clone(), retry.always))
+            }
+            None => None,
+        };
+        // Cochée après une analyse réussie : le choix vaut tout de suite.
+        if let Some((access, always)) = verified {
+            self.remember_video_site(&access, always);
+        }
+    }
+
+    /// « Changer » : l'analyse obtenue avec ce profil est oubliée et le choix
+    /// du navigateur revient, sans rien relancer.
+    pub(super) fn change_chat_video_browser(&mut self) {
         let Some(video) = &mut self.chat_video else {
             return;
         };
         if video.request.is_some() {
             return;
         }
-        let Some(retry) = &mut video.retry else {
-            return;
-        };
-        retry.browser = Some(browser);
-        retry.error = None;
-        retry.authorized = None;
+        if let Some(retry) = &mut video.retry {
+            retry.authorized = None;
+            retry.error = None;
+            retry.auto = false;
+        }
         video.info = None;
         video.height = None;
         video.error = None;
+        video.auto = false;
     }
 
     fn set_retry_error(&mut self, message: &str) {
@@ -579,8 +718,8 @@ impl SionApp {
     }
 
     /// Relance explicitement consentie : elle seule construit une source de
-    /// cookies, et uniquement pour l'URL actuellement affichée.
-    pub(super) fn retry_chat_video_browser(&mut self, cx: &Context<Self>) {
+    /// cookies, et uniquement pour l'URL actuellement affichée et son site.
+    fn launch_chat_video_browser(&mut self, access: BrowserAccess, cx: &Context<Self>) {
         let auto = self.preferences.video_import_auto;
         let Some(video) = &self.chat_video else {
             return;
@@ -588,38 +727,24 @@ impl SionApp {
         if video.request.is_some() {
             return;
         }
-        let Some(retry) = &video.retry else {
-            return;
-        };
-        let browser = retry.browser;
         let raw = video.url.read(cx).value().trim().to_owned();
-        let profile = video.profile.read(cx).value().to_owned();
-        let Some(browser) = browser else {
-            self.set_retry_error(t("extVideo.browserChoose"));
-            return;
-        };
-        let address = match crate::video_browser::instagram_video_url(&raw) {
+        let address = match crate::video_browser::authorized_url(&raw, &access) {
             Ok(address) => address,
             Err(_) => {
                 self.set_retry_error(t("gpui.invalidVideoUrl"));
                 return;
             }
         };
-        let access = match BrowserAccess::new(browser, Some(profile.as_str())) {
-            Ok(access) => access,
-            Err(_) => {
-                self.set_retry_error(t("extVideo.browserProfileInvalid"));
-                return;
-            }
-        };
         if let Some(video) = self.chat_video.as_mut() {
             if let Some(retry) = &mut video.retry {
+                retry.browser = Some(access.browser());
                 retry.authorized = Some(AuthorizedBrowser {
                     url: address.clone(),
                     access: access.clone(),
                     verified: false,
                 });
                 retry.error = None;
+                retry.auto = false;
             }
             video.info = None;
             video.height = None;
@@ -673,6 +798,9 @@ impl SionApp {
         let browser_probe = std::mem::take(&mut video.probe_browser);
         let mut auto_download = None;
         let mut resume_auto = false;
+        // Panneau ouvert par ce refus (site), profil qui vient de marcher.
+        let mut opened: Option<Site> = None;
+        let mut remember: Option<(BrowserAccess, bool)> = None;
         match result {
             Err(error) => {
                 // Un échec rend la main : la prochaine tentative repassera
@@ -684,26 +812,39 @@ impl SionApp {
                 let probe_failure = pending.as_ref().is_some_and(|pending| {
                     matches!(pending.kind, RequestKind::Probe | RequestKind::ProbeBrowser)
                 });
-                let refusal = pending.as_ref().is_some_and(|pending| {
-                    crate::video_browser::instagram_video_url(&pending.url).is_ok()
-                        && crate::video_browser::instagram_login_required(&error)
+                let refusal = pending.as_ref().and_then(|pending| {
+                    crate::video_browser::site_login_required(&pending.url, &error)
                 });
                 let authenticated = video
                     .retry
                     .as_ref()
                     .is_some_and(|retry| retry.authorized.is_some());
                 if probe_failure {
-                    if authenticated || refusal {
-                        if video.retry.is_none() {
-                            video.retry = Some(BrowserRetry {
-                                browser: None,
-                                error: None,
-                                authorized: None,
-                                browsers: crate::browser_presence::present(),
-                                advanced: false,
-                            });
-                        } else if let Some(retry) = &mut video.retry {
-                            retry.error = None;
+                    if authenticated || refusal.is_some() {
+                        match (&mut video.retry, refusal) {
+                            (None, Some(site)) => {
+                                // Présélection et case lues après ce bloc :
+                                // `self` est déjà emprunté ici.
+                                opened = Some(site);
+                                video.retry = Some(BrowserRetry {
+                                    site,
+                                    browser: None,
+                                    error: None,
+                                    authorized: None,
+                                    browsers: crate::browser_presence::present(),
+                                    advanced: false,
+                                    always: false,
+                                    auto: false,
+                                    hidden: crate::video_browser::maybe_hidden(site, &error),
+                                });
+                            }
+                            (Some(retry), _) => {
+                                retry.error = None;
+                                // Le profil « Toujours » a échoué : le choix
+                                // s'affiche, avec la raison.
+                                retry.auto = false;
+                            }
+                            (None, None) => {}
                         }
                     } else {
                         video.retry = None;
@@ -713,10 +854,9 @@ impl SionApp {
                 // cookies : l'interface ne montre qu'un message stable. Un
                 // échec authentifié est déjà un message localisé fixe et le
                 // reste, y compris pour le même refus d'audience.
-                video.error = Some(if !authenticated && refusal {
-                    t("extVideo.instagramLoginRequired").to_owned()
-                } else {
-                    error
+                video.error = Some(match refusal.filter(|_| !authenticated) {
+                    Some(site) => login_required_message(site),
+                    None => error,
                 });
             }
             Ok(Imported::Ready { installed, limit }) => {
@@ -735,17 +875,20 @@ impl SionApp {
             }
             Ok(Imported::Info(info)) => {
                 if browser_probe {
-                    if let (Some(pending), Some(authorized)) = (
+                    if let (Some(pending), Some(retry)) = (
                         pending.as_ref().filter(|pending| {
                             pending.kind == RequestKind::ProbeBrowser
                         }),
-                        video
-                            .retry
-                            .as_mut()
-                            .and_then(|retry| retry.authorized.as_mut()),
+                        video.retry.as_mut(),
                     ) {
-                        if authorized.url == pending.url {
+                        let always = retry.always;
+                        if let Some(authorized) = retry
+                            .authorized
+                            .as_mut()
+                            .filter(|authorized| authorized.url == pending.url)
+                        {
                             authorized.verified = true;
+                            remember = Some((authorized.access.clone(), always));
                         }
                     }
                 }
@@ -769,6 +912,16 @@ impl SionApp {
                 self.persist();
                 self.act(UiAction::Close, window, cx);
             }
+        }
+        if let Some(site) = opened {
+            let (browser, always) = (self.remembered_browser(site), self.remembered_always(site));
+            if let Some(retry) = self.chat_video.as_mut().and_then(|video| video.retry.as_mut()) {
+                retry.browser = browser;
+                retry.always = always;
+            }
+        }
+        if let Some((access, always)) = remember {
+            self.remember_video_site(&access, always);
         }
         if let Some(height) = auto_download {
             if let Some(video) = &mut self.chat_video {
@@ -806,62 +959,6 @@ impl SionApp {
         base.relative()
             .opacity(if enabled { 1. } else { 0.5 })
             .child(self.record_bounds(id))
-    }
-
-    /// Tuile d'un navigateur présent : son icône système (ou son initiale)
-    /// et son nom. Un clic relance l'analyse avec ce navigateur.
-    pub(super) fn browser_tile(
-        &self,
-        prefix: &str,
-        present: &crate::browser_presence::PresentBrowser,
-        action: UiAction,
-        selected: bool,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let p = self.palette;
-        let browser = present.browser;
-        let id = SharedString::from(format!("{prefix}-{}", browser.id()));
-        let icon = match &present.icon {
-            Some(path) => img(path.clone()).size(px(32.)).into_any_element(),
-            None => div()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(p.high)
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(browser.label().chars().next().unwrap_or('?').to_string())
-                .into_any_element(),
-        };
-        self.control(
-            id.clone(),
-            if enabled { action } else { UiAction::Noop },
-            cx,
-        )
-        .relative()
-        .w(px(84.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.))
-        .px(px(6.))
-        .py(px(10.))
-        .rounded(px(10.))
-        .border_1()
-        .border_color(if selected { p.accent } else { p.border })
-        .bg(if selected { p.accent_container } else { p.high })
-        .opacity(if enabled { 1. } else { 0.5 })
-        .child(icon)
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(p.text)
-                .child(browser.label()),
-        )
-        .child(self.record_bounds(&id))
     }
 
     /// Interrupteur du dialogue : automatique = sonde et téléchargement dès le
@@ -920,19 +1017,26 @@ impl SionApp {
         let phase = video.phase;
         let percent = video.progress;
         let error = video.error.clone();
-        let retry = video.retry.as_ref().map(|retry| {
-            (
-                retry.browser,
-                retry.error.clone(),
-                retry
-                    .authorized
-                    .as_ref()
-                    .is_some_and(|authorized| authorized.verified),
-                retry.browsers.clone(),
-                retry.advanced,
-            )
+        let retry = video.retry.as_ref().map(|retry| RetryView {
+            site: retry.site,
+            browser: retry.browser,
+            error: retry.error.clone(),
+            access: retry
+                .authorized
+                .as_ref()
+                .map(|authorized| (authorized.access.clone(), authorized.verified)),
+            browsers: retry.browsers.clone(),
+            advanced: retry.advanced,
+            always: retry.always,
+            auto: retry.auto,
+            hidden: retry.hidden,
         });
-        let retry_visible = retry.is_some() && (error.is_some() || info.is_none());
+        // Une sonde partie d'office avec le profil « Toujours » ne montre que
+        // la ligne « Connexion … · Changer » ; un échec rouvre le choix.
+        let retry_visible = retry
+            .as_ref()
+            .is_some_and(|retry| !(retry.auto && error.is_none()))
+            && (error.is_some() || info.is_none());
         let source = video
             .source
             .as_ref()
@@ -1074,18 +1178,35 @@ impl SionApp {
                 );
             }
             content = content.child(self.auto_import_switch(busy, cx));
+            if let (None, Some(retry)) = (&info, retry.as_ref().filter(|retry| retry.auto && busy)) {
+                if let Some((access, _)) = &retry.access {
+                    content = content.child(self.render_browser_using(
+                        BrowserFlow::Chat,
+                        "video-browser-using",
+                        access,
+                        retry.always,
+                        busy,
+                        cx,
+                    ));
+                }
+            }
             if let Some(info) = &info {
                 content = content.child(div().text_size(px(12.)).text_color(p.muted).child(format!(
                     "{} · {}",
                     info.title,
                     format_duration(info.duration)
                 )));
-                if let Some((Some(browser), _, true, _, _)) = &retry {
-                    content =
-                        content.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
-                            "extVideo.browserUsing",
-                            &[("browser", browser.label().to_owned())],
-                        )));
+                if let Some(retry) = &retry {
+                    if let Some((access, true)) = &retry.access {
+                        content = content.child(self.render_browser_using(
+                            BrowserFlow::Chat,
+                            "video-browser-using",
+                            access,
+                            retry.always,
+                            busy,
+                            cx,
+                        ));
+                    }
                 }
                 if height.is_some() {
                     let full = info
@@ -1170,114 +1291,29 @@ impl SionApp {
                     .child(self.record_bounds("video-error")),
             );
         }
-        if retry_visible {
-            let (selected, retry_error, _verified, browsers, advanced) = retry.unwrap();
-            let refusal = t("extVideo.instagramLoginRequired");
-            let panel_error =
-                retry_error.or_else(|| error.clone().filter(|message| message != refusal));
+        if let (true, Some(retry)) = (retry_visible, retry) {
+            let refusal = login_required_message(retry.site);
+            let error = retry
+                .error
+                .or_else(|| error.clone().filter(|message| *message != refusal));
             let probing = busy && phase == "probe";
-            // Un clic sur un navigateur relance l'analyse avec lui : c'est le
-            // consentement, donné pour ce lien et ce navigateur seulement.
-            let mut choices = div().flex().flex_wrap().gap(px(8.));
-            for present in &browsers {
-                choices = choices.child(self.browser_tile(
-                    "video-browser",
-                    present,
-                    UiAction::VideoBrowser(present.browser),
-                    selected == Some(present.browser),
-                    !busy,
-                    cx,
-                ));
-            }
-            let mut panel = div()
-                .relative()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .p(px(12.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.highest)
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t("extVideo.browserRetryTitle")),
-                )
-                .child(div().text_size(px(12.)).child(t("extVideo.browserPick")))
-                .child(choices);
-            if let (true, Some(browser)) = (probing, selected) {
-                panel = panel.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
-                    "extVideo.browserProbing",
-                    &[("browser", browser.label().to_owned())],
-                )));
-            }
-            if let Some(message) = panel_error {
-                panel = panel.child(
-                    div()
-                        .relative()
-                        .text_size(px(11.))
-                        .text_color(p.error)
-                        .child(message)
-                        .child(self.record_bounds("video-browser-error")),
-                );
-            }
-            panel = panel
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(p.muted)
-                        .child(t("extVideo.browserPrivacy")),
-                )
-                .child(
-                    self.control("video-browser-advanced", UiAction::VideoBrowserAdvanced, cx)
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_start()
-                        .gap(px(4.))
-                        .text_size(px(11.))
-                        .text_color(p.muted)
-                        .child(
-                            Icon::new(if advanced {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(px(12.)),
-                        )
-                        .child(t("extVideo.browserAdvanced"))
-                        .child(self.record_bounds("video-browser-advanced")),
-                );
-            if advanced {
-                panel = panel
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .child(t("extVideo.browserProfileLabel")),
-                            )
-                            .child(field(1, "video-browser-profile", busy)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(p.muted)
-                            .child(t("extVideo.browserDefaultProfile")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(p.muted)
-                            .child(t("extVideo.browserProfileHint")),
-                    );
-            }
-            content = content.child(panel.child(self.record_bounds("video-browser-panel")));
+            let panel = self.render_browser_choice(
+                BrowserPanel {
+                    flow: BrowserFlow::Chat,
+                    site: retry.site,
+                    browsers: retry.browsers,
+                    selected: retry.browser,
+                    trying: retry.access.filter(|_| probing).map(|(access, _)| access),
+                    busy,
+                    error,
+                    advanced: retry.advanced,
+                    field: Some(field(1, "video-browser-profile", busy).into_any_element()),
+                    always: retry.always,
+                    hidden: retry.hidden,
+                },
+                cx,
+            );
+            content = content.child(panel);
         }
         if matches!(phase, "download" | "convert" | "install" | "prepare") {
             let label = match phase {
@@ -1562,6 +1598,15 @@ impl SionApp {
             "browser_retry": v.retry.is_some(),
             "browser_authorized": v.retry.as_ref().and_then(|retry| retry.authorized.as_ref()).is_some_and(|authorized| authorized.verified),
             "browser_error": v.retry.as_ref().and_then(|retry| retry.error.as_deref()),
+            "browser_site": v.retry.as_ref().map(|retry| retry.site.id()),
+            "browser_always": v.retry.as_ref().is_some_and(|retry| retry.always),
+            "browser_auto": v.retry.as_ref().is_some_and(|retry| retry.auto),
+            "browser_hidden": v.retry.as_ref().is_some_and(|retry| retry.hidden),
+            "video_sites": self.preferences.video_sites.iter().map(|(site, memory)| (site.clone(), json!({
+                "browser": memory.browser,
+                "profile": memory.profile.is_some(),
+                "always": memory.always,
+            }))).collect::<serde_json::Map<_, _>>(),
             "profile_set": !v.profile.read(cx).value().trim().is_empty(),
             "focus": {
                 "url": v.url.read(cx).focus_handle(cx).is_focused(window),
@@ -1607,8 +1652,8 @@ fn auto_download_height(
     }
     let same = if pending.kind == RequestKind::ProbeBrowser {
         matches!(
-            crate::video_browser::instagram_video_url(current),
-            Ok(url) if url == pending.url
+            crate::video_browser::site_video_url(current),
+            Ok((_, url)) if url == pending.url
         )
     } else {
         pending.url == current
@@ -1618,6 +1663,11 @@ fn auto_download_height(
     } else {
         None
     }
+}
+
+/// « Instagram demande une connexion pour cette publication. »
+pub(super) fn login_required_message(site: Site) -> String {
+    t_args("gpui.videoSites.loginRequired", &[("site", site.label().to_owned())])
 }
 
 pub(super) fn format_duration(value: f64) -> String {

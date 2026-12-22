@@ -182,8 +182,8 @@ fn checked(output: Output, browser: Option<&BrowserAccess>) -> Result<Vec<u8>> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         // Une tentative authentifiée ne restitue jamais le stderr brut :
         // chemins, profil ou valeurs de cookies ne doivent pas atteindre l'UI.
-        if browser.is_some() {
-            anyhow::bail!("{}", t(crate::video_browser::browser_failure_key(&stderr)));
+        if let Some(access) = browser {
+            anyhow::bail!("{}", crate::video_browser::failure_message(&stderr, access));
         }
         anyhow::bail!("{}", stderr.chars().take(2000).collect::<String>());
     }
@@ -258,7 +258,7 @@ pub(crate) fn probe_with(
     // 239 Ko sur le même Short. Les champs absents sortent en `null` grâce à
     // `--output-na-placeholder`, donc la ligne reste un JSON valide.
     let address = match browser {
-        Some(_) => crate::video_browser::instagram_video_url(address)
+        Some(access) => crate::video_browser::authorized_url(address, access)
             .map_err(|_| anyhow::anyhow!(t("gpui.invalidVideoUrl")))?,
         None => url(address)?,
     };
@@ -461,7 +461,7 @@ pub(crate) fn download(
         _ => unreachable!(),
     };
     let address = match &browser {
-        Some(_) => crate::video_browser::instagram_video_url(&address)
+        Some(access) => crate::video_browser::authorized_url(&address, access)
             .map_err(|_| anyhow::anyhow!(t("gpui.invalidVideoUrl")))?,
         None => url(&address)?,
     };
@@ -666,7 +666,7 @@ pub(crate) fn fetch(
         unreachable!()
     };
     let address = match &browser {
-        Some(_) => crate::video_browser::instagram_video_url(&address)
+        Some(access) => crate::video_browser::authorized_url(&address, access)
             .map_err(|_| anyhow::anyhow!(t("gpui.invalidVideoUrl")))?,
         None => url(&address)?,
     };
@@ -920,7 +920,11 @@ mod tests {
     #[test]
     fn probe_command_keeps_browser_options_before_the_separator_and_url() {
         let browser =
-            BrowserAccess::new(crate::ytdlp::Browser::Brave, Some("Profil 2")).unwrap();
+            BrowserAccess::new(
+                crate::video_browser::Site::Instagram,
+                crate::ytdlp::Browser::Brave,
+                Some("Profil 2"),
+            ).unwrap();
         let command = probe_command(
             "yt-dlp",
             "https://www.instagram.com/reel/Abc/",
@@ -1547,12 +1551,16 @@ mod tests {
             "ERROR: [Instagram] SyntheticReel1: This content isn't available to everyone: It can't be seen by certain audiences."
         );
         assert!(
-            crate::video_browser::instagram_login_required(&error),
+            crate::video_browser::login_required(crate::video_browser::Site::Instagram, &error),
             "erreur Instagram inattendue : {error}"
         );
 
         let browser =
-            BrowserAccess::new(crate::ytdlp::Browser::Vivaldi, Some("Profil 1")).unwrap();
+            BrowserAccess::new(
+                crate::video_browser::Site::Instagram,
+                crate::ytdlp::Browser::Vivaldi,
+                Some("Profil 1"),
+            ).unwrap();
         let info = probe_with(&job, address, executable, Some(&browser)).unwrap();
         assert_eq!(info.duration, 102.);
 
@@ -1619,7 +1627,10 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert_eq!(error, t("extVideo.browserAccessDenied"));
+        assert_eq!(
+            error,
+            crate::video_browser::failure_message("ERROR: login required", &browser)
+        );
         assert!(!error.contains("SION_COOKIE_SECRET"), "{error}");
 
         let all: Vec<serde_json::Value> = std::fs::read_to_string(&log)

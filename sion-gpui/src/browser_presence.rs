@@ -2,9 +2,9 @@
 //! l'import vidéo : seuls ceux dont yt-dlp trouverait le dossier de données
 //! sont proposés, avec l'icône que le système affiche déjà pour eux.
 //!
-//! Seule l'existence du dossier racine de chaque navigateur est vérifiée :
-//! aucun profil n'est listé ni ouvert (la politique reste dans
-//! `video_browser.rs`). Les icônes viennent du thème d'icônes (Linux) ou de
+//! Seule l'existence du dossier racine de chaque navigateur est vérifiée ici ;
+//! ses profils sont décrits par `browser_profiles.rs` et la politique reste
+//! dans `video_browser.rs`. Les icônes viennent du thème d'icônes (Linux) ou de
 //! l'exécutable du navigateur (Windows) ; Sion n'en embarque aucune.
 use crate::video_browser::Browser;
 use std::path::PathBuf;
@@ -60,8 +60,10 @@ fn detect() -> Vec<PresentBrowser> {
     }
 }
 
-/// Dossiers où yt-dlp cherche les cookies de ce navigateur.
-fn data_dirs(browser: Browser) -> Vec<PathBuf> {
+/// Dossiers de données du navigateur : ceux où yt-dlp cherche ses cookies,
+/// plus les installations Flatpak et Snap des navigateurs Chromium, que Sion
+/// lui désigne par le dossier exact du profil (`browser_profiles`).
+pub(crate) fn data_dirs(browser: Browser) -> Vec<PathBuf> {
     let Some(base) = directories::BaseDirs::new() else {
         return Vec::new();
     };
@@ -69,14 +71,20 @@ fn data_dirs(browser: Browser) -> Vec<PathBuf> {
     {
         let roaming = base.config_dir();
         let local = base.data_local_dir();
-        vec![match browser {
-            Browser::Firefox => roaming.join(r"Mozilla\Firefox\Profiles"),
-            Browser::Chrome => local.join(r"Google\Chrome\User Data"),
-            Browser::Brave => local.join(r"BraveSoftware\Brave-Browser\User Data"),
-            Browser::Vivaldi => local.join(r"Vivaldi\User Data"),
-            Browser::Chromium => local.join(r"Chromium\User Data"),
-            Browser::Edge => local.join(r"Microsoft\Edge\User Data"),
-        }]
+        match browser {
+            // Mêmes dossiers que yt-dlp, version du Microsoft Store comprise.
+            Browser::Firefox => vec![
+                roaming.join(r"Mozilla\Firefox\Profiles"),
+                local.join(
+                    r"Packages\Mozilla.Firefox_n80bbvh6b1yt2\LocalCache\Roaming\Mozilla\Firefox\Profiles",
+                ),
+            ],
+            Browser::Chrome => vec![local.join(r"Google\Chrome\User Data")],
+            Browser::Brave => vec![local.join(r"BraveSoftware\Brave-Browser\User Data")],
+            Browser::Vivaldi => vec![local.join(r"Vivaldi\User Data")],
+            Browser::Chromium => vec![local.join(r"Chromium\User Data")],
+            Browser::Edge => vec![local.join(r"Microsoft\Edge\User Data")],
+        }
     }
     #[cfg(not(windows))]
     {
@@ -93,11 +101,27 @@ fn data_dirs(browser: Browser) -> Vec<PathBuf> {
                 home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
                 home.join("snap/firefox/common/.mozilla/firefox"),
             ],
-            Browser::Chrome => vec![config.join("google-chrome")],
-            Browser::Brave => vec![config.join("BraveSoftware/Brave-Browser")],
-            Browser::Vivaldi => vec![config.join("vivaldi")],
-            Browser::Chromium => vec![config.join("chromium")],
-            Browser::Edge => vec![config.join("microsoft-edge")],
+            Browser::Chrome => vec![
+                config.join("google-chrome"),
+                home.join(".var/app/com.google.Chrome/config/google-chrome"),
+            ],
+            Browser::Brave => vec![
+                config.join("BraveSoftware/Brave-Browser"),
+                home.join(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
+            ],
+            Browser::Vivaldi => vec![
+                config.join("vivaldi"),
+                home.join(".var/app/com.vivaldi.Vivaldi/config/vivaldi"),
+            ],
+            Browser::Chromium => vec![
+                config.join("chromium"),
+                home.join(".var/app/org.chromium.Chromium/config/chromium"),
+                home.join("snap/chromium/common/chromium"),
+            ],
+            Browser::Edge => vec![
+                config.join("microsoft-edge"),
+                home.join(".var/app/com.microsoft.Edge/config/microsoft-edge"),
+            ],
         }
     }
 }

@@ -27,6 +27,7 @@ mod audio_device;
 mod backend;
 mod backgrounds;
 mod browser_presence;
+mod browser_profiles;
 mod cache;
 #[cfg(feature = "native-voice")]
 mod capture_egl;

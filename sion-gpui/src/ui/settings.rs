@@ -404,6 +404,9 @@ impl SionApp {
         preferences.active_space = None;
         preferences.sound_counts.clear();
         preferences.meme_counts.clear();
+        // Profils de navigateur retenus par site : propres à cet appareil
+        // (dossiers locaux), ils ne quittent jamais l'appareil.
+        preferences.video_sites.clear();
         let tx = self.backend.events.clone();
         self.backend.runtime.spawn(async move {
             if let Some(file) = rfd::AsyncFileDialog::new()

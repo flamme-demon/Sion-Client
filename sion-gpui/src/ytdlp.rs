@@ -147,8 +147,8 @@ fn run(
         let stderr = String::from_utf8_lossy(&output.stderr);
         // Une relance navigateur ne rend jamais le stderr brut : il peut
         // contenir des chemins, des noms de profil ou des valeurs de cookies.
-        if browser.is_some() {
-            anyhow::bail!("{}", t(crate::video_browser::browser_failure_key(&stderr)));
+        if let Some(access) = browser {
+            anyhow::bail!("{}", crate::video_browser::failure_message(&stderr, access));
         }
         anyhow::bail!(
             "yt-dlp ({}) : {}",
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn authenticated_options_reach_both_streams_before_the_url() {
-        let browser = BrowserAccess::new(Browser::Vivaldi, Some("Profil 1")).unwrap();
+        let browser = BrowserAccess::new(crate::video_browser::Site::Instagram, Browser::Vivaldi, Some("Profil 1")).unwrap();
         for output in ["video.%(ext)s", "audio.%(ext)s"] {
             let command = stream_command(
                 "yt-dlp",

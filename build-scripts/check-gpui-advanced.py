@@ -157,6 +157,13 @@ def exercise(window, process, log, destination):
     assert "advanced-ytdlp-install" not in layout, "Installer proposé sans savoir s’il manque une mise à jour"
     show("advanced-ytdlp-state")
     f.capture("advanced-ytdlp-installed")
+    # Connexion aux sites : profil neuf, aucun profil retenu, donc ni
+    # interrupteur ni « Oublier », juste la ligne vide.
+    show("settings-video-sites")
+    layout = f.load("preview-layout.json")
+    assert not [k for k in layout if k.startswith("settings-video-site-")], "Site retenu dans un profil neuf"
+    assert layout["advanced-yt-dlp-card"][1] < layout["settings-video-sites"][1], "Connexion aux sites avant yt-dlp"
+    f.capture("advanced-video-sites")
     click("advanced-ytdlp-versions")
     completed()
     assert advanced()["data"]["tools"]["yt-dlp"]["latest"] == "2026.02.01"

@@ -242,6 +242,9 @@ pub struct ImportDraft {
     pub cancel: Option<u64>,
     /// Instagram a refusé la sonde anonyme : le choix du navigateur s'affiche.
     pub login_required: bool,
+    /// Refus muet de X (tweet réservé aux comptes connectés, ou sans vidéo) :
+    /// le panneau le dit au lieu d'affirmer qu'une connexion est demandée.
+    pub login_hidden: bool,
     /// Navigateur choisi (identifiant yt-dlp) et URL canonique pour laquelle
     /// il a été consenti ; `browser_verified` quand sa sonde a abouti. Un
     /// téléchargement ne réutilise le navigateur que pour cette même URL.
@@ -249,8 +252,15 @@ pub struct ImportDraft {
     pub browser_url: Option<String>,
     pub browser_verified: bool,
     pub browser_probe: Option<u64>,
-    /// « Avancé » déplié dans le panneau navigateur (profil).
+    /// « Autre profil » déplié dans le panneau navigateur (dossier ou chemin).
     pub browser_advanced: bool,
+    /// Profil consenti (nom ou dossier validé) : la sonde et les
+    /// téléchargements de cette URL utilisent exactement cette source.
+    pub browser_profile: Option<crate::config::Private>,
+    /// Case « Toujours utiliser ce profil pour ce site ».
+    pub browser_always: bool,
+    /// Sonde partie d'office avec le profil « Toujours » de ce site.
+    pub browser_auto: bool,
     /// yt-dlp en retard (installé, dernière) après un échec ordinaire.
     pub ytdlp_update: Option<(String, String)>,
     pub freshness_job: Option<u64>,
@@ -275,10 +285,13 @@ impl ImportDraft {
     /// proposée : ils ne valaient que pour l'adresse précédente.
     pub fn clear_link_recovery(&mut self) {
         self.login_required = false;
+        self.login_hidden = false;
         self.browser = None;
         self.browser_url = None;
         self.browser_verified = false;
         self.browser_probe = None;
+        self.browser_profile = None;
+        self.browser_auto = false;
         self.ytdlp_update = None;
         self.freshness_job = None;
         self.retry_after_install = None;

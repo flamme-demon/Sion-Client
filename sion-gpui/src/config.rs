@@ -73,6 +73,30 @@ pub const VOICE_CUES: [&str; 10] = [
     "undeafen",
 ];
 
+/// Texte privé (nom ou dossier d'un profil de navigateur) : sérialisé tel
+/// quel, mais jamais rendu par `Debug`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Private(pub String);
+
+impl std::fmt::Debug for Private {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("[masqué]")
+    }
+}
+
+/// Profil de navigateur retenu pour un site : le dernier qui a marché, et
+/// s'il doit servir d'office (« Toujours utiliser ce profil »).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoSiteProfile {
+    /// Identifiant yt-dlp du navigateur (`firefox`, `chrome`…).
+    pub browser: String,
+    /// Nom ou dossier absolu du profil ; aucun : celui que yt-dlp choisit.
+    pub profile: Option<Private>,
+    pub always: bool,
+}
+
 /// Raccourci d'un son ou d'un mème. `label` garde le nom affiché, pour le
 /// portail et Paramètres → Raccourcis avant le chargement des boards.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +142,11 @@ pub struct Preferences {
     /// ici l'import démarre dès qu'un lien valide est collé. Défaut activé.
     #[serde(default = "video_import_auto_par_defaut")]
     pub video_import_auto: bool,
+    /// Profil de navigateur retenu par site (`instagram`, `tiktok`,
+    /// `facebook`, `x`) pour l'import vidéo. Sur cet appareil seulement :
+    /// jamais synchronisé, ni exporté dans un diagnostic.
+    #[serde(default)]
+    pub video_sites: BTreeMap<String, VideoSiteProfile>,
     /// Serveur puis appareil (défaut), serveur seul, ou appareil seul (Tauri).
     #[serde(default)]
     pub preview_source: crate::links::PreviewSourceSetting,
@@ -282,6 +311,7 @@ impl Default for Preferences {
             audio_quality: "voiceHD".into(),
             link_previews: true,
             video_import_auto: true,
+            video_sites: BTreeMap::new(),
             preview_source: crate::links::PreviewSourceSetting::ServerThenClient,
             previews_in_encrypted_rooms: false,
             voice_sounds: BTreeMap::new(),
@@ -941,6 +971,27 @@ mod tests {
         let saved = std::fs::read_to_string(directory.path().join("preferences.json")).unwrap();
         assert!(!saved.contains("ffmpeg_path"), "{saved}");
         assert_eq!(Preferences::load(directory.path()).theme_id, "sion-light");
+    }
+
+    #[test]
+    fn remembered_site_profiles_round_trip_and_never_print_the_profile() {
+        let mut preferences = Preferences::default();
+        preferences.video_sites.insert(
+            "instagram".into(),
+            VideoSiteProfile {
+                browser: "firefox".into(),
+                profile: Some(Private("/home/secret/.mozilla/firefox/ab.default".into())),
+                always: true,
+            },
+        );
+        let text = serde_json::to_string(&preferences).unwrap();
+        let back: Preferences = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.video_sites, preferences.video_sites);
+        let debug = format!("{preferences:?}");
+        assert!(!debug.contains("/home/secret"), "profil visible dans Debug");
+        // Préférences antérieures : aucune mémoire, aucune erreur.
+        let old: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(old.video_sites.is_empty());
     }
 }
 

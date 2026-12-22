@@ -238,6 +238,7 @@ impl SettingsSection {
                 "tts.settings.title",
                 "gpui.advanced.modelsTitle",
                 "gpui.ui.manage_models",
+                "gpui.videoSites.settingsTitle",
             ],
             S::Diagnostic => &[
                 "diagnostic.title",
@@ -264,7 +265,16 @@ impl SettingsSection {
             return true;
         }
         let extra: &[&str] = match self {
-            S::Tools => &["yt-dlp", "ffmpeg", "audio.cpp"],
+            S::Tools => &[
+                "yt-dlp",
+                "ffmpeg",
+                "audio.cpp",
+                "instagram",
+                "tiktok",
+                "facebook",
+                "firefox",
+                "chrome",
+            ],
             S::Links => &["klipy", "gif"],
             S::Transcription => &["whisper", "parakeet"],
             _ => &[],

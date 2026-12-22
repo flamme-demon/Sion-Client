@@ -396,8 +396,8 @@ def exercise(window, process, log, destination):
     wait(lambda:trim().get('duration',0)>3,'Découpeur sans durée')
     assert trim()['start']==0 and abs(trim()['end']-trim()['duration'])<0.01,trim()
     assert abs(video()['source']['duration']-trim()['duration'])<0.01,(video()['source'],trim())
-    dialog=f.load('preview-layout.json')['video-import-dialog']
-    assert 595<=dialog[2]<=601,('largeur du découpeur',dialog)
+    # La source arrive une trame avant que la modale s'élargisse au découpeur.
+    wait(lambda:595<=f.load('preview-layout.json')['video-import-dialog'][2]<=601,'Largeur du découpeur')
     attach('trimmer-default')
     imported=files()[0]
     assert imported['owned'] and imported['thumbnail'] and imported['width']==256
@@ -474,8 +474,8 @@ def exercise(window, process, log, destination):
     # la même source.
     refusal={'Instagram demande une connexion pour cette publication.',
              'Instagram requires a login for this post.'}
-    access_denied={'Instagram a refusé l’accès même avec ce navigateur. Vérifie que tu y es connecté, puis réessaie.',
-                   'Instagram denied access even with this browser. Check that you are logged in there, then try again.'}
+    access_denied={"Ce profil Edge n'est pas connecté à Instagram. Connecte-toi à Instagram dans ce profil puis réessaie, ou choisis-en un autre.",
+                   'This Edge profile is not logged in to Instagram. Log in to Instagram in this profile and try again, or choose another one.'}
     open_dialog();fill('video-url',instagram);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
     assert video()['error'] in refusal,video()['error']
@@ -574,11 +574,14 @@ def exercise(window, process, log, destination):
         and video()['url']=='https://www.instagram.com/reels/delayed-probex',('Résultat tardif',video())
     close()
 
-    # Rouvrir la même URL ne réutilise jamais le consentement précédent.
+    # Rouvrir la même URL ne réutilise jamais le consentement précédent : le
+    # dernier navigateur qui a marché pour Instagram (Vivaldi) est seulement
+    # présélectionné, rien ne part avant un clic.
     mark=len(calls())
     open_dialog();fill('video-url',instagram);click('video-analyze', effect=analyze_started)
     wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
-    assert video()['browser_retry'] is True and video()['browser'] is None,video()
+    assert video()['browser_retry'] is True and video()['browser']=='vivaldi',video()
+    assert video()['video_sites']=={'instagram':{'browser':'vivaldi','profile':False,'always':False}},video()
     assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Consentement navigateur réutilisé'
     assert url_arguments(instagram_calls()[-1])==[instagram],instagram_calls()[-1]
     # Repli local : même sélecteur que le trombone, sans envoi ni import.
@@ -589,6 +592,98 @@ def exercise(window, process, log, destination):
     assert chosen_picker['room']=='!preview-0:sion.test',chosen_picker
     assert not files(),'Repli local a ajouté un fichier sans choix'
     f.capture('instagram-attach-local')
+
+    # TikTok, navigateur à plusieurs profils : la liste s'affiche et rien ne
+    # part avant le clic sur un profil. Le profil qui marche est retenu pour
+    # TikTok seulement, et « Toujours » fait passer la vidéo TikTok suivante
+    # directement par lui, sans essai anonyme ni question.
+    tiktok='https://www.tiktok.com/@sion.test/video/7300000000000000001'
+    tiktok_refusal={'TikTok demande une connexion pour cette publication.',
+                    'TikTok requires a login for this post.'}
+    travail='brave:/nonexistent-sion-test/brave/Travail'
+    open_dialog();fill('video-url',tiktok);click('video-analyze', effect=analyze_started)
+    wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus TikTok non rendu')
+    assert video()['error'] in tiktok_refusal,video()['error']
+    assert video()['browser_site']=='tiktok' and video()['browser'] is None,video()
+    assert video()['browser_always'] is False,video()
+    mark=len(calls())
+    click('video-browser-brave', effect=lambda:video()['browser']=='brave')
+    layout=snapshot('video-browser-profile-0','video-browser-profile-1','video-browser-always')
+    assert 'video-browser-profile-2' not in layout,'Profil en trop dans la liste'
+    time.sleep(.4)
+    assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Cookies lus avant le choix du profil'
+    f.capture('tiktok-profiles')
+    click('video-browser-always', effect=lambda:video()['browser_always'] is True)
+    click('video-browser-profile-1', effect=analyze_started)
+    wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse TikTok absente')
+    probes=[c for c in calls()[mark:] if is_probe(c)]
+    assert len(probes)==1 and cookie_source(probes[0])==travail,probes
+    assert [a for a in probes[0]['args'] if 'tiktok.com' in str(a)]==[tiktok],probes[0]
+    assert video()['video_sites']=={'instagram':{'browser':'vivaldi','profile':False,'always':False},
+                                   'tiktok':{'browser':'brave','profile':True,'always':True}},video()
+    snapshot('video-browser-using','video-browser-change')
+    close()
+    second='https://www.tiktok.com/@sion.test/video/7300000000000000002'
+    mark=len(calls())
+    open_dialog();fill('video-url',second);click('video-analyze', effect=analyze_started)
+    wait(lambda:video() and video()['info'] is not None and video()['request'] is None,'Analyse « Toujours » absente')
+    probes=[c for c in calls()[mark:] if is_probe(c)]
+    assert len(probes)==1 and cookie_source(probes[0])==travail,('une seule sonde, avec le profil retenu',probes)
+    assert video()['browser_auto'] is True and video()['error'] is None,video()
+    layout=snapshot('video-browser-using','video-browser-change')
+    assert 'video-browser-panel' not in layout,'Question reposée malgré « Toujours »'
+    f.capture('tiktok-always')
+    # « Changer » rouvre le choix sans rien relancer.
+    mark=len(calls())
+    click('video-browser-change', effect=lambda:video()['info'] is None)
+    snapshot('video-browser-panel','video-browser-brave')
+    time.sleep(.4)
+    assert not calls()[mark:],('« Changer » a relancé yt-dlp',calls()[mark:])
+    close()
+    # Instagram n'a pas « Toujours » : son refus repose la question.
+    mark=len(calls())
+    open_dialog();fill('video-url',instagram);click('video-analyze', effect=analyze_started)
+    wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus Instagram non rendu')
+    assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Profil TikTok utilisé pour Instagram'
+    close()
+    # X sert aux visiteurs sans compte une « pierre tombale » muette pour un
+    # tweet sensible ou restreint, que yt-dlp traduit en « No video could be
+    # found in this tweet » : le choix du navigateur s'ouvre, avec le titre
+    # prudent (réservé aux comptes connectés, ou sans vidéo), sans cookies
+    # lus ni jargon de yt-dlp affiché.
+    tweet='https://x.com/sion_test/status/2134728555065991668?s=20'
+    mark=len(calls())
+    open_dialog();fill('video-url',tweet);click('video-analyze', effect=analyze_started)
+    wait(lambda:video() and video()['error'] and video()['request'] is None,'Refus X non rendu')
+    assert video()['error'] in {'X demande une connexion pour cette publication.',
+                                'X requires a login for this post.'},video()['error']
+    assert video()['browser_site']=='x' and video()['browser_hidden'] is True,video()
+    # (Bornes périmées gardées par preview-layout.json : l'absence du
+    # bandeau d'erreur se vérifie sur la capture.)
+    snapshot('video-browser-panel','video-browser-title','video-browser-firefox')
+    assert not [c for c in calls()[mark:] if cookie_source(c) is not None],'Cookies lus sans choix pour X'
+    f.capture('x-hidden-tweet')
+    close()
+    # Paramètres › Modèles et outils : les deux sites retenus, sans nom ni
+    # dossier de profil dans les préférences lisibles. « Toujours » se
+    # décoche depuis la ligne, « Oublier » n'efface que son site.
+    def sites(): return f.load('preferences.json').get('video_sites',{})
+    # (Hors « video-* », `click` ne vérifie pas d'effet : attentes explicites,
+    # les préférences s'écrivent 500 ms après le dernier changement.)
+    click('profile-settings')
+    wait(lambda:'settings-nav-tools' in f.load('preview-layout.json'),'Paramètres non ouverts')
+    click('settings-nav-tools')
+    snapshot('settings-video-site-instagram-forget','settings-video-site-tiktok-always','settings-video-site-tiktok-forget')
+    f.capture('video-sites-settings')
+    wait(lambda:sites().get('tiktok',{}).get('always') is True,'TikTok non retenu avec « Toujours »')
+    assert sites()['instagram']['always'] is False,sites()
+    click('settings-video-site-tiktok-always')
+    wait(lambda:sites()['tiktok']['always'] is False,'« Toujours » TikTok non décoché')
+    click('settings-video-site-instagram-forget')
+    wait(lambda:set(sites())=={'tiktok'},'Instagram non oublié')
+    time.sleep(.6)
+    f.capture('video-sites-settings-after')
+    f.key('Escape');wait(lambda:'settings-nav-tools' not in f.load('preview-layout.json'),'Paramètres non fermés')
 
     # Vidéo longue : aucune plage à saisir avant le téléchargement ; la vidéo
     # entière s'ouvre dans le découpeur, et l'extrait se choisit au glisser.
@@ -739,10 +834,14 @@ def exercise(window, process, log, destination):
     close()
     assert no_import_work() and descendants_stopped()
     # Aucune option de navigateur ne doit jamais accompagner un autre hôte :
-    # les imports de boards et les URLs hors Instagram restent anonymes.
-    assert not [c for c in calls() if cookie_source(c) is not None and not url_arguments(c)],(
-        'Option navigateur envoyée hors Instagram',
-        [c for c in calls() if cookie_source(c) is not None and not url_arguments(c)])
+    # seuls les liens canoniques Instagram et TikTok de ce scénario en portent,
+    # les autres URLs restent anonymes.
+    def site_url(call):
+        return [a for a in call.get('args',[]) if str(a).startswith(
+            ('https://www.instagram.com/','https://www.tiktok.com/@'))]
+    assert not [c for c in calls() if cookie_source(c) is not None and not site_url(c)],(
+        'Option navigateur envoyée hors des sites autorisés',
+        [c for c in calls() if cookie_source(c) is not None and not site_url(c)])
     # Fenêtre basse + vrai contenu long : la molette descend, le pied reste
     # fixe, et la barre réelle se peint au survol de sa bande.
     f.xdo('windowsize','--sync',window,800,420)
@@ -787,7 +886,7 @@ def exercise(window, process, log, destination):
     f.xdo('windowsize','--sync',window,1440,900)
     wait(lambda: f.bounds('workspace')[2:]==[1440.0,900.0], 'Fenêtre non restaurée')
     close()
-    report={'formats':True,'unknown_size':True,'native_poster':True,'local_remux':True,'no_auto_send':True,'long_range':True,'error_retry':True,'probe_cancel':True,'download_cancel':True,'room_scope':True,'owner_scope':True,'descendants_reaped':True,'compact_probe':True,'no_phantom_scroll':True,'long_scroll_fixed_footer':True,'instagram_browser_retry':True,'instagram_attach_local':True,'instagram_canonical_url':True,'instagram_browser_denied':True,'auto_import':True,'auto_oversize_confirm':True,'trimmer_full_by_default':True,'trimmer_drag_cut':True,'trimmer_close_cleanup':True}
+    report={'formats':True,'unknown_size':True,'native_poster':True,'local_remux':True,'no_auto_send':True,'long_range':True,'error_retry':True,'probe_cancel':True,'download_cancel':True,'room_scope':True,'owner_scope':True,'descendants_reaped':True,'compact_probe':True,'no_phantom_scroll':True,'long_scroll_fixed_footer':True,'instagram_browser_retry':True,'instagram_attach_local':True,'instagram_canonical_url':True,'instagram_browser_denied':True,'site_profile_list':True,'site_always':True,'site_change':True,'site_settings':True,'x_hidden_refusal':True,'auto_import':True,'auto_oversize_confirm':True,'trimmer_full_by_default':True,'trimmer_drag_cut':True,'trimmer_close_cleanup':True}
     (destination/'report.json').write_text(json.dumps(report,indent=2)+'\n')
     print('OK import vidéo : '+json.dumps(report),flush=True)
 
@@ -809,6 +908,8 @@ if __name__=='__main__':
     # Tous les navigateurs « présents », quelle que soit la machine de test.
     # (Une valeur vide déjà posée garde la vraie détection, pour une capture.)
     os.environ.setdefault('SION_GPUI_TEST_BROWSERS','firefox,chrome,brave,vivaldi,chromium,edge')
+    # Profils fictifs pour Brave seulement : les autres partent d'un clic.
+    os.environ.setdefault('SION_GPUI_TEST_BROWSER_PROFILES','brave=Perso,Travail')
     for scenario in ['parity-video-import','parity-video-import-en']:
         destination=root/scenario;destination.mkdir(parents=True,exist_ok=True)
         (destination/'report.json').unlink(missing_ok=True)

@@ -74,6 +74,7 @@ mod shares;
 mod space_entry;
 mod spaces;
 mod threads;
+mod video_sites;
 mod transcript_export;
 mod transcript_summary;
 mod transcripts;
@@ -292,6 +293,15 @@ enum UiAction {
     VideoQuality(u32),
     VideoBrowser(crate::ytdlp::Browser),
     VideoBrowserAdvanced,
+    /// Ligne d'un profil dans le choix du navigateur (dossier trouvé).
+    BrowserProfile(video_sites::BrowserFlow, crate::ytdlp::Browser, std::path::PathBuf),
+    /// Case « Toujours utiliser ce profil pour ce site ».
+    BrowserAlways(video_sites::BrowserFlow),
+    /// « Changer » : rouvre le choix du navigateur.
+    BrowserChange(video_sites::BrowserFlow),
+    /// Paramètres → Outils : « Toujours » et « Oublier » d'un site.
+    VideoSiteAlways(crate::video_browser::Site),
+    VideoSiteForget(crate::video_browser::Site),
     VideoAttachLocal,
     ImportUrlInstall,
     ImportUrlDownload,
@@ -3729,7 +3739,10 @@ impl SionApp {
             Event::Notice(message) => {
                 self.notice = Some((message, Instant::now()));
             }
-            Event::Preferences(preferences) => {
+            Event::Preferences(mut preferences) => {
+                // Un profil importé ne transporte pas les profils de
+                // navigateur : ceux de cet appareil restent.
+                preferences.video_sites = std::mem::take(&mut self.preferences.video_sites);
                 self.preferences = preferences;
                 self.palette = Palette::new(&self.preferences);
                 self.transcription_ready.borrow_mut().take();
@@ -6351,12 +6364,24 @@ impl SionApp {
                     }
                 }
             }
-            // Choisir un navigateur, c'est relancer avec lui (un seul clic).
-            UiAction::VideoBrowser(browser) => {
-                self.select_chat_video_browser(browser);
-                self.retry_chat_video_browser(cx);
-            }
+            // Choisir un navigateur relance avec lui, sauf s'il a plusieurs
+            // profils : leur liste s'affiche, et une ligne relance.
+            UiAction::VideoBrowser(browser) => self.pick_chat_video_browser(browser, cx),
             UiAction::VideoBrowserAdvanced => self.toggle_chat_video_browser_advanced(),
+            UiAction::BrowserProfile(flow, browser, dir) => match flow {
+                video_sites::BrowserFlow::Chat => self.pick_chat_video_profile(browser, &dir, cx),
+                video_sites::BrowserFlow::Board => self.import_url_browser_profile(browser, &dir, cx),
+            },
+            UiAction::BrowserAlways(flow) => match flow {
+                video_sites::BrowserFlow::Chat => self.toggle_chat_video_always(),
+                video_sites::BrowserFlow::Board => self.import_url_browser_always(cx),
+            },
+            UiAction::BrowserChange(flow) => match flow {
+                video_sites::BrowserFlow::Chat => self.change_chat_video_browser(),
+                video_sites::BrowserFlow::Board => self.import_url_browser_change(cx),
+            },
+            UiAction::VideoSiteAlways(site) => self.toggle_video_site_always(site),
+            UiAction::VideoSiteForget(site) => self.forget_video_site(site),
             UiAction::VideoAttachLocal => self.attach_local_chat_video(window, cx),
             UiAction::Upload => self.pick_attachments(),
             UiAction::RemoveAttachment(id) => self.remove_attachment(&id,window),

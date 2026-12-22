@@ -1,4 +1,5 @@
 use super::chat_video::{format_duration, format_size};
+use super::video_sites::{BrowserFlow, BrowserPanel, BrowserPick};
 use super::*;
 use crate::imports::{
     BoardUrlOutcome, BoardUrlStep, ImportDraft, ImportIntent, ImportOrigin, ImportPending,
@@ -435,8 +436,10 @@ impl SionApp {
         self.import_url_download(cx);
     }
 
-    /// Instagram : relance consentie d'un clic sur un navigateur, pour l'URL
-    /// affichée seulement (même règle que l'import vidéo du chat).
+    /// Clic sur un navigateur quand le site demande une connexion : relance
+    /// aussitôt avec lui (profil saisi, seul profil ou aucun de lisible), ou
+    /// affiche la liste de ses profils. Pour l'URL affichée seulement (même
+    /// règle que l'import vidéo du chat).
     pub(super) fn import_url_browser(
         &mut self,
         browser: crate::ytdlp::Browser,
@@ -448,19 +451,105 @@ impl SionApp {
             return;
         }
         let url = self.import_field("url", cx).trim().to_owned();
-        let profile = self.import_field("browser_profile", cx);
-        let fail = |this: &mut Self, key: &str| {
-            if let Some(overlay) = &mut this.overlay {
-                overlay.error = Some(t(key).to_owned());
+        let Ok((site, _)) = crate::video_browser::site_video_url(&url) else {
+            self.import_browser_error("gpui.invalidVideoUrl");
+            return cx.notify();
+        };
+        let typed = self.import_field("browser_profile", cx);
+        match self.browser_pick(site, browser, &typed) {
+            Ok(BrowserPick::Launch(access)) => self.import_url_browser_launch(access, cx),
+            Ok(BrowserPick::List) => {
+                let mut draft = self.import_draft();
+                draft.browser = Some(browser.id().to_owned());
+                draft.browser_verified = false;
+                self.store_import_draft(&draft);
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.error = None;
+                }
             }
-        };
-        let Ok(address) = crate::video_browser::instagram_video_url(&url) else {
-            fail(self, "gpui.invalidVideoUrl");
+            Err(key) => self.import_browser_error(key),
+        }
+        cx.notify();
+    }
+
+    fn import_browser_error(&mut self, key: &str) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.error = Some(t(key).to_owned());
+        }
+    }
+
+    /// Clic sur un profil de la liste.
+    pub(super) fn import_url_browser_profile(
+        &mut self,
+        browser: crate::ytdlp::Browser,
+        dir: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some()) {
+            return;
+        }
+        let url = self.import_field("url", cx).trim().to_owned();
+        let Ok((site, _)) = crate::video_browser::site_video_url(&url) else {
+            self.import_browser_error("gpui.invalidVideoUrl");
             return cx.notify();
         };
-        let Ok(access) = crate::ytdlp::BrowserAccess::new(browser, Some(profile.as_str())) else {
-            fail(self, "extVideo.browserProfileInvalid");
-            return cx.notify();
+        match self.browser_profile_access(site, browser, dir) {
+            Some(access) => self.import_url_browser_launch(access, cx),
+            None => self.import_browser_error("gpui.videoSites.profileGone"),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn import_url_browser_always(&mut self, cx: &mut Context<Self>) {
+        let mut draft = self.import_draft();
+        draft.browser_always = !draft.browser_always;
+        self.store_import_draft(&draft);
+        // Cochée après une analyse réussie : le choix vaut tout de suite.
+        if draft.browser_verified {
+            if let Some(access) = self.import_consented_access(&draft, cx) {
+                self.remember_video_site(&access, draft.browser_always);
+            }
+        }
+        cx.notify();
+    }
+
+    /// « Changer » : l'analyse obtenue avec ce profil est oubliée et le choix
+    /// du navigateur revient, sans rien relancer.
+    pub(super) fn import_url_browser_change(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some()) {
+            return;
+        }
+        let mut draft = self.import_draft();
+        draft.login_required = true;
+        draft.browser_verified = false;
+        draft.browser_auto = false;
+        draft.info = None;
+        draft.title = None;
+        draft.duration = None;
+        draft.height = None;
+        draft.download_intent = None;
+        self.store_import_draft(&draft);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.error = None;
+        }
+        cx.notify();
+    }
+
+    /// Relance consentie avec cette source, pour l'URL affichée et son site.
+    fn import_url_browser_launch(
+        &mut self,
+        access: crate::ytdlp::BrowserAccess,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.import_scope_valid()
+            || self.overlay.as_ref().is_none_or(|overlay| overlay.request.is_some())
+        {
+            return;
+        }
+        let url = self.import_field("url", cx).trim().to_owned();
+        let Ok(address) = crate::video_browser::authorized_url(&url, &access) else {
+            self.import_browser_error("gpui.invalidVideoUrl");
+            return;
         };
         let mut draft = self.import_draft();
         draft.info = None;
@@ -468,9 +557,13 @@ impl SionApp {
         draft.duration = None;
         draft.height = None;
         draft.download_intent = None;
-        draft.browser = Some(browser.id().to_owned());
+        draft.browser = Some(access.browser().id().to_owned());
         draft.browser_url = Some(address.clone());
+        draft.browser_profile = access
+            .profile()
+            .map(|profile| crate::config::Private(profile.to_owned()));
         draft.browser_verified = false;
+        draft.browser_auto = false;
         self.store_import_draft(&draft);
         if let Some(id) = self.dispatch_board_url(
             BoardUrlStep::ProbeBrowser {
@@ -483,7 +576,6 @@ impl SionApp {
             draft.browser_probe = Some(id);
             self.store_import_draft(&draft);
         }
-        cx.notify();
     }
 
     pub(super) fn import_url_browser_advanced(&mut self) {
@@ -516,16 +608,28 @@ impl SionApp {
         if !draft.browser_verified {
             return None;
         }
-        let address =
-            crate::video_browser::instagram_video_url(self.import_field("url", cx).trim()).ok()?;
+        self.import_consented_access(&draft, cx)
+    }
+
+    /// Source consentie pour l'URL affichée (vérifiée ou non) : exactement le
+    /// navigateur et le profil de la sonde, jamais le champ retapé depuis.
+    fn import_consented_access(
+        &self,
+        draft: &ImportDraft,
+        cx: &App,
+    ) -> Option<crate::ytdlp::BrowserAccess> {
+        let (site, address) =
+            crate::video_browser::site_video_url(self.import_field("url", cx).trim()).ok()?;
         if draft.browser_url.as_deref() != Some(address.as_str()) {
             return None;
         }
-        let browser = crate::ytdlp::Browser::ALL
-            .into_iter()
-            .find(|browser| Some(browser.id()) == draft.browser.as_deref())?;
-        crate::ytdlp::BrowserAccess::new(browser, Some(self.import_field("browser_profile", cx).as_str()))
-            .ok()
+        let browser = crate::ytdlp::Browser::from_id(draft.browser.as_deref()?)?;
+        crate::ytdlp::BrowserAccess::new(
+            site,
+            browser,
+            draft.browser_profile.as_ref().map(|profile| profile.0.as_str()),
+        )
+        .ok()
     }
 
     pub(super) fn import_url_install(&mut self, cx: &mut Context<Self>) {
@@ -548,6 +652,39 @@ impl SionApp {
             id,
             owner: self.user_id().into(),
             step: BoardUrlStep::Probe { url },
+        });
+        Some(id)
+    }
+
+    /// Profil « Toujours » retenu pour ce site : la sonde part d'office avec
+    /// lui, sans essai anonyme, et le téléchargement suit comme après une
+    /// sonde anonyme (même intention, même adresse affichée).
+    fn dispatch_always_probe(
+        &mut self,
+        url: String,
+        address: String,
+        access: crate::ytdlp::BrowserAccess,
+    ) -> Option<u64> {
+        let id = self.begin_board_url(ImportPhase::Analyzing)?;
+        let mut draft = self.import_draft();
+        draft.download_intent = Some(UrlDownloadIntent { job: id, url });
+        draft.browser = Some(access.browser().id().to_owned());
+        draft.browser_url = Some(address.clone());
+        draft.browser_profile = access
+            .profile()
+            .map(|profile| crate::config::Private(profile.to_owned()));
+        draft.browser_verified = false;
+        draft.browser_probe = Some(id);
+        draft.browser_always = true;
+        draft.browser_auto = true;
+        self.store_import_draft(&draft);
+        self.backend.dispatch(Action::BoardUrl {
+            id,
+            owner: self.user_id().into(),
+            step: BoardUrlStep::ProbeBrowser {
+                url: address,
+                browser: access,
+            },
         });
         Some(id)
     }
@@ -579,7 +716,14 @@ impl SionApp {
                 return;
             }
             self.prepare_url_probe(&url);
-            self.dispatch_url_download_probe(url);
+            match self.always_access(&url) {
+                Some((address, access)) => {
+                    self.dispatch_always_probe(url, address, access);
+                }
+                None => {
+                    self.dispatch_url_download_probe(url);
+                }
+            }
             cx.notify();
             return;
         };
@@ -797,19 +941,29 @@ impl SionApp {
                 if current || draft.job == Some(id) {
                     let probing = draft.phase == ImportPhase::Analyzing;
                     let browser_probe = draft.browser_probe == Some(id);
-                    let refusal = probing
-                        && !browser_probe
-                        && draft.url.as_deref().is_some_and(|url| {
-                            crate::video_browser::instagram_video_url(url).is_ok()
-                        })
-                        && crate::video_browser::instagram_login_required(&message);
+                    let refused_site = draft
+                        .url
+                        .as_deref()
+                        .filter(|_| probing && !browser_probe)
+                        .and_then(|url| crate::video_browser::site_login_required(url, &message));
+                    let refusal = refused_site.is_some();
                     // Une relance navigateur rend déjà un message localisé et
                     // sans détail ; le refus anonyme ouvre le choix du
-                    // navigateur ; le reste perd le jargon de yt-dlp.
+                    // navigateur, présélectionné sur le profil retenu pour ce
+                    // site ; le reste perd le jargon de yt-dlp.
                     let shown = if browser_probe || draft.phase == ImportPhase::Installing {
+                        if browser_probe && draft.browser_auto {
+                            // Le profil « Toujours » a échoué : le choix
+                            // s'affiche, avec la raison.
+                            draft.login_required = true;
+                            draft.browser_auto = false;
+                        }
                         Some(message.clone())
-                    } else if refusal {
+                    } else if let Some(site) = refused_site {
                         draft.login_required = true;
+                        draft.login_hidden = crate::video_browser::maybe_hidden(site, &message);
+                        draft.browser = self.remembered_browser(site).map(|browser| browser.id().to_owned());
+                        draft.browser_always = self.remembered_always(site);
                         None
                     } else {
                         Some(crate::ytdlp::readable_error(&message))
@@ -881,8 +1035,15 @@ impl SionApp {
                     overlay.request = None;
                     overlay.error = None;
                 }
+                let mut remember = None;
                 if draft.browser_probe == Some(id) {
                     draft.browser_verified = true;
+                    remember = self
+                        .import_consented_access(&draft, cx)
+                        .map(|access| (access, draft.browser_always));
+                }
+                if let Some((access, always)) = remember {
+                    self.remember_video_site(&access, always);
                 }
                 draft.info = Some(info.clone());
                 draft.title = Some(info.title.clone());
@@ -2442,11 +2603,9 @@ impl SionApp {
             .child(self.record_bounds(id))
     }
 
-    /// Carte « Depuis un lien » (500 px, comme les deux modales URL de Tauri) :
-    /// installation, analyse, formats/qualités, plage source, progression.
-    /// Elle remplace la carte fichier ; Annuler revient au mode fichier.
-    /// Instagram demande une connexion : même panneau que l'import vidéo du
-    /// chat, un clic sur un navigateur présent relance l'analyse avec lui.
+    /// Un site demande une connexion : même panneau que l'import vidéo du
+    /// chat ; un clic sur un navigateur (ou sur l'un de ses profils) relance
+    /// l'analyse avec lui.
     fn render_board_browser_panel(
         &self,
         draft: &ImportDraft,
@@ -2456,125 +2615,68 @@ impl SionApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette;
-        let selected = draft.browser.as_deref().and_then(|id| {
-            crate::ytdlp::Browser::ALL
-                .into_iter()
-                .find(|browser| browser.id() == id)
-        });
+        let url = draft.url.as_deref().unwrap_or_default();
+        let Ok((site, _)) = crate::video_browser::site_video_url(url) else {
+            return div().into_any_element();
+        };
+        let selected = draft.browser.as_deref().and_then(crate::ytdlp::Browser::from_id);
         let probing = busy && draft.phase == ImportPhase::Analyzing && draft.browser_probe.is_some();
-        let mut choices = div().flex().flex_wrap().gap(px(8.));
-        for present in crate::browser_presence::present() {
-            choices = choices.child(self.browser_tile(
-                "board-browser",
-                &present,
-                UiAction::ImportUrlBrowser(present.browser),
-                selected == Some(present.browser),
-                !busy,
-                cx,
-            ));
-        }
-        let mut panel = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .p(px(12.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.highest)
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t("extVideo.browserRetryTitle")),
-            )
-            .child(div().text_size(px(12.)).child(t("extVideo.browserPick")))
-            .child(choices);
-        if let (true, Some(browser)) = (probing, selected) {
-            panel = panel.child(div().text_size(px(11.)).text_color(p.muted).child(t_args(
-                "extVideo.browserProbing",
-                &[("browser", browser.label().to_owned())],
-            )));
-        }
-        if let Some(message) = error {
-            panel = panel.child(
-                div()
-                    .relative()
-                    .text_size(px(11.))
-                    .text_color(p.error)
-                    .child(message)
-                    .child(self.record_bounds("board-browser-error")),
-            );
-        }
-        panel = panel
-            .child(
-                div()
-                    .text_size(px(10.))
-                    .text_color(p.muted)
-                    .child(t("extVideo.browserPrivacy")),
-            )
-            .child(
-                self.control("board-browser-advanced", UiAction::ImportUrlBrowserAdvanced, cx)
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_start()
-                    .gap(px(4.))
-                    .text_size(px(11.))
-                    .text_color(p.muted)
-                    .child(
-                        Icon::new(if draft.browser_advanced {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(12.)),
-                    )
-                    .child(t("extVideo.browserAdvanced"))
-                    .child(self.record_bounds("board-browser-advanced")),
-            );
-        if let (true, Some(profile)) = (draft.browser_advanced, profile) {
-            panel = panel
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(div().text_size(px(11.)).child(t("extVideo.browserProfileLabel")))
-                        .child(
-                            div()
-                                .relative()
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(12.))
-                                .py(px(4.))
-                                .border_1()
-                                .border_color(p.border)
-                                .rounded(px(10.))
-                                .bg(p.high)
-                                .child(
-                                    Input::new(&profile)
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .disabled(busy)
-                                        .text_size(px(13.)),
-                                )
-                                .child(self.record_bounds("board-browser-profile")),
-                        ),
+        let trying = draft
+            .browser_url
+            .as_deref()
+            .filter(|_| probing)
+            .and_then(|address| {
+                crate::ytdlp::BrowserAccess::new(
+                    site,
+                    selected?,
+                    draft.browser_profile.as_ref().map(|profile| profile.0.as_str()),
                 )
+                .ok()
+                .filter(|_| !address.is_empty())
+            });
+        let field = profile.map(|profile| {
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .px(px(12.))
+                .py(px(4.))
+                .border_1()
+                .border_color(p.border)
+                .rounded(px(10.))
+                .bg(p.high)
                 .child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(p.muted)
-                        .child(t("extVideo.browserDefaultProfile")),
-                );
-        }
-        panel
-            .child(self.record_bounds("board-browser-panel"))
-            .into_any_element()
+                    Input::new(&profile)
+                        .appearance(false)
+                        .bordered(false)
+                        .disabled(busy)
+                        .text_size(px(13.)),
+                )
+                .child(self.record_bounds("board-browser-profile"))
+                .into_any_element()
+        });
+        self.render_browser_choice(
+            BrowserPanel {
+                flow: BrowserFlow::Board,
+                site,
+                browsers: crate::browser_presence::present(),
+                selected,
+                trying,
+                busy,
+                error,
+                advanced: draft.browser_advanced,
+                field,
+                always: draft.browser_always,
+                hidden: draft.login_hidden,
+            },
+            cx,
+        )
+        .into_any_element()
     }
 
+    /// Carte « Depuis un lien » (500 px, comme les deux modales URL de Tauri) :
+    /// installation, analyse, formats/qualités, plage source, progression.
+    /// Elle remplace la carte fichier ; Annuler revient au mode fichier.
     pub(super) fn render_board_url_card(
         &mut self,
         window: &mut Window,
@@ -2716,33 +2818,34 @@ impl SionApp {
             if installed.is_none() {
                 body = body.child(self.caption("…"));
             }
+            // Sonde partie d'office avec le profil « Toujours » du site.
+            if let (None, true, true) = (&info, draft.browser_auto, busy) {
+                if let Some(access) = self.import_consented_access(&draft, cx) {
+                    body = body.child(self.render_browser_using(
+                        BrowserFlow::Board,
+                        "board-url-browser-using",
+                        &access,
+                        true,
+                        busy,
+                        cx,
+                    ));
+                }
+            }
             if let Some(info) = &info {
                 body = body.child(self.caption(format!(
                     "{} · {}",
                     info.title,
                     format_duration(info.duration)
                 )));
-                if let Some(browser) = draft
-                    .browser
-                    .as_deref()
-                    .filter(|_| draft.browser_verified)
-                    .and_then(|id| {
-                        crate::ytdlp::Browser::ALL
-                            .into_iter()
-                            .find(|browser| browser.id() == id)
-                    })
-                {
-                    body = body.child(
-                        div()
-                            .relative()
-                            .text_size(px(11.))
-                            .text_color(p.muted)
-                            .child(t_args(
-                                "extVideo.browserUsing",
-                                &[("browser", browser.label().to_owned())],
-                            ))
-                            .child(self.record_bounds("board-url-browser-using")),
-                    );
+                if let Some(access) = self.import_browser_access(cx) {
+                    body = body.child(self.render_browser_using(
+                        BrowserFlow::Board,
+                        "board-url-browser-using",
+                        &access,
+                        draft.browser_always,
+                        busy,
+                        cx,
+                    ));
                 }
                 if required {
                     body = body
