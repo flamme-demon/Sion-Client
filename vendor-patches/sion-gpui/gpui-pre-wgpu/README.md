@@ -66,3 +66,20 @@ applique `with_env()` : `WGPU_VALIDATION=1` la recharge pour déboguer un rendu.
 Le build release n'est pas concerné, car wgpu n'y active pas la validation.
 
 Statut amont : choix Sion.
+
+## `0005-moins-de-memoire-video.patch` — `src/wgpu_context.rs`, `src/wgpu_atlas.rs`
+
+- Blocs de mémoire vidéo de 4 à 8 Mo. `MemoryHints::MemoryUsage` part de 8 Mo et
+  double à chaque nouveau bloc jusqu'à 64 : 32,8 Mo réservés pour 20,6 utilisés
+  dans une fenêtre ordinaire. Une ressource plus grande garde son propre bloc, à
+  sa taille.
+- Première texture d'atlas de chaque sorte en 512 × 512 (1024 × 1024 ensuite), et
+  texture à la taille exacte pour une image trop grande pour en côtoyer une
+  autre (fond animé, vidéo).
+
+Mesuré le 2026-12-24 sur une carte AMD (RADV), fenêtre de 1440 × 900 : 4 à 12 Mo
+de moins selon l'écran, charge de la carte 0,82 → 0,55 % avec un fond animé, et
+rendu identique au pixel près sur sept écrans. Les deux réglages vont ensemble :
+pris seuls, ils ne libèrent aucun bloc.
+
+Statut amont : choix Sion.

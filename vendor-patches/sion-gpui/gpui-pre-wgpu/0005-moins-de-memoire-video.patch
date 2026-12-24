@@ -1,0 +1,55 @@
+diff --git a/src/wgpu_atlas.rs b/src/wgpu_atlas.rs
+index 16a2fe5..00c7719 100644
+--- a/src/wgpu_atlas.rs
++++ b/src/wgpu_atlas.rs
+@@ -251,13 +251,31 @@ impl WgpuAtlasTextures {
+             width: DevicePixels(1024),
+             height: DevicePixels(1024),
+         };
++        const FIRST_ATLAS_SIZE: Size<DevicePixels> = Size {
++            width: DevicePixels(512),
++            height: DevicePixels(512),
++        };
+         let max_texture_size = self.max_texture_size as i32;
+         let max_atlas_size = Size {
+             width: DevicePixels(max_texture_size),
+             height: DevicePixels(max_texture_size),
+         };
+ 
+-        let size = min_size.min(&max_atlas_size).max(&DEFAULT_ATLAS_SIZE);
++        // Sion: the first texture of each kind is small, as most windows never
++        // fill it. An image too large for two to share a default texture gets
++        // one of its own size instead of an equally lonely larger one.
++        let holds_one = min_size.width > FIRST_ATLAS_SIZE.width
++            && min_size.height > FIRST_ATLAS_SIZE.height;
++        let first = self.storage[kind].textures.iter().flatten().next().is_none()
++            && min_size.width <= FIRST_ATLAS_SIZE.width
++            && min_size.height <= FIRST_ATLAS_SIZE.height;
++        let size = if holds_one {
++            min_size.min(&max_atlas_size)
++        } else if first {
++            FIRST_ATLAS_SIZE
++        } else {
++            min_size.min(&max_atlas_size).max(&DEFAULT_ATLAS_SIZE)
++        };
+         let format = match kind {
+             AtlasTextureKind::Monochrome => wgpu::TextureFormat::R8Unorm,
+             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
+diff --git a/src/wgpu_context.rs b/src/wgpu_context.rs
+index 6ce410a..93ff34b 100644
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -467,7 +467,12 @@ impl WgpuContext {
+                 label: Some("gpui_device"),
+                 required_features,
+                 required_limits,
+-                memory_hints: wgpu::MemoryHints::MemoryUsage,
++                // Sion: `MemoryUsage` starts at 8 MB and doubles each new block up
++                // to 64 MB, which an interface never fills. Larger resources
++                // still get a block of their own size.
++                memory_hints: wgpu::MemoryHints::Manual {
++                    suballocated_device_memory_block_size: 4 * 1024 * 1024..8 * 1024 * 1024,
++                },
+                 trace: wgpu::Trace::Off,
+                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
+             })
