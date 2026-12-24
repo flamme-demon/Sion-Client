@@ -88,6 +88,7 @@ impl Backend {
                 return;
             };
             let events = backend.events.clone();
+            let light_folder = backend.directory.join("cache/backgrounds");
             let result = tokio::task::spawn_blocking(move || -> Result<_> {
                 anyhow::ensure!(
                     std::fs::metadata(&path)?.len() <= 100 * 1024 * 1024,
@@ -111,7 +112,12 @@ impl Backend {
                 if animated {
                     Ok((
                         None,
-                        Some(crate::media::Player::open_background(path, events, blur)?),
+                        Some(crate::media::Player::open_background(
+                            path,
+                            events,
+                            blur,
+                            Some(&light_folder),
+                        )?),
                     ))
                 } else {
                     Ok((Some(decode(&path, blur)?), None))

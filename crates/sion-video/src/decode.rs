@@ -250,9 +250,9 @@ fn graph(
                     format!("{},", &transform[1..])
                 },
                 if options.blur != 0 {
-                    ",gblur=sigma=12"
+                    format!(",gblur=sigma={}", options.blur)
                 } else {
-                    ""
+                    String::new()
                 }
             );
             ("buffer", "buffersink", args, spec)

@@ -139,6 +139,43 @@ impl SionApp {
         }
     }
 
+    /// Nouvelle image d'un fond animé. Ses pixels remplacent ceux de sa
+    /// texture et la scène déjà peinte est présentée telle quelle : l'interface
+    /// n'est ni reconstruite ni remise en page 12 fois par seconde. `false`
+    /// quand il faut redessiner : première image, taille changée, ou lecteur
+    /// qui n'est pas un fond.
+    pub(super) fn background_tick(&mut self, id: u64, window: &mut Window) -> bool {
+        let Some((key, player)) = self.background_players.iter().find(|(_, p)| p.id == id) else {
+            return false;
+        };
+        let Some(mut image) = player.take_frame() else {
+            return true;
+        };
+        #[cfg(debug_assertions)]
+        {
+            self.preview_background_ticks += 1;
+        }
+        let old = self.background_frames.get(key);
+        let reused = old.is_some_and(|old| {
+            Arc::get_mut(&mut image).is_some_and(|next| window.reuse_image(old, next))
+        });
+        if reused {
+            #[cfg(debug_assertions)]
+            {
+                self.preview_texture_reuses += 1;
+            }
+            window.present_reused_images();
+            #[cfg(debug_assertions)]
+            if self.preview_mode {
+                self.preview_note_background_tick();
+            }
+        } else if let Some(old) = old {
+            let _ = window.drop_image(old.clone());
+        }
+        self.background_frames.insert(key.clone(), image);
+        reused
+    }
+
     pub(super) fn collect_backgrounds(&mut self, window: &mut Window) {
         let stale: Vec<_> = self
             .background_players

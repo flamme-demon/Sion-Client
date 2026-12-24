@@ -1003,7 +1003,7 @@ pub fn inspect(library: &Path, fixture: &Path) -> Result<serde_json::Value> {
         max_width: number("--video-width=", 1024)? as u32,
         max_height: number("--video-height=", 576)? as u32,
         fps: number("--video-fps=", 12)? as u32,
-        blur: u32::from(arguments.iter().any(|a| a == "--video-blur")),
+        blur: if arguments.iter().any(|a| a == "--video-blur") { 12 } else { 0 },
         looping: u32::from(arguments.iter().any(|a| a == "--video-loop")),
     };
     let limit = number("--video-frames=", 120)?.max(1) as usize;

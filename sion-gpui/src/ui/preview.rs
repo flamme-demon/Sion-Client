@@ -4278,6 +4278,21 @@ impl SionApp {
         .detach();
     }
 
+    /// Une image de fond ne redessine plus l'interface : ses compteurs sont
+    /// reportés à part dans l'état lu par les contrôles.
+    pub(super) fn preview_note_background_tick(&self) {
+        let path = self.backend.directory.join("preview-interactions.json");
+        let Some(mut state) = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
+            return;
+        };
+        state["background_ticks"] = json!(self.preview_background_ticks);
+        state["texture_reuses"] = json!(self.preview_texture_reuses);
+        let _ = std::fs::write(path, state.to_string());
+    }
+
     // Reproduce an occluded window: many decoded images arrive while no draw
     // can flush atlas transfers. Limited to 64 images before the fix so that
     // the regression can be demonstrated safely on the software ICD.

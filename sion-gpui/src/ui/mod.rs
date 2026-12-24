@@ -21,6 +21,7 @@ mod camera_strip;
 mod chat;
 mod chat_albums;
 mod chat_video;
+mod code_colors;
 mod components;
 mod composer_files;
 mod connection_banner;
@@ -2094,12 +2095,20 @@ impl SionApp {
         backend.dispatch(Action::Restore);
         app.refresh_language(window, cx);
         Self::start_update_checks(cx);
+        Self::watch_idle_images(window, cx);
         app
     }
 
     fn receive(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if self.receive_update(&event, cx) {
             return;
+        }
+        // Fond animé : seule son image change. Ni le reste de l'état ni les
+        // écouteurs ne sont concernés, donc rien à redessiner.
+        if let Event::PlayerTick(id) = event {
+            if self.background_tick(id, window) {
+                return;
+            }
         }
         if let Event::Activate { link } = event {
             self.receive_activate(link, window, cx);
@@ -3955,28 +3964,6 @@ impl SionApp {
             Event::PlayerTick(id) => {
                 self.inline_tick(id,window);
                 self.import_video_tick(id, window);
-                for (key, player) in &self.background_players {
-                    if player.id == id {
-                        if let Some(mut image) = player.take_frame() {
-                            #[cfg(debug_assertions)]
-                            {
-                                self.preview_background_ticks += 1;
-                            }
-                            if let Some(old) = self.background_frames.get(key) {
-                                let reused = Arc::get_mut(&mut image)
-                                    .is_some_and(|next| window.reuse_image(old, next));
-                                #[cfg(debug_assertions)]
-                                if reused {
-                                    self.preview_texture_reuses += 1;
-                                }
-                                if !reused {
-                                    let _ = window.drop_image(old.clone());
-                                }
-                            }
-                            self.background_frames.insert(key.clone(), image);
-                        }
-                    }
-                }
                 if let Some(Overlay {
                     kind: OverlayKind::Player(player),
                     ..
@@ -7906,6 +7893,8 @@ impl Render for SionApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(debug_assertions)]
         let frame_started = Instant::now();
+        self.image_budget.next_frame();
+        self.emoji_budget.next_frame();
         // Relevé `[resources]` : ce que l'atlas de GPUI tient en VRAM et ce
         // que les caches d'images tiennent en RAM, toutes les 30 s, même
         // quand la fenêtre ne redessine pas.

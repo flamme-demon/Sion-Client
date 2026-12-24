@@ -31,14 +31,18 @@ semver = "1"
 ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["format", "codec", "software-scaling", "software-resampling"], optional = true }
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["wayland", "x11", "font-kit"] }
-# `syntect` : coloration des blocs de code (grammaires de bat, regex en Rust
-# pur), aux couleurs du thème.
-gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "syntect"] }
+gpui-component = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
+gpui-base = { version = "=0.12.0", default-features = false, features = ["gpui-pre"] }
 gpui-component-assets = { package = "gpui-kit-assets", version = "=0.12.0" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 keyring = { version = "3", features = ["linux-native-sync-persistent", "windows-native", "apple-native"] }
 log = "0.4"
 libloading = "=0.9.1"
+# Coloration des blocs de code (ui/code_colors.rs) : grammaires de bat, regex en
+# Rust pur. Sans la fonction `syntect` de gpui-component, qui les garde en
+# mémoire jusqu'à la fermeture.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 # Reprise du profil Tauri : lecture du localStorage WebKitGTK (SQLite) sur une
 # copie. Même version que celle déjà tirée par matrix-sdk-sqlite (Cargo.lock).
 rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }

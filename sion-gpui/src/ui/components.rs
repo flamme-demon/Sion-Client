@@ -10,6 +10,34 @@ impl SionApp {
     pub(super) fn should_request_image(loaded: bool, in_flight: bool, failure_ready: bool) -> bool {
         !loaded && !in_flight && failure_ready
     }
+    /// Rend, chaque minute, les images qui ne sont plus à l'écran depuis
+    /// longtemps (`IMAGE_IDLE`), avec leur place dans la mémoire graphique.
+    pub(super) fn watch_idle_images(window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                let released = view.update_in(cx, |this, window, _| {
+                    let now = Instant::now();
+                    let idle = crate::image_cache::IMAGE_IDLE;
+                    for key in this.image_budget.take_idle(now, idle) {
+                        if let Some(image) = this.images.remove(&key) {
+                            let _ = window.drop_image(image);
+                        }
+                        this.image_requests.remove(&key);
+                    }
+                    for key in this.emoji_budget.take_idle(now, idle) {
+                        if let Some(Some(image)) = this.emoji_images.remove(&key) {
+                            let _ = window.drop_image(image);
+                        }
+                    }
+                });
+                if released.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
     /// Loading from paint avoids requesting hundreds of off-screen thumbnails
     /// while constructing a scrolling board. Updating recency does not notify
     /// the view: only a finished image load needs another frame.

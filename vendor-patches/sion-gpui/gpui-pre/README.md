@@ -11,6 +11,7 @@ archive crates.io vérifiée (sha256 de `vendor.toml`) + ces patchs.
 | `0002-trace-des-frames.patch` | `SION_GPUI_FRAME_TRACE=<fichier>` : une ligne par dessin (`D`), présentation (`P`) et mouvement de souris (`E`), builds debug seulement | Outil Sion (`probe-gpui-meeting-drag.py`) |
 | `0003-depot-de-fichiers-apres-le-clavier.patch` | Un dépôt de fichier venu d'une autre application (`FileDropEvent`) compte comme saisie pointeur. Sans lui, après une frappe au clavier, aucune hitbox n'était « survolée » pendant le glisser (la source garde le pointeur, aucun `MouseMove` n'arrive) et le dépôt sur le chat était ignoré sans message | Bug amont, à proposer à zed ; vérifié par `check-gpui-composer.py` (dépôt panneau Paramètres ouvert après Ctrl+,) |
 | `0004-occupation-de-l-atlas.patch` | `AtlasUploadDiagnostics` : octets des textures d'atlas et part couverte par des tuiles vivantes (debug), publiés dans le relevé `[resources]` (`ui`) | Outil Sion, avec `../gpui-pre-wgpu/0003` |
+| `0005-presenter-sans-redessiner.patch` | `Window::present_reused_images` : après `reuse_image`, présente à nouveau la scène sans redessiner la vue. Le fond animé remplace ses pixels 12 fois par seconde : l'interface n'est plus reconstruite à chaque image (fil principal 8,4 → 2,1 % d'un cœur sur le même aperçu) | Outil Sion, avec `0001` ; sans lui, `background_tick` (`ui/backgrounds.rs`) redessine comme avant |
 
 `reuse_image(previous, next)` remplace les pixels d'une image d'une seule frame
 de mêmes dimensions sans réallouer sa tuile ; en cas de succès `next` prend

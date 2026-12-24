@@ -17,6 +17,7 @@ pub struct Options {
     pub max_width: u32,
     pub max_height: u32,
     pub fps: u32,
+    /// Rayon (sigma) du flou gaussien, en pixels de l'image rendue ; 0 : net.
     pub blur: u32,
     pub looping: u32,
 }

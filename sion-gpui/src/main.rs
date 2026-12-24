@@ -14,10 +14,12 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 // cœur (64 sur 16 threads) : chacune garde ses métadonnées et ses pages
 // entamées. Mesuré sur le même aperçu : 29 → 23 Mo résidents, métadonnées
 // 10 → 5 Mo, sans écart entre 1, 2 et 4 arènes. `_RJEM_MALLOC_CONF` passe
-// après ce réglage et reste le moyen d'essayer autre chose.
+// après ce réglage et reste le moyen d'essayer autre chose. Chaque fil garde de
+// côté les blocs qu'il vient de libérer : seulement jusqu'à 4 Ko au lieu de 32
+// (28,6 → 25,1 Mo sur le même aperçu, sans écart de processeur).
 #[cfg(target_os = "linux")]
 #[unsafe(export_name = "_rjem_malloc_conf")]
-static MALLOC_CONF: &[u8; 10] = b"narenas:4\0";
+static MALLOC_CONF: &[u8; 27] = b"narenas:4,lg_tcache_max:12\0";
 
 mod admin;
 mod assets;
@@ -89,6 +91,7 @@ mod imports;
 #[cfg(feature = "local-inference")]
 mod inference;
 mod layout;
+mod light_background;
 mod links;
 mod media;
 #[cfg(feature = "native-voice")]

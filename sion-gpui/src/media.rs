@@ -1,6 +1,7 @@
 //! Native FFmpeg decoding with bounded PCM and a single presentation frame.
 //! No browser, canvas, JPEG transport or JavaScript timer is involved.
 use crate::i18n::t;
+use crate::light_background as light;
 use crate::sync_ext::LockExt;
 use std::{
     path::{Path, PathBuf},
@@ -208,12 +209,7 @@ fn clip_duration_ms(interleaved_samples: usize) -> u64 {
 }
 
 fn output_audio_clip(stream: Arc<Stream>, feeder: ClipFeeder) -> Result<()> {
-    output(
-        stream.clone(),
-        || feeder.feed(&stream).is_ok(),
-        None,
-        None,
-    )
+    output(stream.clone(), || feeder.feed(&stream).is_ok(), None, None)
 }
 
 /// The overlay calls this with the first displayed frame. Reuse the native
@@ -313,6 +309,8 @@ pub struct Player {
     decoder: Arc<crate::video_loader::Decoder>,
     background: bool,
     blur: bool,
+    /// Fond vidéo : place de sa copie allégée (`light_background`).
+    light: Option<PathBuf>,
     pub id: u64,
     pub path: PathBuf,
     pub info: MediaInfo,
@@ -341,15 +339,18 @@ impl Player {
         paused: bool,
         events: async_channel::Sender<Event>,
     ) -> Result<Arc<Self>> {
-        Self::open_options(path, offset_ms, events, false, false, gain, paused)
+        Self::open_options(path, offset_ms, events, false, false, gain, paused, None)
     }
     pub fn open_background(
         path: PathBuf,
         events: async_channel::Sender<Event>,
         blur: bool,
+        light_folder: Option<&Path>,
     ) -> Result<Arc<Self>> {
-        Self::open_options(path, 0, events, true, blur, 0., false)
+        let light = light_folder.and_then(|folder| crate::light_background::path(folder, &path));
+        Self::open_options(path, 0, events, true, blur, 0., false, light)
     }
+    #[allow(clippy::too_many_arguments)]
     fn open_options(
         path: PathBuf,
         offset_ms: u64,
@@ -358,9 +359,10 @@ impl Player {
         blur: bool,
         gain: f32,
         paused: bool,
+        light: Option<PathBuf>,
     ) -> Result<Arc<Self>> {
-        let decoder = crate::video_loader::available()
-            .context(t("gpui.ui.native_video_module_required"))?;
+        let decoder =
+            crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
         let mut info = MediaInfo::from_native(
             decoder
                 .info(&path)
@@ -380,6 +382,7 @@ impl Player {
             decoder,
             background,
             blur,
+            light,
             id: uuid::Uuid::new_v4().as_u64_pair().0,
             path,
             info,
@@ -509,8 +512,7 @@ impl Player {
                 let result = decoder.audio(&path, offset, &stopped, |samples, _| {
                     for samples in samples.chunks(1920) {
                         while !stopped.load(Ordering::Acquire)
-                            && (stream.paused.load(Ordering::Acquire)
-                                || stream.status().1 >= 48000)
+                            && (stream.paused.load(Ordering::Acquire) || stream.status().1 >= 48000)
                         {
                             std::thread::sleep(Duration::from_millis(5));
                         }
@@ -543,8 +545,7 @@ impl Player {
         std::thread::Builder::new()
             .name("sion-audio-output".into())
             .spawn(move || {
-                if let Err(error) =
-                    output(stream, || !stopped.load(Ordering::Acquire), None, None)
+                if let Err(error) = output(stream, || !stopped.load(Ordering::Acquire), None, None)
                 {
                     *failure.lock_or_recover() = Some(error.to_string());
                     let _ = events.try_send(Event::PlayerFailed {
@@ -560,13 +561,43 @@ impl Player {
         let decoder = self.decoder.clone();
         let options = crate::video_loader::abi::Options {
             offset_ms: self.offset_ms,
-            max_width: if self.background { 1024 } else { 1280 },
-            max_height: if self.background { 576 } else { 720 },
-            fps: if self.background { 12 } else { 30 },
-            blur: u32::from(self.blur),
+            max_width: match (self.background, self.blur) {
+                // Un fond flou n'a aucun détail : la moitié de la taille et du
+                // rayon donnent la même image pour quatre fois moins de calcul.
+                (true, true) => light::MAX_WIDTH / 2,
+                (true, false) => light::MAX_WIDTH,
+                _ => 1280,
+            },
+            max_height: match (self.background, self.blur) {
+                (true, true) => light::MAX_HEIGHT / 2,
+                (true, false) => light::MAX_HEIGHT,
+                _ => 720,
+            },
+            fps: if self.background { light::FPS } else { 30 },
+            blur: if self.blur { 6 } else { 0 },
             looping: u32::from(self.background),
         };
-        let path = self.path.clone();
+        let original = self.path.clone();
+        let light = self.background.then(|| self.light.clone()).flatten();
+        let light_ready = Arc::new(AtomicBool::new(
+            light.as_ref().is_some_and(|path| path.is_file()),
+        ));
+        if let Some(target) = light
+            .clone()
+            .filter(|_| !light_ready.load(Ordering::Acquire))
+        {
+            let (decoder, source) = (decoder.clone(), original.clone());
+            let (info, stopped) = (self.info.clone(), self.stopped.clone());
+            let ready = light_ready.clone();
+            std::thread::Builder::new()
+                .name("sion-fond-leger".into())
+                .spawn(move || {
+                    if light::prepare(&decoder, &source, &target, &info, &stopped).is_some() {
+                        ready.store(true, Ordering::Release);
+                    }
+                })?;
+        }
+        let loop_ms = self.info.duration_ms;
         let stopped = self.stopped.clone();
         let weak = Arc::downgrade(self);
         let done = self.video_done.clone();
@@ -576,51 +607,93 @@ impl Player {
             .name("sion-video-native".into())
             .spawn(move || {
                 let mut first = true;
-                let result = decoder.video(&path, options, &stopped, |frame| {
-                    let Some(player) = weak.upgrade() else {
-                        return false;
-                    };
-                    // Sleep until the frame is due instead of polling every 5 ms:
-                    // a 12 fps background then wakes ~12 times a second, not 200.
-                    while !stopped.load(Ordering::Acquire) && !(first && player.paused()) {
-                        let wait_ms = if player.paused() {
-                            // Un fond en pause (fenêtre cachée, écran
-                            // verrouillé) peut l'être des heures : 4 réveils
-                            // par seconde au lieu de 50, sa reprise n'a pas
-                            // à être instantanée.
-                            if player.background { 250 } else { 20 }
-                        } else {
-                            let position = player.raw_position_ms();
-                            if position >= frame.timestamp_ms {
-                                break;
-                            }
-                            (frame.timestamp_ms - position).min(20)
+                // Le fichier lu, et l'heure du lecteur à laquelle il commence.
+                let mut path = original.clone();
+                let mut base_ms = 0;
+                if let Some(light) = light
+                    .as_ref()
+                    .filter(|_| light_ready.load(Ordering::Acquire))
+                {
+                    path = light.clone();
+                }
+                let result = loop {
+                    let on_original = path == original;
+                    let mut last_ms = base_ms;
+                    let mut switch_after = None;
+                    let mut switched = false;
+                    let result = decoder.video(&path, options, &stopped, |mut frame| {
+                        let Some(player) = weak.upgrade() else {
+                            return false;
                         };
-                        std::thread::sleep(Duration::from_millis(wait_ms));
+                        frame.timestamp_ms += base_ms;
+                        last_ms = frame.timestamp_ms;
+                        if on_original && loop_ms > 0 && light_ready.load(Ordering::Acquire) {
+                            // Fin de la boucle en cours : la copie reprend à sa
+                            // première image, à cet instant précis.
+                            let end = *switch_after
+                                .get_or_insert((frame.timestamp_ms / loop_ms + 1) * loop_ms);
+                            if frame.timestamp_ms >= end {
+                                switched = true;
+                                return false;
+                            }
+                        }
+                        // Sleep until the frame is due instead of polling every 5 ms:
+                        // a 12 fps background then wakes ~12 times a second, not 200.
+                        while !stopped.load(Ordering::Acquire) && !(first && player.paused()) {
+                            let wait_ms = if player.paused() {
+                                // Un fond en pause (fenêtre cachée, écran
+                                // verrouillé) peut l'être des heures : 4 réveils
+                                // par seconde au lieu de 50, sa reprise n'a pas
+                                // à être instantanée.
+                                if player.background { 250 } else { 20 }
+                            } else {
+                                let position = player.raw_position_ms();
+                                if position >= frame.timestamp_ms {
+                                    break;
+                                }
+                                // Un fond n'a qu'à être à l'heure ; un lecteur doit
+                                // aussi réagir vite à la pause et aux sauts.
+                                let step = if player.background { 100 } else { 20 };
+                                (frame.timestamp_ms - position).min(step)
+                            };
+                            std::thread::sleep(Duration::from_millis(wait_ms));
+                        }
+                        if stopped.load(Ordering::Acquire) {
+                            return false;
+                        }
+                        if !player.paused() && player.raw_position_ms() > frame.timestamp_ms + 150 {
+                            return true;
+                        }
+                        let mut bytes =
+                            Vec::with_capacity(frame.width as usize * frame.height as usize * 4);
+                        for row in frame.bytes.chunks(frame.stride).take(frame.height as usize) {
+                            bytes.extend_from_slice(&row[..frame.width as usize * 4]);
+                        }
+                        let image = image::RgbaImage::from_raw(frame.width, frame.height, bytes)
+                            .expect("native BGRA dimensions");
+                        *player.frame.lock_or_recover() =
+                            Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
+                        first = false;
+                        if !player.notification.swap(true, Ordering::AcqRel)
+                            && events.try_send(Event::PlayerTick(player.id)).is_err()
+                        {
+                            player.notification.store(false, Ordering::Release);
+                        }
+                        true
+                    });
+                    if let (true, Some(light)) = (switched, &light) {
+                        path = light.clone();
+                    } else if let (Err(error), false) = (&result, on_original) {
+                        // Copie abîmée ou effacée : l'original prend la suite.
+                        log::warn!("[Sion][fond] copie allégée illisible : {error:#}");
+                        let _ = std::fs::remove_file(&path);
+                        light_ready.store(false, Ordering::Release);
+                        path = original.clone();
+                    } else {
+                        break result;
                     }
-                    if stopped.load(Ordering::Acquire) {
-                        return false;
-                    }
-                    if !player.paused() && player.raw_position_ms() > frame.timestamp_ms + 150 {
-                        return true;
-                    }
-                    let mut bytes =
-                        Vec::with_capacity(frame.width as usize * frame.height as usize * 4);
-                    for row in frame.bytes.chunks(frame.stride).take(frame.height as usize) {
-                        bytes.extend_from_slice(&row[..frame.width as usize * 4]);
-                    }
-                    let image = image::RgbaImage::from_raw(frame.width, frame.height, bytes)
-                        .expect("native BGRA dimensions");
-                    *player.frame.lock_or_recover() =
-                        Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])));
-                    first = false;
-                    if !player.notification.swap(true, Ordering::AcqRel)
-                        && events.try_send(Event::PlayerTick(player.id)).is_err()
-                    {
-                        player.notification.store(false, Ordering::Release);
-                    }
-                    true
-                });
+                    base_ms = last_ms;
+                };
                 done.store(true, Ordering::Release);
                 if let Err(error) = result {
                     log::warn!("Décodage vidéo intégré : {error:#}");
@@ -642,11 +715,7 @@ impl Drop for Player {
 }
 
 /// One silent, bounded hover thumbnail. No playback stream or audio device.
-pub fn preview_frame(
-    path: &Path,
-    offset: u64,
-    stopped: &AtomicBool,
-) -> Result<Arc<RenderImage>> {
+pub fn preview_frame(path: &Path, offset: u64, stopped: &AtomicBool) -> Result<Arc<RenderImage>> {
     let image = video_frame(path, offset, 224, 126, stopped)?;
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
 }
@@ -661,8 +730,8 @@ pub fn video_frame(
     stopped: &AtomicBool,
 ) -> Result<image::RgbaImage> {
     anyhow::ensure!(!stopped.load(Ordering::Acquire), "Cancelled preview");
-    let decoder = crate::video_loader::available()
-        .context(t("gpui.ui.native_video_module_required"))?;
+    let decoder =
+        crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
     let mut bytes = Vec::new();
     let (mut width, mut height) = (0, 0);
     decoder.video(
@@ -713,15 +782,31 @@ mod playable_tests {
 
     #[test]
     fn le_conteneur_ogg_generique_est_lisible() {
-        for mime in ["audio/ogg", "video/webm", "application/ogg", "Application/Ogg; codecs=opus"] {
+        for mime in [
+            "audio/ogg",
+            "video/webm",
+            "application/ogg",
+            "Application/Ogg; codecs=opus",
+        ] {
             assert!(playable_mime(mime), "{mime}");
         }
-        for mime in ["application/pdf", "application/octet-stream", "image/png", ""] {
+        for mime in [
+            "application/pdf",
+            "application/octet-stream",
+            "image/png",
+            "",
+        ] {
             assert!(!playable_mime(mime), "{mime}");
         }
-        assert!(playable_attachment("application/octet-stream", "potJoXiS.ogx"));
+        assert!(playable_attachment(
+            "application/octet-stream",
+            "potJoXiS.ogx"
+        ));
         assert!(playable_attachment("application/ogg", "voix"));
-        assert!(!playable_attachment("application/octet-stream", "notes.pdf"));
+        assert!(!playable_attachment(
+            "application/octet-stream",
+            "notes.pdf"
+        ));
     }
 }
 
@@ -742,7 +827,12 @@ mod background_tests {
         );
         let silent = MediaInfo::from_native(crate::video_loader::abi::Info::default());
         assert_eq!(
-            (silent.duration_ms, silent.width, silent.height, silent.audio),
+            (
+                silent.duration_ms,
+                silent.width,
+                silent.height,
+                silent.audio
+            ),
             (0, 0, 0, false)
         );
     }
@@ -754,9 +844,12 @@ mod background_tests {
             (120, 60, 600, (120, 60)),
             (2000, 500, 600, (600, 150)),
         ] {
-            let bitmap = image::RgbaImage::from_pixel(width, height, image::Rgba([180, 100, 50, 255]));
+            let bitmap =
+                image::RgbaImage::from_pixel(width, height, image::Rgba([180, 100, 50, 255]));
             let mut bytes = std::io::Cursor::new(Vec::new());
-            bitmap.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bitmap
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
             let decoded = decode_image(bytes.into_inner(), limit).unwrap();
             let size = decoded.size(0);
             assert_eq!((u32::from(size.width), u32::from(size.height)), expected);
@@ -844,6 +937,64 @@ mod background_tests {
         }
     }
 
+    /// La copie allégée prend le relais à la fin d'une boucle, sans trou ni
+    /// retour en arrière, et sert dès la première image au lancement suivant.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn le_fond_passe_a_sa_copie_allegee_sans_trou() {
+        let cache = tempfile::tempdir().unwrap();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../build-scripts/fixtures/media/silent-256x128-4s.mkv");
+        let copy = light::path(cache.path(), &source).unwrap();
+        let reading = |file: &Path| {
+            std::fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == file))
+        };
+        let (events, _receiver) = async_channel::bounded(16);
+        let player =
+            Player::open_background(source.clone(), events.clone(), false, Some(cache.path()))
+                .unwrap();
+        let started = Instant::now();
+        let (mut last, mut longest) = (None::<Instant>, Duration::ZERO);
+        let mut switched_at = None;
+        while started.elapsed() < Duration::from_secs(9) {
+            if player.take_frame().is_some() {
+                if let Some(last) = last.replace(Instant::now()) {
+                    longest = longest.max(last.elapsed());
+                }
+            }
+            if switched_at.is_none() && copy.is_file() && reading(&copy) {
+                switched_at = Some(started.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let switched_at = switched_at.expect("la copie n'est jamais lue");
+        assert!(
+            switched_at > Duration::from_millis(3500),
+            "relais avant la fin de la boucle : {switched_at:?}"
+        );
+        assert!(longest < Duration::from_millis(400), "trou de {longest:?}");
+        assert!(player.error().is_none());
+        player.stop();
+
+        let player =
+            Player::open_background(source.clone(), events.clone(), false, Some(cache.path()))
+                .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(player.take_frame().is_some() && reading(&copy));
+        player.stop();
+
+        // Copie abîmée : l'original reprend et la copie est retirée.
+        std::fs::write(&copy, b"abime").unwrap();
+        let player = Player::open_background(source, events, false, Some(cache.path())).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(player.take_frame().is_some() && !copy.exists());
+        assert!(player.error().is_none());
+        player.stop();
+    }
+
     #[test]
     fn animated_background_loops_silently_pauses_and_releases_its_decoder() {
         assert!(
@@ -852,7 +1003,7 @@ mod background_tests {
         );
         let path = fixture("fixture-short-loop.mkv");
         let (events, _receiver) = async_channel::bounded(16);
-        let player = Player::open_background(path, events, true).unwrap();
+        let player = Player::open_background(path, events, true, None).unwrap();
         struct Stop(Arc<Player>);
         impl Drop for Stop {
             fn drop(&mut self) {
@@ -912,8 +1063,8 @@ mod background_tests {
 /// `probe_video`, le shim que réclame le module partagé `meme_overlay`. Mêmes
 /// bornes et mêmes messages que l'ancien chemin `ffprobe` du client Tauri.
 pub(crate) fn info(path: &Path) -> Result<MediaInfo> {
-    let decoder = crate::video_loader::available()
-        .context(t("gpui.ui.native_video_module_required"))?;
+    let decoder =
+        crate::video_loader::available().context(t("gpui.ui.native_video_module_required"))?;
     let info = MediaInfo::from_native(
         decoder
             .info(path)
@@ -1094,9 +1245,16 @@ mod sound_clip_tests {
         let mime = mime_guess::from_path(&ogx).first_or_octet_stream();
         assert_eq!(mime.essence_str(), "application/ogg");
         assert!(super::playable_mime(mime.essence_str()));
-        let info = crate::video_loader::available().unwrap().info(&ogx).unwrap();
+        let info = crate::video_loader::available()
+            .unwrap()
+            .info(&ogx)
+            .unwrap();
         assert!(info.audio != 0, "le son doit être trouvé");
-        assert!((900..=1100).contains(&info.duration_ms), "{}", info.duration_ms);
+        assert!(
+            (900..=1100).contains(&info.duration_ms),
+            "{}",
+            info.duration_ms
+        );
     }
 
     #[test]

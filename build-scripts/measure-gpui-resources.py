@@ -705,7 +705,7 @@ def run_close_import(binary, out, mode, quit_path="keyboard"):
         f.click(add)
         f.wait(lambda: "board-import-dialog" in f.load("preview-layout.json"),
                "carte import absente")
-        f.click("pick-import-file", "board-import-dialog")
+        f.click("import-mode-file", "board-import-dialog")
         f.wait(lambda: bool(f.load("preview-import-draft.json").get("source_staged")),
                "source non stagee")
         draft = f.load("preview-import-draft.json")
@@ -900,6 +900,8 @@ def main():
             threading.Thread(target=server.serve_forever, daemon=True).start()
             os.environ["SION_GPUI_TEST_IMAGE_ORIGIN"] = (
                 f"http://127.0.0.1:{server.server_port}")
+            # Boucle locale : refusée hors d'un aperçu de fixture.
+            os.environ["SION_GPUI_PREVIEW_LINK_FIXTURE"] = "1"
             os.environ["SION_GPUI_TEST_BOARD_ENTRIES"] = str(IMAGE_ENTRIES)
             try:
                 def images_exercise(w, p, l, d):
@@ -913,6 +915,7 @@ def main():
             finally:
                 os.environ.pop("SION_GPUI_TEST_IMAGE_ORIGIN", None)
                 os.environ.pop("SION_GPUI_TEST_BOARD_ENTRIES", None)
+                os.environ.pop("SION_GPUI_PREVIEW_LINK_FIXTURE", None)
                 server.shutdown()
                 server.server_close()
         elif scenario == "close-import":

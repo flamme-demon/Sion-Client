@@ -1,0 +1,20 @@
+diff --git a/src/window.rs b/src/window.rs
+index fe04bbc..fc8ef19 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -5725,6 +5725,15 @@ impl Window {
+         true
+     }
+ 
++    /// Sion: show pixels replaced by [`Self::reuse_image`] by presenting the
++    /// current scene again. The scene already refers to the updated tile, so
++    /// no view is rendered. A pending redraw still wins.
++    pub fn present_reused_images(&self) {
++        self.needs_present.set(true);
++        self.platform_window.schedule_frame();
++        self.invalidator.wake_platform();
++    }
++
+     /// Sion: inspect pending atlas transfers without submitting graphics work.
+     #[cfg(debug_assertions)]
+     pub fn image_upload_diagnostics(&self) -> Option<crate::AtlasUploadDiagnostics> {

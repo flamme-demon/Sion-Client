@@ -2,9 +2,22 @@
 //! visible, not while constructing every off-screen library card.
 use std::collections::HashMap;
 
+/// Une image qui n'a pas été à l'écran depuis ce temps est rendue ; si on y
+/// revient, elle est relue depuis le cache des médias.
+pub const IMAGE_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+struct Entry {
+    bytes: usize,
+    used: u64,
+    /// Dernière image de l'interface où elle a été vue, et quand.
+    frame: u64,
+    seen: std::time::Instant,
+}
+
 pub struct ImageBudget {
-    entries: HashMap<String, (usize, u64)>,
+    entries: HashMap<String, Entry>,
     clock: u64,
+    frame: u64,
     bytes: usize,
     limit: usize,
 }
@@ -18,20 +31,37 @@ impl ImageBudget {
         Self {
             entries: HashMap::new(),
             clock: 0,
+            frame: 0,
             bytes: 0,
             limit,
         }
     }
+    /// L'interface est redessinée : ce qui reste visible sera revu dans cette
+    /// image, le reste commence à vieillir.
+    pub fn next_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+    }
     pub fn touch(&mut self, key: &str) {
+        self.touch_at(key, std::time::Instant::now());
+    }
+    fn touch_at(&mut self, key: &str, now: std::time::Instant) {
         self.clock = self.clock.wrapping_add(1);
-        if let Some((_, used)) = self.entries.get_mut(key) {
-            *used = self.clock;
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.used = self.clock;
+            entry.frame = self.frame;
+            entry.seen = now;
         }
     }
     pub fn insert(&mut self, key: String, bytes: usize) -> Vec<String> {
         self.clock = self.clock.wrapping_add(1);
-        if let Some((old, _)) = self.entries.insert(key.clone(), (bytes, self.clock)) {
-            self.bytes -= old;
+        let entry = Entry {
+            bytes,
+            used: self.clock,
+            frame: self.frame,
+            seen: std::time::Instant::now(),
+        };
+        if let Some(old) = self.entries.insert(key.clone(), entry) {
+            self.bytes -= old.bytes;
         }
         self.bytes += bytes;
         let mut removed = vec![];
@@ -40,14 +70,34 @@ impl ImageBudget {
                 .entries
                 .iter()
                 .filter(|(candidate, _)| **candidate != key)
-                .min_by_key(|(_, (_, used))| *used)
+                .min_by_key(|(_, entry)| entry.used)
                 .map(|(key, _)| key.clone())
             else {
                 break;
             };
-            if let Some((bytes, _)) = self.entries.remove(&victim) {
-                self.bytes -= bytes;
+            if let Some(entry) = self.entries.remove(&victim) {
+                self.bytes -= entry.bytes;
                 removed.push(victim);
+            }
+        }
+        removed
+    }
+    /// Retire et renvoie les images hors de l'écran depuis `idle`. Celles de la
+    /// dernière image dessinée sont encore affichées, si vieille soit-elle : une
+    /// interface immobile n'est pas redessinée.
+    pub fn take_idle(&mut self, now: std::time::Instant, idle: std::time::Duration) -> Vec<String> {
+        let frame = self.frame;
+        let removed: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry.frame != frame && now.saturating_duration_since(entry.seen) >= idle
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &removed {
+            if let Some(entry) = self.entries.remove(key) {
+                self.bytes -= entry.bytes;
             }
         }
         removed
@@ -137,8 +187,30 @@ impl Failures {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failures, ImageBudget};
+    use super::{Failures, IMAGE_IDLE, ImageBudget};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn images_off_screen_for_a_while_are_released_but_never_the_visible_ones() {
+        let start = Instant::now();
+        let mut budget = ImageBudget::new(1000);
+        for key in ["visible", "ancienne", "recente"] {
+            budget.insert(key.to_owned(), 100);
+        }
+        budget.next_frame();
+        budget.touch_at("recente", start + IMAGE_IDLE);
+        budget.next_frame();
+        budget.touch_at("visible", start);
+        // « visible » n'a pas bougé depuis longtemps, mais elle est à l'écran.
+        let later = start + IMAGE_IDLE + Duration::from_secs(60);
+        assert_eq!(budget.take_idle(later, IMAGE_IDLE), ["ancienne"]);
+        assert_eq!(budget.bytes(), 200);
+        assert!(budget.take_idle(later, IMAGE_IDLE).is_empty());
+        // Le salon change : elle vieillit à son tour.
+        budget.next_frame();
+        assert_eq!(budget.take_idle(later, IMAGE_IDLE), ["visible"]);
+        assert_eq!(budget.bytes(), 100);
+    }
 
     #[test]
     fn a_failed_key_waits_for_the_cooldown_then_is_ready_again() {

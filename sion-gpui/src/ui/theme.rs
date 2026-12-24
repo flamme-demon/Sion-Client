@@ -230,6 +230,7 @@ pub(super) fn component_theme(preferences: &Preferences, cx: &mut App) {
     // hauteur de capitales, et son fond se réduisait à une bande sous la
     // ligne de base).
     Theme::sync_base(cx);
+    super::code_colors::install(sion_highlight_theme(), cx);
 }
 
 #[cfg(test)]

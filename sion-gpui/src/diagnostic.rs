@@ -316,7 +316,34 @@ impl Diagnostic {
                         // minute; give those free pages back to the OS.
                         #[cfg(target_env = "gnu")]
                         crate::glibc_heap::trim();
-                        std::thread::sleep(std::time::Duration::from_secs(60));
+                        let Some(dir) = heap_profiles.as_ref() else {
+                            std::thread::sleep(std::time::Duration::from_secs(60));
+                            continue;
+                        };
+                        // Chasse mémoire : créer `<dossier>/demande` avec un nom
+                        // dedans donne tout de suite un relevé et un profil,
+                        // pour comparer avant et après un geste.
+                        let request = dir.join("demande");
+                        for _ in 0..60 {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            let Ok(name) = std::fs::read_to_string(&request) else {
+                                continue;
+                            };
+                            let name: String = name
+                                .chars()
+                                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                                .take(60)
+                                .collect();
+                            #[cfg(target_env = "gnu")]
+                            crate::glibc_heap::trim();
+                            crate::jemalloc_heap::dump_profile(&dir.join(format!("{name}.heap")));
+                            let _ = std::fs::write(
+                                dir.join(format!("{name}.json")),
+                                serde_json::to_string(&crate::gpu_memory::sample())
+                                    .unwrap_or_default(),
+                            );
+                            let _ = std::fs::remove_file(&request);
+                        }
                     }
                 })?;
         }

@@ -8,6 +8,9 @@
 //! qu'à cette condition) et `SION_HEAP_PROFILE=<dossier>`. Un profil du tas y
 //! est alors écrit deux minutes après le lancement puis toutes les cinq
 //! minutes, à lire avec `jeprof --text --inuse_space <binaire> <profil>`.
+//! Écrire un nom dans `<dossier>/demande` donne aussitôt `<nom>.heap` et
+//! `<nom>.json` (le relevé `[resources]`) : un avant et un après chaque geste
+//! répété disent si ce geste laisse de la mémoire derrière lui.
 use serde::Serialize;
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
