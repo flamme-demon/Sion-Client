@@ -3,6 +3,7 @@ import { useAppStore, type MobileView } from "../stores/useAppStore";
 import { useEspacesStore } from "../stores/useEspacesStore";
 import { fermerFeuilleMobile } from "../components/layout/panneaux";
 import { EVENEMENT_RETOUR_MOBILE, superpositionMobileOuverte, vueApresRetour, type RetourMobile } from "../services/navigationMobile";
+import { usePartageRecuStore } from "../services/partageRecu";
 import { fermerMenuContextuel } from "../utils/menuContextuel";
 
 /** Un seul chemin pour le bouton Retour, le geste prédictif et la fermeture de l'app. */
@@ -22,6 +23,7 @@ export function useRetourMobile(actif: boolean, quitterVocal: (salon: string) =>
     const revenir = (destination?: MobileView) => {
       const s = useAppStore.getState();
       if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+      if (usePartageRecuStore.getState().partage) { usePartageRecuStore.getState().oublier(); return; }
       if (fermerMenuContextuel()) return;
       if (s.userContextMenu) { s.closeUserContextMenu(); return; }
       if (useEspacesStore.getState().fenetre) { useEspacesStore.getState().ouvrir(null); return; }

@@ -72,6 +72,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fr.sionchat.join.sion" android:sspPrefix="/retour" />
             </intent-filter>
+            <!-- Menu « Partager » des autres applications : images, vidéos,
+                 contacts, documents, liens (PartageRecu.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
 
         <service

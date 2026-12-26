@@ -56,6 +56,9 @@ interface AppState {
   showSettings: boolean;
   showAccountPanel: boolean;
   pendingFiles: PendingFile[];
+  /** Texte partagé par une autre application, à mettre dans la saisie. */
+  texteRecu: string | null;
+  setTexteRecu: (texte: string | null) => void;
   isDraggingOver: boolean;
   editingMessage: { eventId: string; text: string } | null;
   replyingTo: { eventId: string; senderId: string; user: string; text: string } | null;
@@ -137,6 +140,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   showSettings: false,
   showAccountPanel: false,
   pendingFiles: [],
+  texteRecu: null,
+  setTexteRecu: (texteRecu) => set({ texteRecu }),
   isDraggingOver: false,
   editingMessage: null,
   replyingTo: null,

@@ -4,7 +4,12 @@ export type ResultatPartage = "partage" | "copie" | "annule";
 
 declare global {
   interface Window {
-    __SION_PARTAGE__?: { partagerLien: (titre: string, lien: string) => boolean };
+    __SION_PARTAGE__?: {
+      partagerLien: (titre: string, lien: string) => boolean;
+      /** Morceau base64 suivant d'un fichier reçu, vide à la fin (partageRecu.ts). */
+      lireRecu?: (id: number) => string;
+      oublierRecu?: () => void;
+    };
   }
 }
 

@@ -35,6 +35,7 @@ class MainActivity : TauriActivity() {
    *  même sans session : c'est l'écran d'inscription qui les attend. */
   private val liensEnAttente = ArrayList<String>()
   private var rejeuLiensEnCours = false
+  private val partageRecu = PartageRecu(this)
 
   // Le pont `__SION__` doit être posé AVANT le chargement de la page : un
   // objet ajouté ensuite n'apparaît qu'au chargement suivant. Posé par un
@@ -47,7 +48,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     cachedWebView = webView
     webView.addJavascriptInterface(VoiceServiceBridge(this), "__SION__")
-    webView.addJavascriptInterface(PartageBridge(this), "__SION_PARTAGE__")
+    webView.addJavascriptInterface(PartageBridge(this, partageRecu), "__SION_PARTAGE__")
     webView.addJavascriptInterface(CameraBridge(this), "__SION_CAMERA__")
     webView.addJavascriptInterface(MobileNavigationBridge(
       this, webView,
@@ -76,6 +77,7 @@ class MainActivity : TauriActivity() {
     if (savedInstanceState == null) {
       reprendreNotificationInterface(intent)
       transmettreLien(intent)
+      transmettrePartage(intent)
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -191,6 +193,18 @@ class MainActivity : TauriActivity() {
     setIntent(intent)
     handleNotificationIntent(intent)
     transmettreLien(intent)
+    transmettrePartage(intent)
+  }
+
+  /** « Partager » vers Sion : la page demande dans quel salon. L'application
+   *  d'origine peut être lente à répondre, d'où le fil à part. */
+  private fun transmettrePartage(intent: Intent?) {
+    if (intent == null || depuisRecentes(intent)) return
+    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+    kotlin.concurrent.thread(name = "sion-partage") {
+      val partage = partageRecu.recevoir(intent) ?: return@thread
+      runOnUiThread { appelerPage("window.__SION_PARTAGE_RECU__?.(${JSONObject.quote(partage.toString())})") }
+    }
   }
 
   /**
@@ -335,6 +349,7 @@ class MainActivity : TauriActivity() {
     voiceAudioReceiver = null
     CameraBridge.pause()
     mediaChromeClient?.onHideCustomView()
+    partageRecu.oublier()
     vivante = false
     auPremierPlan = false
     voiceActionReceiver?.let { unregisterReceiver(it) }

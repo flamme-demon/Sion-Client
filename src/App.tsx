@@ -60,6 +60,8 @@ function LazyScreenFallback() {
 }
 import { MobileVoiceBar } from "./components/mobile/MobileVoiceBar";
 import { MemePopWeb } from "./components/mobile/MemePopWeb";
+import { ChoixSalonPartage } from "./components/mobile/ChoixSalonPartage";
+import { installerPartagesRecus } from "./services/partageRecu";
 import { SUR_ANDROID } from "./utils/plateforme";
 import { ConnectionStatusBanner } from "./components/ConnectionStatusBanner";
 import { UpdateBanner } from "./components/layout/UpdateBanner";
@@ -104,6 +106,8 @@ export default function App() {
   const restoreSession = useAuthStore((s) => s.restoreSession);
   // Invitations à créer un compte ouvertes par Android (MainActivity).
   useEffect(() => installerLiensEntrants(() => useAuthStore.getState().credentials !== null), []);
+  // Fichiers et liens envoyés à Sion par « Partager » (MainActivity).
+  useEffect(() => installerPartagesRecus(), []);
   const invitationDejaConnecte = useInvitationStore((s) => s.dejaConnecte);
   const initSync = useMatrixStore((s) => s.initSync);
   const initRust = useMatrixStore((s) => s.initRust);
@@ -447,6 +451,7 @@ export default function App() {
         {isMobile && connectedVoice && <MobileVoiceBar />}
         {isMobile && !connectedVoice && <CarteReconnexion mobile />}
         {SUR_ANDROID && <MemePopWeb />}
+        {SUR_ANDROID && <ChoixSalonPartage />}
 
         {mutedSpeakWarning && (
           <div style={{

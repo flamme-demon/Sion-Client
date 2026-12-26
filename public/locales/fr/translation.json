@@ -1140,6 +1140,20 @@
       "refusedBodyNote": "Demande d'invitation refusée : {{note}}"
     }
   },
+  "shareIn": {
+    "title": "Envoyer dans…",
+    "search": "Chercher un salon ou une personne",
+    "files_one": "{{count}} fichier",
+    "files_other": "{{count}} fichiers",
+    "direct": "Message privé",
+    "preparing": "Préparation…",
+    "noRooms": "Aucun salon où écrire pour l'instant.",
+    "noMatch": "Aucun salon ne correspond.",
+    "tooBig": "Trop lourd pour ce serveur : {{names}}.",
+    "unreadable": "Impossible de lire : {{names}}.",
+    "skipped_one": "{{count}} fichier n'a pas pu être repris.",
+    "skipped_other": "{{count}} fichiers n'ont pas pu être repris."
+  },
   "transcript": {
     "summaryTab": "Résumé",
     "copySummary": "Copier le résumé",

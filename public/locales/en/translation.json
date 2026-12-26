@@ -1140,6 +1140,20 @@
       "refusedBodyNote": "Invitation request declined: {{note}}"
     }
   },
+  "shareIn": {
+    "title": "Send to…",
+    "search": "Search for a room or a person",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "direct": "Direct message",
+    "preparing": "Preparing…",
+    "noRooms": "No room to write in yet.",
+    "noMatch": "No matching room.",
+    "tooBig": "Too large for this server: {{names}}.",
+    "unreadable": "Could not read: {{names}}.",
+    "skipped_one": "{{count}} file could not be received.",
+    "skipped_other": "{{count}} files could not be received."
+  },
   "transcript": {
     "summaryTab": "Summary",
     "copySummary": "Copy summary",

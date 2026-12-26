@@ -203,6 +203,14 @@ export function ChatInput() {
     }
   }, [editingMessage]);
 
+  // Texte partagé par une autre application : à la suite de ce qui est écrit.
+  const texteRecu = useAppStore((s) => s.texteRecu);
+  useEffect(() => {
+    if (texteRecu === null) return;
+    setInputText((courant) => courant.trim() ? `${courant}\n${texteRecu}` : texteRecu);
+    useAppStore.getState().setTexteRecu(null);
+  }, [texteRecu]);
+
   // Focus textarea when replying to a message
   useEffect(() => {
     if (replyingTo) {
