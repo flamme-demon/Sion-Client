@@ -141,7 +141,7 @@ impl SionApp {
 
     /// Nouvelle image d'un fond animé. Ses pixels remplacent ceux de sa
     /// texture et la scène déjà peinte est présentée telle quelle : l'interface
-    /// n'est ni reconstruite ni remise en page 12 fois par seconde. `false`
+    /// n'est ni reconstruite ni remise en page à chaque image. `false`
     /// quand il faut redessiner : première image, taille changée, ou lecteur
     /// qui n'est pas un fond.
     pub(super) fn background_tick(&mut self, id: u64, window: &mut Window) -> bool {

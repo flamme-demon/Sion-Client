@@ -87,7 +87,7 @@ def main():
         return exercise
 
     feedback.ui.run_scenario(ROOT / "src-tauri/target/debug/sion-gpui", destination, "parity-video-performance", exercise=measure("native"))
-    (destination / "performance.json").write_text(json.dumps({"scope":"development, software Vulkan, native decoder, 1080p30 source -> 1024x576 at 12 fps, no audio", **report}, indent=2)+"\n")
+    (destination / "performance.json").write_text(json.dumps({"scope":"development, software Vulkan, native decoder, 1080p30 source -> 1024x576 at 20 fps, no audio", **report}, indent=2)+"\n")
 
 
 if __name__ == "__main__":

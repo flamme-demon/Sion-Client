@@ -638,7 +638,7 @@ impl Player {
                             }
                         }
                         // Sleep until the frame is due instead of polling every 5 ms:
-                        // a 12 fps background then wakes ~12 times a second, not 200.
+                        // a 20 fps background then wakes ~20 times a second, not 200.
                         while !stopped.load(Ordering::Acquire) && !(first && player.paused()) {
                             let wait_ms = if player.paused() {
                                 // Un fond en pause (fenêtre cachée, écran
